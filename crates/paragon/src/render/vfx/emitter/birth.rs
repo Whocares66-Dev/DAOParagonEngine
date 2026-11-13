@@ -415,4 +415,74 @@ mod tests {
         );
         assert!((p.velocity.z - 6.0).abs() < 1e-5);
     }
+
+    /// A sprite particle's birth from `random`, with the given InitialRotation and its range.
+    fn born_with_roll(base: f32, range: f32, random: &mut Lcg) -> Particle {
+        let emitter = Emitter {
+            life: 1.0,
+            initial_rotation: base,
+            initial_rotation_range: range,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            Affine3A::IDENTITY,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            random,
+        )
+    }
+
+    /// The draws a birth makes before its angle: speed, life, size and spin.
+    const DRAWS_BEFORE_ANGLE: usize = 4;
+
+    /// A seed whose angle draw, `rand`'s (s >> 16) & 0x7FFF, is `r`.
+    fn seed_drawing(r: u32) -> u32 {
+        (0u32..)
+            .find(|&seed| {
+                let mut s = Lcg(seed);
+                for _ in 0..DRAWS_BEFORE_ANGLE {
+                    s.next();
+                }
+                s.raw() == r
+            })
+            .unwrap()
+    }
+
+    /// `MeshParticle::InitRoll` 0x005AC9A0: the angle is InitialRotation + (r * 2/32767 - 1) * InitialRotationRange for one
+    /// draw r, both ends reached.
+    #[test]
+    fn init_roll_draws_the_angle_about_initial_rotation() {
+        let p = born_with_roll(0.5, 0.25, &mut Lcg(seed_drawing(0)));
+        assert_eq!(p.angle, 0.25);
+        let p = born_with_roll(0.5, 0.25, &mut Lcg(seed_drawing(32767)));
+        assert_eq!(p.angle, 0.75);
+        let p = born_with_roll(0.5, 0.25, &mut Lcg(seed_drawing(16384)));
+        let s = 16384.0 * (2.0 / 32767.0) - 1.0;
+        assert!((p.angle - (0.5 + s * 0.25)).abs() < 1e-6, "{}", p.angle);
+        let mut random = Lcg::default();
+        for _ in 0..200 {
+            let a = born_with_roll(0.5, 0.25, &mut random).angle;
+            assert!((0.25..=0.75).contains(&a), "{a}");
+        }
+    }
+
+    /// `MeshParticle::InitRoll` 0x005AC9A0: a range of 0 gives InitialRotation exactly, and the draw is made all the same:
+    /// one draw whatever the range.
+    #[test]
+    fn init_roll_draws_once_whatever_the_range() {
+        let mut none = Lcg::default();
+        let p = born_with_roll(0.5, 0.0, &mut none);
+        assert_eq!(p.angle, 0.5);
+        let mut some = Lcg::default();
+        born_with_roll(0.5, 0.25, &mut some);
+        assert_eq!(none.0, some.0);
+    }
 }

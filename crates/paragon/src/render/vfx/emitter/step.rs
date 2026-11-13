@@ -573,4 +573,57 @@ mod tests {
         assert_eq!(fallen(0.0), 0.0);
         assert_eq!(fallen(-GRAVITY_LOW), 0.0);
     }
+
+    /// One burst particle of an emitter turned by `now`, and the stream after its birth.
+    fn born_once(roll_axis: [f32; 3], model: &str, now: Affine3A) -> (Particle, u32) {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 1.0,
+            life: LIFE,
+            mesh_particle_model: model.to_string(),
+            mesh_roll_axis: roll_axis,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        let mut random = Lcg::default();
+        step_emitter(
+            &mut sim,
+            &emitter,
+            STEP,
+            now,
+            now,
+            now,
+            now,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+        );
+        (sim.particles[0], random.0)
+    }
+
+    /// `MeshParticle::InitRoll` 0x005AC9A0: a mesh particle's roll axis is the RollAxis turned by the emitter's rotation
+    /// (`Quaternion::RotateVector` 0x004CB6D0), not normalised; an unturned emitter leaves it as authored.
+    #[test]
+    fn init_roll_turns_the_roll_axis_by_the_emitters_rotation() {
+        let (p, _) = born_once([1.0, 0.0, 0.0], "spark", Affine3A::IDENTITY);
+        assert_eq!(p.axes.0, Vec3::X);
+        let quarter = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let (p, _) = born_once([1.0, 0.0, 0.0], "spark", quarter);
+        assert!((p.axes.0 - Vec3::Y).length() < 1e-5, "{:?}", p.axes.0);
+        let (p, _) = born_once([2.0, 0.0, 0.0], "spark", quarter);
+        assert!((p.axes.0 - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5, "{:?}", p.axes.0);
+    }
+
+    /// `MeshParticle::InitRoll` 0x005AC9A0: turning the axis draws nothing; a mesh particle's birth takes the same draws
+    /// as any other's.
+    #[test]
+    fn init_roll_turning_the_axis_draws_nothing() {
+        let quarter = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let (_, mesh) = born_once([1.0, 0.0, 0.0], "spark", quarter);
+        let (_, sprite) = born_once([1.0, 0.0, 0.0], "", quarter);
+        assert_eq!(mesh, sprite);
+    }
 }
