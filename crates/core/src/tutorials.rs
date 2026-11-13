@@ -432,6 +432,53 @@ mod tests {
         assert!(!t.paused);
     }
 
+    fn page(title: u32, codex: &str) -> Tutorial {
+        Tutorial {
+            title,
+            text: 0,
+            codex: codex.into(),
+            allow_pausing: false,
+        }
+    }
+
+    fn titles(t: &TutorialControl) -> Vec<u32> {
+        t.entries.iter().map(|e| e.title).collect()
+    }
+
+    #[test]
+    fn an_insert_below_the_size_goes_at_that_index_and_moves_the_rest_up() {
+        let mut t = TutorialControl::default();
+        t.entries = vec![page(1, "a"), page(2, "a"), page(3, "b"), page(4, "c")];
+        // The first entry of another codex than "a" is at index 2: the new one goes there.
+        t.add_tutorial(page(5, "a"), GameMode::Explore);
+        assert_eq!(titles(&t), [1, 2, 5, 3, 4]);
+    }
+
+    #[test]
+    fn an_add_to_an_empty_list_makes_the_sole_entry() {
+        let mut t = TutorialControl::default();
+        t.add_tutorial(page(7, "a"), GameMode::Explore);
+        assert_eq!(t.entries, [page(7, "a")]);
+    }
+
+    #[test]
+    fn with_every_entry_of_the_same_codex_the_add_goes_last() {
+        let mut t = TutorialControl::default();
+        t.entries = vec![page(1, "a"), page(2, "a"), page(3, "a")];
+        t.add_tutorial(page(4, "a"), GameMode::Explore);
+        assert_eq!(titles(&t), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn each_add_adds_one_entry_and_replaces_none() {
+        let mut t = TutorialControl::default();
+        t.add_tutorial(page(1, "a"), GameMode::Explore);
+        t.add_tutorial(page(1, "a"), GameMode::Explore);
+        assert_eq!(t.entries, [page(1, "a"), page(1, "a")]);
+        t.add_tutorial(page(1, "b"), GameMode::Explore);
+        assert_eq!(t.entries, [page(1, "b"), page(1, "a"), page(1, "a")]);
+    }
+
     #[test]
     fn enabled_follows_the_game_mode() {
         let mut world = World::default();
