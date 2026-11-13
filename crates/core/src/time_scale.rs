@@ -247,6 +247,38 @@ mod tests {
         assert_eq!(s.current(), 0.3, "8 still holds it");
     }
 
+    /// 0x005D8240 with another holder left (`005d8268 CALL 0x0086bee0 / TEST AL,AL / JZ 0x005d8288`): no reset, so a
+    /// ramp under way keeps easing to its scale.
+    #[test]
+    fn letting_go_with_another_holder_leaves_the_ramp_running() {
+        let mut s = TimeScale::default();
+        s.acquire(1);
+        s.acquire(2);
+        s.set_time_scale(0.5, 0.1, Some(1));
+        s.advance(0.05);
+        s.release(1);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.advance(10.0);
+        assert!((s.current() - 0.5).abs() < 1e-6);
+    }
+
+    /// The last to let go sets 1.0 with no ramp (`SetTimeScale(1.0, 0.0, -1)` at 0x005D8283): full speed at once, the ramp
+    /// under way given up, and later frames leave it at 1.0.
+    #[test]
+    fn the_last_to_let_go_restores_full_speed_at_once_cancelling_a_ramp() {
+        let mut s = TimeScale::default();
+        s.acquire(1);
+        s.set_time_scale(0.5, 0.1, Some(1));
+        s.advance(0.05);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.release(1);
+        assert_eq!(s.current(), 1.0);
+        s.advance(0.02);
+        assert_eq!(s.current(), 1.0);
+        s.advance(10.0);
+        assert_eq!(s.current(), 1.0);
+    }
+
     /// The ramp eases between the scales and ends on the asked one, never past it.
     #[test]
     fn the_ramp_eases_to_the_asked_scale() {
