@@ -6740,6 +6740,44 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "hairs", 3), ["d"]);
         assert_eq!(entries(&config, "tattoos", 0), ["t"]);
     }
+
+    /// `~CharGenMorphConfig` (0x007FFC10) releases every list the config holds: the lists for all and each race's and
+    /// gender's heads, hairs and beards. A config read after one is gone holds its own file's entries alone, none of
+    /// the earlier one's, in any list for any race and gender.
+    #[test]
+    fn a_config_read_after_another_holds_none_of_its_entries() {
+        let first = MorphConfig::parse(
+            br#"<morph_config>
+                <heads><human_male><resource name="old_head"/></human_male></heads>
+                <hairs><elf_female><resource name="old_hair"/></elf_female></hairs>
+                <beards><dwarf_male><resource name="old_beard"/></dwarf_male></beards>
+                <skin_colors><resource name="old_skin"/></skin_colors>
+                <tattoos><resource name="old_tattoo"/></tattoos>
+            </morph_config>"#,
+        )
+        .expect("the first morph config");
+        assert_eq!(entries(&first, "heads", 0), ["old_head"]);
+        drop(first);
+        let second = MorphConfig::parse(
+            br#"<morph_config>
+                <heads><human_male><resource name="new_head"/></human_male></heads>
+                <tattoos><resource name="new_tattoo"/></tattoos>
+            </morph_config>"#,
+        )
+        .expect("the second morph config");
+        assert_eq!(entries(&second, "heads", 0), ["new_head"]);
+        assert_eq!(entries(&second, "tattoos", 0), ["new_tattoo"]);
+        for kind in MorphConfig::BY_RACE.into_iter().chain(MorphConfig::FOR_ALL) {
+            for race_gender in 0..6u8 {
+                assert!(
+                    entries(&second, kind, race_gender)
+                        .iter()
+                        .all(|e| !e.starts_with("old_")),
+                    "{kind} for {race_gender} keeps an entry of the config before"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]
