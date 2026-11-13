@@ -125,6 +125,16 @@ impl CombatAnimTable {
         max.checked_ilog2().map_or(1, |l| l + 1)
     }
 
+    /// `CombatAnimTable::PackKey` (0x00A3A340): the key of `hands` and `result`, the hands above the result's field and the
+    /// result above the third's (`hands << (w_result + w_third) | result << w_third | third`). The fields are not masked
+    /// (`OR` at 0x00A3A357 and 0x00A3A359), so a value too wide for its field runs into the field above, and the shifts are
+    /// x86's, by their count's low five bits (`SHL` at 0x00A3A351 and 0x00A3A355). The third field (TargetResult) is given no
+    /// column (`CSSubActionHandler::Initialize` 0x007AB8D0), so it is 0 bits wide (`ComputeColumnWidths` 0x00A3AE10 sums
+    /// nothing) and holds 0.
+    pub fn pack_key(&self, hands: u32, result: u32) -> u32 {
+        hands.wrapping_shl(self.width(|r| r.result)) | result
+    }
+
     /// The animations an attack may play when the `hands` that landed (`swing_hand_mask`: 1 the main hand, 2 the off hand, 3
     /// both, and for every creature that does not dual wield) and its `result` (1 a hit, a critical folded into it, 3 a miss),
     /// in the order the table's key lists hold them (`Load` files every row under each key it fits, the keys in the packed
@@ -133,12 +143,17 @@ impl CombatAnimTable {
     /// - its hands are all among the key's (0x00A3B5F4: `row & key == row`), so a key of both hands takes the rows of either,
     /// - its result is the key's, exactly (0x00A3B5FB).
     ///
-    /// A value the key cannot hold (above its field's width) finds nothing.
+    /// The key is packed as [`Self::pack_key`] does, unmasked, and read back field by field (`UnpackKey` 0x00A3A2E0): a key
+    /// past every field's width (hands too wide) is none `Load` filed and finds nothing, and a result too wide for its field
+    /// spills into the hands' bits, so it is looked up as the hands and result its key reads back as.
     pub fn animations_for(&self, hands: u32, result: u32) -> Vec<i32> {
-        let fits = |value: u32, width: u32| value >> width == 0;
-        if !fits(hands, self.width(|r| r.wield)) || !fits(result, self.width(|r| r.result)) {
+        let (hands_width, result_width) = (self.width(|r| r.wield), self.width(|r| r.result));
+        let key = self.pack_key(hands, result);
+        if key.checked_shr(hands_width + result_width).unwrap_or(0) != 0 {
             return Vec::new();
         }
+        let hands = key.checked_shr(result_width).unwrap_or(0);
+        let result = key & 1u32.checked_shl(result_width).map_or(u32::MAX, |b| b - 1);
         let mut found: Vec<&AnimRow> = self
             .rows
             .iter()
@@ -600,7 +615,10 @@ mod tests {
         assert_eq!(t.animations_for(1, 1), [107, 106, 138], "only the main hand landed");
         assert_eq!(t.animations_for(2, 1), [139, 140, 102], "only the off hand landed");
         assert_eq!(t.animations_for(0, 9), [2006], "a backstab");
-        assert!(t.animations_for(3, 16).is_empty(), "a result the key cannot hold");
+        assert!(
+            t.animations_for(3, 16).is_empty(),
+            "a result too wide for its field reads back as result 0, which no row has"
+        );
         // A backstab's row is among a creature's swings; a deathblow's never is.
         assert_eq!(
             t.swing_animations(),
@@ -668,6 +686,50 @@ mod tests {
         assert!(t.animations_for(1, 1).is_empty());
         assert_eq!(t.animations_for(3, 3), [13, 12]);
         assert_eq!(t.animations_for(0, 3), [13]);
+    }
+
+    /// `PackKey` (0x00A3A340) puts the hands above the result, shifted by the result field's width, the TargetResult field
+    /// being 0 bits wide: with results up to 9 (4 bits), hands 3 and result 9 are 0x39.
+    #[test]
+    fn a_key_holds_the_hands_above_the_result() {
+        let t = CombatAnimTable::new(vec![row(2, 9, 10), row(1, 1, 11)]);
+        assert_eq!(t.pack_key(3, 9), 0x39);
+        assert_eq!(t.pack_key(0, 9), 9);
+        assert_eq!(t.pack_key(1, 0), 0x10);
+        // With results up to 3 (2 bits) the hands sit two bits up.
+        let t = CombatAnimTable::new(vec![row(1, 3, 10)]);
+        assert_eq!(t.pack_key(3, 3), 0xF);
+        assert_eq!(t.pack_key(1, 0), 0x4);
+    }
+
+    /// Keys order by hands first, then by result (the hands in the high bits, 0x00A3A351), and the rows a key gathers come in
+    /// that order, not the table's.
+    #[test]
+    fn keys_order_by_hands_then_result() {
+        let t = CombatAnimTable::new(vec![row(2, 1, 10), row(1, 9, 11), row(0, 1, 12), row(1, 1, 13)]);
+        assert!(t.pack_key(1, 15) < t.pack_key(2, 0));
+        assert!(t.pack_key(1, 1) < t.pack_key(1, 9));
+        assert_eq!(t.animations_for(3, 1), [12, 13, 10]);
+    }
+
+    /// The fields are not masked (0x00A3A357, 0x00A3A359): a result too wide for its 2-bit field runs into the hands' bits, so
+    /// hands 1 and result 4 are the key of hands 1 and result 0, and find its rows.
+    #[test]
+    fn a_result_too_wide_runs_into_the_hands() {
+        let t = CombatAnimTable::new(vec![row(1, 0, 10), row(1, 3, 11), row(0, 1, 12)]);
+        assert_eq!(t.pack_key(1, 4), t.pack_key(1, 0));
+        assert_eq!(t.animations_for(1, 4), [10]);
+        // Result 5 is hands 1, result 1: the no-hands row of result 1.
+        assert_eq!(t.animations_for(0, 5), [12]);
+    }
+
+    /// Hands too wide for their field pack past every key `Load` filed (0x00A3B240), so they find nothing, not even the row
+    /// of no hands that every key within the field takes.
+    #[test]
+    fn hands_too_wide_find_nothing() {
+        let t = CombatAnimTable::new(vec![row(0, 1, 10), row(2, 1, 11)]);
+        assert_eq!(t.animations_for(3, 1), [10, 11]);
+        assert!(t.animations_for(4, 1).is_empty());
     }
 
     #[test]
