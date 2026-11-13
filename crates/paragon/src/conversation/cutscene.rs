@@ -6201,6 +6201,28 @@ mod tests {
         assert_eq!(stops(&mut app).1, 0);
     }
 
+    /// `Stub::ReturnFalse` (0x005C5E80), the base `WantsSubsteps` of every action but a head tracking: a seeking step over a
+    /// cut with no head tracking adds no 1/30 s grid (0x007D8D8D), where one with a head tracking (0x007CD310) does.
+    #[test]
+    fn return_false_0x005c5e80_an_action_but_a_head_tracking_wants_no_substeps() {
+        let cut = |kind_type| Cutscene {
+            actors: vec![CutsceneActor {
+                id: 1,
+                actions: vec![CutsceneAction {
+                    kind_type,
+                    start: 0.0,
+                    stop: 1.0,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let acted = [Acted::default()];
+        assert_eq!(step_times(&cut(ANIMATION), &acted, true, 0.1, 0.2), [0.2]);
+        assert!(step_times(&cut(HEADTRACKING), &acted, true, 0.1, 0.2).len() > 1);
+    }
+
     /// Fixture: a link's `NodeID` that names no node in particular, the target's default node.
     const DEFAULT_NODE: i32 = -1;
     /// Fixture: a crust hook id or a `weaponparts.gda` row.

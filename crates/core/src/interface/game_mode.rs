@@ -356,6 +356,39 @@ mod tests {
         assert!(GameMode::Dialog.slots().takes_data && !GameMode::Explore.slots().takes_data);
     }
 
+    /// `Stub::ReturnFalse` (0x005C5E80) as Loading's slot 20 (vftable 0x00B108D4 + 0x50): its update does not reach
+    /// `CCModule::Update` (0x006946B9), where explore's does.
+    #[test]
+    fn return_false_0x005c5e80_loading_updates_no_module() {
+        assert!(!GameMode::Loading.updates_module());
+        assert!(GameMode::Explore.updates_module());
+    }
+
+    /// `Stub::ReturnFalse` (0x005C5E80) as slots 10 (base) and 12 (interruptible) of the cutscene (0x00B0E76C), movie
+    /// (0x00B11604) and dialog (0x00B0E3DC) modes: unfinished, they take no request even with one waiting on the stack.
+    #[test]
+    fn return_false_0x005c5e80_a_cut_a_movie_or_a_conversation_takes_no_request() {
+        for mode in [GameMode::Cutscene, GameMode::Movie, GameMode::Dialog] {
+            assert!(!mode.is_base(), "{mode:?}");
+            assert!(!mode.take_request(false, false, true), "{mode:?}");
+            assert!(mode.take_request(true, false, true), "{mode:?} takes it once finished");
+        }
+    }
+
+    /// `Stub::ReturnFalse` (0x005C5E80) as slot 21 (+0x54, ambient barks) of every mode but explore and combat.
+    #[test]
+    fn return_false_0x005c5e80_only_explore_and_combat_bark() {
+        let barking: Vec<_> = GameMode::ALL.into_iter().filter(|m| m.ambient_barks()).collect();
+        assert_eq!(barking, [GameMode::Explore, GameMode::Combat]);
+    }
+
+    /// `Stub::ReturnFalse` (0x005C5E80) as the party picker's slot 18 (+0x48): no world pass while it is up.
+    #[test]
+    fn return_false_0x005c5e80_the_party_picker_runs_no_world() {
+        assert!(!GameMode::PartyPicker.runs_world());
+        assert!(GameMode::Explore.runs_world());
+    }
+
     #[test]
     fn the_fly_cam_steps_by_its_keys() {
         use super::FlyCam;
