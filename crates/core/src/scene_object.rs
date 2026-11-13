@@ -200,6 +200,28 @@ pub fn bounds_from_mesh_nodes(place: [f32; 3], nodes: &[NodeBox]) -> ([f32; 3], 
     (min, max)
 }
 
+/// `GraphicsStructures::Object::RemoveRemoteMaterial` (0x00546490): an effect takes its remote material off the object,
+/// if it is the one laid. `laid` is the object's remote material (+0x2F0 from the `this` the function is given, with
+/// its "one is laid" byte at +0x2F4; `ApplyRemoteMaterial` 0x00546350 sets both), `effects` the remote material of the
+/// effect given (its +0x2F4 once the pointer is moved back 8), None for no effect (null, 0x005464C1, or null once
+/// moved, 0x005464CC). Nothing happens with no effect, with nothing laid (0x005464DA) or when the one laid is not the
+/// effect's (0x005464E6). Else the object's slot and byte are cleared (0x005465C4, 0x005465CE) and true is returned:
+/// every material of the object that has the `mml_tRMPDecal` texture parameter is to lose it (the loop at 0x0054650F:
+/// `HasTextureParameter` 0x004FF330, `RemoveTextureParameter` 0x004F4CC0).
+///
+/// Left to the vector's accessor: its out-of-range default (0x00546529), which a loop up to the vector's own size
+/// (0x005464F9) never takes.
+pub fn remove_remote_material<M: PartialEq>(laid: &mut Option<M>, effects: Option<&M>) -> bool {
+    let Some(effects) = effects else {
+        return false;
+    };
+    if laid.as_ref() != Some(effects) {
+        return false;
+    }
+    *laid = None;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,5 +602,61 @@ mod tests {
             node([2.0, 2.0, 2.0], [0.0, 0.0, 0.0], [0.0; 3]),
         ];
         assert_eq!(bounds_from_mesh_nodes([0.0; 3], &nodes), ([2.0; 3], [1.0; 3]));
+    }
+
+    /// 0x005464C1, 0x005464CC: no effect given, nothing is removed and the material laid stays.
+    #[test]
+    fn remove_remote_material_without_an_effect_does_nothing() {
+        let mut laid = Some(7);
+        assert!(!remove_remote_material(&mut laid, None));
+        assert_eq!(laid, Some(7));
+    }
+
+    /// 0x005464DA: nothing laid on the object, nothing is removed whatever the effect.
+    #[test]
+    fn remove_remote_material_with_nothing_laid_does_nothing() {
+        let mut laid: Option<i32> = None;
+        assert!(!remove_remote_material(&mut laid, Some(&7)));
+        assert_eq!(laid, None);
+    }
+
+    /// 0x005464E6: the material laid is another effect's, it stays.
+    #[test]
+    fn remove_remote_material_of_another_effect_keeps_the_one_laid() {
+        let mut laid = Some(7);
+        assert!(!remove_remote_material(&mut laid, Some(&8)));
+        assert_eq!(laid, Some(7));
+    }
+
+    /// 0x005465C4, 0x005465CE: the material laid is the effect's, the object's slot is cleared; the same effect asking
+    /// again finds nothing laid.
+    #[test]
+    fn remove_remote_material_of_the_effect_laid_clears_the_slot() {
+        let mut laid = Some(7);
+        remove_remote_material(&mut laid, Some(&7));
+        assert_eq!(laid, None);
+        assert!(!remove_remote_material(&mut laid, Some(&7)));
+        assert_eq!(laid, None);
+    }
+
+    /// The loop at 0x0054650F: the materials lose their decal only when the material laid is the effect's.
+    #[test]
+    fn remove_remote_material_takes_the_decal_off_only_for_the_effect_laid() {
+        assert!(remove_remote_material(&mut Some(7), Some(&7)));
+        assert!(!remove_remote_material(&mut Some(7), Some(&8)));
+        assert!(!remove_remote_material(&mut None, Some(&7)));
+        assert!(!remove_remote_material(&mut Some(7), None));
+    }
+
+    /// With `ApplyRemoteMaterial` (0x00546350), which lays over what is there: an earlier effect whose material was
+    /// replaced takes nothing off when it goes, and the later one's stays until that one goes.
+    #[test]
+    fn remove_remote_material_by_a_replaced_effect_leaves_the_later_one() {
+        let mut laid = Some(1);
+        laid = Some(2).or(laid);
+        assert!(!remove_remote_material(&mut laid, Some(&1)));
+        assert_eq!(laid, Some(2));
+        assert!(remove_remote_material(&mut laid, Some(&2)));
+        assert_eq!(laid, None);
     }
 }

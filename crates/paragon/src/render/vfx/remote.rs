@@ -49,7 +49,13 @@ pub(crate) fn remote_materials(
         .collect();
     list.sort_by_key(|c| c.id);
     // An effect gone takes its material off, if it is the one laid (0x00546490); nothing is chosen then.
-    laid.retain(|_, effect| effects.contains(*effect));
+    // Here an owner's slot holds the effect whose material is laid, and the materials are put back below.
+    laid.retain(|_, effect| {
+        let gone = (!effects.contains(*effect)).then_some(*effect);
+        let mut slot = Some(*effect);
+        paragon_core::scene_object::remove_remote_material(&mut slot, gone.as_ref());
+        slot.is_some()
+    });
     for c in &list {
         let Ok((_, mut e)) = effects.get_mut(c.entity) else {
             continue;
