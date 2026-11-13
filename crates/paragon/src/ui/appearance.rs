@@ -427,8 +427,8 @@ const HEAD_FILE_BASE: &str = "hm_pcc_b01.mor";
 
 /// The name the engine gives the hero's head when it writes it as a morph file into the hero (0x00803000: the paper
 /// creature's head written by GraphicsStructures::Morph, 0x0056FA20, as "Head_Morph", its bytes put in the player
-/// character's SavegamePlayerMorph, 16950; which of creation's steps calls it is not read), as a save of the original
-/// holds it.
+/// character's SavegamePlayerMorph, 16950, as the appearance and voice page is left, 0x00736EDA), as a save of the
+/// original holds it.
 const HERO_MORPH_NAME: &str = "Head_Morph";
 
 /// The weight a beard's excluded target must exceed, either way, to be taken out (`BuildMorphRecipe` 0x00809980 at 0x00809C1E: the

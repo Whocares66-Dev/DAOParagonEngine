@@ -439,7 +439,34 @@ pub fn clear_player_char_morph() {
     embed_morph(Vec::new());
 }
 
-/// The hero's head morph a loaded save carries (savegame.rs), under the name `hero_look` gives it.
+/// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's [`paragon_core::chargen::commit_head_morph`] over the head
+/// the sliders made: `run_queued` makes the head the sliders stand on where it is not made yet (the paperdoll's queued
+/// commands), the made head's morph file is the paper model's head, and the save's morph field for the hero
+/// ([`EMBEDDED_MORPH`], always there) takes it. The made head stays the figure's. True where a head was committed.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
+pub fn commit_head_morph(
+    f: &mut paragon_core::Functions<'_>,
+    paper_creature: bool,
+    run_queued: impl FnOnce(),
+    hero: Option<u32>,
+) -> bool {
+    let mut saved = Vec::new();
+    let paper_head = || {
+        run_queued();
+        MADE_HEAD
+            .lock()
+            .ok()
+            .and_then(|m| m.as_ref().map(|(_, _, file)| file.clone()))
+    };
+    let committed = paragon_core::chargen::commit_head_morph(f, paper_creature, paper_head, Some(&mut saved), hero);
+    if committed && let Ok(mut m) = EMBEDDED_MORPH.lock() {
+        *m = (!saved.is_empty()).then(|| (EMBEDDED_MORPH_NAME.to_owned(), saved));
+    }
+    committed
+}
+
+/// The save's morph field for the hero (SavegamePlayerMorph, 16950): the head morph a loaded save carries
+/// (savegame.rs) or creation committed ([`commit_head_morph`]), under the name `hero_look` gives it.
 static EMBEDDED_MORPH: std::sync::Mutex<Option<(String, Vec<u8>)>> = std::sync::Mutex::new(None);
 
 /// The name the saved hero's morph goes by.
@@ -456,7 +483,7 @@ pub fn embed_morph(bytes: Vec<u8>) {
 /// The head character creation's sliders made last (gui_appearance.rs), under its name, with its morph file: the engine's
 /// editor registers each head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count (0x00802E60,
 /// DAOLib dev/CHARGEN.md), the paperdoll's figure is given it by that name, and the head is written as a morph file into
-/// the hero (0x00803000), which a save keeps.
+/// the hero's save field as the page is left ([`commit_head_morph`], 0x00803000), which a save keeps.
 static MADE_HEAD: std::sync::Mutex<Option<(String, Morph, Vec<u8>)>> = std::sync::Mutex::new(None);
 
 /// Keeps the head the sliders made and its morph file, under a new name; none lets it go (a new game, a loaded save).
@@ -474,16 +501,10 @@ fn made_head() -> Option<String> {
     MADE_HEAD.lock().ok()?.as_ref().map(|(n, _, _)| n.clone())
 }
 
-/// The hero's morph file, to be saved (SavegamePlayerMorph, 16950): the head character creation made, else the one the
-/// loaded save held; empty where there is none.
+/// The hero's morph file, to be saved (SavegamePlayerMorph, 16950): the head character creation committed
+/// (`CommitHeadMorph` 0x00803000 is the field's writer; a head the sliders made and the page did not commit is not in
+/// it), else the one the loaded save held; empty where there is none.
 pub fn hero_morph_bytes() -> Vec<u8> {
-    if let Some(file) = MADE_HEAD
-        .lock()
-        .ok()
-        .and_then(|m| m.as_ref().map(|(_, _, f)| f.clone()))
-    {
-        return file;
-    }
     EMBEDDED_MORPH
         .lock()
         .ok()

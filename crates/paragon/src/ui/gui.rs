@@ -3836,17 +3836,23 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
 /// slider loads that preset and reads the sliders back from it (0x0080AC50).
 fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talks>, mut state: ResMut<CharGenState>) {
     let mut t = tree.0.lock().unwrap();
+    make_appearance_head(&mut state, &mut t, &install.0, &talks);
+}
+
+/// [`appearance_head`]'s work, which `CommitHeadMorph` (0x00803000) also has done before it takes the head: the
+/// paperdoll's queued commands run (0x00803060 to 0x00803116), so the head is the one the sliders stand on.
+fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib_sys::Index, talks: &Talks) {
     if t.front_end != 1 || state.race == 0 || t.appearance.sliders.is_empty() {
         return;
     }
     // The sliders the movie has moved, with their values.
     let moved = |t: &Tree| crate::ui::appearance::moved(&t.appearance.sliders, &t.written);
-    let mut now = moved(&t);
+    let mut now = moved(t);
     if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
         // `SetHeadPreset` (0x0080AD80) gives the value as the movie sets it to `LoadHeadPreset`, which keeps it (+0x298).
         state.preset_at = at;
-        appearance_sliders(&mut state, &mut t, &install.0, &talks);
-        now = moved(&t);
+        appearance_sliders(state, t, install, talks);
+        now = moved(t);
     }
     let key = (state.preset_at, now);
     if state.head_made.as_ref() == Some(&key) {
@@ -3865,7 +3871,7 @@ fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talk
         moved: &key.1,
     };
     let beard = crate::ui::appearance::bearded(&head);
-    match crate::ui::appearance::compose(&install.0, &head) {
+    match crate::ui::appearance::compose(install, &head) {
         Ok(morph) => crate::creature::character::make_head(Some(morph)),
         Err(e) => warn!("character creation: the head: {e}"),
     }
@@ -3877,7 +3883,7 @@ fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talk
         let rg = crate::ui::appearance::race_gender(state.race, gender);
         let Tree {
             appearance, written, ..
-        } = &mut *t;
+        } = t;
         for (at, s) in appearance.sliders.iter_mut().enumerate() {
             if crate::ui::appearance::BEARD_ZEROED.contains(&s.id) {
                 s.stored = crate::ui::appearance::weight(rg, s.id, 0.0);
@@ -4197,10 +4203,22 @@ fn chargen_message(
             }
         }
         // `CharGenSelectAppearanceAndSoundSet <creature> 0 <sound set>` (0x00736E10): SELECT_SOUNDSET, string 0 the set.
+        // Then the screen's paperdoll commits the head (`CommitHeadMorph` 0x00803000 at 0x00736EDA): the paper creature
+        // is the hero's figure (stage.rs) and the paperdoll's hero the world's.
         "GUICharGen.CharGenSelectAppearanceAndSoundSet" => {
             let set = tokens.get(2).map(|t| (*t).to_owned()).unwrap_or_default();
             drop(tree);
             chargen_strings_event(world, install, cache, talks, 48, vec![set]);
+            let hero = world.0.hero();
+            let hero = world.0.get(hero).map(|_| hero);
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                crate::creature::character::commit_head_morph(
+                    f,
+                    hero.is_some(),
+                    || make_appearance_head(state, &mut shared.0.lock().unwrap(), install, talks),
+                    hero,
+                );
+            });
         }
         // `CharGenSelectName <creature>` (0x00736F00): SELECT_NAME, string 0 the name the screen keeps
         // (`GUICharGen.TempCharName`, which the movie writes first), or "Hero" (0x00B1B250) where it is empty.

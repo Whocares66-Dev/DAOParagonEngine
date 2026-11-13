@@ -814,6 +814,79 @@ pub fn load_head_from_char_file(
     }
 }
 
+/// The appearance row `CommitHeadMorph` (0x00803000) sizes the hero's own appearance to before it gives the hero its
+/// appearance back (`PUSH EDI`, EDI 0, at 0x0080329A for `SizeFromAprBase` 0x00748A40, which stores it at +0x58): the
+/// row `SetAppearance` then compares the copy's with.
+pub const COMMIT_EMPTIED_APPEARANCE: u16 = 0;
+
+/// `GUI::GUIPaperdoll::CommitHeadMorph` (0x00803000), which the creation screen runs as the appearance and voice page
+/// is left (`CharGenSelectAppearanceAndSoundSet` 0x00736E10 at 0x00736EDA, after the script's event and the portrait's
+/// save): the head on the paper creature written into the save, and the hero given its appearance again. True where
+/// a head was committed.
+/// - No paper creature (the paperdoll's +0x5C attribute, 0x0080304C): nothing, and `paper_head` is not asked.
+/// - The paperdoll's queued commands are run and the queue emptied (0x00803060 to 0x00803116: each not yet started
+///   has its slot +4 called, each its slot +8), so a head a slider asked for is made first; then the paper model's
+///   head morph is taken (the model's slot +0xE4, 0x0080314A). `paper_head` is both: the host runs what it has queued
+///   and answers the head as a morph file, named `Head_Morph` and written for the PC (`GraphicsStructures::Morph::Write`
+///   0x0056FA20 with 0x20204350 at 0x008031AB), or none where the paper model has no head morph (0x0080315A), which
+///   ends it: nothing is saved and the hero is left alone.
+/// - `saved` is the save's morph field for the hero (SavegamePlayerMorph 16950, `PUSH 0x4236` at 0x008031DC, in the
+///   record `GetPlayerCharCharStruct` 0x00643420 gives), none where the save has no such record or field (0x008031DA,
+///   0x008031F3): it is resized to the file's length and filled with its bytes (0x004DD730, then 0x004782F0 for each).
+/// - `hero` is the paperdoll's hero (+0x58), none skipping the rest (0x0080322E). A copy of its appearance is made
+///   (`CopyFrom` 0x0074A610 from hero +0x7B0), its own is sized to row [`COMMIT_EMPTIED_APPEARANCE`], and the copy is
+///   set on it unforced (`SetAppearance(copy, 0, 0, 0)` 0x006C1400 at 0x008032AB). So for a hero whose row is not that
+///   one the appearance counts as changed (0x006C1469): the creature is filed under LOD class 1 (0x006C1551), the
+///   modal abilities are checked as for a shapechange (0x006C1591), the projectiles stuck in it go (0x006C15AA) and
+///   the model is built again with its change set (`BuildModel` 0x006BDC70 at 0x006C16B8, which puts the copy back as
+///   the hero's own at 0x006BDFFF, so the row is what it was, and takes the sound set and the effects up again). A
+///   hero at that row is built again with no change.
+///
+/// Left: in game mode 0xB the hero's model is first allowed to be built (hero +0x7B4 set at 0x0080324D), and
+/// `SetAppearance` does nothing for a creature not allowed; the script world keeps no such byte, its creatures'
+/// models may always be built (as for `SetAppearanceType`). And before the sizing the hero's animation object (its
+/// +0x70 slot +0x60) has its slot +0x98 called (0x0080328F); that object's class is not read, so what the call does
+/// is not known.
+pub fn commit_head_morph(
+    f: &mut crate::Functions<'_>,
+    paper_creature: bool,
+    paper_head: impl FnOnce() -> Option<Vec<u8>>,
+    saved: Option<&mut Vec<u8>>,
+    hero: Option<u32>,
+) -> bool {
+    if !paper_creature {
+        return false;
+    }
+    let Some(file) = paper_head() else {
+        return false;
+    };
+    if let Some(saved) = saved {
+        *saved = file;
+    }
+    let Some((hero, row, original)) = hero.and_then(|id| {
+        let c = f
+            .world
+            .get(id)
+            .filter(|c| c.kind == crate::world::ObjectType::Creature)?;
+        Some((id, c.appearance, c.creature.original_appearance.unwrap_or(c.appearance)))
+    }) else {
+        return true;
+    };
+    // The row is a word in the appearance (+0x58), compared as one (`CMP CX,DX` after 0x006C1469).
+    let changed = row as u16 != COMMIT_EMPTIED_APPEARANCE;
+    if let Some(c) = f.world.get_mut(hero) {
+        c.lod_class = crate::world::LOD_CLASS_LEFT;
+    }
+    f.appearance_changed(hero);
+    if changed {
+        f.check_modal_abilities(hero, false, 0, true);
+        f.remove_projectiles_stuck_in(hero);
+        crate::world::creature::rebuild_sound_set(f.world, f.data, hero, original); // CALL 0x006BDC70 at 0x006C16B8
+    }
+    crate::items::equipment::build_model(f, hero, changed); // CALL 0x006BDC70 at 0x006C16B8
+    true
+}
+
 /// The name the Preset slider stands on, for the file (`WriteCharFile` 0x007BE490, its field 0x3D0FD): the entry of the
 /// hero's race and gender's list (`CharGenMorphConfig`'s at `GetHeroRaceGenderIndex` + 1, 0x007BFB0F to 0x007BFB2D) at
 /// the slider's value (paperdoll +0x298) with its fraction cut off, not rounded: the FPU is set to chop for the one store
@@ -967,6 +1040,178 @@ pub fn create_hero_from_chargen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A world with a hero at an appearance row, filed as a party member, whose sound set is not its default.
+    fn world_with_hero(row: i32) -> (crate::World, u32) {
+        let mut world = crate::World::default();
+        let hero = world.create_hero();
+        let h = world.get_mut(hero).unwrap();
+        h.appearance = row;
+        h.lod_class = crate::world::LOD_CLASS_PARTY;
+        h.strings.insert(crate::world::creature::SOUND_SET, "ss_other".into());
+        h.strings
+            .insert(crate::world::creature::DEFAULT_SOUND_SET, "ss_default".into());
+        (world, hero)
+    }
+
+    /// Whether the hero was given its appearance again (LOD class 1, 0x006C1551) and whether as a changed one (its stuck
+    /// projectiles removed, 0x006C15AA; its default sound set taken up again, 0x006BE021).
+    fn reset_and_changed(world: &crate::World, hero: u32) -> (bool, bool) {
+        let h = world.get(hero).unwrap();
+        let reset = h.lod_class == crate::world::LOD_CLASS_LEFT;
+        let unstuck = world.unstuck.contains(&hero);
+        let default_again = crate::world::creature::sound_set(world, hero) == "ss_default";
+        assert_eq!(unstuck, default_again, "the change's two marks go together");
+        (reset, unstuck)
+    }
+
+    /// 0x0080304C: no paper creature, nothing at all: the head is not even asked for.
+    #[test]
+    fn commit_head_morph_does_nothing_without_a_paper_creature() {
+        let (mut world, hero) = world_with_hero(5);
+        let mut saved = vec![9, 9];
+        let mut asked = false;
+        let committed = commit_head_morph(
+            &mut crate::Functions::new(&mut world),
+            false,
+            || {
+                asked = true;
+                Some(vec![1, 2, 3])
+            },
+            Some(&mut saved),
+            Some(hero),
+        );
+        assert!(!committed);
+        assert!(!asked, "the queued commands are not run");
+        assert_eq!(saved, [9, 9]);
+        assert_eq!(reset_and_changed(&world, hero), (false, false));
+    }
+
+    /// 0x00803060 to 0x0080314A: the queued commands run before the head is taken, so the head saved is the one they made.
+    #[test]
+    fn commit_head_morph_takes_the_head_after_the_queued_commands() {
+        let (mut world, _) = world_with_hero(5);
+        let mut made: Option<Vec<u8>> = None;
+        let mut saved = Vec::new();
+        let committed = commit_head_morph(
+            &mut crate::Functions::new(&mut world),
+            true,
+            || {
+                // The queued command makes the head; only then is it read.
+                made = Some(vec![4, 5]);
+                made.clone()
+            },
+            Some(&mut saved),
+            None,
+        );
+        assert!(committed);
+        assert_eq!(saved, [4, 5]);
+    }
+
+    /// 0x0080315A: a paper model with no head morph ends it: nothing saved, the hero left alone.
+    #[test]
+    fn commit_head_morph_does_nothing_more_without_a_head() {
+        let (mut world, hero) = world_with_hero(5);
+        let mut saved = vec![9, 9];
+        let committed = commit_head_morph(
+            &mut crate::Functions::new(&mut world),
+            true,
+            || None,
+            Some(&mut saved),
+            Some(hero),
+        );
+        assert!(!committed);
+        assert_eq!(saved, [9, 9]);
+        assert_eq!(reset_and_changed(&world, hero), (false, false));
+    }
+
+    /// 0x008031DC to 0x00803229: the save's morph field is resized to the file and filled with it, over a longer or a
+    /// shorter one.
+    #[test]
+    fn commit_head_morph_writes_the_file_over_the_saves_morph() {
+        for before in [vec![], vec![9], vec![9, 9, 9, 9, 9]] {
+            let (mut world, _) = world_with_hero(5);
+            let mut saved = before;
+            let committed = commit_head_morph(
+                &mut crate::Functions::new(&mut world),
+                true,
+                || Some(vec![1, 2, 3]),
+                Some(&mut saved),
+                None,
+            );
+            assert!(committed);
+            assert_eq!(saved, [1, 2, 3]);
+        }
+    }
+
+    /// 0x008031DA, 0x008031F3: a save with no hero record or morph field is not written, and the hero is still given its
+    /// appearance again (both jumps land on 0x0080322B).
+    #[test]
+    fn commit_head_morph_sets_the_appearance_again_without_a_save_field() {
+        let (mut world, hero) = world_with_hero(5);
+        let committed = commit_head_morph(
+            &mut crate::Functions::new(&mut world),
+            true,
+            || Some(vec![1, 2, 3]),
+            None,
+            Some(hero),
+        );
+        assert!(committed);
+        assert_eq!(reset_and_changed(&world, hero), (true, true));
+    }
+
+    /// 0x0080322E: a paperdoll with no hero still saves the head, and touches no creature.
+    #[test]
+    fn commit_head_morph_saves_the_head_without_a_hero() {
+        let (mut world, hero) = world_with_hero(5);
+        let mut saved = Vec::new();
+        let committed = commit_head_morph(
+            &mut crate::Functions::new(&mut world),
+            true,
+            || Some(vec![1, 2, 3]),
+            Some(&mut saved),
+            None,
+        );
+        assert!(committed);
+        assert_eq!(saved, [1, 2, 3]);
+        assert_eq!(reset_and_changed(&world, hero), (false, false));
+    }
+
+    /// 0x0080329B, 0x008032AB, 0x006C1469: the hero's own appearance sized to row 0 and the copy set on it is a changed
+    /// appearance for a hero at another row: LOD class 1, the stuck projectiles gone, the default sound set again; the
+    /// row is what it was (0x006BDFFF).
+    #[test]
+    fn commit_head_morph_sets_a_changed_appearance_on_the_hero() {
+        let (mut world, hero) = world_with_hero(5);
+        let mut saved = Vec::new();
+        let committed = commit_head_morph(
+            &mut crate::Functions::new(&mut world),
+            true,
+            || Some(vec![1]),
+            Some(&mut saved),
+            Some(hero),
+        );
+        assert!(committed);
+        assert_eq!(reset_and_changed(&world, hero), (true, true));
+        assert_eq!(world.get(hero).unwrap().appearance, 5);
+    }
+
+    /// 0x006C1469: a hero at the row its appearance is sized to, [`COMMIT_EMPTIED_APPEARANCE`], is set the same row and
+    /// gender: built again (LOD class 1) with no change, so its projectiles and its sound set stay.
+    #[test]
+    fn commit_head_morph_sets_an_unchanged_appearance_on_a_hero_at_row_0() {
+        let (mut world, hero) = world_with_hero(i32::from(COMMIT_EMPTIED_APPEARANCE));
+        let committed = commit_head_morph(
+            &mut crate::Functions::new(&mut world),
+            true,
+            || Some(vec![1]),
+            None,
+            Some(hero),
+        );
+        assert!(committed);
+        assert_eq!(reset_and_changed(&world, hero), (true, false));
+        assert_eq!(crate::world::creature::sound_set(&world, hero), "ss_other");
+    }
 
     fn chargen(attributes: &[(i32, i32)], abilities: &[i32]) -> Chargen {
         Chargen {
