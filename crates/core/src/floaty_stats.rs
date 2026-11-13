@@ -138,6 +138,19 @@ pub struct StatsNumbers {
     pub rank: i32,
 }
 
+/// `CCCreatureStats::ClassHasMana` (0x0071A060, called by `StatsFloaty::Update` at 0x00764FC0): the stats' byte +0x6C, which
+/// `SetClassHasMana` (0x0071A070) sets to cla_ BUsesMana at the class, the creature's CurrentClass property (27,
+/// `GetClass` 0x0071B010) as its base.
+pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>, creature: u32) -> bool {
+    let class = crate::world::properties::property(
+        world,
+        creature,
+        crate::combat::ability::CURRENT_CLASS,
+        crate::world::properties::BASE,
+    );
+    crate::combat::ability::uses_mana(data, class as i32)
+}
+
 /// `StatsFloaty::Update` (0x00764E40): the owner's plate numbers. An owner that is not a creature has flags 1 and zeros
 /// (0x00764ECA). A creature's health is property 7's current (slot 0x24) and total (slot 0xC), truncated (`_ftol2_sse`), 0
 /// for one it lacks; its rank the attribute +0x4B0 (state `rank`); its flags [`stats_flags`] of the cached IsHostile, the

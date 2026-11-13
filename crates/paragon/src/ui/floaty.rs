@@ -945,10 +945,9 @@ impl Scene for Frame<'_> {
     fn stats(&self, owner: u32) -> Stats {
         let name = self.names.get(&owner).cloned().unwrap_or_default();
         let creature = self.w.get(owner).is_some_and(|o| o.kind == ObjectType::Creature);
-        // The stats' +0x6C, cla_ BUsesMana at the class (property 27's base), as gui.rs's `Stats.ClassHasMana`.
         let class_has_mana = creature && {
             let data = crate::scripting::install_data::InstallData::new(self.install, None);
-            paragon_core::uses_mana(Some(&data), paragon_core::property(self.w, owner, 27, 2) as i32)
+            paragon_core::floaty_stats::class_has_mana(self.w, Some(&data), owner)
         };
         let n = paragon_core::floaty_stats::stats_floaty_numbers(
             self.w,
