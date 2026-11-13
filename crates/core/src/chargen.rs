@@ -379,6 +379,13 @@ impl PortraitRecord {
 /// A character file's contents as the paperdoll keeps them (`CharData`, 0x007B7A60, 0x158 bytes): the same record is what
 /// `ReadCharFile` fills and `WriteCharFile` makes. The head's recipe (the file's `Head_Morph` struct) is the writer's own
 /// input and is not part of this.
+///
+/// Its constructor, `GUIPaperdoll::CharData::CharData` (0x007B7A60), is `CharData::default()`: every value 0 and every
+/// list and string empty (the attributes made at 0x007B7AC3 to 0x007B7BE4). The constructor then gives nine members the
+/// names the movie's data reads them by ([`CharData::get`], [`CharData::count`]): `Gender` (+0x58), `Race` (+0x68),
+/// `Class` (+0x78), `Background` (+0x88), `Name` (+0x98), the lists `AttributeIDs` (+0xC0), `AttributePoints` (+0xDC) and
+/// `Abilities` (+0xF8) by index, and `Filename` (+0x130), named in that order (0x007B7BF8 to 0x007B7F61). The portrait
+/// floats (+0x114) are given no name, so no path reads them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CharData {
     /// The hero's gender: the byte at +0x50 of its appearance record (the file's field 0x3D0F6).
@@ -396,6 +403,42 @@ pub struct CharData {
     /// The head preset's name (the file's field 0x3D0FD), which the Preset slider's value picks from the race and gender's
     /// list.
     pub preset: String,
+    /// The character file's resource name (`Filename`, +0x130): empty when made (0x007B7BE4); `ReadCharFile` keeps the
+    /// name it read by (0x007BADD0), and a seeded character's head is loaded from it (`LoadHeadFromCharFile`, called at
+    /// 0x007BB630).
+    pub filename: String,
+}
+
+impl CharData {
+    /// A member by the names the constructor (0x007B7A60) gives (a list's entry as `<list>.<n>`); none for another path,
+    /// the portrait floats' included.
+    pub fn get(&self, rest: &[&str]) -> Option<String> {
+        fn at<T: ToString>(list: &[T], n: &str) -> Option<String> {
+            list.get(n.parse::<usize>().ok()?).map(T::to_string)
+        }
+        match rest {
+            ["Gender"] => Some(self.gender.to_string()),
+            ["Race"] => Some(self.race.to_string()),
+            ["Class"] => Some(self.class.to_string()),
+            ["Background"] => Some(self.background.to_string()),
+            ["Name"] => Some(self.name.clone()),
+            ["Filename"] => Some(self.filename.clone()),
+            ["AttributeIDs", n] => at(&self.attribute_ids, n),
+            ["AttributePoints", n] => at(&self.attribute_points, n),
+            ["Abilities", n] => at(&self.abilities, n),
+            _ => None,
+        }
+    }
+
+    /// A list member's size: the three lists the constructor (0x007B7A60) names; none for another.
+    pub fn count(&self, list: &str) -> Option<usize> {
+        match list {
+            "AttributeIDs" => Some(self.attribute_ids.len()),
+            "AttributePoints" => Some(self.attribute_points.len()),
+            "Abilities" => Some(self.abilities.len()),
+            _ => None,
+        }
+    }
 }
 
 /// What a character file holds, as the reader gets it from the format (`ReadCharFile`'s source).
@@ -411,6 +454,8 @@ pub struct CharFields {
     pub abilities: Vec<u32>,
     pub portrait: Vec<f32>,
     pub preset: String,
+    /// The name the file was read by, which the reader keeps as the record's `Filename` (0x007BADD0).
+    pub filename: String,
 }
 
 /// The hero as the writer reads it (`WriteCharFile` 0x007BE490: the paper creature's appearance byte, its stats' race, class
@@ -454,6 +499,7 @@ impl CharData {
             abilities,
             portrait,
             preset: fields.preset,
+            filename: fields.filename,
         }
     }
 
@@ -479,6 +525,7 @@ impl CharData {
             abilities: picks.abilities().to_vec(),
             portrait: portrait.to_list().to_vec(),
             preset: preset.to_owned(),
+            filename: String::new(),
         })
     }
 
@@ -850,6 +897,7 @@ mod tests {
             abilities: written.abilities.clone(),
             portrait: written.portrait.clone(),
             preset: written.preset.clone(),
+            filename: written.filename.clone(),
         });
         assert_eq!(read, written);
         assert_eq!(read.seeded_portrait(), Some(portrait));
@@ -1848,10 +1896,14 @@ mod tests {
     }
 
     /// 0x007B7A60: a new record's name is empty, the string attribute at +0x98 built from an empty string (0x007B7B07 to
-    /// 0x007B7B18).
+    /// 0x007B7B18), and so is its file name, the one at +0x130 (0x007B7BCF to 0x007B7BE4).
     #[test]
-    fn a_new_char_data_has_an_empty_name() {
-        assert!(CharData::default().name.is_empty());
+    fn a_new_char_data_has_no_name_or_file() {
+        let d = CharData::default();
+        assert!(d.name.is_empty());
+        assert!(d.filename.is_empty());
+        assert_eq!(d.get(&["Name"]).as_deref(), Some(""));
+        assert_eq!(d.get(&["Filename"]).as_deref(), Some(""));
     }
 
     /// 0x007B7A60: a new record's attribute ids (+0xC0), attribute points (+0xDC), abilities (+0xF8) and portrait floats
@@ -1871,6 +1923,96 @@ mod tests {
     #[test]
     fn a_char_data_read_from_nothing_is_a_new_one() {
         assert_eq!(CharData::from_read(CharFields::default()), CharData::default());
+    }
+
+    /// 0x007B7A60: the single members are read by the names given them: `Gender` (0x007B7C35), `Race` (0x007B7C9B),
+    /// `Class` (0x007B7CFC), `Background` (0x007B7D60), `Name` (0x007B7DC4) and `Filename` (0x007B7F52).
+    #[test]
+    fn char_data_single_members_are_read_by_their_names() {
+        let d = CharData {
+            gender: 2,
+            race: 1,
+            class: 3,
+            background: 5,
+            name: "Tester".into(),
+            filename: "seed.chr".into(),
+            ..CharData::default()
+        };
+        assert_eq!(d.get(&["Gender"]).as_deref(), Some("2"));
+        assert_eq!(d.get(&["Race"]).as_deref(), Some("1"));
+        assert_eq!(d.get(&["Class"]).as_deref(), Some("3"));
+        assert_eq!(d.get(&["Background"]).as_deref(), Some("5"));
+        assert_eq!(d.get(&["Name"]).as_deref(), Some("Tester"));
+        assert_eq!(d.get(&["Filename"]).as_deref(), Some("seed.chr"));
+        let new = CharData::default();
+        for member in ["Gender", "Race", "Class", "Background"] {
+            assert_eq!(new.get(&[member]).as_deref(), Some("0"), "{member}");
+        }
+    }
+
+    /// 0x007B7A60: the lists are read by name and index: `AttributeIDs` (0x007B7E28), `AttributePoints` (0x007B7E8C) and
+    /// `Abilities` (0x007B7EF0). Each has a size, and an index past its end reads nothing.
+    #[test]
+    fn char_data_lists_are_read_by_name_and_index() {
+        let d = CharData {
+            attribute_ids: vec![1, 4],
+            attribute_points: vec![2, -1],
+            abilities: vec![7, 8, 9],
+            ..CharData::default()
+        };
+        assert_eq!(d.get(&["AttributeIDs", "0"]).as_deref(), Some("1"));
+        assert_eq!(d.get(&["AttributeIDs", "1"]).as_deref(), Some("4"));
+        assert_eq!(d.get(&["AttributePoints", "1"]).as_deref(), Some("-1"));
+        assert_eq!(d.get(&["Abilities", "2"]).as_deref(), Some("9"));
+        assert_eq!(d.get(&["Abilities", "3"]), None);
+        assert_eq!(d.get(&["AttributeIDs", "2"]), None);
+        assert_eq!(d.count("AttributeIDs"), Some(2));
+        assert_eq!(d.count("AttributePoints"), Some(2));
+        assert_eq!(d.count("Abilities"), Some(3));
+        let new = CharData::default();
+        for list in ["AttributeIDs", "AttributePoints", "Abilities"] {
+            assert_eq!(new.count(list), Some(0), "{list}");
+            assert_eq!(new.get(&[list, "0"]), None, "{list}");
+        }
+    }
+
+    /// 0x007B7A60: the portrait floats (+0x114) are built (0x007B7BBC) but given no name, so no name reads them, and no
+    /// name but the nine given reads anything.
+    #[test]
+    fn the_portrait_floats_have_no_member_name() {
+        let d = CharData {
+            portrait: vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
+            preset: "HM_CPS_P01.mop".into(),
+            ..CharData::default()
+        };
+        for name in ["Portrait", "PortraitFloats", "Preset", "gender", ""] {
+            assert_eq!(d.get(&[name]), None, "{name}");
+            assert_eq!(d.get(&[name, "0"]), None, "{name}");
+            assert_eq!(d.count(name), None, "{name}");
+        }
+        assert_eq!(d.count("Gender"), None);
+    }
+
+    /// 0x007B7A60 with `ReadCharFile` (0x007BA7F0): the reader puts the name the file was read by in the `Filename` the
+    /// constructor made empty (0x007BADD0); the record the writer makes has none.
+    #[test]
+    fn the_read_file_name_is_kept_as_filename() {
+        let read = CharData::from_read(CharFields {
+            filename: "a.chr".into(),
+            ..CharFields::default()
+        });
+        assert_eq!(read.filename, "a.chr");
+        assert_eq!(read.get(&["Filename"]).as_deref(), Some("a.chr"));
+        let hero = Hero {
+            gender: 1,
+            race: 3,
+            class: 1,
+            background: 2,
+            name: "A".into(),
+        };
+        let written =
+            CharData::for_writing(Some(hero), true, &Picks::default(), &PortraitRecord::default(), "").unwrap();
+        assert!(written.filename.is_empty());
     }
 
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
