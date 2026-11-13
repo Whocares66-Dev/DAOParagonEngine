@@ -106,7 +106,12 @@ impl Select {
     /// The message's arguments (the text after its name, split at spaces).
     pub fn parse(kind: SelectKind, tokens: &[&str]) -> Self {
         let n = |i: usize| tokens.get(i).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
-        let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
+        // The id is a dword the handlers pass on as it is (`MOV EAX,[EBX+4]` 0x007367D6 to `SetObject` 0x007367E6, no
+        // test between): one above i32's range is read whole, a negative one as its bits.
+        let creature = tokens
+            .first()
+            .and_then(|t| t.parse::<u32>().ok())
+            .unwrap_or(n(0) as u32);
         if kind == SelectKind::Specialization {
             Self {
                 kind,
@@ -1003,12 +1008,24 @@ mod tests {
         assert_eq!(Select::parse(SelectKind::Gender, &[]).events(), vec![vec![0]]);
     }
 
-    /// 0x00736760: the event's object 0 is the creature the message names (message +4, `SetObject(0, …)` at 0x007367D6),
-    /// and the seeded character's messages name the paperdoll's creature (0x007BB3A0).
+    /// 0x00736760: the event's object 0 is the creature the message names, the dword at message +4 passed on unchanged
+    /// (`MOV EAX,[EBX+4]` 0x007367D6 to `SetObject(0, …)` 0x007367E6, no test between): an id above i32's range is whole,
+    /// one written as a negative number is its bits. The seeded character's messages name the paperdoll's creature
+    /// (0x007BB3A0).
     #[test]
     fn the_gender_event_is_for_the_messages_creature() {
-        assert_eq!(Select::parse(SelectKind::Gender, &["130", "1", "2", "0"]).creature, 130);
-        assert_eq!(Select::parse(SelectKind::Gender, &["7", "1", "2", "0"]).creature, 7);
+        let object = |first: &str| {
+            let steps = Select::parse(SelectKind::Gender, &[first, "1", "2", "0"]).handle_message(9, true);
+            match &steps[0] {
+                SelectStep::DeliverNow(e) => e.objects.clone(),
+                other => panic!("the first step is the event, not {other:?}"),
+            }
+        };
+        assert_eq!(object("130"), vec![130]);
+        assert_eq!(object("7"), vec![7]);
+        assert_eq!(object("4294967295"), vec![u32::MAX]);
+        assert_eq!(object("-1"), vec![u32::MAX]);
+        assert_eq!(object("-2"), vec![u32::MAX - 1]);
         let seeded = CharData {
             gender: 2,
             ..CharData::default()
@@ -1040,10 +1057,16 @@ mod tests {
     #[test]
     fn only_the_update_flag_rebuilds_the_paper_creature_for_a_gender() {
         assert_eq!(SelectKind::Gender.paper_kind(), 0);
-        assert!(Select::parse(SelectKind::Gender, &["130", "1", "2", "1"]).update);
-        assert!(Select::parse(SelectKind::Gender, &["130", "1", "2", "2"]).update);
-        assert!(!Select::parse(SelectKind::Gender, &["130", "1", "2", "0"]).update);
-        assert!(!Select::parse(SelectKind::Gender, &["130", "1", "2"]).update);
+        for set in ["1", "2", "-1"] {
+            let steps = Select::parse(SelectKind::Gender, &["130", "1", "2", set]).handle_message(9, true);
+            assert!(steps.contains(&SelectStep::RebuildPaperCreature(0)), "flag {set}");
+            assert!(steps.contains(&SelectStep::LoadHeadPreset), "flag {set}");
+        }
+        for tokens in [&["130", "1", "2", "0"][..], &["130", "1", "2"][..]] {
+            let steps = Select::parse(SelectKind::Gender, tokens).handle_message(9, true);
+            assert_eq!(steps.len(), 1, "the event alone");
+            assert!(matches!(&steps[0], SelectStep::DeliverNow(e) if e.kind == CHARGEN_GENDER));
+        }
     }
 
     /// 0x00736760: the gender's event goes at once to the module, with the module as creator and target
