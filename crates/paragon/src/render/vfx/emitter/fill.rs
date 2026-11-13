@@ -745,6 +745,8 @@ mod tests {
     }
 
     /// `Reset` 0x00562560 zeroes the used quads (+0x44, 0x00562562): a pool spent to its end grants from its start again.
+    /// The pool is spent by its used count, not by a refused ask: `Allocate` (0x00562570) counts every ask before it tests
+    /// the pool's end, so a refused one would lower the next frame's share.
     #[test]
     fn reset_lets_a_spent_pool_grant_its_whole_size_again() {
         let mut budget = QuadBudget::default();
@@ -753,7 +755,7 @@ mod tests {
         }
         let rest = POOL_QUADS[1] - 19 * 256;
         assert_eq!(budget.allocate(1, rest), Some(rest));
-        assert_eq!(budget.allocate(1, 1), None, "the pool is spent");
+        assert_eq!(budget.used[1], POOL_QUADS[1], "the pool is spent");
         budget.next_frame();
         assert_eq!(budget.percentage[1], 100);
         for _ in 0..19 {

@@ -2739,32 +2739,30 @@ mod tests {
         (sim.particles[0].velocity, Vec3::from(expected))
     }
 
-    /// `ApplyMovementSpread` 0x0057C340 (0x0057C3A6-0x0057C3E0): for facings 0, 1 and 2 the velocity turns about the
-    /// particle's A then B; for 3 and 4 about its facing (A x B) then B; for any other about zero axes.
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C3A6-0x0057C3E0): the velocity turns about the particle's stored axes
+    /// (+0x40, +0x50, +0x60, as its last orientation left them): for facings 0, 1 and 2 about A then B; for 3 and 4 about
+    /// its normal then B; for any other about zero axes. The axes here are ones no facing gives, so only the stored ones
+    /// can match.
     #[test]
     fn apply_movement_spread_turns_about_the_particles_axes_by_its_facing() {
-        let mut flat = sprite(0.01, 0.0, 0.0);
-        flat.velocity = Vec3::new(0.0, 0.0, 1.0);
-        flat.axes = paragon_core::particle_orientation::WORLD_AXES;
-        // Flat to its birth axes: A = X, B = Y.
-        let (got, expected) = spread_against(&spreading(1), flat, Vec3::X, Vec3::Y);
-        assert_eq!(got, expected);
-        // Flat to the world's: the same.
-        let (got, expected) = spread_against(&spreading(2), flat, Vec3::X, Vec3::Y);
-        assert_eq!(got, expected);
-        // Screen-aligned with the camera along -y, z up: A = -up = -Z, B = right = X.
-        let (got, expected) = spread_against(&spreading(0), flat, Vec3::NEG_Z, Vec3::X);
-        assert_eq!(got, expected);
-        // Along its velocity Z, at x = 1 from the eye: A = -Z, B = -Z x X = -Y, facing A x B = -X.
-        let mut along = flat;
-        along.position = Vec3::X;
-        let (got, expected) = spread_against(&spreading(3), along, Vec3::NEG_X, Vec3::NEG_Y);
-        assert_eq!(got, expected);
-        // Along the world's Z: the same here.
-        let (got, expected) = spread_against(&spreading(4), along, Vec3::NEG_X, Vec3::NEG_Y);
-        assert_eq!(got, expected);
+        let mut p = sprite(0.01, 0.0, 0.0);
+        p.velocity = Vec3::new(0.0, 0.0, 1.0);
+        let (a, b, normal) = (Vec3::new(0.6, 0.8, 0.0), Vec3::new(0.0, 0.6, 0.8), Vec3::new(0.8, 0.0, 0.6));
+        p.axes = paragon_core::particle_orientation::Axes {
+            a: a.to_array(),
+            b: b.to_array(),
+            normal: normal.to_array(),
+        };
+        for facing in [0, 1, 2] {
+            let (got, expected) = spread_against(&spreading(facing), p, a, b);
+            assert_eq!(got, expected, "facing {facing}");
+        }
+        for facing in [3, 4] {
+            let (got, expected) = spread_against(&spreading(facing), p, normal, b);
+            assert_eq!(got, expected, "facing {facing}");
+        }
         // Any other facing: zero axes, the velocity scaled by the cosines.
-        let (got, expected) = spread_against(&spreading(7), along, Vec3::ZERO, Vec3::ZERO);
+        let (got, expected) = spread_against(&spreading(7), p, Vec3::ZERO, Vec3::ZERO);
         assert_eq!(got, expected);
         assert!(got.length() < 1.0);
     }
