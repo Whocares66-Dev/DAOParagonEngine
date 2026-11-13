@@ -96,6 +96,55 @@ pub fn apply_material_params<P: Clone>(
     }
 }
 
+/// The mode [`apply_morph`] puts a morph on in: its parameters set, its vertices taken (the `SUB EAX, 0x0` at 0x0055B585).
+pub const MORPH_MODE_APPLY: i32 = 0;
+/// The mode that sets the morph's parameters and takes no vertices (the `SUB EAX, 0x1` at 0x0055B58E).
+pub const MORPH_MODE_PARAMETERS: i32 = 1;
+/// The mode that takes the morph's parameters off and its vertices again (the second `SUB EAX, 0x1`, 0x0055B593).
+pub const MORPH_MODE_REMOVE: i32 = 2;
+
+/// `GraphicsStructures::ObjectNodeMesh::ApplyMorph` (0x0055B540), its own part after `ObjectNode::ApplyMorph`
+/// (0x0055EC80, the node's translation and the morph node's offset, which it calls first and whose answer it returns):
+/// the morph node of the mesh node's name (`morph_node`, the default node of `FindOrDefault` 0x00680000 where the morph
+/// has none: no parameters, no vertices) is applied to the mesh node's material instance (`instance`, slot +0x18 of
+/// the node's renderable at +0x180) by `mode`, and the answer is whether the mesh node then takes the morph's vertices
+/// (`ObjectNodeMesh::ApplyMorphVertices` 0x0057D430, called on the node's mesh resource at +0x174).
+///
+/// Nothing is done for a mesh node with no chunk (`has_chunk`, the resource's +0x14C, 0x0055B560) or a mode other than
+/// the three (0x0055B596). [`MORPH_MODE_APPLY`] and [`MORPH_MODE_PARAMETERS`] set the node's parameters
+/// ([`apply_material_params`] with remove clear, 0x0055B622, 0x0055B5FC), [`MORPH_MODE_REMOVE`] takes them off (remove
+/// set, 0x0055B5AB). [`MORPH_MODE_APPLY`] and [`MORPH_MODE_REMOVE`] then take the vertices where the morph node has
+/// some (`morph_has_vertices`, its +0x10, 0x0055B62E and 0x0055B5B7) and the caller's byte argument (`skip_vertices`,
+/// 0x0055B634 and 0x0055B5C1) is clear; [`MORPH_MODE_PARAMETERS`] never does.
+pub fn apply_morph<P: Clone>(
+    has_chunk: bool,
+    morph_node: Option<&Parameters<P>>,
+    morph_has_vertices: bool,
+    instance: Option<&mut Parameters<P>>,
+    skip_vertices: bool,
+    mode: i32,
+) -> bool {
+    if !has_chunk {
+        return false;
+    }
+    let takes_vertices = match mode {
+        MORPH_MODE_APPLY => {
+            apply_material_params(morph_node, instance, false);
+            true
+        }
+        MORPH_MODE_PARAMETERS => {
+            apply_material_params(morph_node, instance, false);
+            false
+        }
+        MORPH_MODE_REMOVE => {
+            apply_material_params(morph_node, instance, true);
+            true
+        }
+        _ => false,
+    };
+    takes_vertices && morph_has_vertices && !skip_vertices
+}
+
 /// `MaterialObjectManager::Load` (0x004F72D0): the resource a material object is read from, `exists` saying whether the
 /// install has a resource of that name. The name is made a ".mao" one when it is shorter than 4 characters or does not end
 /// in ".mao" (0x004F735C, 0x004F738F, case-insensitive); "X.mao.xml" is looked up first, and "X.mao" only when it is
@@ -563,6 +612,128 @@ mod apply_material_params_tests {
         apply_material_params(Some(&node()), Some(&mut instance), false);
         apply_material_params(Some(&node()), Some(&mut instance), true);
         assert_eq!(instance, had);
+    }
+}
+
+#[cfg(test)]
+mod apply_morph_tests {
+    use super::{MORPH_MODE_APPLY, MORPH_MODE_PARAMETERS, MORPH_MODE_REMOVE, ParameterKind, Parameters, apply_morph};
+
+    fn key(name: &str) -> (ParameterKind, String) {
+        (ParameterKind::Float, name.to_owned())
+    }
+
+    fn node() -> Parameters<&'static str> {
+        Parameters::from([(key("rim"), "2.5")])
+    }
+
+    fn had() -> Parameters<&'static str> {
+        Parameters::from([(key("opacity"), "0.5")])
+    }
+
+    const MODES: [i32; 3] = [MORPH_MODE_APPLY, MORPH_MODE_PARAMETERS, MORPH_MODE_REMOVE];
+
+    #[test]
+    fn a_mesh_node_without_a_chunk_takes_nothing() {
+        for mode in MODES {
+            let mut instance = Parameters::from([(key("rim"), "1")]);
+            assert!(!apply_morph(
+                false,
+                Some(&node()),
+                true,
+                Some(&mut instance),
+                false,
+                mode
+            ));
+            assert_eq!(instance[&key("rim")], "1");
+        }
+    }
+
+    #[test]
+    fn mode_0_sets_the_parameters() {
+        let mut instance = had();
+        apply_morph(true, Some(&node()), true, Some(&mut instance), false, MORPH_MODE_APPLY);
+        assert_eq!(instance[&key("rim")], "2.5");
+        assert_eq!(instance[&key("opacity")], "0.5");
+    }
+
+    #[test]
+    fn mode_1_sets_the_parameters_and_never_takes_vertices() {
+        let mut instance = had();
+        assert!(!apply_morph(
+            true,
+            Some(&node()),
+            true,
+            Some(&mut instance),
+            false,
+            MORPH_MODE_PARAMETERS
+        ));
+        assert_eq!(instance[&key("rim")], "2.5");
+    }
+
+    #[test]
+    fn mode_2_takes_the_parameters_off() {
+        let mut instance = had();
+        instance.insert(key("rim"), "2.5");
+        apply_morph(true, Some(&node()), true, Some(&mut instance), false, MORPH_MODE_REMOVE);
+        assert_eq!(instance, had());
+    }
+
+    #[test]
+    fn modes_0_and_2_take_vertices_only_where_the_morph_has_some_and_the_byte_is_clear() {
+        for mode in [MORPH_MODE_APPLY, MORPH_MODE_REMOVE] {
+            for (has_vertices, skip) in [(true, false), (true, true), (false, false), (false, true)] {
+                let mut instance = had();
+                let takes = apply_morph(true, Some(&node()), has_vertices, Some(&mut instance), skip, mode);
+                assert_eq!(takes, has_vertices && !skip, "mode {mode}, {has_vertices}, {skip}");
+            }
+        }
+    }
+
+    #[test]
+    fn another_mode_does_nothing() {
+        for mode in [-1, 3, 7] {
+            let mut instance = had();
+            assert!(!apply_morph(
+                true,
+                Some(&node()),
+                true,
+                Some(&mut instance),
+                false,
+                mode
+            ));
+            assert_eq!(instance, had());
+        }
+    }
+
+    #[test]
+    fn a_node_the_morph_does_not_have_changes_nothing() {
+        for mode in MODES {
+            let mut instance = had();
+            assert!(!apply_morph(true, None, false, Some(&mut instance), false, mode));
+            assert_eq!(instance, had());
+        }
+    }
+
+    #[test]
+    fn a_morph_put_on_in_mode_0_and_off_in_mode_2_leaves_the_instance_as_it_was() {
+        let mut instance = had();
+        apply_morph(true, Some(&node()), false, Some(&mut instance), false, MORPH_MODE_APPLY);
+        apply_morph(
+            true,
+            Some(&node()),
+            false,
+            Some(&mut instance),
+            false,
+            MORPH_MODE_REMOVE,
+        );
+        assert_eq!(instance, had());
+    }
+
+    #[test]
+    fn no_instance_still_answers_the_vertices() {
+        // The instance's absence is ApplyMaterialParams's business (0x005696F6); the vertices are still taken.
+        assert!(apply_morph(true, Some(&node()), true, None, false, MORPH_MODE_APPLY));
     }
 }
 

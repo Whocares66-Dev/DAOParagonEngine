@@ -4338,8 +4338,23 @@ fn spawn_model_tree(
         let Some((mut handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk, false) else {
             continue;
         };
-        // The morph's places for this mesh node, where they fit its chunk.
-        if let Some(original) = loader.meshes.get(&handle)
+        // The morph put on the mesh node (`apply_morph`, ObjectNodeMesh::ApplyMorph 0x0055B540, in its mode 0: a figure is
+        // spawned anew, not unmorphed): its own parameters on the node's material instance (`apply_material_params`
+        // 0x005696E0), and its places for the node where it has them, where they fit its chunk.
+        let mut own = MorphNodeParameters::new();
+        let takes_vertices = paragon_core::material_instance::apply_morph(
+            true,
+            assembly.parameters.get(&node.name.to_ascii_lowercase()),
+            assembly
+                .places
+                .get(&node.name.to_ascii_lowercase())
+                .is_some_and(|p| !p.is_empty()),
+            Some(&mut own),
+            false,
+            paragon_core::material_instance::MORPH_MODE_APPLY,
+        );
+        if takes_vertices
+            && let Some(original) = loader.meshes.get(&handle)
             && let Some(morphed) = apply_morph_vertices(&assembly.places, &node.name, original)
         {
             handle = loader.meshes.add(morphed);
@@ -4373,16 +4388,8 @@ fn spawn_model_tree(
         let mut materials = loader.materials(&mesh.material, None, lighting);
         // A part's tint, on its face- and hair-shader surfaces: their colour baked into a texture
         // for the stand-in material both paths draw them with, until those families are ported.
-        // The morph's own parameters for the mesh node come first (its tint array is the toolset's
+        // The morph's own parameters for the mesh node (`own`, above) come first (its tint array is the toolset's
         // baking of the tint files, alpha's pair the skin's), the part's tint file after.
-        // They are put on the mesh node's material instance (`apply_material_params` 0x005696E0, from
-        // `ObjectNodeMesh::ApplyMorph` 0x0055B540 with nothing removed: a figure is spawned anew, not unmorphed).
-        let mut own = MorphNodeParameters::new();
-        paragon_core::material_instance::apply_material_params(
-            assembly.parameters.get(&node.name.to_ascii_lowercase()),
-            Some(&mut own),
-            false,
-        );
         let vector = |name: &str| {
             use paragon_core::material_instance::ParameterKind;
             [ParameterKind::Vector4Array, ParameterKind::Vector4]
