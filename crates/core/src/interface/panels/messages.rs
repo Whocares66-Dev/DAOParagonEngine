@@ -130,8 +130,9 @@ pub const INT_INDEFINITE: i32 = i32::MIN;
 /// A number as an int field reads it (`Messages::GFxValueDataStream::ReadInt32` 0x005271E0): the value's double cut toward
 /// zero by `_ftol2_sse` 0x008E34F0 (`CVTTSD2SI`), [`INT_INDEFINITE`] where the cut is no `i32`.
 pub fn int(v: f64) -> i32 {
-    // The cut fits exactly when the double is above -2^31 - 1 and below 2^31; NaN fails both.
-    if v > -2_147_483_649.0 && v < 2_147_483_648.0 {
+    // The cut fits exactly when the double is above i32::MIN - 1 and below -i32::MIN (2^31); NaN fails both.
+    let low = f64::from(i32::MIN);
+    if v > low - 1.0 && v < -low {
         v as i32
     } else {
         INT_INDEFINITE
@@ -146,8 +147,10 @@ pub const QWORD_INDEFINITE: i64 = i64::MIN;
 /// toward zero into 64 bits (`FISTP qword` under round-toward-zero, 0x00527232-0x0052723F), [`QWORD_INDEFINITE`] where the
 /// cut is no `i64`, and the low word of those kept (0x00527243): so -1 is 0xFFFFFFFF, and 2^32 is 0.
 pub fn unsigned(v: f64) -> u32 {
-    // The cut fits exactly from -2^63 up to below 2^63 (no double lies between -2^63 - 1 and -2^63); NaN is in neither.
-    let whole = if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&v) {
+    // The cut fits exactly from i64::MIN (-2^63, a double) up to below 2^63 (no double lies between -2^63 - 1 and -2^63);
+    // NaN is in neither.
+    let low = i64::MIN as f64;
+    let whole = if (low..-low).contains(&v) {
         v as i64
     } else {
         QWORD_INDEFINITE
@@ -288,7 +291,8 @@ mod tests {
     }
 
     /// `Messages::GFxValueDataStream::ReadUInt32` 0x00527210 consumes one value a read (0x00527249): the unsigned field takes
-    /// the value at its place among the message's fields, and a value past them is not read.
+    /// the value at its place among the message's fields; the message reads one value a field, so a value past them is left
+    /// in the stream and the message's text carries it nowhere.
     #[test]
     fn read_uint32_0x00527210_takes_one_value_a_field_in_order() {
         let n = Value::Number;
@@ -353,7 +357,7 @@ mod tests {
     }
 
     /// `Messages::GFxValueDataStream::ReadInt32` 0x005271E0 consumes one value a read (0x00527200): two int fields take the
-    /// first two values in order, and a third is not read.
+    /// first two values in order (the index advanced once each), and a third is left in the stream, in no field.
     #[test]
     fn read_int32_0x005271e0_takes_one_value_a_field_in_order() {
         let n = Value::Number;
