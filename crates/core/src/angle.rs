@@ -275,7 +275,8 @@ pub fn within_radius_2d(a: [f32; 2], ra: f32, b: [f32; 2], rb: f32) -> bool {
 /// `b`'s length: a zero `b` gives 0/0, NaN.
 pub fn project_onto(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     let k = dot3(a, b) / squared_length(b);
-    [k * b[0], k * b[1], k * b[2]]
+    let [bx, by, bz] = b;
+    [k * bx, k * by, k * bz]
 }
 
 /// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
