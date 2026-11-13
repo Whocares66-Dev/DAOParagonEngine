@@ -1226,7 +1226,8 @@ pub enum Shapes {
     Own,
     /// A door's: `CCPlaceable::SetCollisionBlocking` (0x0074D350, from 0x0074E850 for BaseType 1 alone) keeps the
     /// shapes and writes one groups mask over all of them (PhysicsObject slot 0x58 -> `PhysicsActor::SetGroupsMask`
-    /// 0x0081E5F0, {mask, 0, 0, 0} on every shape): the OR of the shapes' own (+0x6D8) while its state blocks
+    /// 0x0081E5F0, {mask, 0, 0, 0} on every shape): its physics object's groups mask as made (+0x6D8,
+    /// `PhysicsObject::GetGroupsMask` 0x00839080) while its state blocks
     /// (`DoorBlocks` 0x0074BCC0), else 1, Items. So an open door's shapes leave the walkers' (0x02011134), sight's
     /// (0x24) and the arrows' (0x1024) masks and stay in the cursor's ([`CURSOR_MASK`]): its leaf is still clicked.
     Door { blocks: bool },

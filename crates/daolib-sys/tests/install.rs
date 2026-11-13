@@ -1385,8 +1385,9 @@ fn the_add_in_records_are_the_lists_count_and_each_is_named() {
     );
 }
 
-/// Placeables of the install whose shapes are all primitives and carry at least two different masks, with their shapes:
-/// the ones whose groups masks an OR can tell apart from any single shape's.
+/// Placeables of the install whose shapes are all primitives under one node (one actor: `ObjectNode::CreatePhysicsActors`
+/// 0x0055E310 makes one per node) and carry at least two different masks, with their shapes: the ones whose groups masks
+/// an OR can tell apart from any single shape's.
 fn placeables_of_mixed_masks(index: &Index, wanted: usize) -> Vec<(String, Vec<u8>, Vec<daolib_sys::PhysicsShape>)> {
     let mut names: Vec<String> = index
         .names()
@@ -1400,7 +1401,8 @@ fn placeables_of_mixed_masks(index: &Index, wanted: usize) -> Vec<(String, Vec<u
             let shapes = daolib_sys::physics_shapes(&phy);
             let primitive = shapes.iter().all(|s| s.kind != daolib_sys::ShapeKind::Other);
             let mixed = shapes.iter().any(|s| s.mask != shapes[0].mask);
-            (!shapes.is_empty() && primitive && mixed).then_some((name, phy, shapes))
+            let one_node = shapes.iter().all(|s| s.node.eq_ignore_ascii_case(&shapes[0].node));
+            (!shapes.is_empty() && primitive && mixed && one_node).then_some((name, phy, shapes))
         })
         .take(wanted)
         .collect()
@@ -1466,4 +1468,159 @@ fn physics_actor_get_groups_mask_is_kept_across_a_written_mask() {
     );
     scene.set_prop_mask(prop, own);
     assert!(scene.overlaps_capsule(at, 0.02, 0.0, 0.5, own));
+}
+
+/// A placeable's `.phy` and `.mmh`, with its physics object's actors' masks in the order the object holds them.
+struct ActorMasks {
+    name: String,
+    phy: Vec<u8>,
+    mmh: Vec<u8>,
+    actors: Vec<u32>,
+}
+
+/// The model's nodes in the order their actors are made: each node's children (in the model's order) before the node
+/// (`ObjectNode::CreatePhysicsActors` 0x0055E310 asks the children's slot 0x54 first, then makes its own through
+/// `PhysicsObject::CreateActor` 0x00839DA0, which appends it).
+fn actor_order(nodes: &[daolib_sys::Node]) -> Vec<usize> {
+    fn visit(children: &[Vec<usize>], at: usize, out: &mut Vec<usize>) {
+        for &child in &children[at] {
+            visit(children, child, out);
+        }
+        out.push(at);
+    }
+    let mut children = vec![Vec::new(); nodes.len()];
+    let mut tops = Vec::new();
+    for (at, node) in nodes.iter().enumerate() {
+        match node.parent {
+            Some(parent) if parent < at => children[parent].push(at),
+            _ => tops.push(at),
+        }
+    }
+    let mut out = Vec::new();
+    for top in tops {
+        visit(&children, top, &mut out);
+    }
+    out
+}
+
+/// Placeables of the install whose shapes are all primitives under nodes their model has: one actor per node holding
+/// shapes, its mask the OR of their bits0 (`PhysicsActor::GetGroupsMask` 0x0081E6C0), in [`actor_order`].
+fn placeables_by_actor(index: &Index) -> Vec<ActorMasks> {
+    let mut names: Vec<String> = index
+        .names()
+        .filter(|n| n.starts_with("plc_") && n.ends_with(".phy"))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let phy = index.read(&name).ok()?;
+            let shapes = daolib_sys::physics_shapes(&phy);
+            if shapes.is_empty() || shapes.iter().any(|s| s.kind == daolib_sys::ShapeKind::Other) {
+                return None;
+            }
+            let mmh = index.read(&name.replace(".phy", ".mmh")).ok()?;
+            let nodes = Model::parse(&mmh).ok()?.nodes();
+            let held = |node: &daolib_sys::Node| shapes.iter().any(|s| s.node.eq_ignore_ascii_case(&node.name));
+            if !shapes
+                .iter()
+                .all(|s| nodes.iter().any(|n| n.name.eq_ignore_ascii_case(&s.node)))
+            {
+                return None;
+            }
+            let actors = actor_order(&nodes)
+                .into_iter()
+                .map(|at| &nodes[at])
+                .filter(|node| held(*node))
+                .map(|node| {
+                    shapes
+                        .iter()
+                        .filter(|s| s.node.eq_ignore_ascii_case(&node.name))
+                        .fold(0, |m, s| m | s.mask)
+                })
+                .collect();
+            Some(ActorMasks { name, phy, mmh, actors })
+        })
+        .collect()
+}
+
+/// `PhysicsObject::GetGroupsMask` 0x00839080: the mask of the first of the object's actors whose own is not 0
+/// (0x008390C8-0x008390CA), the actors asked from index 0 up (0x008390CC-0x008390D1).
+#[test]
+fn physics_object_get_groups_mask_is_the_first_actors_mask_not_zero() {
+    let Some(index) = index() else { return };
+    let placeables = placeables_by_actor(index);
+    assert!(
+        placeables
+            .iter()
+            .any(|p| p.actors.iter().filter(|&&m| m != 0).count() >= 2),
+        "the install has placeables of two actors with masks"
+    );
+    for p in placeables {
+        let first = p.actors.iter().copied().find(|&m| m != 0).unwrap_or(0);
+        assert_eq!(
+            daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh),
+            first,
+            "{}: {:x?}",
+            p.name,
+            p.actors
+        );
+    }
+}
+
+/// `PhysicsObject::GetGroupsMask` 0x00839080 stops at the first actor of a mask (0x008390CA), each node's children's
+/// actors before its own (0x0055E310): where two actors' masks are not 0 and differ, the answer is the earlier actor's
+/// alone, and no bit only a later actor has shows in it (not the OR, `GetCombinedGroupsMask` 0x008390E0).
+#[test]
+fn physics_object_get_groups_mask_takes_the_earlier_actor_alone() {
+    let Some(index) = index() else { return };
+    for p in placeables_by_actor(index) {
+        let masks: Vec<u32> = p.actors.iter().copied().filter(|&m| m != 0).collect();
+        let Some(&first) = masks.first() else { continue };
+        if masks.iter().all(|&m| m == first) {
+            continue;
+        }
+        let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+        assert_eq!(mask, first, "{}: {:x?}", p.name, p.actors);
+        let later = masks[1..].iter().fold(0, |m, &s| m | s);
+        assert_eq!(mask & later & !first, 0, "{}: a later actor's bit", p.name);
+    }
+}
+
+/// `PhysicsObject::GetGroupsMask` 0x00839080 passes over an actor whose mask is 0 (0x008390CA falls through to the
+/// next index): it neither ends the search nor adds to the answer; actors all of mask 0 give 0 (0x008390D1 leaves with
+/// the last 0).
+#[test]
+fn physics_object_get_groups_mask_skips_actors_of_mask_zero() {
+    let Some(index) = index() else { return };
+    for p in placeables_by_actor(index) {
+        let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+        match p.actors.iter().position(|&m| m != 0) {
+            None => assert_eq!(mask, 0, "{}: no actor of a mask", p.name),
+            Some(at) => assert_eq!(mask, p.actors[at], "{}: past {at} actors of mask 0", p.name),
+        }
+    }
+}
+
+/// `PhysicsObject::GetGroupsMask` 0x00839080 only reads: the scene's placeable keeps the object's mask as made (+0x6D8,
+/// `Collision::prop_own_mask`), the same asked twice, and a mask written over every shape after
+/// (`PhysicsActor::SetGroupsMask` 0x0081E5F0, an open door's 1) leaves it as it was.
+#[test]
+fn physics_object_get_groups_mask_changes_nothing() {
+    let Some(index) = index() else { return };
+    let placeables = placeables_by_actor(index);
+    let p = placeables
+        .iter()
+        .find(|p| p.actors.len() >= 2 && p.actors.iter().any(|&m| m != 0))
+        .expect("a placeable of two actors with a mask");
+    let mut scene = daolib_sys::Collision::new();
+    let prop = scene
+        .add_prop(&p.phy, &p.mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0])
+        .expect("shapes");
+    let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+    assert_eq!(scene.prop_own_mask(prop), mask, "{}", p.name);
+    assert_eq!(scene.prop_own_mask(prop), mask);
+    scene.set_prop_mask(prop, 1);
+    assert_eq!(scene.prop_own_mask(prop), mask);
+    assert_eq!(daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh), mask);
 }

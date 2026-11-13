@@ -24,19 +24,22 @@ pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
     }
 }
 
-/// The test of whether the engine ever puts a placeable of an appearance on the walk grid, over a non-door's `.phy` shapes' masks
-/// (`CCPlaceable::ApplyWalkPatch` 0x0074DBA0 does nothing when bit 0 (Items) of +0x6D8 is set and +0x638 (BaseType) is not 1, a
-/// door). +0x6D8 is -1 (bit 0 set) from creation; `CCPlaceable::AddToScene` (0x0074F7A0), while it is still -1, with the row's
-/// EnableCollisionEvent read and the model's physics object there, sets it to the OR of the shapes' groups masks (PhysicsObject
-/// slot 0x50; DAOLib dev/COLLISION.md section 2, dev/PLACEABLES.md) and stamps the state's patch (0x0074F867, no active test: an
-/// inactive placeable is stamped then and `SetActive` 0x0074F200 takes it off). A non-door's is changed no more (only a door's
-/// state rewrites its shapes' masks, 0x0074D350). So a model one of whose `.phy` shapes has `MMHShapeCollisionMaskItems` (a
-/// corpse, a bone pile, a coin bag) never has its `.pwk` stamped, in any state, and a door always may. A tripwire's posts and an
-/// oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with a `.phy` whose shapes' masks are all 0 has a physics object too: `Object::AttachToPhysicsScene` (0x0054E880) makes it
-/// unconditionally (the scene's slot 1, stored at +0x1BC) before the nodes' actors, so the mask is the OR of no bits, 0, and it stamps. A model with
-/// no `.phy` has the same empty object, so it stamps. Only a placeable with no model at all (an empty ModelName) is never stamped (`AddToScene` 0x0074F7A0 tests the holder's answer for null).
-pub fn stamps_with(masks: impl Iterator<Item = u32>) -> bool {
-    masks.fold(0, |m, s| m | s) & 1 == 0
+/// The test of whether the engine ever puts a placeable of an appearance on the walk grid, over a non-door's physics object's
+/// groups mask (`CCPlaceable::ApplyWalkPatch` 0x0074DBA0 does nothing when bit 0 (Items) of +0x6D8 is set and +0x638 (BaseType)
+/// is not 1, a door). +0x6D8 is -1 (bit 0 set) from creation; `CCPlaceable::AddToScene` (0x0074F7A0), while it is still -1, with
+/// the row's EnableCollisionEvent read and the model's physics object there, sets it to the object's groups mask (PhysicsObject
+/// slot 0x50, `PhysicsObject::GetGroupsMask` 0x00839080: the first of its node actors' masks that is not 0, each the OR of its
+/// shapes'; dev/PLACEABLES.md) and stamps the state's patch (0x0074F867, no active test: an inactive placeable is stamped then and
+/// `SetActive` 0x0074F200 takes it off). A non-door's is changed no more (only a door's state rewrites its shapes' masks,
+/// 0x0074D350). So a model whose first actor of any mask has a shape with `MMHShapeCollisionMaskItems` (a corpse, a bone pile, a
+/// coin bag) never has its `.pwk` stamped, in any state, and a door always may. A tripwire's posts and an oil barrel are
+/// Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with a `.phy` whose shapes' masks are all 0 has a physics
+/// object too: `Object::AttachToPhysicsScene` (0x0054E880) makes it unconditionally (the scene's slot 1, stored at +0x1BC) before
+/// the nodes' actors, so no actor's mask is other than 0, the mask is 0, and it stamps. A model with no `.phy` has the same empty
+/// object, so it stamps. Only a placeable with no model at all (an empty ModelName) is never stamped (`AddToScene` 0x0074F7A0
+/// tests the holder's answer for null).
+pub fn stamps_with(groups_mask: u32) -> bool {
+    groups_mask & 1 == 0
 }
 
 /// A state's index into a placeable's patches, none for a negative state; the patch itself is none past the patch count.
@@ -247,9 +250,9 @@ mod tests {
 
     #[test]
     fn an_items_shape_keeps_a_placeable_off_the_grid() {
-        assert!(stamps_with([0x8100_0004u32, 0x8100_0004].into_iter()));
-        assert!(stamps_with(std::iter::empty()));
-        assert!(!stamps_with([0x8100_0004u32, 0x8100_0001].into_iter()));
+        assert!(stamps_with(0x8100_0004));
+        assert!(stamps_with(0));
+        assert!(!stamps_with(0x8100_0005));
     }
 
     /// A body bag is used from its creature's size out (0x0074F240), a patchless placeable from 4 times the user's: a large corpse

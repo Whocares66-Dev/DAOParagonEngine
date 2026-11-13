@@ -212,8 +212,9 @@ impl Collision {
         unsafe { ffi::dl_collision_prop_set_mask(self.0, prop, mask) }
     }
 
-    /// The OR of a placeable's shapes' own masks: what the engine keeps at a placeable's +0x6D8 (DAOLib
-    /// dev/COLLISION.md section 2); 0 for no such placeable.
+    /// A placeable's physics object's groups mask as made ([`crate::physics_object_get_groups_mask`],
+    /// `PhysicsObject::GetGroupsMask` 0x00839080: the first of its node actors' masks that is not 0): what the engine
+    /// keeps at a placeable's +0x6D8; 0 for no such placeable.
     pub fn prop_own_mask(&self, prop: u32) -> u32 {
         unsafe { ffi::dl_collision_prop_own_mask(self.0, prop) }
     }

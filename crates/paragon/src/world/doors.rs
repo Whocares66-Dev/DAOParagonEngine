@@ -215,15 +215,18 @@ fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<da
 /// Whether the engine ever puts a placeable of this appearance on the walk grid: `CCPlaceable::ApplyWalkPatch`
 /// (0x0074DBA0) does nothing when bit 0 (Items) of +0x6D8 is set and +0x638 (BaseType) is not 1, a door. +0x6D8 is -1
 /// (bit 0 set) from creation; `CCPlaceable::AddToScene` (0x0074F7A0), while it is still -1, with the row's
-/// EnableCollisionEvent read and the model's physics object there, sets it to the OR of the shapes' groups masks
-/// (PhysicsObject slot 0x50; DAOLib dev/COLLISION.md section 2, dev/PLACEABLES.md) and stamps the state's patch
-/// (0x0074F867, no active test: an inactive placeable is stamped then and `SetActive` 0x0074F200 takes it off, the end
-/// that `placeable_patches` reaches by not stamping an inactive one). A non-door's is changed no more (only a door's
-/// state rewrites its shapes' masks, 0x0074D350). So a model one of whose `.phy` shapes has `MMHShapeCollisionMaskItems`
-/// (a corpse, a bone pile, a coin bag) never has its `.pwk` stamped, in any state, and a door always may. A tripwire's
-/// posts and an oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with a `.phy` whose shapes' masks are all 0 has a physics object too: `Object::AttachToPhysicsScene` (0x0054E880) makes it
-/// unconditionally (the scene's slot 1, stored at +0x1BC) before the nodes' actors, so the mask is the OR of no bits, 0, and it stamps. A model with
-/// no `.phy` has the same empty object, so it stamps. Only a placeable with no model at all (an empty ModelName) is never stamped (`AddToScene` 0x0074F7A0 tests the holder's answer for null).
+/// EnableCollisionEvent read and the model's physics object there, sets it to the object's groups mask (PhysicsObject
+/// slot 0x50, `PhysicsObject::GetGroupsMask` 0x00839080: the first of its node actors' masks that is not 0;
+/// dev/PLACEABLES.md) and stamps the state's patch (0x0074F867, no active test: an inactive placeable is stamped then
+/// and `SetActive` 0x0074F200 takes it off, the end that `placeable_patches` reaches by not stamping an inactive one). A
+/// non-door's is changed no more (only a door's state rewrites its shapes' masks, 0x0074D350). So a model whose first
+/// actor of any mask has a shape with `MMHShapeCollisionMaskItems` (a corpse, a bone pile, a coin bag) never has its
+/// `.pwk` stamped, in any state, and a door always may. A tripwire's posts and an oil barrel are Placeables and
+/// Nonwalkable (0x81000004) and stamp (#281). A model with a `.phy` whose shapes' masks are all 0 has a physics object
+/// too: `Object::AttachToPhysicsScene` (0x0054E880) makes it unconditionally (the scene's slot 1, stored at +0x1BC)
+/// before the nodes' actors, so the mask is 0 and it stamps. A model with no `.phy` has the same empty object, so it
+/// stamps. Only a placeable with no model at all (an empty ModelName) is never stamped (`AddToScene` 0x0074F7A0 tests the
+/// holder's answer for null).
 fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
     if crate::movement::ground::is_door(install, appearance) {
         return true;
@@ -235,10 +238,8 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
     else {
         return false;
     };
-    install
-        .read(&format!("{model}.phy"))
-        .ok()
-        .is_none_or(|phy| stamps_with(daolib_sys::physics_shapes(&phy).iter().map(|s| s.mask)))
+    crate::movement::ground::model_shapes(install, &model)
+        .is_none_or(|(phy, mmh)| stamps_with(daolib_sys::physics_object_get_groups_mask(&phy, &mmh)))
 }
 
 /// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.

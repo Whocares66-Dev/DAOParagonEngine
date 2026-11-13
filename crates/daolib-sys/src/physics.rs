@@ -39,6 +39,15 @@ pub struct PhysicsShape {
     pub mask: u32,
 }
 
+/// `Physics::PhysicsObject::GetGroupsMask` (0x00839080) of a model's physics object as made from its `.phy` and `.mmh`
+/// (`mmh` empty for none): the first of its actors' groups masks that is not 0, 0 for none or for bytes that are no
+/// `.phy`. Each model node makes one actor of the shapes under it, children before their node
+/// (`ObjectNode::CreatePhysicsActors` 0x0055E310), and an actor's mask is the OR of its shapes' bits0
+/// (`PhysicsActor::GetGroupsMask` 0x0081E6C0). What the engine keeps at a placeable's +0x6D8.
+pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
+    unsafe { ffi::dl_physics_object_groups_mask(phy.as_ptr(), phy.len(), mmh.as_ptr(), mmh.len()) }
+}
+
 /// The shapes of a .phy's bytes, in the file's order; none for bytes that are no .phy.
 pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
     let raw = unsafe { ffi::dl_shapes_parse(phy.as_ptr(), phy.len()) };
@@ -69,4 +78,18 @@ pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
         .collect();
     unsafe { ffi::dl_shapes_free(raw) };
     shapes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::physics_object_get_groups_mask;
+
+    /// `PhysicsObject::GetGroupsMask` 0x00839080: an object with no actors never asks one (the loop skipped at 0x0083909E)
+    /// and answers the zeroed EAX (0x00839098), 0: bytes that are no `.phy`, with a model or without, make no actor.
+    #[test]
+    fn physics_object_get_groups_mask_of_no_actors_is_zero() {
+        assert_eq!(physics_object_get_groups_mask(&[], &[]), 0);
+        assert_eq!(physics_object_get_groups_mask(b"not a phy", &[]), 0);
+        assert_eq!(physics_object_get_groups_mask(b"not a phy", b"not a model"), 0);
+    }
 }

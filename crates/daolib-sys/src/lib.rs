@@ -39,7 +39,7 @@ pub use effect::{
     SpawnVolume, Splat, clip_events,
 };
 mod physics;
-pub use physics::{PhysicsShape, ShapeKind, physics_shapes};
+pub use physics::{PhysicsShape, ShapeKind, physics_object_get_groups_mask, physics_shapes};
 
 /// The shim's functions, as `native/daolib_shim.h` declares them.
 pub mod ffi {
@@ -1647,6 +1647,7 @@ pub mod ffi {
         pub fn dl_shapes_count(shapes: *const Shapes) -> u32;
         pub fn dl_shapes_at(shapes: *const Shapes, at: u32, out: *mut dl_shape) -> i32;
         pub fn dl_shapes_node(shapes: *const Shapes, at: u32) -> *const c_char;
+        pub fn dl_physics_object_groups_mask(phy: *const u8, len: usize, mmh: *const u8, mmh_len: usize) -> u32;
         pub fn dl_geometry_ray(
             geometry: *const dl_geometry,
             from: *const f32,
