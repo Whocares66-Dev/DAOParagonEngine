@@ -584,9 +584,13 @@ pub fn equip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32
 }
 
 /// `GUI.SelectedChar.UnequipItem <item>` (`UnequipItemMessage`, 0x006BC050): the click plays first, whatever comes of the
-/// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`).
+/// unequip; an unequip the backpack refused flashes the inventory's full overlay (`Inventory.FlashFullOverlay`). An id
+/// that is not an item's (`GetItemById` 0x005D5870: an object of type 7 alone) is neither unequipped nor sounded.
 pub fn unequip_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItemMove {
-    if f.world.get(item).is_none() {
+    if f.world
+        .get(item)
+        .is_none_or(|o| o.kind != crate::world::ObjectType::Item)
+    {
         return GuiItemMove::default();
     }
     let (kind, variation) = sound_cells(f, item);

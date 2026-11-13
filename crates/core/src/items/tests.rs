@@ -3073,6 +3073,154 @@ fn the_equip_and_unequip_clicks_follow_the_item_type_and_the_result() {
     assert!(!again.done && again.flash_full && again.sound_row.is_some());
 }
 
+/// Tables where base item 200 is a shield (`Type` 3) that goes in the off hand, a creature, and the shield worn there.
+fn worn_shield() -> (Tables, World, u32, u32) {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "type".into(), 200), 3);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 2);
+    let (mut w, c) = rigged(&data);
+    let shield = made(&mut w, 200);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    }
+    (data, w, c, shield)
+}
+
+/// Fills a creature's backpack to its limit, so an unequip has nowhere to put the item.
+fn fill_backpack(w: &mut World, c: u32) {
+    let full = w.backpack_entries(c) as i32;
+    w.get_mut(c).unwrap().state.insert(crate::world::MAX_SLOTS, full);
+}
+
+/// `GetItemById` (0x005D5870, at 0x006BC09D) finds items alone: an id with no object, or one of an object that is not an
+/// item, ends the handler (0x006BC0A6) with nothing unequipped, no click and no flash.
+#[test]
+fn an_unequip_message_for_no_item_does_nothing() {
+    let (data, mut w, c, shield) = worn_shield();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.log.clear();
+    assert_eq!(unequip_item_gui(&mut f, c, 0x7FFF_0000), GuiItemMove::default());
+    // The creature itself is an object, but not an item.
+    assert_eq!(unequip_item_gui(&mut f, c, c), GuiItemMove::default());
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), Some(&shield));
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+}
+
+/// The click (0x006BC10A-0x006BC130) plays before the unequip (0x006BC153), whatever comes of it: a refused unequip
+/// clicks the same row as one that is done.
+#[test]
+fn an_unequip_message_clicks_whatever_comes_of_the_unequip() {
+    let (data, mut w, c, shield) = worn_shield();
+    fill_backpack(&mut w, c);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let refused = unequip_item_gui(&mut f, c, shield);
+    assert!(!refused.done);
+    assert_eq!(refused.sound_row, Some(0x18));
+}
+
+/// The click's `sound_gui` row by the base item's `Type` (item +0x6E0, 0x006BC0B7) and its `SoundVariation` (bitm_base
+/// column 0xEC2488DC, 0x006BC0AE), through the jump table at 0x006BC264 (Types 1 to 8) and its default 0x11 (0x006BC105).
+#[test]
+fn an_unequip_message_clicks_the_row_of_the_items_type_and_variation() {
+    let cases = [
+        // (Type, SoundVariation, row)
+        (2, 0, 0x14),
+        (2, 1, 0x16),
+        (3, 0, 0x18),
+        (3, 1, 0x18),
+        (4, 0, 0x1A),
+        (4, 1, 0x18),
+        (5, 0, 0x16),
+        (6, 0, 0x1C),
+        (8, 0, 0x4F),
+        (1, 0, 0x11),
+        (7, 0, 0x11),
+        (9, 0, 0x11),
+        (0, 1, 0x11),
+    ];
+    for (kind, variation, row) in cases {
+        assert_eq!(
+            unequip_sound_row(kind, variation),
+            row,
+            "type {kind} variation {variation}"
+        );
+        let mut data = Tables::new();
+        data.ints.insert((BITM_BASE, "type".into(), 300), kind);
+        data.ints.insert((BITM_BASE, "soundvariation".into(), 300), variation);
+        let (mut w, c) = rigged(&data);
+        let item = made(&mut w, 300);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert_eq!(
+            unequip_item_gui(&mut f, c, item).sound_row,
+            Some(row),
+            "type {kind} variation {variation}"
+        );
+    }
+    // An item whose base item has no row clicks the default.
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let item = made(&mut w, 300);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(unequip_item_gui(&mut f, c, item).sound_row, Some(0x11));
+}
+
+/// The unequip is `CCCreature::Unequip` (0x006BC153): the worn item goes into the creature's backpack, out of its slot, and
+/// its UNEQUIP reaches the creature.
+#[test]
+fn an_unequip_message_puts_the_item_in_the_backpack_with_its_unequip_event() {
+    let (data, mut w, c, shield) = worn_shield();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.log.clear();
+    assert!(unequip_item_gui(&mut f, c, shield).done);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), None);
+    assert!(f.world.backpack(c).contains(&shield));
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
+}
+
+/// An unequip that is not done (the move's first byte 0, 0x006BC158) flashes `Inventory.FlashFullOverlay`
+/// (0x006BC171-0x006BC1D3); the item stays where it was.
+#[test]
+fn a_refused_unequip_message_flashes_the_full_overlay() {
+    let (data, mut w, c, shield) = worn_shield();
+    fill_backpack(&mut w, c);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let refused = unequip_item_gui(&mut f, c, shield);
+    assert!(!refused.done && refused.flash_full);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), Some(&shield));
+}
+
+/// An unequip that is done jumps past the flash (0x006BC16B).
+#[test]
+fn a_done_unequip_message_does_not_flash() {
+    let (data, mut w, c, shield) = worn_shield();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let off = unequip_item_gui(&mut f, c, shield);
+    assert!(off.done && !off.flash_full);
+}
+
+/// Made ammunition's unequip is done whatever the backpack holds (`Unequip` writes 1 at 0x006B7747 after
+/// `DestroyMadeAmmo`): it clicks and does not flash.
+#[test]
+fn an_unequip_message_for_made_ammunition_is_done_and_does_not_flash() {
+    let (data, mut w, c, shield) = worn_shield();
+    w.get_mut(shield).unwrap().item.as_mut().unwrap().made = true;
+    fill_backpack(&mut w, c);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let off = unequip_item_gui(&mut f, c, shield);
+    assert!(off.done && !off.flash_full);
+    assert_eq!(off.sound_row, Some(0x18));
+}
+
 /// `RepairItemMessage`'s handler (0x00752CD0) mends the item and clicks row 0x4D.
 #[test]
 fn a_repair_message_mends_the_item_and_clicks() {
