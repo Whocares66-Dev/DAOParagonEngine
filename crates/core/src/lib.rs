@@ -191,7 +191,7 @@ pub use effects::{
 pub use end_shared::{CommandEnd, LOADED_LOOK_PARTS, LoadedShots, RootHold};
 pub use interface::chains::{
     ChainEntry, SHOW_HEADER_SKILL_TYPE, ability_chains, handle_message_find_ability_chains_message,
-    handle_message_show_ability_header_message,
+    handle_message_hide_ability_header_message, handle_message_show_ability_header_message,
 };
 pub use interface::gui::{GUI_OPENED, gui_closed, gui_opened};
 pub use interface::levelup::{

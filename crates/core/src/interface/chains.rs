@@ -92,6 +92,34 @@ pub fn handle_message_show_ability_header_message(f: &mut Functions<'_>, creatur
     list.retain(|&h| h != header);
 }
 
+/// `CCCreature::HandleMessage_HideAbilityHeaderMessage` (0x006B75B0): the header (the message's `short` at +4) shown
+/// collapsed, added at the end (`std::vector<AbilityHeader>::push_back` 0x006B1140) of the creature's skills' collapsed list
+/// (+0x70C) when the message's type (+6) is 3 (`CMP byte ptr [EAX + 0x6], 0x3` at 0x006B75DA), else of its other one
+/// (+0x728), unless it is in that list already (`MinimizedAbilityHeaderList::IndexOf` 0x006AE450 is not -1). The handler is
+/// the creature's own, so an id that is not a creature is left as it is.
+///
+/// Left: the handler's `true` (0x006B7675) is the message registry's "handled"; the exe copies the header into a
+/// `SmartData::Attribute<short>` on its stack (0x00498680, destroyed at 0x006B7670 by 0x00498550) to pass it, where the Rust
+/// passes the `i16`.
+pub fn handle_message_hide_ability_header_message(f: &mut Functions<'_>, creature: u32, kind: u8, header: i16) {
+    let Some(c) = f
+        .world
+        .get_mut(creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        .map(|o| &mut o.creature)
+    else {
+        return;
+    };
+    let list = if kind == SHOW_HEADER_SKILL_TYPE {
+        &mut c.minimized_skill_headers
+    } else {
+        &mut c.minimized_talent_headers
+    };
+    if !list.contains(&header) {
+        list.push(header);
+    }
+}
+
 /// The creature's list of a type for a mode, in the engine's order.
 pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32) -> Vec<ChainEntry> {
     if !(1..=3).contains(&kind) {
@@ -311,5 +339,80 @@ mod tests {
         show(&mut w, p, SHOW_HEADER_SKILL_TYPE, 5);
         show(&mut w, p + 1000, SHOW_HEADER_SKILL_TYPE, 5);
         assert_eq!(lists(&w, p).0, vec![5]);
+    }
+
+    fn hide(w: &mut World, c: u32, kind: u8, header: i16) {
+        let mut f = Functions::new(w);
+        handle_message_hide_ability_header_message(&mut f, c, kind, header);
+    }
+
+    /// 0x006B75DA: type 3 adds a header not yet there to the end of the skills' list (+0x70C); the other list keeps its own.
+    #[test]
+    fn hide_ability_header_type_3_collapses_in_the_skills_list_only() {
+        let (mut w, c) = creature(&[1], &[2]);
+        hide(&mut w, c, SHOW_HEADER_SKILL_TYPE, 5);
+        assert_eq!(lists(&w, c), (vec![1, 5], vec![2]));
+    }
+
+    /// Any type but 3 adds it to the end of the other list (+0x728, 0x006B7632); the skills' list keeps its own.
+    #[test]
+    fn hide_ability_header_any_other_type_collapses_in_the_other_list_only() {
+        for kind in [1u8, 2, 0, 4, 255] {
+            let (mut w, c) = creature(&[1], &[2]);
+            hide(&mut w, c, kind, 5);
+            assert_eq!(lists(&w, c), (vec![1], vec![2, 5]), "type {kind}");
+        }
+    }
+
+    /// `MinimizedAbilityHeaderList::IndexOf` (0x006AE450) not -1: a header already in the list is not added again.
+    #[test]
+    fn hide_ability_header_already_listed_changes_nothing() {
+        let (mut w, c) = creature(&[4, 5, 6], &[7, 8]);
+        hide(&mut w, c, SHOW_HEADER_SKILL_TYPE, 5);
+        hide(&mut w, c, 1, 8);
+        assert_eq!(lists(&w, c), (vec![4, 5, 6], vec![7, 8]));
+    }
+
+    /// Whether it is there is asked of the list the type selects only: a header in the other list is still added.
+    #[test]
+    fn hide_ability_header_looks_only_in_the_selected_list() {
+        let (mut w, c) = creature(&[], &[5]);
+        hide(&mut w, c, SHOW_HEADER_SKILL_TYPE, 5);
+        assert_eq!(lists(&w, c), (vec![5], vec![5]));
+        let (mut w, c) = creature(&[6], &[]);
+        hide(&mut w, c, 1, 6);
+        assert_eq!(lists(&w, c), (vec![6], vec![6]));
+    }
+
+    /// `push_back` (0x006B1140): headers stay in the order they were hidden in; one with the same low byte is another header.
+    #[test]
+    fn hide_ability_header_keeps_the_order_hidden_in() {
+        let (mut w, c) = creature(&[], &[]);
+        for h in [9, 3, 0x105, 5, 3, -1] {
+            hide(&mut w, c, SHOW_HEADER_SKILL_TYPE, h);
+        }
+        assert_eq!(lists(&w, c).0, vec![9, 3, 0x105, 5, -1]);
+    }
+
+    /// Hidden, shown (0x006B0980) and hidden again: the show takes it out, and the hide puts it back at the end.
+    #[test]
+    fn hide_ability_header_after_show_collapses_again() {
+        let (mut w, c) = creature(&[1, 2], &[]);
+        hide(&mut w, c, SHOW_HEADER_SKILL_TYPE, 5);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 5);
+        assert_eq!(lists(&w, c).0, vec![1, 2]);
+        show(&mut w, c, SHOW_HEADER_SKILL_TYPE, 1);
+        hide(&mut w, c, SHOW_HEADER_SKILL_TYPE, 1);
+        assert_eq!(lists(&w, c).0, vec![2, 1]);
+    }
+
+    /// The handler is the creature's own: an object that is not a creature, or no object, is left alone.
+    #[test]
+    fn hide_ability_header_reaches_only_a_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        hide(&mut w, p, SHOW_HEADER_SKILL_TYPE, 5);
+        hide(&mut w, p + 1000, SHOW_HEADER_SKILL_TYPE, 5);
+        assert_eq!(lists(&w, p), (vec![], vec![]));
     }
 }
