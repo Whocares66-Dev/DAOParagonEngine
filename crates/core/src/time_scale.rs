@@ -173,6 +173,80 @@ mod tests {
         assert_eq!(s.current(), 1.0);
     }
 
+    /// 0x005D81C0 through 0x008663A0 with nobody holding the scale: the empty list contains no creature, so every
+    /// creature's call is dropped; the engine's own (-1) still goes through.
+    #[test]
+    fn with_no_holder_no_creature_sets_the_scale() {
+        let mut s = TimeScale::default();
+        s.set_time_scale(0.5, 0.0, Some(7));
+        s.set_time_scale(0.5, 0.0, Some(0));
+        assert_eq!(s.current(), 1.0);
+        s.set_time_scale(0.5, 0.0, None);
+        assert_eq!(s.current(), 0.5);
+    }
+
+    /// 0x008663A0 finds a holder wherever it sits in the list: first, middle and last each set the scale.
+    #[test]
+    fn a_holder_anywhere_in_the_list_sets_the_scale() {
+        let mut s = TimeScale::default();
+        s.acquire(4);
+        s.acquire(5);
+        s.acquire(6);
+        s.set_time_scale(0.4, 0.0, Some(4));
+        assert_eq!(s.current(), 0.4);
+        s.set_time_scale(0.5, 0.0, Some(5));
+        assert_eq!(s.current(), 0.5);
+        s.set_time_scale(0.6, 0.0, Some(6));
+        assert_eq!(s.current(), 0.6);
+    }
+
+    /// 0x008663A0 scans the whole list and answers false for a creature not in it: its call is dropped.
+    #[test]
+    fn a_creature_not_in_the_list_does_not_set_the_scale() {
+        let mut s = TimeScale::default();
+        s.acquire(4);
+        s.acquire(5);
+        s.acquire(6);
+        s.set_time_scale(0.3, 0.0, Some(7));
+        s.set_time_scale(0.3, 0.0, Some(3));
+        assert_eq!(s.current(), 1.0);
+    }
+
+    /// 0x008663A0 compares whole 32-bit values (`CMP dword ptr [ESI],ECX`): 0 and 0xFFFFFFFF match only themselves, and a
+    /// creature held twice is found.
+    #[test]
+    fn the_holder_test_is_exact_equality() {
+        let mut s = TimeScale::default();
+        s.acquire(0);
+        s.acquire(0xFFFF_FFFF);
+        s.acquire(9);
+        s.acquire(9);
+        s.set_time_scale(0.3, 0.0, Some(1));
+        s.set_time_scale(0.3, 0.0, Some(0xFFFF_FFFE));
+        s.set_time_scale(0.3, 0.0, Some(0x7FFF_FFFF));
+        assert_eq!(s.current(), 1.0);
+        s.set_time_scale(0.4, 0.0, Some(0));
+        assert_eq!(s.current(), 0.4);
+        s.set_time_scale(0.5, 0.0, Some(0xFFFF_FFFF));
+        assert_eq!(s.current(), 0.5);
+        s.set_time_scale(0.6, 0.0, Some(9));
+        assert_eq!(s.current(), 0.6);
+    }
+
+    /// 0x005D8240 asks 0x008663A0 first (`005d8251 CALL 0x008663a0 / TEST AL,AL / JZ 0x005d8288`): a creature that
+    /// doesn't hold the scale lets go of nothing, so even with the list empty the scale is not reset to 1.0.
+    #[test]
+    fn letting_go_without_holding_resets_nothing() {
+        let mut s = TimeScale::default();
+        s.set_time_scale(0.5, 0.0, None);
+        s.release(7);
+        assert_eq!(s.current(), 0.5);
+        s.acquire(8);
+        s.release(7);
+        s.set_time_scale(0.3, 0.0, Some(8));
+        assert_eq!(s.current(), 0.3, "8 still holds it");
+    }
+
     /// The ramp eases between the scales and ends on the asked one, never past it.
     #[test]
     fn the_ramp_eases_to_the_asked_scale() {
