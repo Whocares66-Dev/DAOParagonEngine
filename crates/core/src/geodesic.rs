@@ -17,12 +17,14 @@ const FACES: [u32; 60] = [
 /// The levels the game's table is cut to.
 pub const LEVELS: u32 = 2;
 
+/// `AddUniqueVertex`'s tolerance: a point within this of a vertex on every axis, strictly, is that vertex (the float at
+/// 0x00B58D38, compared at 0x00A3CA65, 0x00A3CA85 and 0x00A3CAA5).
+pub const SAME_VERTEX: f32 = 1e-6;
+
 type V3 = [f32; 3];
 
-fn normalized(v: V3) -> V3 {
-    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    if l > 0.0 { [v[0] / l, v[1] / l, v[2] / l] } else { v }
-}
+// `Vector3::Normalized` (0x00451A30), which the constructor (0x00A3CDFB on) and `AddUniqueVertex` (0x00A3CA26) call.
+use crate::angle::normalized;
 
 /// The table of unit vectors.
 pub struct GeodesicSphere {
@@ -66,7 +68,7 @@ impl GeodesicSphere {
     fn subdivide(&mut self, i0: u32, i1: u32, i2: u32, out: &mut Vec<u32>) {
         let mid = |s: &mut Self, a: u32, b: u32| {
             let (a, b) = (s.vertices[a as usize], s.vertices[b as usize]);
-            s.add_unique([
+            s.add_unique_vertex([
                 a[0] * 0.5 + b[0] * 0.5,
                 a[1] * 0.5 + b[1] * 0.5,
                 a[2] * 0.5 + b[2] * 0.5,
@@ -78,13 +80,16 @@ impl GeodesicSphere {
         out.extend_from_slice(&[i0, m01, m02, m01, i1, m21, m01, m21, m02, m02, m21, i2]);
     }
 
-    /// 0x00A3CA10: the point normalised, its index among the vertices (one within 1e-6 on each axis is the same).
-    fn add_unique(&mut self, point: V3) -> u32 {
+    /// `GeodesicSphere::AddUniqueVertex` (0x00A3CA10): the point normalised (`Vector3::Normalized`, so a point too short
+    /// to have a direction is (1, 0, 0)), and the index of the first vertex within [`SAME_VERTEX`] of it on all three
+    /// axes (the float difference's magnitude, strictly under; a NaN is never the same). With none, it is added at the
+    /// end and its index is the old count.
+    pub fn add_unique_vertex(&mut self, point: V3) -> u32 {
         let p = normalized(point);
         if let Some(at) = self
             .vertices
             .iter()
-            .position(|v| (0..3).all(|k| (p[k] - v[k]).abs() < 1e-6))
+            .position(|v| (0..3).all(|k| (p[k] - v[k]).abs() < SAME_VERTEX))
         {
             return at as u32;
         }
@@ -169,6 +174,87 @@ mod tests {
         let s = get_geodesic_sphere();
         assert_eq!(s.vertices().len(), 162);
         assert_eq!(s.vertices(), GeodesicSphere::new(2).vertices());
+    }
+
+    #[test]
+    fn an_added_point_is_normalised_by_vector3_normalized() {
+        let mut s = GeodesicSphere::new(0);
+        // Too short to have a direction: (1, 0, 0).
+        assert_eq!(s.add_unique_vertex([0.0, 0.0, 0.0]), 12);
+        assert_eq!(s.vertices()[12], [1.0, 0.0, 0.0]);
+        // Scaled by the float reciprocal of the length, multiplied in.
+        assert_eq!(s.add_unique_vertex([1.0, 2.0, 3.0]), 13);
+        let k = 1.0 / 14.0f32.sqrt();
+        assert_eq!(s.vertices()[13], [k * 1.0, k * 2.0, k * 3.0]);
+        assert_eq!(s.vertices()[13], crate::angle::normalized([1.0, 2.0, 3.0]));
+        // A longer point along the same direction is that vertex.
+        assert_eq!(s.add_unique_vertex([2.0, 0.0, 0.0]), 12);
+        assert_eq!(s.vertices().len(), 14);
+    }
+
+    #[test]
+    fn a_vertex_is_the_same_only_strictly_within_the_tolerance_on_every_axis() {
+        let mut s = GeodesicSphere::new(0);
+        assert_eq!(s.add_unique_vertex([1.0, 0.0, 0.0]), 12);
+        // Exactly the tolerance apart on y: not the same.
+        assert_eq!(s.add_unique_vertex([1.0, SAME_VERTEX, 0.0]), 13);
+        assert_eq!(s.vertices()[13], [1.0, SAME_VERTEX, 0.0]);
+        // Half of it on z: the same.
+        assert_eq!(s.add_unique_vertex([1.0, 0.0, -SAME_VERTEX * 0.5]), 12);
+        assert_eq!(s.vertices().len(), 14);
+    }
+
+    #[test]
+    fn a_nan_point_is_never_the_same_and_is_always_added() {
+        let mut s = GeodesicSphere::new(0);
+        assert_eq!(s.add_unique_vertex([f32::NAN, 0.0, 0.0]), 12);
+        assert_eq!(s.add_unique_vertex([f32::NAN, 0.0, 0.0]), 13);
+        assert_eq!(s.vertices().len(), 14);
+        assert!(s.vertices()[12].iter().all(|c| c.is_nan()));
+    }
+
+    #[test]
+    fn the_first_vertex_that_matches_is_returned_not_the_nearest() {
+        let mut s = GeodesicSphere::new(0);
+        assert_eq!(s.add_unique_vertex([1.0, 0.0, 0.0]), 12);
+        assert_eq!(s.add_unique_vertex([1.0, 1.5e-6, 0.0]), 13);
+        // 0.9e-6 from vertex 12 and 0.6e-6 from vertex 13: both match, the first wins.
+        assert_eq!(s.add_unique_vertex([1.0, 0.9e-6, 0.0]), 12);
+        assert_eq!(s.vertices().len(), 14);
+    }
+
+    #[test]
+    fn a_match_returns_its_index_and_leaves_the_table_unchanged() {
+        let mut s = GeodesicSphere::new(0);
+        let before = s.vertices().to_vec();
+        let v = before[5];
+        assert_eq!(s.add_unique_vertex([v[0] * 3.0, v[1] * 3.0, v[2] * 3.0]), 5);
+        assert_eq!(s.vertices(), &before[..]);
+    }
+
+    #[test]
+    fn with_no_match_the_point_is_added_at_the_end_and_its_index_is_the_old_count() {
+        let mut s = GeodesicSphere::new(0);
+        let before = s.vertices().to_vec();
+        assert_eq!(s.add_unique_vertex([0.0, 0.0, 4.0]), 12);
+        assert_eq!(s.vertices().len(), 13);
+        assert_eq!(s.vertices()[..12], before[..]);
+        assert_eq!(s.vertices()[12], [0.0, 0.0, 1.0]);
+        assert_eq!(s.add_unique_vertex([0.0, -3.0, 0.0]), 13);
+        assert_eq!(s.vertices()[13], [0.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn subdividing_shares_each_edge_midpoint_between_its_two_triangles() {
+        // 20 faces have 30 edges: one cut adds 30 vertices, not 60.
+        assert_eq!(GeodesicSphere::new(1).vertices().len(), 12 + 30);
+        // Every vertex is unique beyond the tolerance.
+        let s = GeodesicSphere::new(LEVELS);
+        for (i, a) in s.vertices().iter().enumerate() {
+            for b in &s.vertices()[..i] {
+                assert!((0..3).any(|k| (a[k] - b[k]).abs() >= SAME_VERTEX));
+            }
+        }
     }
 
     #[test]
