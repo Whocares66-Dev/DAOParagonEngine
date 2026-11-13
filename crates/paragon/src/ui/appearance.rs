@@ -81,10 +81,9 @@ pub struct HeadOf<'a> {
     pub moved: &'a [(u8, f32)],
 }
 
-/// Whether the head has a beard (core's [`bearded`] over the race and gender's `beards`).
+/// Whether the head has a beard (core's [`bearded`] over the head's sliders).
 pub fn head_bearded(head: &HeadOf) -> bool {
-    let rg = race_gender(head.race, head.gender);
-    bearded(head.config.list("beards", rg), head.sliders, head.moved)
+    bearded(head.sliders, head.moved)
 }
 
 /// One thing the editor's reset and a preset's load put in the recipe that the preset file may not say (applied to a

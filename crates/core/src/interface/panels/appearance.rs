@@ -879,17 +879,22 @@ pub fn entry_of(list: &[String], at: f32) -> String {
     list.get(at.round().max(0.0) as usize).cloned().unwrap_or_default()
 }
 
-/// Whether the head has a beard: the Beard slider's entry of the race and gender's `beards`, as the movie moved it or as
-/// read back. This is `CharGenUpdateBeardMessage`'s rule (0x00737050: the beard slider above its threshold switches the
-/// Mouth and Jaw / Cheeks groups off, below it on), kept as state read by the groups' `Enabled` (`AppearanceView::beard`)
-/// rather than as a message.
-pub fn bearded(beards: &[String], sliders: &[Slider], moved: &[(u8, f32)]) -> bool {
+/// The value the Beard slider must exceed to be a beard (`CharGenUpdateBeardMessage` 0x00737050 at 0x0073709C: the float
+/// 1e-6 at 0x00B1AB70 compared with the slider's value).
+pub const BEARD_THRESHOLD: f32 = 1e-6;
+
+/// Whether the head has a beard: the Beard slider's (0x2A) value, as the movie moved it or as read back, above
+/// [`BEARD_THRESHOLD`]; with no Beard slider (`AddAppearanceSlider` 0x00739B10 keeps +0x114 at -1) there is none. This is
+/// `GUICharGen::HandleMessage_CharGenUpdateBeardMessage`'s rule (0x00737050: a beard sets groups 5 and 6, Mouth and
+/// Jaw / Cheeks, not enabled, none sets them enabled), kept as state read by the groups' `Enabled`
+/// (`AppearanceView::beard`) rather than as a message.
+pub fn bearded(sliders: &[Slider], moved: &[(u8, f32)]) -> bool {
     let beard = moved
         .iter()
         .find(|(id, _)| *id == 0x2A)
         .map(|(_, v)| *v)
-        .or_else(|| sliders.iter().find(|s| s.id == 0x2A).map(|s| s.stored));
-    beard.is_some_and(|b| !entry_of(beards, b).is_empty())
+        .or_else(|| sliders.iter().find(|s| s.id == 0x2A).map(|s| s.value));
+    beard.is_some_and(|b| b > BEARD_THRESHOLD)
 }
 
 /// The weight a beard's excluded target must exceed, either way, to be taken out (`BuildMorphRecipe` 0x00809980 at 0x00809C1E: the
@@ -1180,12 +1185,9 @@ mod tests {
         let c = config();
         let human_male = built(&c, 3, 1, 5, 0.0);
         assert_eq!(human_male.iter().position(|s| s.id == 0x2A), Some(7));
-        let head = |race: i32, sliders: &[Slider], moved: &[(u8, f32)]| {
-            bearded(c.lists(race_gender(race, 1))("beards"), sliders, moved)
-        };
-        assert!(head(3, &human_male, &[(0x2A, 2.0)]));
+        assert!(bearded(&human_male, &[(0x2A, 2.0)]));
         let elf_male = built(&c, 2, 1, 3, 0.0);
-        assert!(!head(2, &elf_male, &[]));
+        assert!(!bearded(&elf_male, &[]));
         let view = AppearanceView {
             groups: (0..10).map(|i| i.to_string()).collect(),
             sliders: elf_male,
@@ -1196,6 +1198,94 @@ mod tests {
                 get(&view, &["AppearanceSliderGroups", &g.to_string(), "Enabled"]).as_deref(),
                 Some("1")
             );
+        }
+    }
+
+    fn beard_slider(value: f32) -> Slider {
+        Slider {
+            id: 0x2A,
+            name: "Beard".into(),
+            group: 6,
+            value,
+            stored: value,
+            min: 0.0,
+            max: 5.0,
+            integral: true,
+        }
+    }
+
+    fn group_enabled(beard: bool) -> Vec<String> {
+        let view = AppearanceView {
+            groups: (0..10).map(|i| i.to_string()).collect(),
+            sliders: vec![],
+            beard,
+        };
+        (0..10)
+            .map(|g| get(&view, &["AppearanceSliderGroups", &g.to_string(), "Enabled"]).unwrap())
+            .collect()
+    }
+
+    /// 0x00737050: the Beard slider's value above 1e-6 (0x0073709C against 0x00B1AB70) is a beard, and groups 5 and 6 are
+    /// set not enabled.
+    #[test]
+    fn handle_message_char_gen_update_beard_message_disables_the_groups_above_the_threshold() {
+        assert!(bearded(&[beard_slider(1.0)], &[]));
+        assert!(bearded(&[beard_slider(BEARD_THRESHOLD * 2.0)], &[]));
+        let enabled = group_enabled(true);
+        for g in BEARD_GROUPS {
+            assert_eq!(enabled[g], "0");
+        }
+    }
+
+    /// 0x00737050: a value at or below 1e-6 (TEST AH,0x41 at 0x007370A4 takes equal and less) is no beard, and groups 5 and
+    /// 6 are set enabled.
+    #[test]
+    fn handle_message_char_gen_update_beard_message_enables_the_groups_at_or_below_the_threshold() {
+        assert!(!bearded(&[beard_slider(BEARD_THRESHOLD)], &[]));
+        assert!(!bearded(&[beard_slider(0.0)], &[]));
+        assert!(!bearded(&[beard_slider(-1.0)], &[]));
+        let enabled = group_enabled(false);
+        for g in BEARD_GROUPS {
+            assert_eq!(enabled[g], "1");
+        }
+    }
+
+    /// 0x00737050 compares the slider's value itself, not a list entry: 0.3 (which would round to the empty first beard)
+    /// and a value past any list's end are beards.
+    #[test]
+    fn handle_message_char_gen_update_beard_message_reads_the_value_not_the_list() {
+        assert!(bearded(&[beard_slider(0.3)], &[]));
+        assert!(bearded(&[beard_slider(100.0)], &[]));
+    }
+
+    /// 0x00737050 reads the slider's current value: one the movie moved wins over the one it was built with.
+    #[test]
+    fn handle_message_char_gen_update_beard_message_reads_the_moved_value() {
+        assert!(bearded(&[beard_slider(0.0)], &[(0x2A, 2.0)]));
+        assert!(!bearded(&[beard_slider(2.0)], &[(0x2A, 0.0)]));
+        assert!(!bearded(&[beard_slider(0.0)], &[(0x29, 2.0)]));
+    }
+
+    /// 0x00737050 with +0x114 below 0 (JL at 0x0073705D): no Beard slider is no beard.
+    #[test]
+    fn handle_message_char_gen_update_beard_message_without_a_beard_slider_is_no_beard() {
+        let mut other = beard_slider(3.0);
+        other.id = 0x29;
+        assert!(!bearded(&[other], &[]));
+        assert!(!bearded(&[], &[]));
+    }
+
+    /// 0x00737050 switches only groups 5 and 6.
+    #[test]
+    fn handle_message_char_gen_update_beard_message_switches_only_groups_5_and_6() {
+        assert_eq!(BEARD_GROUPS, [5, 6]);
+        for beard in [false, true] {
+            let enabled = group_enabled(beard);
+            for (g, e) in enabled.iter().enumerate() {
+                if !BEARD_GROUPS.contains(&g) {
+                    assert_eq!(e, "1");
+                }
+            }
         }
     }
 
