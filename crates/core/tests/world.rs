@@ -396,7 +396,7 @@ mod controller {
         /// Fixture: where the placeable stands, within the walker's reach.
         const PLACEABLE_AT: [f32; 3] = [1.5, 0.0, 0.0];
         w.add(paragon_core::ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
-        paragon_core::rebuild_creature_trees(&mut w, &|_, _, _| true);
+        paragon_core::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| paragon_core::RoomMask::ALL);
         let after = met(&mut w);
         assert!(after.contains(&[1.0, 0.0, 0.0]));
         assert!(!after.contains(&PLACEABLE_AT));
@@ -410,7 +410,7 @@ mod controller {
         let walker = creature(&mut w, area, 0, [0.0; 3]);
         let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
         let blocking = |w: &mut paragon_core::World| {
-            paragon_core::rebuild_creature_trees(w, &|_, _, _| true);
+            paragon_core::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| paragon_core::RoomMask::ALL);
             let f = Functions::new(w);
             obstacles(&f, walker, &HashMap::new(), [1.0, 0.0]).len()
         };

@@ -6,6 +6,7 @@
 
 use crate::combat::hostile_to;
 use crate::vm::events::{EventData, Queued};
+use crate::world::rooms::RoomMask;
 use crate::world::{ObjectType, World};
 
 /// script.ldf's `EVENT_TYPE_PERCEPTION_APPEAR` and `_DISAPPEAR`.
@@ -64,9 +65,9 @@ fn partition_at(list: &[Member], axis: usize, split: f32, limit: usize) -> (Vec<
 /// by distance nor by id: whoever the walk meets first is announced first, and a creature's first combat round is run on
 /// its first hostile APPEAR (#304: vanilla's hurlocks go for Shale, met first, though the hero is nearer and more hated).
 /// The exe's nodes are linked lists in the two sort orders (`KDCreatureNode::LinkSorted` 0x0067A270 links each node to the
-/// next on x or on y); the sorted vectors of [`KdTree::build`] hold the same orders. A branch's room masks
-/// (`KDCreatureBranch::GetNodeMasks` 0x0067E420: a leaf's creature's room's mask, a branch's own) only prune a walk, which
-/// `update`'s `view` does by the rooms themselves.
+/// next on x or on y); the sorted vectors of [`KdTree::build`] hold the same orders. A branch keeps the rooms seen from
+/// the rooms its creatures stood in when it was built ([`KdTree::get_node_masks`]), and a walk passes it by where the
+/// asker's room sees none of them.
 #[derive(Debug)]
 enum KdTree {
     /// A creature's id, its place and whether the walk may take it: the flags the rebuild kept (dead, bit 0, and active,
@@ -75,6 +76,9 @@ enum KdTree {
     Branch {
         axis: usize,
         split: f32,
+        /// The branch's room mask (+0x18), of which `KDCreatureBranch::Set` (0x0067F960) fills the second half alone
+        /// (+0x28..+0x34): the rooms either child's mask holds ([`KdTree::get_node_masks`]), as of the build.
+        rooms: RoomMask,
         left: Box<KdTree>,
         right: Box<KdTree>,
     },
@@ -92,14 +96,15 @@ impl KdTree {
     /// object joins), which `items` comes in ([`Object::area_joined`](crate::Object::area_joined)); over 32 the introsort's
     /// own order of ties (0x00686D3D).
     /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
-    fn build(items: Vec<Member>, axis: usize) -> Option<KdTree> {
+    /// `room` is a creature's room's mask as the build finds it ([`RoomsSeen`]), which the branches keep.
+    fn build(items: Vec<Member>, axis: usize, room: &dyn Fn(u32) -> RoomMask) -> Option<KdTree> {
         // The two lists the exe keeps, each in its own sort order (0x00686C10), sorted from the member vector's order.
         let sorted = |axis: usize| {
             let mut list = items.clone();
             crate::msvc_sort::sort(&mut list, |a: &Member, b: &Member| a.1[axis] < b.1[axis]); // CALL 0x00680C00, 0x00680CF0
             list
         };
-        KdTree::build_creature_tree_node(sorted(1), sorted(0), axis)
+        KdTree::build_creature_tree_node(sorted(1), sorted(0), axis, room)
     }
 
     /// `CCArea::BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist, axis): the working list is the axis's own; one member is
@@ -107,8 +112,15 @@ impl KdTree {
     /// always goes left, then those below `(last - first) * 0.5 + first`), takes the left tail's coordinate as its split, and
     /// partitions the other axis's list at that split with the left count as its limit ([`partition_at`], 0x00685D95): that
     /// list's left set is the first nodes at or below the split in its own order, which is the working list's left set
-    /// except where members tie on the split coordinate.
-    fn build_creature_tree_node(ylist: Vec<Member>, xlist: Vec<Member>, axis: usize) -> Option<KdTree> {
+    /// except where members tie on the split coordinate. The branch is then set (`KDCreatureBranch::Set` 0x0067F960, with
+    /// its two children made): its mask takes the rooms of both children's ([`KdTree::get_node_masks`], ORed in at
+    /// 0x0067F99D-0x0067F9D2).
+    fn build_creature_tree_node(
+        ylist: Vec<Member>,
+        xlist: Vec<Member>,
+        axis: usize,
+        room: &dyn Fn(u32) -> RoomMask,
+    ) -> Option<KdTree> {
         let work = if axis == 0 { &xlist } else { &ylist };
         match work.len() {
             0 => None,
@@ -126,21 +138,40 @@ impl KdTree {
                 } else {
                     ((left_work, left_other), (right_work, right_other))
                 };
+                let left = KdTree::build_creature_tree_node(left.0, left.1, 1 - axis, room)?;
+                let right = KdTree::build_creature_tree_node(right.0, right.1, 1 - axis, room)?;
                 Some(KdTree::Branch {
                     axis,
                     split,
-                    left: Box::new(KdTree::build_creature_tree_node(left.0, left.1, 1 - axis)?),
-                    right: Box::new(KdTree::build_creature_tree_node(right.0, right.1, 1 - axis)?),
+                    rooms: RoomMask(left.get_node_masks(room).0 | right.get_node_masks(room).0),
+                    left: Box::new(left),
+                    right: Box::new(right),
                 })
             }
         }
     }
 
+    /// `KDCreatureBranch::GetNodeMasks` (0x0067E420): the room mask of a node, as `KDCreatureBranch::Set` (0x0067F960)
+    /// asks it of each child. A branch's is its own (+0x18, copied at 0x0067E445). A leaf's is its creature's room's
+    /// (the room +0x41C names, its mask at +0x278, copied at 0x0067E4AA), read when it is asked, which is the build; no
+    /// room at all for a creature in none (0x0067E499). `room` answers that for a creature ([`RoomsSeen`]).
+    ///
+    /// Of the mask's two halves the exe copies both, and Set keeps the second alone (the rooms the room sees, +0x10): the
+    /// first (the room's own bit) is read by no one after the copy, so it is not carried here.
+    fn get_node_masks(&self, room: &dyn Fn(u32) -> RoomMask) -> RoomMask {
+        match self {
+            KdTree::Branch { rooms, .. } => *rooms,
+            KdTree::Leaf(id, ..) => room(*id),
+        }
+    }
+
     /// The sphere query's walk, `CCArea::SpatialQueryNode` 0x00685B50: a branch goes first to the centre's side (right
     /// when the centre is past the split, else left), then to the other only when the split is within the radius; a leaf
-    /// is taken within the radius (3D, inclusive). The branches' room masks (0x0067A400) only prune: the rooms are
-    /// `update`'s `view`.
-    fn walk(&self, centre: [f32; 3], radius: f32, out: &mut Vec<u32>) {
+    /// is taken within the radius (3D, inclusive). A branch whose mask shares no room with `query`, the rooms the asker's
+    /// room sees (the second halves of both, `RoomMask::IntersectsRoomMask` 0x0067A400 at 0x00685C10), is passed by with
+    /// all under it (0x00685C17), before its split is looked at. A leaf's own room test (0x0067A3C0, on the creature's
+    /// room as it is now) is the callers' `view`.
+    fn walk(&self, query: RoomMask, centre: [f32; 3], radius: f32, out: &mut Vec<u32>) {
         match self {
             KdTree::Leaf(id, at, live) => {
                 if *live && distance_squared(*at, centre) <= radius * radius {
@@ -150,14 +181,18 @@ impl KdTree {
             KdTree::Branch {
                 axis,
                 split,
+                rooms,
                 left,
                 right,
             } => {
+                if rooms.0 & query.0 == 0 {
+                    return;
+                }
                 let gap = split - centre[*axis];
                 let (near, far) = if gap < 0.0 { (right, left) } else { (left, right) };
-                near.walk(centre, radius, out);
+                near.walk(query, centre, radius, out);
                 if gap * gap <= radius * radius {
-                    far.walk(centre, radius, out);
+                    far.walk(query, centre, radius, out);
                 }
             }
         }
@@ -191,6 +226,12 @@ impl SceneCreatures {
     }
 }
 
+/// What the host answers for a creature's room, for the creature trees: the rooms that room sees, the second half of its
+/// mask (room +0x288: the room's own bit and those of its visibility list, `IRoomLayout::BuildVisibilityMasks`
+/// 0x00A28FC0; every bit for a terrain chunk, 0x00A29097), as the creature stands now. No bit for a creature in no room
+/// (+0x41C null). [`RoomMask::ALL`] where the host has no rooms.
+pub type RoomsSeen<'a> = &'a dyn Fn(&World, u32) -> RoomMask;
+
 /// The rebuild, from scratch, once a frame: `World_Update` (0x0064B010, at 0x0064B05F) before the creatures' updates, not
 /// while paused, in whatever game mode, of the controlled creature's area alone (`GetControlledCreatureArea` gates it,
 /// 0x00686C31; World_Update's own caller is 0x005D6B30): every other area keeps the tree it was last built with. The members are the creatures in a room (`view` of
@@ -198,7 +239,8 @@ impl SceneCreatures {
 /// inactive are built in, as they shape its splits; each leaf keeps whether it is alive and active as of now. They are taken
 /// in the member vector's order, the order they joined the area ([`crate::Object::area_joined`]), which the sorts' ties keep.
 /// [`perceive_with`] does it at its head, and the host does it itself where it does not perceive (a conversation).
-pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool) {
+/// `rooms` gives each member's room's mask as it stands now, which the branches keep until the next rebuild.
+pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
     // Every creature of every area, room or none, in id order: the area's scene's creatures, whose controllers a walker's
     // move meets (crate::movement::obstacles); the same pass as the tree's, once a frame.
     let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
@@ -225,7 +267,8 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
             Some((id, o.position, o.active && !world.creature_dead(id)))
         })
         .collect();
-    match KdTree::build(items, 0) {
+    let tree = KdTree::build(items, 0, &|id| rooms(world, id));
+    match tree {
         Some(tree) => {
             world.creature_trees.0.insert(area, tree);
         }
@@ -237,11 +280,12 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
 
 /// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order (`CCArea::SpatialQuerySphere`
 /// 0x00686F70: the leaves alive and active when the tree was rebuilt), for the commands that ask the area directly
-/// (`GetClusterCenter` 0x00671980). None where the area has no tree (0x00686F70 walks only a set root).
-pub fn creatures_near(world: &World, area: u32, centre: [f32; 3], radius: f32) -> Vec<u32> {
+/// (`GetClusterCenter` 0x00671980). None where the area has no tree (0x00686F70 walks only a set root). `query` is the
+/// mask of the room the query is made from (its first argument, a room's +0x278: [`RoomsSeen`]'s answer for it).
+pub fn creatures_near(world: &World, area: u32, query: RoomMask, centre: [f32; 3], radius: f32) -> Vec<u32> {
     let mut met = Vec::new();
     if let Some(tree) = world.creature_trees.0.get(&area) {
-        tree.walk(centre, radius, &mut met);
+        tree.walk(query, centre, radius, &mut met);
     }
     met
 }
@@ -711,11 +755,16 @@ pub struct PerceptionFrame {
 
 /// The head of a frame's perception: the creature trees rebuilt before the creatures' updates and in every mode
 /// (World_Update's, [`rebuild_creature_trees`]), then, where the mode perceives (explore and combat alone,
-/// `GameMode::perceives`, 0x006B89B0), what each creature's [`perceive_one`] takes. `view` is as [`perceive_with`]'s.
-pub fn begin_perception(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool) -> Option<PerceptionFrame> {
+/// `GameMode::perceives`, 0x006B89B0), what each creature's [`perceive_one`] takes. `view` is as [`perceive_with`]'s,
+/// `rooms` as [`rebuild_creature_trees`]'.
+pub fn begin_perception(
+    world: &mut World,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    rooms: RoomsSeen<'_>,
+) -> Option<PerceptionFrame> {
     let frame_ms = ((world.now - world.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
     world.perceive_clock = world.now;
-    rebuild_creature_trees(world, view);
+    rebuild_creature_trees(world, view, rooms);
     if !world.interface.game_mode.perceives() {
         return None;
     }
@@ -741,12 +790,14 @@ pub fn begin_perception(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bo
 
 /// One creature's perception at its turn in the world pass (`UpdatePerception` 0x006B89B0, from `CCCreature::Update`'s
 /// Combatant block): what it queues (APPEAR, DISAPPEAR) is queued in the exe's order, for the next frame's drain. `view`
-/// and `sight` are as [`perceive_with`]'s.
+/// and `sight` are as [`perceive_with`]'s; `rooms` gives the perceiver's room's mask at its turn, which its newcomers'
+/// query is made with (its room +0x278, 0x006B8674).
 pub fn perceive_one(
     world: &mut World,
     frame: &PerceptionFrame,
     id: u32,
     view: &dyn Fn(&World, u32, u32) -> bool,
+    rooms: RoomsSeen<'_>,
     sight: &dyn Fn(&World, u32, u32) -> bool,
 ) {
     if frame.candidates.binary_search(&id).is_err() {
@@ -759,7 +810,7 @@ pub fn perceive_one(
         &frame.candidates,
         &trees.0,
         (frame.frame_ms, &frame.tracking),
-        view,
+        (view, rooms),
         sight,
     );
     world.creature_trees = trees;
@@ -778,12 +829,14 @@ pub(crate) fn perceive_with(
     view: &dyn Fn(&World, u32, u32) -> bool,
     sight: &dyn Fn(&World, u32, u32) -> bool,
 ) {
-    let Some(frame) = begin_perception(world, view) else {
+    // No room masks in a test of the loop: every room taken as seeing every room, so no branch is passed by.
+    let rooms = |_: &World, _: u32| RoomMask::ALL;
+    let Some(frame) = begin_perception(world, view, &rooms) else {
         return;
     };
     for id in world.update_order() {
         if crate::world_update::turn_of(world, id).is_some_and(|t| t.combatant_block) {
-            perceive_one(world, &frame, id, view, sight);
+            perceive_one(world, &frame, id, view, &rooms, sight);
         }
     }
 }
@@ -808,7 +861,7 @@ fn update(
     candidates: &[u32],
     trees: &std::collections::HashMap<u32, KdTree>,
     (frame_ms, party): (f32, &Survival),
-    view: &dyn Fn(&World, u32, u32) -> bool,
+    (view, rooms): (&dyn Fn(&World, u32, u32) -> bool, RoomsSeen<'_>),
     sight: &dyn Fn(&World, u32, u32) -> bool,
 ) {
     let Some(me) = world.get(perceiver) else { return };
@@ -939,7 +992,7 @@ fn update(
     }
     let mut met = Vec::new();
     if let Some(tree) = trees.get(&area) {
-        tree.walk(at, query_range, &mut met);
+        tree.walk(rooms(world, perceiver), at, query_range, &mut met);
     }
     for o in met.into_iter().filter(|o| candidates.binary_search(o).is_ok()) {
         if o == perceiver || world.get(perceiver).is_some_and(|p| p.creature.perceived.contains(&o)) {
@@ -1685,14 +1738,15 @@ mod tests {
                 (3, [4.0, 0.0, 0.0], true),
             ],
             0,
+            &|_| RoomMask::ALL,
         )
         .unwrap();
         let mut met = Vec::new();
-        tree.walk([6.0, 0.0, 0.0], 20.0, &mut met);
+        tree.walk(RoomMask::ALL, [6.0, 0.0, 0.0], 20.0, &mut met);
         assert_eq!(met, [2, 1, 3]);
         // The far side is left when its split is beyond the radius, and a leaf beyond it is not taken.
         met.clear();
-        tree.walk([9.0, 0.0, 0.0], 4.5, &mut met);
+        tree.walk(RoomMask::ALL, [9.0, 0.0, 0.0], 4.5, &mut met);
         assert_eq!(met, [2]);
     }
 
@@ -1708,7 +1762,7 @@ mod tests {
             (2, [5.0, 9.0, 0.0], true),
             (3, [5.0, 1.0, 0.0], true),
         ];
-        let tree = KdTree::build(items, 0).unwrap();
+        let tree = KdTree::build(items, 0, &|_| RoomMask::ALL).unwrap();
         // x ties: the first of the x list (1) goes left, the others right. The y list's first (3) goes left in its own list, so
         // the left child (one member) is 3 and the right child's members are 1 and 2.
         let KdTree::Branch { left, .. } = &tree else { panic!() };
@@ -1735,16 +1789,16 @@ mod tests {
         for c in [near, far] {
             w.get_mut(c).unwrap().active = true;
         }
-        rebuild_creature_trees(&mut w, &|_, _, _| true);
-        assert!(creatures_near(&w, here, SPOT, REACH).contains(&near));
-        assert!(creatures_near(&w, OTHER_AREA, SPOT, REACH).is_empty());
+        rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
+        assert!(creatures_near(&w, here, RoomMask::ALL, SPOT, REACH).contains(&near));
+        assert!(creatures_near(&w, OTHER_AREA, RoomMask::ALL, SPOT, REACH).is_empty());
         // The hero goes to the other area: its tree is built, and the first area's is kept as it was.
         crate::world::add_to_object_lists(&mut w, hero, OTHER_AREA);
         w.get_mut(near).unwrap().position = AWAY;
-        rebuild_creature_trees(&mut w, &|_, _, _| true);
-        assert!(creatures_near(&w, OTHER_AREA, SPOT, REACH).contains(&far));
+        rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
+        assert!(creatures_near(&w, OTHER_AREA, RoomMask::ALL, SPOT, REACH).contains(&far));
         assert!(
-            creatures_near(&w, here, SPOT, REACH).contains(&near),
+            creatures_near(&w, here, RoomMask::ALL, SPOT, REACH).contains(&near),
             "the old area's tree is stale"
         );
     }
@@ -1771,15 +1825,138 @@ mod tests {
         for c in [first_id, second_id] {
             w.get_mut(c).unwrap().active = true;
         }
-        rebuild_creature_trees(&mut w, &|_, _, _| true);
-        let by_join = KdTree::build(vec![(second_id, SPOT, true), (first_id, SPOT, true)], 0).unwrap();
+        rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| RoomMask::ALL);
+        let by_join = KdTree::build(vec![(second_id, SPOT, true), (first_id, SPOT, true)], 0, &|_| {
+            RoomMask::ALL
+        })
+        .unwrap();
         let mut expected = Vec::new();
-        by_join.walk(SPOT, REACH, &mut expected);
-        let met: Vec<u32> = creatures_near(&w, here, SPOT, REACH)
+        by_join.walk(RoomMask::ALL, SPOT, REACH, &mut expected);
+        let met: Vec<u32> = creatures_near(&w, here, RoomMask::ALL, SPOT, REACH)
             .into_iter()
             .filter(|c| [first_id, second_id].contains(c))
             .collect();
         assert_eq!(met, expected);
+    }
+
+    /// Four creatures in the hero's area, two near the origin and two ten metres up x, the hero left out of the tree (in
+    /// no room): the root's split on x (the middle of 0 and 11) puts each pair alone under its own branch. Returns the
+    /// world, the area, the near pair and the far pair.
+    fn two_pairs() -> (World, u32, [u32; 2], [u32; 2]) {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let mut at = |place: [f32; 3]| {
+            let c = w.add(ObjectType::Creature, "c", "c", here, place);
+            w.get_mut(c).unwrap().active = true;
+            c
+        };
+        let near = [at([0.0, 0.0, 0.0]), at([1.0, 1.0, 0.0])];
+        let far = [at([10.0, 0.0, 0.0]), at([11.0, 1.0, 0.0])];
+        (w, here, near, far)
+    }
+
+    /// Fixture: the middle of the four of [`two_pairs`], and a reach over them all.
+    const AMID: [f32; 3] = [5.0, 0.0, 0.0];
+    const OVER_ALL: f32 = 100.0;
+
+    /// The tree of [`two_pairs`] rebuilt with each creature's room's mask from `rooms`, every creature but the hero in a room.
+    fn rebuilt(w: &mut World, rooms: &dyn Fn(u32) -> RoomMask) {
+        let hero = w.hero();
+        rebuild_creature_trees(w, &move |_, id, _| id != hero, &|_, id| rooms(id));
+    }
+
+    /// The creatures a query made with `query` meets, sorted.
+    fn met_with(w: &World, here: u32, query: RoomMask) -> Vec<u32> {
+        let mut met = creatures_near(w, here, query, AMID, OVER_ALL);
+        met.sort_unstable();
+        met
+    }
+
+    /// `KDCreatureBranch::GetNodeMasks` (0x0067E420): a branch's mask is its own (0x0067E445), which holds the rooms of
+    /// all under it, so the root lets through a query that shares a room with one creature two levels down alone, and the
+    /// walk reaches that creature's branch.
+    #[test]
+    fn get_node_masks_0x0067e420_a_branch_hands_up_the_rooms_of_every_creature_under_it() {
+        let (mut w, here, near, far) = two_pairs();
+        // Each creature in a room of its own that sees itself alone.
+        let all = [near[0], near[1], far[0], far[1]];
+        let own = move |id: u32| RoomMask::from_index(all.iter().position(|&c| c == id).map_or(-1, |i| i as i32));
+        rebuilt(&mut w, &own);
+        let met = met_with(&w, here, own(far[1]));
+        assert!(
+            met.contains(&far[1]),
+            "the root holds the room of a leaf under its right branch"
+        );
+        assert!(!met.contains(&near[0]) && !met.contains(&near[1]));
+    }
+
+    /// GetNodeMasks: a leaf's mask is its creature's room's (+0x41C, the room's +0x278, 0x0067E4AA), so a branch holds
+    /// the rooms seen from its creatures' rooms: a query sharing none of them passes the branch and both its leaves by,
+    /// and one sharing a room with either leaf goes into it.
+    #[test]
+    fn get_node_masks_0x0067e420_a_leaf_gives_its_creatures_rooms_mask() {
+        let (mut w, here, near, far) = two_pairs();
+        let (hall, cellar, attic) = (
+            RoomMask::from_index(0),
+            RoomMask::from_index(1),
+            RoomMask::from_index(2),
+        );
+        rebuilt(&mut w, &move |id| if near.contains(&id) { hall } else { cellar });
+        assert_eq!(met_with(&w, here, hall), near);
+        assert_eq!(met_with(&w, here, cellar), far);
+        assert!(met_with(&w, here, attic).is_empty());
+        assert_eq!(met_with(&w, here, RoomMask(hall.0 | cellar.0)).len(), 4);
+    }
+
+    /// GetNodeMasks: a creature in no room (+0x41C null, 0x0067E499) gives an all-zero mask, so a branch over such leaves
+    /// alone holds no room and is passed by whatever the query's mask.
+    #[test]
+    fn get_node_masks_0x0067e420_a_creature_in_no_room_gives_no_room() {
+        let (mut w, here, near, _) = two_pairs();
+        rebuilt(&mut w, &move |id| {
+            if near.contains(&id) {
+                RoomMask::ALL
+            } else {
+                RoomMask::default()
+            }
+        });
+        assert_eq!(met_with(&w, here, RoomMask::ALL), near);
+    }
+
+    /// GetNodeMasks reads the creature's room when it is asked, at the build (`KDCreatureBranch::Set` 0x0067F960), and the
+    /// branch keeps it: a pair whose room changes after the rebuild is still passed by, or met, by the room it had, until
+    /// the next rebuild.
+    #[test]
+    fn get_node_masks_0x0067e420_reads_the_rooms_as_they_are_at_the_build() {
+        let (mut w, here, near, far) = two_pairs();
+        let (hall, cellar) = (RoomMask::from_index(0), RoomMask::from_index(1));
+        rebuilt(&mut w, &move |id| if near.contains(&id) { hall } else { cellar });
+        // The far pair walks into the hall: no rebuild yet, so the tree still has it in the cellar.
+        assert_eq!(met_with(&w, here, hall), near);
+        assert_eq!(met_with(&w, here, cellar), far);
+        rebuilt(&mut w, &move |_| hall);
+        assert_eq!(met_with(&w, here, hall).len(), 4);
+        assert!(met_with(&w, here, cellar).is_empty());
+    }
+
+    /// The masks GetNodeMasks gives the branches against a perceiver's query (`FindPerceptionNewcomers` 0x006B8540, made
+    /// with the perceiver's room's mask at its turn, 0x006B8674): a pair under a branch whose rooms the perceiver's room
+    /// sees none of is not met, though each leaf's own room test would pass; with a mask that shares a room, it is.
+    #[test]
+    fn get_node_masks_0x0067e420_a_perceivers_query_passes_by_a_branch_of_unseen_rooms() {
+        // The hero and me at x 0, the two friends at x 10 and 11: the root's split puts the friends alone on its right.
+        let (mut w, area, me, friend) = setup(0, [10.0, 0.0, 0.0]);
+        let second = w.add(ObjectType::Creature, "s", "s", area, [11.0, 1.0, 0.0]);
+        w.get_mut(second).unwrap().state.insert("group", 0);
+        let (hall, cellar) = (RoomMask::from_index(0), RoomMask::from_index(1));
+        let apart = move |_: &World, id: u32| if id == friend || id == second { cellar } else { hall };
+        let frame = begin_perception(&mut w, SEE, &apart).unwrap();
+        perceive_one(&mut w, &frame, me, SEE, &apart, SEE);
+        assert!(!perceives(&w, me, friend) && !perceives(&w, me, second));
+        // At its next turn the perceiver's room sees the cellar too; the tree is the same.
+        let sees_both = move |_: &World, _: u32| RoomMask(hall.0 | cellar.0);
+        perceive_one(&mut w, &frame, me, SEE, &sees_both, SEE);
+        assert!(perceives(&w, me, friend) && perceives(&w, me, second));
     }
 
     /// Creatures at `places`, joining the hero's area in that order, the tree rebuilt without the hero (in no room), and the
@@ -1797,8 +1974,8 @@ mod tests {
                 c
             })
             .collect();
-        rebuild_creature_trees(&mut w, &move |_, id, _| id != hero);
-        let met = creatures_near(&w, here, [-100.0, -100.0, 0.0], 1000.0);
+        rebuild_creature_trees(&mut w, &move |_, id, _| id != hero, &|_, _| RoomMask::ALL);
+        let met = creatures_near(&w, here, RoomMask::ALL, [-100.0, -100.0, 0.0], 1000.0);
         (ids, met)
     }
 

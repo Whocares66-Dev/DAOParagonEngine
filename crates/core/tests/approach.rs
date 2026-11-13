@@ -232,7 +232,7 @@ fn creatures_in_the_way_come_in_the_trees_walk_order() {
         w.get_mut(c).unwrap().active = true;
     }
     let see = |_: &paragon_core::World, _: u32, _: u32| true;
-    paragon_core::rebuild_creature_trees(&mut w, &see);
+    paragon_core::rebuild_creature_trees(&mut w, &see, &|_, _| paragon_core::RoomMask::ALL);
     let f = paragon_core::Functions::new(&mut w);
     // The root splits x at -0.9 (the left tail), the query centre is past it: the right side first, whose y split puts the
     // centre's own leaf, then the east one; the west leaf last. By id it would be west, east.

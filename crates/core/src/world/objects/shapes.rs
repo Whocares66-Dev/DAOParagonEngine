@@ -235,8 +235,13 @@ impl Functions<'_> {
         // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
         // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
         // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
+        // The query is made with the mask of the creator's room (`GetRoomById` of its +0x150, +0x278, 0x00671BD2).
+        let query = self
+            .data
+            .and_then(|d| d.rooms_seen(self.world, creator))
+            .unwrap_or(crate::RoomMask::ALL);
         let found: Vec<(u32, [f32; 3], bool, bool)> =
-            crate::combat::perception::creatures_near(self.world, area, at, range)
+            crate::combat::perception::creatures_near(self.world, area, query, at, range)
                 .into_iter()
                 .filter_map(|id| self.world.get(id).map(|o| (id, o)))
                 .filter(|&(_, o)| {

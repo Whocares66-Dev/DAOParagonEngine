@@ -818,11 +818,14 @@ fn update_aim(
             // Pass 2 (0x00710E09): the creatures come only from the room query about the aim's centre, which is not made where
             // there is no room at the centre (0x00710DD7: `RoomAt` none returns); `creatures_near` is the area's tree
             // (`SpatialQuerySphere` 0x00686F70: the 3-D distance inclusive, the leaves alive and active), the rooms its `view`.
-            let queried = if ground.as_ref().is_none_or(|g| g.room_at(mark.at.to_array()).is_some()) {
-                paragon_core::creatures_near(w, area_of, mark.at.to_array(), reach_of_query)
-            } else {
-                Vec::new()
+            // It is made with that room's mask (its +0x278, 0x00710E14).
+            let query = match ground.as_ref() {
+                Some(g) => g.room_at(mark.at.to_array()).map(|room| g.seen_from(room)),
+                None => Some(paragon_core::RoomMask::ALL),
             };
+            let queried = query.map_or_else(Vec::new, |query| {
+                paragon_core::creatures_near(w, area_of, query, mark.at.to_array(), reach_of_query)
+            });
             // Pass 1 (0x00710C83) tests every object of the area that is no creature, active or not; of those only a placeable
             // ever glows (glow.rs).
             let candidates = w.ids().into_iter().filter(|id| {

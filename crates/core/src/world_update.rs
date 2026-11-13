@@ -43,6 +43,11 @@ pub trait CreatureHost {
     fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
         true
     }
+    /// The rooms a creature's room sees ([`crate::combat::perception::RoomsSeen`]), which the creature trees' branches
+    /// keep at the rebuild (`KDCreatureBranch::GetNodeMasks` 0x0067E420) and a perceiver's query is made with (0x006B8674).
+    fn rooms_seen(&self, _world: &World, _id: u32) -> crate::RoomMask {
+        crate::RoomMask::ALL
+    }
     /// Whether the first creature sees the second: the room walk (0x00687EC0) and the eye-to-eye ray (0x0067C530).
     fn sees(&self, _world: &World, _a: u32, _b: u32) -> bool {
         true
@@ -96,10 +101,11 @@ pub fn begin(
         return None;
     }
     let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
+    let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
     let perception = if perceives {
-        crate::combat::perception::begin_perception(world, &view)
+        crate::combat::perception::begin_perception(world, &view, &rooms)
     } else {
-        crate::combat::perception::rebuild_creature_trees(world, &view);
+        crate::combat::perception::rebuild_creature_trees(world, &view, &rooms);
         None
     };
     crate::ai_slice::begin_frame(world, frame_ms, loading).then_some(Frame { frame_ms, perception })
@@ -190,7 +196,8 @@ pub fn statue_block(f: &mut Functions<'_>, frame: &Frame, turn: Turn, host: &dyn
     {
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
-        crate::combat::perception::perceive_one(f.world, perception, id, &view, &sight);
+        let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
+        crate::combat::perception::perceive_one(f.world, perception, id, &view, &rooms, &sight);
     }
     if !turn.statue_block {
         return;

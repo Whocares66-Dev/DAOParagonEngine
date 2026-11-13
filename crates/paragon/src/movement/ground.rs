@@ -113,6 +113,10 @@ pub struct GroundScene {
     /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
     /// the layout could not be read, and then the room test passes everyone.
     sees: HashMap<i32, Vec<i32>>,
+    /// Each room's index (`CRoom::GetIndex` 0x005D33D0, the bit it has in a room mask): its place in the layout's room
+    /// list, as `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) makes the rooms, index by index. INFERRED: that the
+    /// `.arl`'s list is in the order of the exe's cells (`GetRoomIdOfCell`).
+    index: HashMap<i32, i32>,
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     connects: HashMap<i32, Vec<i32>>,
     /// A creature's room as last cast, with the position it was cast at.
@@ -278,6 +282,12 @@ impl Ground {
                 collision: RwLock::new(collision),
                 sdk_controller: std::env::var("PARAGON_CONTROLLER").as_deref() != Ok("dao"),
                 sees: sees_connects.0,
+                index: layout
+                    .iter()
+                    .flat_map(|l| l.rooms.iter())
+                    .zip(0..)
+                    .map(|((id, _), i)| (*id, i))
+                    .collect(),
                 connects: sees_connects.1,
                 rooms: Mutex::default(),
                 install: Some(install.clone()),
@@ -828,6 +838,34 @@ impl Ground {
         self.0.chunked || from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
     }
 
+    /// The rooms a room sees, as its mask holds them (room +0x288, the half `KDCreatureBranch::Set` 0x0067F960 keeps of
+    /// what `KDCreatureBranch::GetNodeMasks` 0x0067E420 hands it, and the half a query of the creature tree is made
+    /// with): `IRoomLayout::BuildVisibilityMasks` (0x00A28FC0) gives a room its own bit (`RoomMask::SetOwn` of its index,
+    /// 0x00A29030) and the bit of each room of its visibility list that the layout holds (0x00A29050: one it does not
+    /// hold is skipped). Every bit for a terrain chunk and for the layout chunk, which are built with no layout to look
+    /// a list up in (0x00A29097, from 0x005C8EFE and `LoadLayoutChunk` 0x005C82C0), and where the level has no room list
+    /// (as [`Ground::views`] passes everyone there).
+    pub fn seen_from(&self, room: i32) -> paragon_core::RoomMask {
+        use paragon_core::RoomMask;
+        if self.0.sees.is_empty() || self.0.chunked || room == crate::world::rooms::LAYOUT_CHUNK {
+            return RoomMask::ALL;
+        }
+        let index = |id: &i32| self.0.index.get(id).copied();
+        let own = index(&room).map_or(RoomMask::default(), |i| RoomMask::set_own(i).1);
+        let listed = self.0.sees.get(&room).into_iter().flatten().filter_map(index);
+        RoomMask(listed.fold(own.0, |mask, i| mask | RoomMask::from_index(i).0))
+    }
+
+    /// [`Ground::seen_from`] a creature's room as it stands now ([`paragon_core::RoomsSeen`]); no room for a creature in
+    /// none (`GetNodeMasks` 0x0067E499).
+    pub fn rooms_seen(&self, world: &paragon_core::World, id: u32) -> paragon_core::RoomMask {
+        if self.0.sees.is_empty() {
+            return paragon_core::RoomMask::ALL;
+        }
+        self.room_of(world, id)
+            .map_or_else(Default::default, |room| self.seen_from(room))
+    }
+
     /// The room walk the newcomer scan asks of a hostile candidate (0x006B8540, at 0x006B88B5-0x006B88C8): where the
     /// perceiver's room number (room +0x14) differs from the candidate's (+0x150), 0x00687EC0(perceiver's room, the
     /// candidate's number) must pass ([`crate::world::rooms::room_test`], `blocked` saying the registered doors between two
@@ -1280,6 +1318,7 @@ mod tests {
             collision: RwLock::new(Collision::new()),
             chunked,
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
+            index: sees.iter().zip(0..).map(|((r, _), i)| (*r, i)).collect(),
             connects: HashMap::default(),
             rooms: Mutex::default(),
             install: None,

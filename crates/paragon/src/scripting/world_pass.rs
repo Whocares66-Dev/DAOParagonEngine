@@ -114,6 +114,11 @@ impl CreatureHost for Host<'_> {
     fn views(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
         self.ground.is_none_or(|g| g.views(world, a, b))
     }
+    // The rooms a creature's room sees (ground.rs `rooms_seen`); every room where the level has no collision.
+    fn rooms_seen(&self, world: &paragon_core::World, id: u32) -> paragon_core::RoomMask {
+        self.ground
+            .map_or(paragon_core::RoomMask::ALL, |g| g.rooms_seen(world, id))
+    }
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0, at
     // 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was perceived, and
     // the party tried and failed to reach it for ever). A level with no shapes of its own has the placeables' scene, which

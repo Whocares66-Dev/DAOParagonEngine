@@ -128,8 +128,9 @@ fn melee_ring_clear_body_0x007cbbf0_frees_a_body_only_when_perception_loses_it()
         "the dead body still holds the east: {spot:?}"
     );
     let see = |_: &World, _: u32, _: u32| true;
-    let frame = paragon_core::begin_perception(&mut w, &see).unwrap();
-    paragon_core::perceive_one(&mut w, &frame, target, &see, &see);
+    let rooms = |_: &World, _: u32| paragon_core::RoomMask::ALL;
+    let frame = paragon_core::begin_perception(&mut w, &see, &rooms).unwrap();
+    paragon_core::perceive_one(&mut w, &frame, target, &see, &rooms, &see);
     assert!(!w.get(target).unwrap().creature.perceived.contains(&body));
     refresh(&mut w, target, &RingWalls::open());
     let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();

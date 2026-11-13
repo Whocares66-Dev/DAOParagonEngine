@@ -16,11 +16,18 @@ fn see(_: &World, _: u32, _: u32) -> bool {
     true
 }
 
+/// Every room seen from every room: no branch of the creature tree is passed by.
+fn rooms(_: &World, _: u32) -> paragon_core::RoomMask {
+    paragon_core::RoomMask::ALL
+}
+
 /// One frame's perception, every creature at its turn by id.
 fn perceive(w: &mut World) {
-    let Some(frame) = begin_perception(w, &see) else { return };
+    let Some(frame) = begin_perception(w, &see, &rooms) else {
+        return;
+    };
     for id in w.ids() {
-        perceive_one(w, &frame, id, &see, &see);
+        perceive_one(w, &frame, id, &see, &rooms, &see);
     }
 }
 
@@ -168,10 +175,10 @@ fn find_perception_newcomers_tracks_only_a_trackable_darkspawn() {
             darkspawn: true,
             ..Survival::default()
         };
-        let Some(frame) = begin_perception(&mut w, &see) else {
+        let Some(frame) = begin_perception(&mut w, &see, &rooms) else {
             panic!("no frame")
         };
-        perceive_one(&mut w, &frame, hero, &see, &blind);
+        perceive_one(&mut w, &frame, hero, &see, &rooms, &blind);
         assert_eq!(w.tracked.contains(&ogre), trackable == 1, "Trackable {trackable}");
     }
 }

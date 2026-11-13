@@ -128,8 +128,8 @@ pub use combat::perception::cache_hostility;
 pub use combat::perception::creatures_near;
 pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE};
 pub use combat::perception::{
-    PerceptionFrame, Survival, SurvivalTables, begin_perception, blocks_sight, perceive_one, rebuild_creature_trees,
-    refresh_survival, survival,
+    PerceptionFrame, RoomsSeen, Survival, SurvivalTables, begin_perception, blocks_sight, perceive_one,
+    rebuild_creature_trees, refresh_survival, survival,
 };
 pub use combat::projectile_manager;
 pub use combat::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};

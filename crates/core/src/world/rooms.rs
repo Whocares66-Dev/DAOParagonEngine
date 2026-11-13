@@ -381,6 +381,10 @@ mod tests {
 pub struct RoomMask(pub u128);
 
 impl RoomMask {
+    /// Every room: what `IRoomLayout::BuildVisibilityMasks` (0x00A28FC0) writes for a room with no layout to look its
+    /// list up in (-1 over the whole mask, 0x00A29097), a terrain chunk's and the layout chunk's.
+    pub const ALL: Self = Self(u128::MAX);
+
     /// `RoomMask::FromIndex` (0x0067A440): the one room's bit; none for -1 or an index outside 0..128.
     pub fn from_index(index: i32) -> Self {
         if (0..128).contains(&index) {

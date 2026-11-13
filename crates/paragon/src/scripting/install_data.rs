@@ -355,6 +355,10 @@ impl paragon_core::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.views(world, a, b))
     }
 
+    fn rooms_seen(&self, world: &paragon_core::World, id: u32) -> Option<paragon_core::RoomMask> {
+        crate::movement::ground::current().map(|g| g.rooms_seen(world, id))
+    }
+
     fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
         crate::movement::ground::current().map(|g| g.height(at))
     }

@@ -241,7 +241,12 @@ pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bo
         return Vec::new();
     }
     let reach = crate::combat::attack::per_space(f, mover) + NEAR_PAD;
-    crate::combat::perception::creatures_near(f.world, area, centre, reach)
+    // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
+    let query = f
+        .data
+        .and_then(|d| d.rooms_seen(f.world, mover))
+        .unwrap_or(crate::RoomMask::ALL);
+    crate::combat::perception::creatures_near(f.world, area, query, centre, reach)
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
@@ -822,7 +827,9 @@ mod tests {
             .ints
             .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
         let hidden = creature(&mut world, [-0.5, 0.0, 0.0]);
-        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, o| o != hidden);
+        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, o| o != hidden, &|_, _| {
+            crate::RoomMask::ALL
+        });
         let f = Functions::new(&mut world);
         // Within PerSpace (0.35 without data) + 1.0, inclusive of 1.0 here; not the far one, the placed-dead one or one
         // in a room not seen.

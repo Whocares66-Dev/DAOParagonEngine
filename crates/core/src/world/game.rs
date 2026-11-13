@@ -176,6 +176,12 @@ pub trait Data {
     fn room_views(&self, _world: &crate::World, _a: u32, _b: u32) -> Option<bool> {
         None
     }
+    /// The rooms a creature's room sees, the mask a query of the area's creature tree is made with
+    /// ([`crate::combat::perception::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a room's
+    /// +0x278). None where the host has no rooms (every room is then taken as seen).
+    fn rooms_seen(&self, _world: &crate::World, _id: u32) -> Option<crate::RoomMask> {
+        None
+    }
     /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
     /// (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 (`AsPlaceable`) answers, the placeable itself; empty where the host has no rooms.
     fn object_rooms(&self, _world: &crate::World, _o: u32) -> Vec<i32> {
