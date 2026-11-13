@@ -32,6 +32,11 @@ class Blame(unittest.TestCase):
         log = "error[E0061]: ...\n --> crates\\paragon\\src\\ui\\hud.rs:12:5\n"
         self.assertEqual(train_pick.blame(log, self.rows, files), ["2", "port-b", "c3"])
 
+    def test_a_file_named_while_picking_is_not_an_error(self):
+        log = ("SKIPPED c9 (conflict: crates/core/src/world.rs )\nPASS fmt\nFAIL workspace clippy and tests\n"
+               "thread 't' panicked at crates\\paragon\\src\\ui\\hud.rs:6937:13:\n")
+        self.assertEqual(train_pick.blame(log, self.rows, files), ["2", "port-b", "c3"])
+
     def test_names_none_when_no_batch_or_several_match(self):
         self.assertIsNone(train_pick.blame("FAIL tools tests\n", self.rows, files))
         both = "crates/core/src/world.rs:1\ncrates/paragon/src/ui/hud.rs:2\n"

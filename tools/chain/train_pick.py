@@ -38,8 +38,10 @@ def lane(rows, files=files_of):
 
 
 def blame(log_text, rows, files=files_of):
-    """The one row whose commits touch a file the errors name, or None when none or several do."""
-    named = {p.replace("\\", "/") for p in ERROR_PATH.findall(log_text)}
+    """The one row whose commits touch a file the errors name, or None when none or several do. The errors are what
+    follows the first FAIL: the picking before it names files too (a skipped commit's conflict, the tools a train
+    changes), and train 173242, where one test failed, read those as errors and blamed no batch."""
+    named = {p.replace("\\", "/") for p in ERROR_PATH.findall(log_text[max(log_text.find("\nFAIL "), 0):])}
     hit = [row for row in rows if named & {p for c in row[2:] for p in files(c)}]
     return hit[0] if len(hit) == 1 else None
 

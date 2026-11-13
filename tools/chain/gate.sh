@@ -251,7 +251,9 @@ train)
     # pushes, the rest goes as the next train; if it fails, its first half is tried, and so on down to one line, taken
     # off the queue as the failing batch. Each gate runs master's own tools, taken fresh from origin/master (so the gate
     # is never an older copy). GATE_ONCE overrides the gate (a test's fake).
-    export GATE_QUEUE
+    # train_pick.py reads the commits' files in the gate's worktree: where that was not exported it found none, so no
+    # tool-only line went alone and no batch was blamed (every train to 174134).
+    export GATE_QUEUE GATE_WORKTREE
     mkdir "$GATE_QUEUE.lock" 2>/dev/null || { echo "a train is already running"; exit 0; }
     trap 'rmdir "$GATE_QUEUE.lock"' EXIT
     logs=$(dirname "$GATE_QUEUE")
