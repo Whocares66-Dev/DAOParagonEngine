@@ -321,7 +321,7 @@ fn regions(
 
 /// What `MusicController::PlayTrack` (0x005B70C0) does with a track asked for by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PlayTrack {
+pub(crate) enum PlayTrack {
     /// There is no theme (+0x58 null, 0x005B70C8): nothing is stored or played.
     Refused,
     /// A delay of 0 or less (0x005B70D9): `SetTrack` at once.
@@ -330,7 +330,7 @@ enum PlayTrack {
     After,
 }
 
-fn play_track(theme: bool, delay: f32) -> PlayTrack {
+pub(crate) fn play_track(theme: bool, delay: f32) -> PlayTrack {
     if !theme {
         PlayTrack::Refused
     } else if delay <= 0.0 {

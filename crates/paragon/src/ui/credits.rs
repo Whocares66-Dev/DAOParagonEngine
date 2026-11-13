@@ -100,6 +100,32 @@ pub(crate) fn pregame(
     *in_menu = menu;
 }
 
+/// The theme the credits play at the game's end (the string at 0x00AFED64).
+pub(crate) const END_OF_GAME_CREDITS_THEME: &str = "music/_EndOfGameCredits";
+/// The track the credits play when opened from character creation (the string at 0x00AFED1C).
+pub(crate) const CHARGEN_CREDITS_TRACK: &str = "chargen";
+/// The track the credits play otherwise (the string at 0x00AFED4C).
+pub(crate) const DEFAULT_CREDITS_TRACK: &str = "credits_df";
+
+/// `MusicController::StartCreditsMusic` (0x005BBA20): with the end-of-game flag (+0x94) the theme
+/// [`END_OF_GAME_CREDITS_THEME`] (`SetTheme`, flag false); else, in the theme playing, the track [`CHARGEN_CREDITS_TRACK`]
+/// with +0x95 set or [`DEFAULT_CREDITS_TRACK`] without, at once and not handing back to `main` (`SetTrack(name, 0, 0)`).
+/// The exe skips the track when no theme is set (+0x58 null, 0x005BBA7D); the music system refuses a track then.
+pub(crate) fn start_credits_music(end_credits: bool, chargen: bool) -> MusicCommand {
+    let track = |name: &str| MusicCommand::Track {
+        name: name.into(),
+        return_to_main: false,
+        delay: 0.0,
+    };
+    if end_credits {
+        MusicCommand::Theme(END_OF_GAME_CREDITS_THEME.into())
+    } else if chargen {
+        track(CHARGEN_CREDITS_TRACK)
+    } else {
+        track(DEFAULT_CREDITS_TRACK)
+    }
+}
+
 /// The credits' show and hide (GUICredits slots 6 and 7): the text read as the scene comes, and the music's credits start
 /// and end.
 pub(crate) fn show(
@@ -123,13 +149,7 @@ pub(crate) fn show(
         if t.credits_text.is_none() {
             warn!("credits: no {}", t.credits_name);
         }
-        music.write(if t.end_credits {
-            MusicCommand::Theme("music/_EndOfGameCredits".into())
-        } else if t.credits_chargen {
-            track("chargen")
-        } else {
-            track("credits_df")
-        });
+        music.write(start_credits_music(t.end_credits, t.credits_chargen)); // 0x005BBA20, from GUICredits::OnShow 0x0071FBC0
     } else {
         t.credits_text = None;
         music.write(end_credits_music(&mut t));
@@ -325,5 +345,96 @@ mod tests {
         assert_eq!(t.credits_name, FIXTURE_BASE_FILE);
         assert!(!t.credits_chargen);
         assert!(t.up(Screen::Credits));
+    }
+
+    /// The theme a command sets, or none for any other command.
+    fn theme(c: &MusicCommand) -> Option<&str> {
+        match c {
+            MusicCommand::Theme(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The track a command asks for, with its hand-back flag and delay, or none for any other command.
+    fn track(c: &MusicCommand) -> Option<(&str, bool, f32)> {
+        match c {
+            MusicCommand::Track {
+                name,
+                return_to_main,
+                delay,
+            } => Some((name, *return_to_main, *delay)),
+            _ => None,
+        }
+    }
+
+    /// With the end-of-game flag (+0x94, tested at 0x005BBA46) the theme `music/_EndOfGameCredits` is set
+    /// (`SetTheme`, 0x005BBA6E) and no track is asked for.
+    #[test]
+    fn end_of_game_credits_set_their_theme() {
+        let c = start_credits_music(true, false);
+        assert_eq!(theme(&c), Some(END_OF_GAME_CREDITS_THEME));
+        assert!(track(&c).is_none());
+    }
+
+    /// +0x94 comes first: the chargen flag (+0x95) is not looked at on that branch.
+    #[test]
+    fn end_of_game_credits_ignore_the_chargen_flag() {
+        let c = start_credits_music(true, true);
+        assert_eq!(theme(&c), Some(END_OF_GAME_CREDITS_THEME));
+        assert!(track(&c).is_none());
+    }
+
+    /// The theme is set whether or not a theme plays: the null test of +0x58 (0x005BBA79) is on the other branch alone, and
+    /// a theme command does not go through the track gate.
+    #[test]
+    fn end_of_game_credits_need_no_theme_playing() {
+        let c = start_credits_music(true, false);
+        assert!(matches!(c, MusicCommand::Theme(_)));
+        assert!(track(&c).is_none());
+    }
+
+    /// Credits opened from character creation (+0x95 set, +0x94 clear) ask for the track `chargen` at once, not handing back
+    /// to `main` (`SetTrack(name, 0, 0)` at 0x005BBAAA).
+    #[test]
+    fn chargen_credits_ask_for_the_chargen_track_at_once() {
+        let c = start_credits_music(false, true);
+        assert_eq!(track(&c), Some((CHARGEN_CREDITS_TRACK, false, 0.0)));
+        assert!(theme(&c).is_none());
+    }
+
+    /// With neither flag the track `credits_df` is asked for at once, not handing back to `main` (0x005BBAD7).
+    #[test]
+    fn other_credits_ask_for_the_default_track_at_once() {
+        let c = start_credits_music(false, false);
+        assert_eq!(track(&c), Some((DEFAULT_CREDITS_TRACK, false, 0.0)));
+        assert!(theme(&c).is_none());
+    }
+
+    /// Without +0x94 and with no theme (+0x58 null, JZ at 0x005BBA7D) nothing plays: the track the credits ask for is refused
+    /// by the music system's gate, and with a theme it plays at once.
+    #[test]
+    fn a_credits_track_with_no_theme_playing_does_nothing() {
+        use crate::audio::music::{PlayTrack, play_track};
+        for chargen in [false, true] {
+            let (_, _, delay) = track(&start_credits_music(false, chargen)).expect("a track");
+            assert_eq!(play_track(false, delay), PlayTrack::Refused);
+            assert_eq!(play_track(true, delay), PlayTrack::Now);
+        }
+    }
+
+    /// The start writes no flag: the tree's `end_credits` and `credits_chargen` are as before, and the end (0x005BBB00)
+    /// is what clears +0x94.
+    #[test]
+    fn starting_the_credits_music_leaves_the_flags() {
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.end_credits = true;
+            t.credits_chargen = true;
+        }
+        let t = tree.0.lock().unwrap();
+        start_credits_music(t.end_credits, t.credits_chargen);
+        assert!(t.end_credits);
+        assert!(t.credits_chargen);
     }
 }
