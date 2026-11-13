@@ -1281,6 +1281,45 @@ mod tests {
         assert_eq!(host.printed, ["9"]);
     }
 
+    /// `ClientAIMaster::DiscardDelayedPayload` (0x00649990): a dropped delayed event of kind 1 with a payload has it
+    /// freed as a script frame (`CVirtualMachine::DeleteScript` 0x00A30190: the situation destroyed, 0x00A3019B, and its
+    /// memory freed, 0x00A301A1). The frame is never run and holds nothing after it: here its script goes back to its one
+    /// owner and nothing is printed.
+    #[test]
+    fn a_discarded_delayed_frame_is_freed_and_never_runs_0x00649990() {
+        let script = Arc::new(Script::assemble(
+            "discarded",
+            vec![
+                Op::Const(Value::Int(5)),
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 0,
+                    sp: 4,
+                },
+                Op::Jmp(21),
+                Op::CpTopSp { offset: -4, size: 4 },
+                Op::Action {
+                    command: PRINT_FLOAT,
+                    args: 1,
+                },
+                Op::Retn,
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 0,
+                },
+                Op::MovSp(-4),
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        Machine::default().run(&script, &mut host).unwrap();
+        let saved = host.saved.pop().unwrap();
+        assert_eq!(Arc::strong_count(&script), 2, "the frame holds the script");
+        drop(saved);
+        assert_eq!(Arc::strong_count(&script), 1, "the frame is freed");
+        assert!(host.printed.is_empty(), "the frame never ran");
+    }
+
     #[test]
     fn a_jump_lands_on_an_instruction() {
         // The JSR at 2 by 12 reaches 14, inside the ACTION from 10 to 15.
