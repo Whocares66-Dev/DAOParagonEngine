@@ -241,7 +241,8 @@ impl Functions<'_> {
     /// `GuiFSCommand::CreatureCanUseItem` 0x00715180, the interface's "<creature> <item>": [`Self::can_use_item`], the number
     /// 1 or 0 the movie gets back (type 3, the byte widened, 0x0071527D..0x00715297). Both ids come in turn from one wide
     /// stringstream's `operator>>` ([`read_unsigned`], 0x00715230 and 0x00715246), each preset 0xFFFFFFFF (0x00715228 and
-    /// 0x0071523E), which is no object, so an id not read finds nothing. The creature is any creature of the world
+    /// 0x0071523E), which `operator>>` leaves as it is when it finds no number: 0xFFFFFFFF is no object, so no answer. The
+    /// creature is any creature of the world
     /// (`CClientExoApp::GetCreatureById` 0x005D58C0), the item any item (`GetItemById` 0x005D5870); either missing, no
     /// answer (0x0071526F, 0x00715273).
     pub fn creature_can_use_item(&mut self, args: &str) -> Option<bool> {
@@ -481,8 +482,8 @@ mod tests {
         assert_eq!(ask(&mut world, &format!("{creature} {creature}")), None);
     }
 
-    /// 0x00715228, 0x0071523E: an id not read stays 0xFFFFFFFF, no object; after a failed read the stream reads nothing
-    /// more, so a later number is not taken for either id.
+    /// 0x00715228, 0x0071523E: each id is preset 0xFFFFFFFF, which `operator>>` (0x00454190) keeps where it finds no number;
+    /// that is no object. A failed read sets the stream's fail bit, so a later number is taken for neither id.
     #[test]
     fn creature_can_use_item_0x00715180_an_unread_id_answers_nothing() {
         let (mut world, creature, item) = creature_and_item();
