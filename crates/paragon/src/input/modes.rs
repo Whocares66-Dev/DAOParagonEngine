@@ -352,4 +352,62 @@ mod tests {
         assert_eq!(modes.named("PopupContext"), Some(a));
         assert_eq!(modes.named("popupcontext"), Some(c));
     }
+
+    /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
+    /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
+    #[test]
+    fn block_game_messages_by_default_bars_a_text_the_group_does_not_allow() {
+        let mut modes = InputModes::default();
+        let open = modes.create("OpenContext");
+        modes.allow_text(open, "SaveGameMessage -1 2");
+        modes.push(open);
+        let popup = modes.create("PopupContext");
+        modes.push(popup);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        modes.block_game_messages_by_default(popup);
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    /// A text the blocked group allows still passes (`BarsText` 0x0088F220 asks `AllowsText` 0x0088F1D0), but one it both
+    /// allows and bars by name stays barred.
+    #[test]
+    fn block_game_messages_by_default_lets_an_allowed_text_through() {
+        let mut modes = InputModes::default();
+        let popup = modes.create("PopupContext");
+        modes.allow_text(popup, "SelectResponseMessage 3");
+        modes.allow_text(popup, "SkipCutsceneMessage");
+        modes.bar_text(popup, "SkipCutsceneMessage");
+        modes.block_game_messages_by_default(popup);
+        modes.push(popup);
+        assert!(modes.allows_text("SelectResponseMessage 3"));
+        assert!(!modes.allows_text("SkipCutsceneMessage"));
+    }
+
+    /// Only the named group's byte is set: another group, on alone, lets its texts through as before.
+    #[test]
+    fn block_game_messages_by_default_changes_only_the_named_group() {
+        let mut modes = InputModes::default();
+        let popup = modes.create("PopupContext");
+        let other = modes.create("OtherContext");
+        modes.allow_text(other, "SaveGameMessage -1 2");
+        modes.block_game_messages_by_default(popup);
+        modes.push(other);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        assert!(!modes.allows_text("SkipCutsceneMessage"));
+    }
+
+    /// The group is the one of the name (0x00890C60), and setting it puts nothing on: while it is off the answers stay,
+    /// and once it is on its rule holds.
+    #[test]
+    fn block_game_messages_by_default_on_a_group_off_changes_no_answer() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        let popup = modes.create("PopupContext");
+        let named = modes.named("PopupContext").unwrap();
+        assert_eq!(named, popup);
+        modes.block_game_messages_by_default(named);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        modes.push(popup);
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
 }
