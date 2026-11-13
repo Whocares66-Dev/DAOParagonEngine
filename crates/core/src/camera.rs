@@ -2044,6 +2044,113 @@ mod tests {
         assert_eq!(pulled(vec![], SPEED_HELD).pull_party, SPEED_HELD);
     }
 
+    /// The creature alone at the origin, the tactical camera's party.
+    fn alone() -> Watched {
+        Watched {
+            members: vec![([0.0; 3], true)],
+            spaces: vec![MEMBER_SPACE],
+            hostile_targets: vec![],
+        }
+    }
+
+    /// `TacticalStep` (0x00771060) returns at once while the focus's ease runs (+0x188, 0x0077107E): the pan, the pull's speed
+    /// and the grab stay, and the frame's asked pan is gone.
+    #[test]
+    fn tactical_step_leaves_everything_while_the_focus_eases() {
+        let view = tactical_view([0.0; 3]);
+        let mut game = tactical_camera();
+        let easing = Some(([1.0, 2.0, 0.0], 0.1, 0.5));
+        game.easing = easing;
+        game.pan = PAN_HELD;
+        game.pull_party = SPEED_HELD;
+        game.grab = Some((GRAB_PIXEL, PAN_HELD));
+        game.pan_wanted = Some(PAN_ASKED);
+        game.focus = Some([0.0; 3]);
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        assert_eq!(game.pan, PAN_HELD);
+        assert_eq!(game.pull_party, SPEED_HELD);
+        assert_eq!(game.grab, Some((GRAB_PIXEL, PAN_HELD)));
+        assert_eq!(game.pan_wanted, None);
+        assert_eq!(game.easing, easing);
+    }
+
+    /// `TacticalStep` calls `EaseTacticalHeight` (0x00770030) before its test of the focus's ease (0x00771079): the party's
+    /// height eases on while the focus eases.
+    #[test]
+    fn the_party_height_eases_while_the_focus_eases() {
+        let mut game = tactical_camera();
+        game.easing = Some(([0.0; 3], 0.0, 0.5));
+        game.party_z = Some(0.0);
+        let members = [([0.0, 0.0, 10.0], true)];
+        game.step_party_height(&members, FRAME);
+        let goal = party_height(&members).unwrap();
+        let expected = (goal / PARTY_EASE * FRAME).min(goal);
+        assert_eq!(game.party_z, Some(expected));
+        assert!(expected > 0.0);
+    }
+
+    /// `TacticalStep` with the setting off the far end and no pan (its squared length not above 0, 0x007710D1): no ease
+    /// starts and nothing changes.
+    #[test]
+    fn tactical_step_off_the_far_end_without_a_pan_does_nothing() {
+        let view = tactical_view([0.0; 3]);
+        let mut game = tactical_camera();
+        game.setting = 0.5;
+        game.focus = Some([0.0; 3]);
+        game.pull_party = SPEED_HELD;
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        assert!(game.easing.is_none());
+        assert_eq!(game.pan, [0.0; 2]);
+        assert_eq!(game.pull_party, SPEED_HELD);
+    }
+
+    /// `TacticalStep` hands `PullToParty` whether a member is on the screen (0x0077110C): with a pan, on the screen the
+    /// speed falls 900 m/s² to nothing, off it grows 30 m/s².
+    #[test]
+    fn tactical_step_hands_the_party_in_view_to_the_pull() {
+        let view = tactical_view([0.0; 3]);
+        let step = |pan: [f32; 2]| {
+            let mut game = tactical_camera();
+            game.pan = pan;
+            game.focus = Some(extend(pan, 0.0));
+            game.pull_party = SPEED_HELD;
+            tactical_step(&mut game, &view, &alone(), None, FRAME);
+            game.pull_party
+        };
+        assert_eq!(
+            step([0.0, 1.0]),
+            (SPEED_HELD - PARTY_PULL * PARTY_PULL * FRAME).max(0.0)
+        );
+        assert_eq!(step(OFF_SCREEN), SPEED_HELD + PARTY_PULL * FRAME);
+    }
+
+    /// `TacticalStep` with no member on the screen (0x00771113) runs neither `PlayerPan` nor `KeepInView`: the asked pan
+    /// is dropped, and the pan moves by the pull alone.
+    #[test]
+    fn tactical_step_drops_the_asked_pan_with_no_member_on_the_screen() {
+        let view = tactical_view([0.0; 3]);
+        let mut game = tactical_camera();
+        game.pan = OFF_SCREEN;
+        game.focus = Some(extend(OFF_SCREEN, 0.0));
+        game.pan_wanted = Some([0.0; 2]);
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        let pull = PARTY_PULL * FRAME;
+        assert_eq!(game.pan, [0.0, OFF_SCREEN[1] - pull * FRAME]);
+        assert_eq!(game.pan_wanted, None);
+    }
+
+    /// `TacticalStep` with a member on the screen and the player panning (0x007711F5) goes to `PlayerPan`: the asked pan is
+    /// kept where the moved camera still shows a member.
+    #[test]
+    fn tactical_step_gives_an_asked_pan_to_player_pan() {
+        let view = tactical_view([0.0; 3]);
+        let mut game = tactical_camera();
+        game.focus = Some([0.0; 3]);
+        game.pan_wanted = Some([0.0, 3.0]);
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        assert_eq!(game.pan, [0.0, 3.0]);
+    }
+
     /// ReadInput's edge (0x007EE515): within a pixel of the left or the top edge, -1 x and +1 y; of the right or the bottom,
     /// +1 x and -1 y; elsewhere nothing.
     #[test]
