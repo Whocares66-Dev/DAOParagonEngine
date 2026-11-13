@@ -2085,6 +2085,9 @@ mod tests {
             crate::vm::value::OBJECT_INVALID,
             [0.0; 3],
         );
+        // A world is made with its hero: the hero deleted leaves the party's hero id naming no creature.
+        let hero = world.hero();
+        world.destroy(hero);
         assert!(world.get(world.hero()).is_none());
         assert!(!set_portrait_background(&mut world, 6.0));
         assert_eq!(world.get(other).unwrap().creature.portrait_background, None);
