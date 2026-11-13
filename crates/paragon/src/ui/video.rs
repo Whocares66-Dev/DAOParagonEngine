@@ -341,6 +341,15 @@ fn end_first_run(world: Res<ScriptWorld>, mut movies: ResMut<Movies>, mut mode: 
 /// which `PlayStartupMovies` 0x006DC730 asks for with `ForScript_PlayMovie("")`, and its end (`GameModeMovie::Finish` 0x006DC040,
 /// once) is `ReturnToStartMenu(0)` (0x005DD310: unpaused first, then GM_PREGAME, [`play`]); with no list the game goes straight
 /// there. The menu's movie waits on the list (gui.rs `front_end`'s `movie_playing`).
+///
+/// Left: the three states in which the exe goes to the start menu without asking for the list, none of which Paragon has.
+/// The byte at `EngineServices`+0xE4 being 1 (0x005DD5BC) is the run with no interface: `EclipseGame::IsInputSuspended`
+/// 0x004028A0 reads the same byte, and with it set `CreateGUISystem` 0x004063B0 makes no GUI system and `Update` 0x00412EB0
+/// dispatches no input; its constructor clears it (0x004C0080) and Paragon always has its interface. A length above 0 at
+/// `EclipseGame`+0x158 (0x005DD5C9) is the name the `runcutscene` launch option stored in the string at +0x144
+/// (`ProcessCommandLineOption` 0x00404B10, at 0x00404EC8). `CClientExoApp`+0x204 being 0 (0x005DD5D2) is the `autoload` or
+/// `prcreboot` launch option (0x00404C79, 0x00404CA7; the constructor sets 1 at 0x005DC732). Paragon reads none of those
+/// options, and its own shortcuts past the menu (main.rs) do not come here at all.
 pub fn start_up(world: &mut World) {
     let names = crate::ui::options::load().startup_movies();
     start_with(world, names);
