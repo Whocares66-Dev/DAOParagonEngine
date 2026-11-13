@@ -4239,10 +4239,17 @@ fn a_template_load_counts_the_cost_from_the_templates() {
     assert_eq!(i.value, 100);
 }
 
-/// MaterialType goes through `SetItemMaterialType` (0x00757558), which gives the item its material's rune slots.
+/// MaterialType goes through `SetItemMaterialType` (0x00757558), which gives the item its material's rune slots (an item
+/// whose VarTable enables runes: the slot count asks it, `rune_slot_count`).
 #[test]
 fn a_template_load_sizes_the_rune_slots_by_the_material() {
-    let data = material_70();
+    let mut data = material_70();
+    data.items
+        .get_mut("plain")
+        .unwrap()
+        .locals
+        .ints
+        .insert(crate::runes::RUNE_ENABLED.into(), 1);
     let mut w = World::default();
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
