@@ -160,6 +160,17 @@ impl WindProxy {
             fraction: (f64::from(draw) / WIND_PROXY_RAND_SCALE) as f32,
         }
     }
+
+    /// `SpeedTreeWorld::WindProxy::UpdateWind` 0x0052D0E0: the proxy re-picks its instance of the world's wind
+    /// (`winds`, the instances of its world's +0x4, none when `SetWind` 0x005329C0 stored none) by its fraction
+    /// ([`Wind::get_wind_by_fraction`] at 0x0052D0F1, the fraction at +0x20 and the position at +0x10 passed), and keeps
+    /// the pick at +0x8 (0x0052D0F6): none when it picks none.
+    pub fn update_wind(&mut self, winds: Option<&[Wind]>) {
+        self.wind = winds.and_then(|all| {
+            let picked = Wind::get_wind_by_fraction(Some(all), self.fraction)?;
+            all.iter().position(|wind| std::ptr::eq(wind, picked))
+        });
+    }
 }
 
 /// The float at 0x00AE7110: how far the world's time must be past the last advance's before `SpeedTreeWorld::Update`
@@ -582,6 +593,17 @@ impl Wind {
             wind.advance(time, rand, Some(camera));
         }
         *last_time = time;
+    }
+
+    /// `SpeedTreeWorld::UpdateWindProxies` 0x005324E0: every wind proxy of the world (`proxies`, its array at +0x10,
+    /// counted once at 0x005324F0, in order) re-picks its instance of the world's wind (`winds`, the instances at
+    /// +0x4, none when `SetWind` 0x005329C0 stored none) with [`WindProxy::update_wind`] (0x0052D0E0, called at
+    /// 0x00532521). The array's default for an index past its count (0x0053251A) is never read: the count does not
+    /// change in the loop.
+    pub fn update_wind_proxies(winds: Option<&[Self]>, proxies: &mut [WindProxy]) {
+        for proxy in proxies {
+            proxy.update_wind(winds);
+        }
     }
 
     /// `WindInstance::WindInstance` 0x00A572E0 with its counts set: everything 0, the matrices [`DEFAULT_MATRIX`].
@@ -2733,5 +2755,175 @@ mod tests {
         assert_eq!(picked.strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
         let picked = Wind::get_wind_by_fraction(Some(&winds), first.fraction).unwrap();
         assert_eq!(picked.strength_and_direction(), (0.25, [1.0, 0.0, 0.0]));
+    }
+
+    /// A proxy with the given fraction, picking nothing yet.
+    fn proxy(fraction: f32) -> WindProxy {
+        WindProxy {
+            wind: None,
+            position: [1.0, 2.0, 3.0],
+            fraction,
+        }
+    }
+
+    /// Every proxy re-picks what `GetWindByFraction` 0x0052D060 picks for its own fraction (stored at +0x8,
+    /// 0x0052D0F6), each by its own, in the array's order.
+    #[test]
+    fn update_wind_proxies_0x005324e0_every_proxy_picks_by_its_fraction() {
+        let winds = Wind::create(5);
+        let mut proxies = [proxy(0.0), proxy(0.5), proxy(1.0), proxy(0.39)];
+        Wind::update_wind_proxies(Some(&winds), &mut proxies);
+        let got: Vec<_> = proxies.iter().map(|p| p.wind).collect();
+        assert_eq!(got, [Some(0), Some(2), Some(4), Some(1)]);
+        for p in &proxies {
+            assert_eq!(p.wind, picked(&winds, p.fraction));
+        }
+    }
+
+    /// The pick is the instance itself: what it reads is what that instance of the world's wind was set to.
+    #[test]
+    fn update_wind_proxies_0x005324e0_the_pick_is_the_loaded_instance() {
+        let mut winds = Wind::create(5);
+        winds[3].set_strength_and_direction(0.75, [0.0, 1.0, 0.0], true);
+        let mut proxies = [proxy(0.7)];
+        Wind::update_wind_proxies(Some(&winds), &mut proxies);
+        let index = proxies[0].wind.unwrap();
+        assert_eq!(winds[index].strength_and_direction(), (0.75, [0.0, 1.0, 0.0]));
+    }
+
+    /// A pick from an earlier wind is replaced by the pick from the world's current wind, whatever it was.
+    #[test]
+    fn update_wind_proxies_0x005324e0_replaces_an_earlier_pick() {
+        let five = Wind::create(5);
+        let two = Wind::create(2);
+        let mut proxies = [proxy(0.9), proxy(0.2)];
+        Wind::update_wind_proxies(Some(&five), &mut proxies);
+        assert_eq!(proxies.map(|p| p.wind), [Some(4), Some(0)]);
+        Wind::update_wind_proxies(Some(&two), &mut proxies);
+        assert_eq!(proxies.map(|p| p.wind), [Some(1), Some(0)]);
+        // An index the old wind gave is not kept where the new wind picks none.
+        let mut stale = [WindProxy {
+            wind: Some(4),
+            ..proxy(1.5)
+        }];
+        Wind::update_wind_proxies(Some(&two), &mut stale);
+        assert_eq!(stale[0].wind, None);
+    }
+
+    /// No wind set (+0x4 null, 0x0052D06A): every proxy's pick becomes none, an earlier pick dropped.
+    #[test]
+    fn update_wind_proxies_0x005324e0_without_a_wind_picks_none() {
+        let mut proxies = [
+            WindProxy {
+                wind: Some(2),
+                ..proxy(0.5)
+            },
+            proxy(0.0),
+        ];
+        Wind::update_wind_proxies(None, &mut proxies);
+        assert_eq!(proxies.map(|p| p.wind), [None, None]);
+    }
+
+    /// A wind with no instances (count 0, 0x0052D078): every proxy's pick becomes none.
+    #[test]
+    fn update_wind_proxies_0x005324e0_of_a_wind_without_instances_picks_none() {
+        let winds = Wind::create(0);
+        let mut proxies = [
+            WindProxy {
+                wind: Some(1),
+                ..proxy(0.5)
+            },
+            proxy(1.0),
+        ];
+        Wind::update_wind_proxies(Some(&winds), &mut proxies);
+        assert_eq!(proxies.map(|p| p.wind), [None, None]);
+    }
+
+    /// A fraction that picks none (below 0, past the count) leaves that proxy with none; the others still pick.
+    #[test]
+    fn update_wind_proxies_0x005324e0_a_proxy_picking_none_does_not_stop_the_rest() {
+        let winds = Wind::create(5);
+        let mut proxies = [proxy(-0.5), proxy(0.5), proxy(1.5), proxy(1.0)];
+        Wind::update_wind_proxies(Some(&winds), &mut proxies);
+        assert_eq!(proxies.map(|p| p.wind), [None, Some(2), None, Some(4)]);
+    }
+
+    /// A NaN fraction is FISTP's integer indefinite in `GetWindByFraction`: the first instance, not none.
+    #[test]
+    fn update_wind_proxies_0x005324e0_a_nan_fraction_picks_the_first() {
+        let winds = Wind::create(5);
+        let mut proxies = [proxy(f32::NAN)];
+        Wind::update_wind_proxies(Some(&winds), &mut proxies);
+        assert_eq!(proxies[0].wind, Some(0));
+    }
+
+    /// No proxies (an empty or null array, 0x005324EC, 0x005324FC): nothing to do, the wind untouched.
+    #[test]
+    fn update_wind_proxies_0x005324e0_without_proxies_does_nothing() {
+        let mut winds = Wind::create(5);
+        winds[1].set_strength_and_direction(0.5, [0.0, 0.0, 1.0], true);
+        Wind::update_wind_proxies(Some(&winds), &mut []);
+        Wind::update_wind_proxies(None, &mut []);
+        assert_eq!(winds[1].strength_and_direction(), (0.5, [0.0, 0.0, 1.0]));
+    }
+
+    /// `UpdateWind` 0x0052D0E0 writes only +0x8: each proxy keeps its fraction and position, and the instances read
+    /// are not changed.
+    #[test]
+    fn update_wind_proxies_0x005324e0_changes_only_the_pick() {
+        let mut winds = Wind::create(5);
+        for (i, wind) in winds.iter_mut().enumerate() {
+            wind.set_strength_and_direction(i as f32 * 0.25, [1.0, 0.0, 0.0], true);
+        }
+        let before: Vec<_> = winds.iter().map(|w| w.strength_and_direction()).collect();
+        let mut proxies = [
+            WindProxy {
+                wind: None,
+                position: [-4.5, 0.25, 1e6],
+                fraction: 0.3,
+            },
+            WindProxy {
+                wind: Some(0),
+                position: [7.0, -8.0, 9.0],
+                fraction: 0.95,
+            },
+        ];
+        Wind::update_wind_proxies(Some(&winds), &mut proxies);
+        assert_eq!(
+            proxies,
+            [
+                WindProxy {
+                    wind: Some(1),
+                    position: [-4.5, 0.25, 1e6],
+                    fraction: 0.3,
+                },
+                WindProxy {
+                    wind: Some(4),
+                    position: [7.0, -8.0, 9.0],
+                    fraction: 0.95,
+                },
+            ]
+        );
+        let after: Vec<_> = winds.iter().map(|w| w.strength_and_direction()).collect();
+        assert_eq!(before, after);
+    }
+
+    /// The pick does not hang on where the proxy is: `GetWindByFraction` does not read the position `UpdateWind`
+    /// passes (0x0052D0ED).
+    #[test]
+    fn update_wind_proxies_0x005324e0_the_position_does_not_pick() {
+        let winds = Wind::create(5);
+        let mut proxies = [
+            WindProxy {
+                position: [0.0; 3],
+                ..proxy(0.5)
+            },
+            WindProxy {
+                position: [1e6, -1e6, 3.0],
+                ..proxy(0.5)
+            },
+        ];
+        Wind::update_wind_proxies(Some(&winds), &mut proxies);
+        assert_eq!(proxies.map(|p| p.wind), [Some(2), Some(2)]);
     }
 }
