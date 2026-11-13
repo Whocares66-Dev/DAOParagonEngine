@@ -4974,7 +4974,7 @@ mod tests {
         assert_eq!(seconds_to_day_milliseconds(0.5), 500);
         assert_eq!(seconds_to_day_milliseconds(1.5), 1500);
         assert_eq!(seconds_to_day_milliseconds(0.000_976_562_5), 0);
-        assert_eq!(seconds_to_day_milliseconds(1.000_976_562_5), 1000);
+        assert_eq!(seconds_to_day_milliseconds(1.000_976_6), 1000);
         assert_eq!(seconds_to_day_milliseconds(7_199.5), 7_199_500);
     }
 
