@@ -501,6 +501,7 @@ mod tests {
             weight: 1.0,
             leaving: None,
             bound: Vec::new(),
+            followed: Vec::new(),
             stop_after: None,
             removed: false,
             remote_attached: false,
