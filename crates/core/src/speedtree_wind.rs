@@ -514,6 +514,30 @@ mod tests {
         }
     }
 
+    /// `GetSmoothedOscillationValues` 0x00A55CC0: out3 is +0x58, +0x68, +0x78, the x, y and z smoothers' values, in
+    /// that order.
+    #[test]
+    fn get_smoothed_oscillation_values_gives_x_y_z_in_order() {
+        let area = AreaWind::from_values(&[0.5, 2.0, 3.0, 6.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
+        let (_, [x, y, z]) = wind.strength_and_direction();
+        assert!((x - 2.0 / 7.0).abs() < 1e-6, "{x}");
+        assert!((y - 3.0 / 7.0).abs() < 1e-6, "{y}");
+        assert!((z - 6.0 / 7.0).abs() < 1e-6, "{z}");
+    }
+
+    /// The values are the smoothers' (+0x58, not the target's +0x54): `SetStrengthAndDirection` 0x00A56450 with `all`
+    /// writes the normalised direction to both, so a wind set so gives back its unit direction, not the raw one, and
+    /// still does after an advance toward the same target.
+    #[test]
+    fn get_smoothed_oscillation_values_gives_the_normalised_smoothed_direction() {
+        let area = AreaWind::from_values(&[0.5, 0.0, 0.0, 4.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
+        assert_eq!(wind.strength_and_direction().1, [0.0, 0.0, 1.0]);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction().1, [0.0, 0.0, 1.0]);
+    }
+
     #[test]
     fn matrices_are_counted_as_the_exe_counts_them() {
         let area = AreaWind::from_values(&[0.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
