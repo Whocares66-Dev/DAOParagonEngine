@@ -1246,6 +1246,81 @@ mod observer_tests {
         assert_ne!(observers.legacy(None, "A.B"), observers.legacy(None, "A.B"));
     }
 
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a new label's id is the movie's count (+0x98, 0x7FFFFFFF from
+    /// `GuiMovie::GuiMovie` 0x0051A109) taken down by one first (0x0051A414), so 0x7FFFFFFE and then 0x7FFFFFFD.
+    #[test]
+    fn add_token_observer_0x0051a3c0_counts_ids_down_from_0x7fffffff() {
+        let mut observers = Observers::default();
+        assert_eq!(observers.legacy(Some("a".into()), "A.B"), 0x7FFF_FFFE);
+        assert_eq!(observers.legacy(Some("b".into()), "A.B"), 0x7FFF_FFFD);
+        assert_eq!(observers.legacy(Some("c".into()), "A.B"), 0x7FFF_FFFC);
+    }
+
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a new observer watches the given path, its delay 0.0 (0x0051A440).
+    #[test]
+    fn add_token_observer_0x0051a3c0_watches_the_path_without_delay() {
+        let mut observers = Observers::default();
+        let id = observers.legacy(Some("a".into()), "A.B");
+        let o = observers.list.iter().find(|o| o.id == id).unwrap();
+        assert_eq!(o.path, "A.B");
+        assert_eq!(o.delay, 0.0);
+    }
+
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a new observer is refreshed at once (0x0051A483): nothing has been told
+    /// yet, so its first value is due in the round that follows, with no time passed.
+    #[test]
+    fn add_token_observer_0x0051a3c0_resolves_a_new_observer_at_once() {
+        let mut observers = Observers::default();
+        observers.legacy(Some("a".into()), "A.B");
+        let o = &mut observers.list[0];
+        assert_eq!(o.last, None);
+        assert!(o.due(0.0));
+    }
+
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a new observer is put under its label (0x0051A468), so the same label
+    /// again finds it.
+    #[test]
+    fn add_token_observer_0x0051a3c0_holds_a_new_observer_under_its_label() {
+        let mut observers = Observers::default();
+        let id = observers.legacy(Some("a".into()), "A.B");
+        assert_eq!(observers.list[0].label.as_deref(), Some("a"));
+        assert_eq!(observers.legacy(Some("a".into()), "A.B"), id);
+    }
+
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a label held returns its observer's id (+0x9C, 0x0051A404), makes none and
+    /// leaves the count alone: the next new label still gets the next id.
+    #[test]
+    fn add_token_observer_0x0051a3c0_uses_no_id_for_a_label_held() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("a".into()), "A.B");
+        assert_eq!(observers.legacy(Some("a".into()), "A.B"), a);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.legacy(Some("b".into()), "A.B"), a - 1);
+    }
+
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a label held keeps its first path; only the callback is rebound
+    /// (`ScaleformTokenObserver::Rebind` 0x00524B80 writes +0x64, not the path).
+    #[test]
+    fn add_token_observer_0x0051a3c0_keeps_a_held_labels_first_path() {
+        let mut observers = Observers::default();
+        observers.legacy(Some("a".into()), "A.B");
+        observers.legacy(Some("a".into()), "C.D");
+        assert_eq!(observers.list[0].path, "A.B");
+    }
+
+    /// `GuiMovie::AddTokenObserver` 0x0051A3C0: a label held is refreshed again (`Rebind` 0x00524B80 calls `Refresh`
+    /// 0x005C7CE0), so the value told before is told again though it has not changed.
+    #[test]
+    fn add_token_observer_0x0051a3c0_resolves_a_held_label_again() {
+        let mut observers = Observers::default();
+        observers.legacy(Some("a".into()), "A.B");
+        observers.list[0].last = Some("x".into());
+        observers.legacy(Some("a".into()), "A.B");
+        let o = &mut observers.list[0];
+        assert_eq!(o.last, None);
+        assert!(o.due(0.0));
+    }
+
     /// `GuiMovie::HasTokenObserver` 0x00519340: with no observers held (the map's size 0, 0x00519346) no label is held, so
     /// `AddTokenObserver` makes a new observer.
     #[test]
