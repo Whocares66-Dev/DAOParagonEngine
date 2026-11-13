@@ -61,7 +61,7 @@ const HELD_BAND: f32 = 0.02;
 
 /// 1/32767, the double at 0x00AF7EB0 a 15-bit random number is scaled by to 0..=1 (core's `random_unit_float` reads the
 /// same constant).
-const UNIT_SCALE: f64 = 1.0 / 32767.0;
+const UNIT_SCALE: f64 = 3.051_850_947_599_719_2e-5;
 
 /// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream ([0x00C32238],
 /// 0x00586770), never seeded in the game; the seed is inferred.
