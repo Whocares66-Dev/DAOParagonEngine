@@ -1074,7 +1074,8 @@ fn cut_alpha(cutoff: f32) -> f32 {
 /// (0x0052D870) gave all four, the branch's too, blending SRCALPHA over INVSRCALPHA with no depth write (render/state.rs's
 /// `FadeMode::Tree`, whatever SPT_Branch.sta says). The billboards are not faded: `DrawFadedInstances` selects only kinds
 /// 1, 2, 4 and 8 (`SelectKind` 0x0052DD60 at 0x00534D63, 0x00534D9F, 0x00534DDB, 0x00534E17), and CreateMaterials
-/// overrides only those four materials. INFERRED (#169): that the multiplier dims the draw.
+/// overrides only those four materials. The multiplier dims the draw through that override: SRCBLEND SRCALPHA over
+/// DESTBLEND INVSRCALPHA (0x0052DC1A, 0x0052DC25) weights each pixel by the alpha its shader writes.
 fn tree_cut_fade(
     cutoff: Res<crate::camera::cutoff::SceneCutoff>,
     added: Query<(), Added<TreeLod>>,
