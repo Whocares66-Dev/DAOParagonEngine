@@ -840,7 +840,10 @@ mod tests {
             ids: vec![0, 2, 5],
             cells: [cells(0, 0, 0, 1), cells(2, 1, 1, 20), cells(5, 1, 1, 50)].concat(),
         };
-        assert_eq!(CombatAnimTable::load(&data), CombatAnimTable::new(vec![row(1, 1, 20)]));
+        // Row 0 is not a swing's row but the no-list answer (`NO_LIST_ANSWER`, PickNonRepeating 0x00A3AFE0): its animation.
+        let mut want = CombatAnimTable::new(vec![row(1, 1, 20)]);
+        want.no_rows_animation = 1;
+        assert_eq!(CombatAnimTable::load(&data), want);
         assert_eq!(
             CombatAnimTable::read_row_columns(&data, 2, ["WeaponWield", "AttackerResult"]),
             Some([1, 1])

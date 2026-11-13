@@ -308,7 +308,10 @@ mod tests {
     #[test]
     fn bounds_keep_the_held_corner_on_a_tie_or_nan() {
         // A -0 translation keeps each corner's sign through the place's sum (-0 + +0 would be +0, as on the x87).
-        let zero_then_negative_zero = [node([0.0; 3], [-0.0; 3], [-0.0; 3]), node([-0.0; 3], [0.0; 3], [-0.0; 3])];
+        let zero_then_negative_zero = [
+            node([0.0; 3], [-0.0; 3], [-0.0; 3]),
+            node([-0.0; 3], [0.0; 3], [-0.0; 3]),
+        ];
         let (min, max) = bounds_from_mesh_nodes([0.0; 3], &zero_then_negative_zero);
         assert!(min.iter().all(|v| v.to_bits() == 0.0f32.to_bits()));
         assert!(max.iter().all(|v| v.to_bits() == (-0.0f32).to_bits()));
