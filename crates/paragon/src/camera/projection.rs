@@ -335,6 +335,37 @@ mod tests {
         assert_eq!(blend(&mut fresh), 0.0);
     }
 
+    /// `ICameraInternal::SetFloat138` (0x00465690): the camera's float +0x138 takes the value given exactly, between the
+    /// ends as well, with no rounding or clamp.
+    #[test]
+    fn the_cameras_float_takes_the_value_given() {
+        use paragon_core::GameMode;
+        // The rig's zoom (-0.75 + 1) / 2 = 0.125, so the frame gives 0.875.
+        let mut app = blend_app(GameMode::Explore, true, -0.75);
+        assert_eq!(blend(&mut app), 0.875);
+        // (0.25 + 1) / 2 = 0.625: 0.375.
+        set(&mut app, GameMode::Explore, true, 0.25);
+        assert_eq!(blend(&mut app), 0.375);
+    }
+
+    /// `ICameraInternal::SetFloat138` (0x00465690): each set replaces the last, whether larger or smaller, and nothing of
+    /// an earlier value is kept.
+    #[test]
+    fn each_set_of_the_cameras_float_replaces_the_last() {
+        use paragon_core::GameMode;
+        let mut app = blend_app(GameMode::Explore, true, 0.5);
+        assert_eq!(blend(&mut app), 0.25);
+        set(&mut app, GameMode::Explore, true, -0.5);
+        assert_eq!(blend(&mut app), 0.75);
+        set(&mut app, GameMode::Explore, true, 0.5);
+        assert_eq!(blend(&mut app), 0.25);
+        // A conversation's 0 replaces it too, and the next orbit's value replaces the 0.
+        set(&mut app, GameMode::Dialog, true, 0.5);
+        assert_eq!(blend(&mut app), 0.0);
+        set(&mut app, GameMode::Explore, true, -0.5);
+        assert_eq!(blend(&mut app), 0.75);
+    }
+
     /// A pixel's near and far points project back onto that pixel, and the corner pixel's far point is on the far plane's
     /// edge; a zero plane is 0.1.
     #[test]
