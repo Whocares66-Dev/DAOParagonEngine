@@ -703,15 +703,15 @@ mod tests {
     /// A .phy's labels (DAOLib dao/core/Collision.cpp): a shape's MMHShapeType, rotation (x, y, z, w), position,
     /// MMHShapeCollisionMaskPlaceables and MaskStaticGeometry, its type struct with a box's half-extents and a sphere's or
     /// capsule's radius and a capsule's height, and a node's children.
-    const SHAPE_TYPE: u32 = 6058;
+    const SHAPE_TYPE: u32 = 0x17AA; // 0x00589DFE
     const ROTATION: u32 = 6060;
     const POSITION: u32 = 6061;
-    const MASK_PLACEABLES: u32 = 6067;
+    const MASK_PLACEABLES: u32 = 0x17B3; // 0x0058A057
     const MASK_STATIC: u32 = 6069;
     const BOX_DIM: u32 = 6071;
     const RADIUS: u32 = 6072;
     const HEIGHT: u32 = 6073;
-    const TYPE_STRUCT: u32 = 6998;
+    const TYPE_STRUCT: u32 = 0x1B56; // 0x0058A2BF
     const CHILDREN: u32 = 6999;
     /// MMHShapeType's values (DAOLib `collision::Kind`).
     const SPHERE: u32 = 1;
@@ -1021,5 +1021,213 @@ mod tests {
         assert!(twins_at(&scene, second, [0.0; 3], 0.2, PLACEABLES).is_empty());
         assert_eq!(twins_at(&scene, second, [10.0, 0.0, 0.0], 0.2, PLACEABLES), vec![0]);
         assert!(twins_at(&scene, first, [10.0, 0.0, 0.0], 0.2, PLACEABLES).is_empty());
+    }
+
+    /// More GFF4 field flags and element types (DAOLib dao/core/Gff4.h), beside the ones above.
+    const REFERENCE: u32 = 0x2000;
+    const GENERIC: u32 = 0xFFFF;
+    const T_STRING: u32 = 14;
+    /// A string's or a list's slot that holds none.
+    const NULL: u32 = 0xFFFF_FFFF;
+
+    /// The fields of a `.mmh` node `ReadPHYShape` 0x00589DB0's callers read (a `.phy` shape's are above).
+    const MMH_NAME: u32 = 6000;
+    const MODEL_MESH_FILE: u32 = 6005;
+    /// MMHNodeSoundMaterial, which the loader keeps as the node blueprint's byte +0x108 (0x00595701, 0x00595747).
+    const NODE_SOUND_MATERIAL: u32 = 6330;
+
+    /// A struct template of a test file: its label, its fields (id, type | flags << 16, offset) and its size.
+    type Template = (&'static [u8; 4], Vec<(u32, u32, u32)>, u32);
+
+    /// A GFF4 file of the given type, templates and data, as the game lays one out.
+    fn gff4(kind: &[u8; 4], templates: &[Template], data: &[u8]) -> Vec<u8> {
+        let mut file = b"GFF V4.0PC  ".to_vec();
+        file.extend_from_slice(kind);
+        file.extend_from_slice(b"V1.0");
+        file.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, list, size) in templates {
+            file.extend_from_slice(*label);
+            file.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            file.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            file.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        file.extend_from_slice(&fields);
+        let data_at = file.len() as u32;
+        file[24..28].copy_from_slice(&data_at.to_le_bytes());
+        file.extend_from_slice(data);
+        file
+    }
+
+    /// A root's data whose one field is a list of one child, of template 1, which follows it at 16.
+    fn root_of_one_child(root: &[u32]) -> Vec<u8> {
+        let mut data = Vec::new();
+        for word in root {
+            data.extend_from_slice(&word.to_le_bytes());
+        }
+        let list = data.len() as u32;
+        let child = list + 12;
+        for word in [1, 1 | (STRUCT << 16), child] {
+            data.extend_from_slice(&word.to_le_bytes());
+        }
+        data
+    }
+
+    /// A `.phy` of one box, 1 m each way, in the Placeables group.
+    fn box_phy() -> Vec<u8> {
+        let templates: Vec<Template> = vec![
+            (b"root", vec![(CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 0)], 4),
+            (
+                b"shap",
+                vec![
+                    (SHAPE_TYPE, U32, 0),
+                    (MASK_PLACEABLES, U8, 4),
+                    (TYPE_STRUCT, 2 | (STRUCT << 16), 5),
+                ],
+                17,
+            ),
+            (b"kind", vec![(BOX_DIM, VECTOR3, 0)], 12),
+        ];
+        let mut data = root_of_one_child(&[4]);
+        data.extend_from_slice(&2u32.to_le_bytes());
+        data.push(1);
+        for f in [1.0f32, 1.0, 1.0] {
+            data.extend_from_slice(&f.to_le_bytes());
+        }
+        gff4(b"PHY ", &templates, &data)
+    }
+
+    /// A `.mmh` of one top node, with the given MMHNodeSoundMaterial byte or without the field.
+    fn mmh(sound_material: Option<u8>) -> Vec<u8> {
+        let mut node = vec![
+            (MMH_NAME, T_STRING, 0),
+            (CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 4),
+        ];
+        if sound_material.is_some() {
+            node.push((NODE_SOUND_MATERIAL, U8, 8));
+        }
+        let templates: Vec<Template> = vec![
+            (
+                b"MMH ",
+                vec![
+                    (MODEL_MESH_FILE, T_STRING, 0),
+                    (CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 4),
+                ],
+                8,
+            ),
+            (b"node", node, 8 + u32::from(sound_material.is_some())),
+        ];
+        let mut data = root_of_one_child(&[NULL, 8]);
+        data.extend_from_slice(&NULL.to_le_bytes());
+        data.extend_from_slice(&NULL.to_le_bytes());
+        data.extend(sound_material);
+        gff4(b"MMH ", &templates, &data)
+    }
+
+    /// A level (`.opf`) of one actor at the origin with one box, 1 m each way, of StaticGeometry: its userProperties
+    /// name actor record 0, which is the given one, or there is no record at all.
+    fn level(record: Option<[i32; 4]>) -> Collision {
+        let xml = r#"<NXUSTREAM2><NxuPhysicsCollection sdkVersion="281" nxuVersion="103">
+            <NxSceneDesc><NxActorDesc hasBody="false" userProperties="0">
+            <globalPose>1 0 0 0 1 0 0 0 1 0 0 0</globalPose>
+            <NxBoxShapeDesc dimensions="1 1 1"><NxShapeDesc><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>
+            </NxActorDesc></NxSceneDesc></NxuPhysicsCollection></NXUSTREAM2>"#;
+        let mut bytes = vec![0; 4];
+        bytes.extend_from_slice(&(xml.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(xml.as_bytes());
+        bytes.extend_from_slice(&u32::from(record.is_some()).to_le_bytes());
+        for value in record.into_iter().flatten() {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        let total = (bytes.len() as u32).to_le_bytes();
+        bytes[..4].copy_from_slice(&total);
+        let mut scene = Collision::new();
+        assert!(scene.add_level(&bytes).expect("a level") > 0);
+        scene
+    }
+
+    /// The sound of what a ray straight down at `x` meets under `mask`.
+    fn sound_under(scene: &Collision, x: f32, mask: u32) -> i32 {
+        scene
+            .cast([x, 0.0, 5.0], [x, 0.0, -5.0], mask)
+            .expect("the ray meets the box")
+            .sound
+    }
+
+    /// The sound a ray gets from a scene of one placeable alone: the box with the given model bytes.
+    fn placeable_sound(mmh: &[u8]) -> i32 {
+        let mut scene = Collision::new();
+        scene
+            .add_prop(&box_phy(), mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0])
+            .expect("the box");
+        sound_under(&scene, 0.0, PLACEABLES)
+    }
+
+    /// `Physics::GetActorSoundMaterial` 0x0081C4F0: an actor whose record has no owner (its +0x4 is 0, 0x0081C511)
+    /// gives the record's fourth word, its +0xC (0x0081C54C), whatever the record's other words are.
+    #[test]
+    fn get_actor_sound_material_of_a_level_actor_is_its_records_fourth_word() {
+        assert_eq!(sound_under(&level(Some([-1, 0, 7, 9])), 0.0, STATIC_GEOMETRY), 9);
+        assert_eq!(sound_under(&level(Some([-1, 0, 1101, 15])), 0.0, STATIC_GEOMETRY), 15);
+        assert_eq!(sound_under(&level(Some([-1, 0, 7, 0])), 0.0, STATIC_GEOMETRY), 0);
+        // No clamp on this path: the word is returned as it is.
+        assert_eq!(sound_under(&level(Some([-1, 0, 7, -3])), 0.0, STATIC_GEOMETRY), -3);
+    }
+
+    /// `Physics::GetActorSoundMaterial` 0x0081C4F0: an actor with no record (its +0x4 is 0, 0x0081C4F9) gives 0
+    /// (0x0081C551).
+    #[test]
+    fn get_actor_sound_material_of_an_actor_with_no_record_is_zero() {
+        assert_eq!(sound_under(&level(None), 0.0, STATIC_GEOMETRY), 0);
+    }
+
+    /// `Physics::GetActorSoundMaterial` 0x0081C4F0: an actor whose record has an owner gives the owner's model
+    /// Object's +0x2F0 (0x0081C517-0x0081C546, `GetSoundMaterial` 0x005429C0), which `CacheSoundMaterial` 0x00543E70
+    /// takes from the top node's blueprint byte, widened without its sign (MOVZX, 0x00543EA0): 200 stays 200. A top
+    /// node without the field leaves the byte 0.
+    #[test]
+    fn get_actor_sound_material_of_a_placeable_is_its_models_sound_material() {
+        assert_eq!(placeable_sound(&mmh(Some(7))), 7);
+        assert_eq!(placeable_sound(&mmh(Some(1))), 1);
+        assert_eq!(placeable_sound(&mmh(Some(200))), 200);
+        assert_eq!(placeable_sound(&mmh(Some(0))), 0);
+        assert_eq!(placeable_sound(&mmh(None)), 0);
+    }
+
+    /// `Physics::GetActorSoundMaterial` 0x0081C4F0: an owner with no model Object (either lookup null, 0x0081C52B,
+    /// 0x0081C538) leaves the result the 0 it was set to (0x0081C51A).
+    #[test]
+    fn get_actor_sound_material_of_a_placeable_with_no_model_is_zero() {
+        assert_eq!(placeable_sound(&[]), 0);
+        assert_eq!(placeable_sound(b"not a model"), 0);
+    }
+
+    /// `Physics::GetActorSoundMaterial` 0x0081C4F0 is asked for the actor of the shape the ray met
+    /// (`RaycastReportClosest::onHit` 0x00821F10): in one scene the level's box answers with its record's word and
+    /// the placeable's with its model's material, neither with the other's.
+    #[test]
+    fn get_actor_sound_material_is_of_the_actor_the_ray_met() {
+        let mut scene = level(Some([-1, 0, 7, 9]));
+        let prop = scene
+            .add_prop(&box_phy(), &mmh(Some(4)), [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])
+            .expect("the box");
+        let both = STATIC_GEOMETRY | PLACEABLES;
+        let level_hit = scene
+            .cast([0.0, 0.0, 5.0], [0.0, 0.0, -5.0], both)
+            .expect("the level's box");
+        assert_eq!((level_hit.prop, level_hit.sound), (None, 9));
+        let prop_hit = scene
+            .cast([10.0, 0.0, 5.0], [10.0, 0.0, -5.0], both)
+            .expect("the placeable's box");
+        assert_eq!((prop_hit.prop, prop_hit.sound), (Some(prop), 4));
     }
 }
