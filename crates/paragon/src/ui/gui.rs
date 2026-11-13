@@ -2424,19 +2424,25 @@ impl Host for Hook {
                     .is_some_and(|m| m.abilities.contains(&(*ability as i32)));
                 Some(ExternalValue::Bool(has).into())
             }
-            // `GuiFSCommand::IsModalAbilityActive` 0x00716250, "<creature> <ability>": whether the ability is in the creature's stats'
-            // active modal list (creature +0x7C4, `VectorContains`), as the number 1 or 0; no such creature, no number (the return
-            // value is left of type 2, undefined).
+            // `GuiFSCommand::IsModalAbilityActive` 0x00716250, "<creature> <ability>" (core's
+            // `gui_fs_command_is_modal_ability_active`): whether the ability is in the creature's active modal list, the number
+            // 1 or 0; no such creature, the bool false. Nothing lent, no answer.
             "IsModalAbilityActive" => {
-                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-                let [creature, ability] = n.as_slice() else { return None };
                 let active = self.lend.with(|lent| {
-                    lent.world
-                        .0
-                        .get(u32::try_from(*creature).ok()?)
-                        .map(|o| o.creature.modal.contains(&(*ability as i32)))
-                })??;
-                Some(ExternalValue::Number(f64::from(u8::from(active))).into())
+                    paragon_core::gui_fs_command_is_modal_ability_active(args, |creature, ability| {
+                        lent.world
+                            .0
+                            .get(creature)
+                            .map(|o| o.creature.modal.contains(&(ability as i32)))
+                    })
+                })?;
+                Some(
+                    match active {
+                        Some(active) => ExternalValue::Number(f64::from(u8::from(active))),
+                        None => ExternalValue::Bool(false),
+                    }
+                    .into(),
+                )
             }
             // The tactics screen's lists (gui_tactics.rs): `_root.fsc_retval`, and for targets and conditions `fsc_retval2`.
             "ListTacticTargets"
