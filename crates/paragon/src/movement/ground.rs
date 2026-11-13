@@ -1600,6 +1600,22 @@ mod tests {
         assert!(g.views(&w, b, a));
     }
 
+    /// `Stub::ReturnTrue_4` 0x00722AE0 (`mov al, 1`) is a terrain chunk's slot 0x54, the room walk's test of its origin
+    /// (0x00687EE8-0x00687EEE): a creature in one chunk walks to a creature in any other, though the two chunks list no
+    /// room they see or connect to and every door between them blocks. The same two rooms indoors are refused.
+    #[test]
+    fn return_true_4_lets_the_room_walk_pass_from_any_chunk() {
+        let (w, a, b) = two();
+        let blocked = |_: i32, _: i32| true;
+        let chunks = scene_of(true, &[(65546, &[]), (65547, &[])]);
+        put(&chunks, &w, &[(a, Some(65546)), (b, Some(65547))]);
+        assert!(chunks.walks(&w, a, b, &blocked));
+        assert!(chunks.walks(&w, b, a, &blocked));
+        let rooms = scene_of(false, &[(65546, &[]), (65547, &[])]);
+        put(&rooms, &w, &[(a, Some(65546)), (b, Some(65547))]);
+        assert!(!rooms.walks(&w, a, b, &blocked), "indoors the walk finds no way");
+    }
+
     #[test]
     fn creatures_over_no_room_share_the_layout_chunk() {
         // An empty scene puts no creature over a room's geometry: `IAreaLayout::RoomAt` (0x005D1E00) answers the layout chunk
