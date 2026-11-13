@@ -2079,6 +2079,95 @@ mod tests {
         assert_eq!(fade.value, 1.0);
     }
 
+    /// `SineFade::Advance` (0x005CC4D0): a length of 0 or under, or NaN, never moves the fade.
+    #[test]
+    fn a_fade_without_a_length_does_not_advance() {
+        for length in [0.0, -1.0] {
+            let mut fade = RoofFade::default();
+            fade.start(true, length);
+            fade.value = 0.5;
+            fade.step(0.1);
+            assert_eq!(fade.value, 0.5);
+        }
+        let mut fade = RoofFade::default();
+        fade.start(true, f32::NAN);
+        fade.step(0.1);
+        assert_eq!(fade.value, 1.0);
+    }
+
+    /// `SineFade::Advance`: once the elapsed time has reached the length, a further advance changes nothing.
+    #[test]
+    fn a_finished_fade_does_not_advance_again() {
+        let mut fade = RoofFade::default();
+        fade.start(true, 0.2);
+        fade.step(0.5);
+        assert_eq!(fade.value, 0.0);
+        fade.value = 0.3;
+        fade.step(0.1);
+        assert_eq!(fade.value, 0.3);
+    }
+
+    /// `SineFade::Advance`: the elapsed time grows by each dt and stops at the length (0x005CC4EE-0x005CC50F).
+    #[test]
+    fn a_fade_adds_up_its_steps_up_to_the_length() {
+        let mut fade = RoofFade::default();
+        fade.start(true, 1.0);
+        fade.step(0.25);
+        fade.step(0.25);
+        assert!((fade.value - 0.5).abs() < 1e-6, "{}", fade.value);
+        fade.step(10.0);
+        assert_eq!(fade.value, 0.0);
+    }
+
+    /// `SineFade::Advance` through `SineEase` (0x005CBC90): from + (to - from)(sin(pi t - pi/2) + 1)/2, t elapsed over
+    /// length: the start at t 0, the midpoint at a half, slower than a line early on.
+    #[test]
+    fn a_fade_follows_the_sine_ease() {
+        let mut fade = RoofFade::default();
+        fade.start(true, 2.0);
+        fade.step(0.0);
+        assert!((fade.value - 1.0).abs() < 1e-6, "{}", fade.value);
+        fade.step(0.5);
+        let expected = 1.0 - (1.0 - std::f32::consts::FRAC_1_SQRT_2) / 2.0;
+        assert!((fade.value - expected).abs() < 1e-6, "{}", fade.value);
+        assert!(fade.value > 0.75);
+        fade.step(0.5);
+        assert!((fade.value - 0.5).abs() < 1e-6, "{}", fade.value);
+    }
+
+    /// `SineFade::Advance`: the step that reaches the length lands on `to` exactly and ends the fade (0x005CC523-0x005CC533);
+    /// one short of it keeps going.
+    #[test]
+    fn a_fade_lands_on_its_end_and_stops() {
+        let mut fade = RoofFade::default();
+        fade.value = 0.25;
+        fade.start(false, 0.2);
+        fade.step(0.1);
+        let midway = fade.value;
+        assert!(midway > 0.25 && midway < 1.0);
+        fade.step(0.15);
+        assert_eq!(fade.value, 1.0);
+        fade.value = 0.6;
+        fade.step(0.1);
+        assert_eq!(fade.value, 0.6);
+    }
+
+    /// The height ramp is a `SineFade` of `StepFocusEase` (0x0076FB60): its `to` is the camera's height when it steps,
+    /// and it lands there and stops on reaching its length.
+    #[test]
+    fn the_height_ramp_is_a_sine_fade_to_the_cameras_height() {
+        let mut cam = Camera {
+            height: 2.0,
+            height_ramp: Some((1.0, 0.0, 1.0)),
+            ..Camera::default()
+        };
+        let half = cam.step_height_ramp(0.5);
+        assert!((half - 1.5).abs() < 1e-6, "{half}");
+        cam.height = 3.0;
+        assert_eq!(cam.step_height_ramp(0.5), 3.0);
+        assert_eq!(cam.height_ramp, None);
+    }
+
     /// A scene that is solid or empty everywhere (what the tactical view's clearance asks).
     struct Solid(bool);
     impl Sweeps for Solid {
