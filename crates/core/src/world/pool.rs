@@ -300,6 +300,31 @@ mod tests {
         assert_eq!(w.get(id).unwrap().creature.pool, None);
     }
 
+    /// `CreaturePoolRef::GetAvailable` (0x0069E310): with a pool reference, the result is its available byte (+0x1C): true as
+    /// `Ensure` made it (0x0069F870), false once made unavailable, true again once made available.
+    #[test]
+    fn get_pool_available_reads_the_references_available_byte() {
+        let mut w = World::default();
+        let id = pooled_creature(&mut w);
+        assert!(w.get_pool_available(id));
+        w.set_pool_available(id, false);
+        assert!(!w.get_pool_available(id));
+        w.set_pool_available(id, true);
+        assert!(w.get_pool_available(id));
+    }
+
+    /// `CreaturePoolRef::GetAvailable` (0x0069E310): a creature without a pool reference reads false (`XOR AL,AL` at 0x0069E312),
+    /// active or not.
+    #[test]
+    fn get_pool_available_without_a_pool_reference_is_false() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "hurlock", "hurlock", 0, [0.0; 3]);
+        assert!(w.get(id).unwrap().active);
+        assert!(!w.get_pool_available(id));
+        w.get_mut(id).unwrap().active = false;
+        assert!(!w.get_pool_available(id));
+    }
+
     /// A creature made unavailable is skipped by `CCArea::CreateObject`'s loop (0x00687830, `GetAvailable` 0x0069E310) and one made
     /// available again is found: the byte `SetAvailable` writes is the one the pool reads.
     #[test]
