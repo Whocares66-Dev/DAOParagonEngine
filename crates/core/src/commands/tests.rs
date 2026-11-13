@@ -2009,3 +2009,36 @@ fn get_object_0x00a5a2b0_answers_invalid_for_an_empty_list() {
         );
     }
 }
+
+/// `CDataArrays::GetFlag` (0x00A5A280): a flag the array holds reads back as stored (0x00A5A2A4), one set to 1 as 1 and
+/// one left before it as 0.
+#[test]
+fn get_flag_reads_the_flag_stored_at_the_index() {
+    let mut c = CommandData::default();
+    c.set_flag(3, true);
+    assert_eq!((c.flag(3), c.flag(0), c.flag(2)), (true, false, false));
+    c.set_flag(3, false);
+    assert!(!c.flag(3));
+}
+
+/// `CDataArrays::GetFlag` (0x00A5A280): with no array, or none filled (0x00A5A285, 0x00A5A28C), every index reads 0.
+#[test]
+fn get_flag_of_a_command_with_no_flags_is_zero() {
+    let c = CommandData::default();
+    assert!((0..16).all(|i| !c.flag(i)));
+    assert!(c.flags.is_empty());
+}
+
+/// `CDataArrays::GetFlag` (0x00A5A280): an index at or past the array's length (JNC 0x00A5A29C) reads 0, and the read
+/// leaves the array as it was.
+#[test]
+fn get_flag_past_the_array_is_zero_and_grows_nothing() {
+    let mut c = CommandData::default();
+    c.set_flag(FLAG_RUN, true);
+    let before = c.flags.clone();
+    assert_eq!(before.len(), 2);
+    assert!(!c.flag(2));
+    assert!(!c.flag(1000));
+    assert_eq!(c.flags, before);
+    assert!(c.flag(FLAG_RUN));
+}
