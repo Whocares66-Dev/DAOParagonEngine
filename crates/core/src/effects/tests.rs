@@ -2711,6 +2711,40 @@ fn movement_rate_effects_multiply_into_the_animation_speed() {
     assert_eq!(speed(&world), Some(1.0));
 }
 
+/// A movement rate effect's product is handed to the holder's slot 0x58, which for anything but a creature is the base's
+/// empty slot (`ret 4`, 0x00455850): a placeable's held movement rate effects leave it as it was, its animation speed unset
+/// and its fade untouched.
+#[test]
+fn a_placeables_movement_rate_slot_changes_nothing() {
+    let mut world = World::default();
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    let fade = world.get(p).unwrap().fade_scale;
+    let mut e = held(9, DURATION_PERMANENT, 0, p, 1);
+    e.engine.floats = vec![0.0, 1.5];
+    Functions::new(&mut world).hold_effect(p, e);
+    let o = world.get(p).unwrap();
+    assert_eq!(o.creature.animation_speed, None);
+    assert_eq!(o.fade_scale, fade);
+    assert_eq!(o.effects.len(), 1, "the effect is held all the same");
+    assert!(!o.effects[0].invalid);
+    Functions::new(&mut world).remove_effect(p, 1);
+    assert_eq!(world.get(p).unwrap().creature.animation_speed, None);
+}
+
+/// The empty slot (0x00455850) ignores its argument: whatever product the placeable's movement rate and debuff effects
+/// make (a haste, a slow, a zero, a negative), its animation speed stays unset.
+#[test]
+fn a_placeables_movement_rate_slot_ignores_the_rate() {
+    let mut world = World::default();
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    for (id, (kind, factor)) in [(9, 2.0), (11, 0.5), (9, 0.0), (11, -3.0)].into_iter().enumerate() {
+        let mut e = held(kind, DURATION_PERMANENT, 0, p, id as i32 + 1);
+        e.engine.floats = vec![0.0, factor];
+        Functions::new(&mut world).hold_effect(p, e);
+        assert_eq!(world.get(p).unwrap().creature.animation_speed, None, "factor {factor}");
+    }
+}
+
 /// Alpha effects scale the holder's fade the same way (`ApplyAlpha` 0x007A06F0, `RemoveAlpha` 0x0079FA30), and an invalid one
 /// no longer counts.
 #[test]
