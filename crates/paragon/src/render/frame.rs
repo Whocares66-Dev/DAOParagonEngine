@@ -763,8 +763,15 @@ impl FrameEffects {
     /// The area's list made anew (LoadFile 0x004582B0, ApplyAreaDataGrade 0x0067AFD0): the file's order, sorted once; the
     /// row's values over da_hsvmatrix's; then, once made current, its floats eased from the old list's (0x0067E392).
     /// LoadFile switches each effect it loads on (`SetEnabled(true)`, 0x00458351 and 0x004583F6) before adding it. A new
-    /// effect starts off (the constructor 0x00461400 clears +4), so that is a rising edge: `effect_time` starts at 0, and
-    /// `UpdateDependencies(1)` switches its requirements back on where they were off.
+    /// effect starts off (the constructor 0x00461400 clears +4, and the file's builder ends each effect with
+    /// `SetEnabled(false)`, 0x00469D20), so that is a rising edge: `effect_time` starts at 0, and `UpdateDependencies(1)`
+    /// switches its requirements back on where they were off.
+    ///
+    /// Left: the file's own reading, which is DAOLib's layout reader's and gives this one list. That is the size and
+    /// `GFF ` `V4.0` checks (0x004582D3 to 0x004582F5), the list field without a list (0x00458394), and the root's single
+    /// effect, field 0xBCF (0x00458325), which the exe takes instead of the list 0xBD2 and adds with the sort
+    /// (0x0045835D): the reader reads only 0xBD2, so a file holding 0xBCF needs it to hand that effect over as the one
+    /// element, which sorted once ends the same.
     fn set_area(&mut self, effects: &[FrameEffect], grade: Option<&AreaGrade>) {
         let mut area = Vec::with_capacity(effects.len());
         for effect in effects {
