@@ -23,7 +23,7 @@ const DT: f64 = 0.009_999_999_776_482_582;
 /// The double holding pi's float (0x00AF14C8), which the cosine interpolation multiplies by.
 const PI: f64 = 3.141_592_741_012_573_2;
 
-/// The double 0.5 (0x00AE70F8) the cosine interpolation halves `1 - cos` by (0x00A3C0E7).
+/// The double 0.5 (0x00AE70F8): the smoothing's middle weight, and what the cosine interpolation halves `1 - cos` by (0x00A3C0E7).
 const HALF: f64 = 0.5;
 
 /// `CutsceneShake_CosineInterpolate` (0x00A3C0C0): the value `x` of the way from `a` to `b`, eased by a half cosine: the weight
@@ -76,7 +76,13 @@ fn filtered(n: usize, m: usize, noise: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// `Fractal` (0x00A3C1E0): `octaves + 1` octaves summed over `n` samples.
+/// The smoothing's weight on each neighbour (0x00AE7FE8).
+const QUARTER: f64 = 0.25;
+/// The smoothing's weight on an end value itself (0x00AF7EE8).
+const THREE_QUARTERS: f64 = 0.75;
+
+/// `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0): `octaves + 1` octaves summed over `n` samples. The smoothing and the fraction
+/// between coarse samples are x87 sums of floats rounded once to a float, exact in doubles.
 #[allow(clippy::too_many_arguments)]
 fn fractal(
     rand: &mut Rand,
@@ -99,19 +105,18 @@ fn fractal(
         let size = (f64::from(duration) / f64::from(period)) as usize + 2;
         let mut coarse = white(rand, size);
         if correlated {
-            let before = coarse.clone();
-            for j in 1..size.saturating_sub(1) {
-                coarse[j] = 0.25 * before[j - 1] + 0.5 * before[j] + 0.25 * before[j + 1];
+            let before: Vec<f64> = coarse.iter().map(|&v| f64::from(v)).collect();
+            for j in 1..size - 1 {
+                coarse[j] = (before[j - 1] * QUARTER + before[j] * HALF + before[j + 1] * QUARTER) as f32;
             }
-            if size >= 2 {
-                coarse[0] = 0.75 * before[0] + 0.25 * before[1];
-                coarse[size - 1] = 0.25 * before[size - 2] + 0.75 * before[size - 1];
-            }
+            coarse[0] = (before[0] * THREE_QUARTERS + before[1] * QUARTER) as f32;
+            coarse[size - 1] = (before[size - 2] * QUARTER + before[size - 1] * THREE_QUARTERS) as f32;
         }
+        let period_wide = f64::from(period);
         for (k, out) in table.iter_mut().enumerate() {
-            let t = (k as f64 * DT) as f32;
-            let index = (f64::from(t) / f64::from(period)) as usize;
-            let fraction = (t - index as f32 * period) / period;
+            let t = f64::from((k as f64 * DT) as f32);
+            let index = (t / period_wide) as usize;
+            let fraction = ((t - index as f64 * period_wide) / period_wide) as f32;
             let value = cutscene_shake_cosine_interpolate(coarse[index], coarse[index + 1], fraction);
             *out += value * amplitude;
         }
@@ -327,6 +332,138 @@ mod tests {
         let fraction = (0.25f64 * 100.0 * DT) as f32;
         let want = cutscene_shake_cosine_interpolate(coarse[0], coarse[1], fraction);
         assert!((table[25] - want).abs() < 1e-6, "{} against {want}", table[25]);
+    }
+
+    /// Octave `o`'s coarse white noise as the exe draws it: srand(seed), octaves + 1 draws, srand(draw o), then `size` values.
+    fn octave_white(seed: u32, octaves: usize, o: usize, size: usize) -> Vec<f32> {
+        let mut rand = Rand(0);
+        rand.srand(seed);
+        let draws: Vec<u32> = (0..=octaves).map(|_| rand.rand() as u32).collect();
+        rand.srand(draws[o]);
+        white(&mut rand, size)
+    }
+
+    fn make(
+        duration: f32,
+        seed: u32,
+        freq: f32,
+        correlated: bool,
+        roughness: f32,
+        octaves: usize,
+        n: usize,
+    ) -> Vec<f32> {
+        fractal(&mut Rand(0), duration, seed, freq, correlated, roughness, octaves, n)
+    }
+
+    /// The table has exactly `count` samples.
+    #[test]
+    fn the_table_holds_count_samples() {
+        assert_eq!(make(2.0, 7, 1.0, false, 0.5, 2, 7).len(), 7);
+        assert!(make(2.0, 7, 1.0, false, 0.5, 2, 0).is_empty());
+    }
+
+    /// The octave loop is inclusive: octaves 0 is one octave, octaves 1 is two, added into a zeroed table with no normalising.
+    #[test]
+    fn octaves_plus_one_octaves_are_summed_unnormalised() {
+        let c0 = octave_white(7, 0, 0, 4);
+        assert_eq!(make(2.0, 7, 1.0, false, 1.0, 0, 201)[0], c0[0]);
+        let c0 = octave_white(7, 1, 0, 4);
+        let c1 = octave_white(7, 1, 1, 6);
+        let table = make(2.0, 7, 1.0, false, 1.0, 1, 201);
+        assert_eq!(table[0], c0[0] + c1[0]);
+        assert_eq!(table[100], c0[1] + c1[2]);
+    }
+
+    /// Each octave is reseeded from its own draw after srand(seed): the same arguments give the same table, another seed another.
+    #[test]
+    fn each_octave_is_reseeded_from_the_seeds_draws() {
+        let table = make(2.0, 11, 1.0, false, 1.0, 1, 201);
+        assert_eq!(table, make(2.0, 11, 1.0, false, 1.0, 1, 201));
+        assert_ne!(table, make(2.0, 12, 1.0, false, 1.0, 1, 201));
+        let c0 = octave_white(11, 1, 0, 4);
+        let c1 = octave_white(11, 1, 1, 6);
+        assert_eq!(table[200], c0[2] + c1[4]);
+    }
+
+    /// Octave o runs at 2^o x the frequency: at t = 0.5 octave 0 (period 1) is halfway, octave 1 (period 0.5) on its sample 1.
+    #[test]
+    fn octave_o_has_twice_the_previous_frequency() {
+        let c0 = octave_white(5, 1, 0, 4);
+        let c1 = octave_white(5, 1, 1, 6);
+        let table = make(2.0, 5, 1.0, false, 1.0, 1, 201);
+        assert_eq!(table[50], cosine_interpolate(c0[0], c0[1], 0.5) + c1[1]);
+    }
+
+    /// Octave o's amplitude is persistence^o by square-and-multiply in floats; each octave adds float(value x amplitude).
+    #[test]
+    fn octave_amplitudes_are_float_powers_of_the_persistence() {
+        let r = 0.7f32;
+        let amplitudes = [1.0, r, r * r, r * (r * r)];
+        let mut want = 0.0f32;
+        for (o, amplitude) in amplitudes.iter().enumerate() {
+            want += octave_white(9, 3, o, 1)[0] * amplitude;
+        }
+        assert_eq!(make(1.0, 9, 0.1, false, r, 3, 101)[0], want);
+    }
+
+    /// The coarse noise is trunc(duration / period) + 2 values: smoothed, the read at t = 2 of a 2 s run at 1 Hz is still an
+    /// interior value, so a fourth value exists.
+    #[test]
+    fn the_coarse_noise_is_trunc_duration_over_period_plus_two() {
+        let c: Vec<f64> = octave_white(3, 0, 0, 4).iter().map(|&v| f64::from(v)).collect();
+        let table = make(2.0, 3, 1.0, true, 0.0, 0, 201);
+        assert_eq!(table[200], (c[1] * QUARTER + c[2] * HALF + c[3] * QUARTER) as f32);
+    }
+
+    /// Correlated, the coarse noise is smoothed from a copy: (0.25, 0.5, 0.25) inside, 0.75 / 0.25 at the ends, each rounded once.
+    #[test]
+    fn correlated_noise_is_smoothed_with_rounded_once_sums() {
+        let c: Vec<f64> = octave_white(4, 0, 0, 3).iter().map(|&v| f64::from(v)).collect();
+        let table = make(1.0, 4, 1.0, true, 0.0, 0, 151);
+        assert_eq!(table[0], (c[0] * THREE_QUARTERS + c[1] * QUARTER) as f32);
+        assert_eq!(table[100], (c[0] * QUARTER + c[1] * HALF + c[2] * QUARTER) as f32);
+        let last = (c[1] * QUARTER + c[2] * THREE_QUARTERS) as f32;
+        let middle = table[100];
+        assert_eq!(table[150], cosine_interpolate(middle, last, 0.5));
+    }
+
+    /// Uncorrelated, the coarse noise is the white values as drawn.
+    #[test]
+    fn uncorrelated_noise_is_the_white_values() {
+        let c = octave_white(4, 0, 0, 3);
+        let table = make(1.0, 4, 1.0, false, 0.0, 0, 101);
+        assert_eq!((table[0], table[100]), (c[0], c[1]));
+    }
+
+    /// Sample k is read at float(k x 0.01): index trunc(t / period), fraction (t - index x period) / period unrounded until the end.
+    #[test]
+    fn a_sample_interpolates_between_the_coarse_values_around_it() {
+        let c = octave_white(8, 0, 0, 5);
+        let period = 1.0f32 / 3.0;
+        let t = f64::from((50.0 * DT) as f32);
+        let index = (t / f64::from(period)) as usize;
+        assert_eq!(index, 1);
+        let fraction = ((t - index as f64 * f64::from(period)) / f64::from(period)) as f32;
+        let table = make(1.0, 8, 3.0, false, 0.0, 0, 101);
+        assert_eq!(table[50], cosine_interpolate(c[1], c[2], fraction));
+    }
+
+    /// With one octave the persistence does nothing: octave 0's amplitude is 1.
+    #[test]
+    fn one_octave_ignores_the_persistence() {
+        assert_eq!(
+            make(2.0, 6, 4.0, true, 0.3, 0, 201),
+            make(2.0, 6, 4.0, true, 0.9, 0, 201)
+        );
+    }
+
+    /// CutsceneShake_CosineInterpolate: a at 0, b at 1, and at 0.5 the float cosine of float(pi / 2) is kept, not rounded away.
+    #[test]
+    fn the_cosine_interpolation_keeps_the_float_cosines_remainder() {
+        assert_eq!(cosine_interpolate(0.3, -0.6, 0.0), 0.3);
+        assert_eq!(cosine_interpolate(0.3, -0.6, 1.0), -0.6);
+        let cos = f64::from(std::f32::consts::FRAC_PI_2).cos() as f32;
+        assert_eq!(cosine_interpolate(1.0, -1.0, 0.5), cos);
     }
 
     /// A read samples the table at trunc(local / 0.01), and past its end the last sample.
