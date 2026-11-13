@@ -1474,4 +1474,48 @@ mod tests {
         assert!(!bindable("GUI.ForceInventoryRefreshMessage"));
         assert!(!bindable("GUI.ForceInventoryRefresh 1"));
     }
+
+    /// `GuiExternal::SendMessage` (0x0051C800) builds nothing for a call with no values (the count tested at 0x0051C829).
+    #[test]
+    fn send_message_0x0051c800_sends_nothing_without_values() {
+        assert_eq!(from_values(&[]), None);
+    }
+
+    /// `GuiExternal::SendMessage` (0x0051C800) builds nothing unless the first value is a string (type 4, 0x0051C82F): a
+    /// number, a bool, undefined or null in its place sends nothing, even when a string follows.
+    #[test]
+    fn send_message_0x0051c800_sends_nothing_unless_the_first_value_is_a_string() {
+        for first in [Value::Number(3.0), Value::Bool(true), Value::Other] {
+            assert_eq!(from_values(&[first.clone()]), None);
+            assert_eq!(from_values(&[first, Value::String("GUI.GoToItem".into())]), None);
+        }
+    }
+
+    /// With a string first, `GuiExternal::SendMessage` (0x0051C800) hands all the values to `BuildSendMessage` (0x0051C83B)
+    /// and sends what it builds (0x0051C85D): the message the text route names, its fields read from the values after.
+    #[test]
+    fn send_message_0x0051c800_sends_the_named_message_with_the_values_after() {
+        assert_eq!(
+            from_values(&[Value::String("GUI.GoToItem".into()), Value::Number(3.0)]).as_deref(),
+            Some("GUI.GoToItem 3")
+        );
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.SetCursorMessage".into()),
+                Value::String("Hand2".into())
+            ])
+            .as_deref(),
+            Some("GUI.SetCursorMessage Hand2")
+        );
+    }
+
+    /// `GuiExternal::SendMessage` (0x0051C800) tests only the first value's type: the values after it may be of any kind,
+    /// and each is read by its field as `BuildSendMessage` (0x00524E30) has it.
+    #[test]
+    fn send_message_0x0051c800_tests_only_the_first_values_type() {
+        let sent = from_values(&[Value::String("GUI.GoToItem".into()), Value::Other]).unwrap();
+        assert_eq!(sent, "GUI.GoToItem 0");
+        let sent = from_values(&[Value::String("GUI.SetCursorMessage".into()), Value::Number(3.0)]).unwrap();
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some(""));
+    }
 }
