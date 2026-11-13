@@ -2324,3 +2324,31 @@ fn has_ability_pre_requisites_0x00715e10_wraps_a_negative_creature() {
     assert_eq!(pre_requisites(&mut w, &AbilityRows, &negative), Some(true));
     assert_eq!(pre_requisites(&mut w, &AbilityRows, "-1 100"), None);
 }
+
+/// `SetAbilityResult` (0x0065E050, command 715): the projectile target is popped only for more than 2 arguments (0x0065E09D); a
+/// call of 2 runs and leaves the stack alone.
+#[test]
+fn set_ability_result_0x0065e050_pops_the_projectile_target_only_for_three_arguments() {
+    use crate::script_commands::SET_ABILITY_RESULT;
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4)]).is_empty());
+}
+
+/// `PlayOverlayAnimation` (0x00659300, command 196): the object must be found (0x006593A6) and the force int is passed on
+/// (0x00696B50's `force`); nothing is asked for a missing object.
+#[test]
+fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
+    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(c), I(103), I(1)]);
+    call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(0x7F00_0001), I(103), I(1)]);
+    assert_eq!(w.additive_animations, [(c, 103, true)]);
+}

@@ -2229,6 +2229,106 @@ mod tests {
         };
         assert!(ids.is_empty());
     }
+
+    /// CCArea::SuspendForCutscene 0x0067C980 and ResumeAfterCutscene 0x0067CAD0: a cut hides the party and stops its automatic
+    /// showing (so the creature update does not turn it on from its room); the release shows everyone and gives the showing back.
+    #[test]
+    fn suspend_hides_the_party_and_resume_restores_it() {
+        use super::{
+            refresh_shown_in_room, resume_after_cutscene, set_shown_in_room, shown_in_room, suspend_for_cutscene,
+        };
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        set_shown_in_room(&mut w, hero, true);
+        suspend_for_cutscene(&mut w, area, true);
+        assert!(!shown_in_room(&w, hero), "a party member's flag is turned off");
+        assert!(
+            !refresh_shown_in_room(&mut w, hero, Some(0.0)),
+            "and the creature update no longer makes it from its room"
+        );
+        assert!(!shown_in_room(&w, hero));
+        resume_after_cutscene(&mut w, area);
+        assert!(shown_in_room(&w, hero), "the resume shows it");
+        set_shown_in_room(&mut w, hero, false);
+        assert!(
+            refresh_shown_in_room(&mut w, hero, Some(0.0)),
+            "and the automatic showing is back"
+        );
+    }
+
+    /// CCArea::SuspendForCutscene 0x0067C980: an object outside the party takes the argument the cut player passes; objects of
+    /// another area are not touched.
+    #[test]
+    fn suspend_gives_a_non_party_object_the_argument() {
+        use super::{shown_in_room, suspend_for_cutscene};
+        use crate::test_support::{creature, world};
+        let (mut w, area) = world();
+        let other_area = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let c = creature(&mut w, area, 1, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let far = creature(&mut w, other_area, 1, [0.0; 3]);
+        suspend_for_cutscene(&mut w, area, true);
+        assert!(shown_in_room(&w, c) && shown_in_room(&w, p));
+        assert!(!shown_in_room(&w, far));
+        suspend_for_cutscene(&mut w, area, false);
+        assert!(!shown_in_room(&w, c) && !shown_in_room(&w, p));
+    }
+
+    /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null for a
+    /// placeable (0x0065DDB6, 0x0065DE0C), so nothing is stored and the getter answers 0.
+    #[test]
+    fn set_get_combat_state_0x0065dd60_leave_a_non_creature_alone() {
+        use crate::ObjectType;
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
+        assert!(!w.get(p).unwrap().state.contains_key("combat_state"));
+        w.get_mut(p).unwrap().state.insert("combat_state", 1);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
+        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(1)]);
+    }
+
+    /// `GetCreatureTreasureCategory` (0x0065F430, command 315): a non-creature answers 0 (0x0065F464).
+    #[test]
+    fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
+        use crate::ObjectType;
+        use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        w.get_mut(p).unwrap().state.insert("treasure_category", 7);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(p)]), [I(0)]);
+        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        w.get_mut(c).unwrap().state.insert("treasure_category", 7);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
+    }
+
+    /// `CCCreature::SetLocation` (0x006B6BC0): a creature put into another area whose first-entry flag (+0xC54) is still 0 queues
+    /// SPAWN (0x006B6C0D) and has the flag set; a second move queues none. The script's SetLocation reaches it (0x0065B45B).
+    #[test]
+    fn creature_set_location_0x006b6bc0_spawns_on_the_first_entry() {
+        use crate::Value::Object as O;
+        use crate::script_commands::{GET_LOCATION, SET_LOCATION};
+        /// Fixture: script.ldf's EVENT_TYPE_SPAWN, the type the world queues for the first entry.
+        const SPAWN: i32 = 3;
+        let (mut w, area) = crate::test_support::world();
+        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let marker = crate::test_support::creature(&mut w, area, 0, [0.0; 3]);
+        let c = crate::test_support::creature(&mut w, elsewhere, 0, [1.0, 0.0, 0.0]);
+        let here = crate::test_support::call(&mut w, marker, GET_LOCATION, &[O(marker)]).remove(0);
+        assert!(!w.has_queued(SPAWN));
+        crate::test_support::call(&mut w, c, SET_LOCATION, &[O(c), here]);
+        assert!(w.has_queued(SPAWN));
+        assert_eq!(w.get(c).unwrap().area, area);
+    }
 }
 
 #[cfg(test)]

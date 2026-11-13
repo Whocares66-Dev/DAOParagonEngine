@@ -319,4 +319,42 @@ mod tests {
         let f = Functions::new(&mut w);
         assert_eq!(within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false), None);
     }
+
+    /// `IsInCombat` compares the combat state with 1 (0x006A83A7): another non-zero state is no combat.
+    #[test]
+    fn approach_range_needs_the_combat_state_to_be_exactly_1_0x006a83a7() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.module();
+        let foe = w.add(ObjectType::Creature, "foe", "", area, [1.0, 0.0, 0.0]);
+        w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        let f = Functions::new(&mut w);
+        assert_eq!(
+            within_approach_range(&f, hero, [0.1, 0.0, 0.0], false, false),
+            Some(foe)
+        );
+        drop(f);
+        w.get_mut(hero).unwrap().state.insert("combat_state", 2);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, [0.1, 0.0, 0.0], false, false), None);
+    }
+
+    /// `Vector3::Normalized` of a vector under 1e-3 m long is (1, 0, 0) (0x006A8514): a point at the creature's own place faces
+    /// "along +x", so with the target behind (-x) the facing test fails where a zero vector would pass it.
+    #[test]
+    fn approach_range_normalizes_a_degenerate_direction_to_x_0x006a8514() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.module();
+        let foe = w.add(ObjectType::Creature, "foe", "", area, [-1.0, 0.0, 0.0]);
+        w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, [0.0, 0.0, 0.0], true, false), None);
+        assert_eq!(
+            within_approach_range(&f, hero, [0.0, 0.0, 0.0], false, false),
+            Some(foe)
+        );
+    }
 }

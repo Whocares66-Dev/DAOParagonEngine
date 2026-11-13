@@ -2114,3 +2114,139 @@ mod tests {
         assert_eq!(advance_waypoint(0, 1), None);
     }
 }
+
+#[cfg(test)]
+// A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
+mod controller {
+    use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, disable_controller_collision, obstacles};
+    use crate::test_support::{creature, world};
+    use crate::{Functions, ObjectType};
+    use std::collections::HashMap;
+
+    /// `Controller::move` (0x10005FC0) meets the controllers of the mover's own scene: the area's creatures (`SceneCreatures`,
+    /// kept by the frame's rebuild and joined by a creature made since), and no other object of the world.
+    #[test]
+    fn obstacles_are_the_scenes_creatures() {
+        let (mut w, area) = world();
+        let walker = creature(&mut w, area, 0, [0.0; 3]);
+        let met = |w: &mut crate::World| {
+            let f = Functions::new(w);
+            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0])
+                .iter()
+                .map(|(at, _)| *at)
+                .collect::<Vec<_>>()
+        };
+        // A creature made in the area is in its scene at once, before any rebuild.
+        creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        assert!(met(&mut w).contains(&[1.0, 0.0, 0.0]));
+        // A placeable beside it is no creature of the scene.
+        /// Fixture: where the placeable stands, within the walker's reach.
+        const PLACEABLE_AT: [f32; 3] = [1.5, 0.0, 0.0];
+        w.add(crate::ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
+        crate::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        let after = met(&mut w);
+        assert!(after.contains(&[1.0, 0.0, 0.0]));
+        assert!(!after.contains(&PLACEABLE_AT));
+    }
+
+    /// The death clip's event 0x23 (and `Fly`) set the interaction count to 0 (0x0069EBB0: the controller is EXCLUDEd) and the
+    /// manual placement flag (0x006A0E02): the creature is no obstacle in another's sweep, and is placed plainly.
+    #[test]
+    fn disable_controller_collision_excludes_the_controller_and_sets_manual_placement_0x006a0e02() {
+        let (mut w, area) = world();
+        let walker = creature(&mut w, area, 0, [0.0; 3]);
+        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let blocking = |w: &mut crate::World| {
+            crate::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+            let f = Functions::new(w);
+            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0]).len()
+        };
+        crate::test_support::set_health(&mut w, other, 10.0);
+        // The world's own hero is shown and has a controller too (nothing reads health: only the visible byte and the count).
+        let before = blocking(&mut w);
+        assert_eq!(before, 2);
+        assert!(!w.get(other).unwrap().state.contains_key(MANUAL_PLACEMENT));
+        disable_controller_collision(&mut w, other);
+        assert_eq!(w.get(other).unwrap().state[INTERACTION_COUNT], 0);
+        assert_eq!(w.get(other).unwrap().state[MANUAL_PLACEMENT], 1);
+        assert_eq!(blocking(&mut w), before - 1);
+        // A placeable has no controller: nothing is set.
+        let door = w.add(ObjectType::Placeable, "d", "d", area, [2.0, 0.0, 0.0]);
+        disable_controller_collision(&mut w, door);
+        assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
+    }
+
+    /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte is not 0 (the byte
+    /// `SetControllerInteractionCount` 0x0069EBB0 passes, tested at 0x0069EB6E) and the creature is shown (+0x1AC, 0x0069EB77),
+    /// applied when the count is set and when `SetVisible` refreshes it (0x006AA8DD); each sweep reads the flag so applied.
+    #[test]
+    fn apply_controller_interaction_0x0069eb60_takes_the_counts_low_byte_and_the_shown_byte_when_applied() {
+        use crate::movement::set_controller_interaction_count;
+        /// Fixture: a count whose low byte is 0.
+        const LOW_BYTE_ZERO: i32 = 0x100;
+        /// Fixture: a count below 0, whose low byte is 0xFF.
+        const NEGATIVE: i32 = -1;
+        let (mut w, area) = world();
+        let walker = creature(&mut w, area, 0, [0.0; 3]);
+        let other = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        let meets_other = |w: &mut crate::World| {
+            let f = Functions::new(w);
+            let at = f.world.get(other).unwrap().position;
+            obstacles(&f, walker, &HashMap::new(), [1.0, 0.0])
+                .iter()
+                .any(|(feet, _)| *feet == at)
+        };
+        assert!(meets_other(&mut w));
+        set_controller_interaction_count(&mut w, other, LOW_BYTE_ZERO);
+        assert!(!meets_other(&mut w));
+        set_controller_interaction_count(&mut w, other, NEGATIVE);
+        assert!(meets_other(&mut w));
+        // Hidden through SetVisible, the flag is applied again: EXCLUDE; shown again, INCLUDE.
+        crate::set_visible(&mut w, other, false, 0.0, 0.0);
+        assert!(!meets_other(&mut w));
+        crate::set_visible(&mut w, other, true, 0.0, 0.0);
+        assert!(meets_other(&mut w));
+    }
+
+    /// apr_base rows for the decay behaviour of an appearance: 2 for appearance 2, else 0.
+    struct Decay;
+
+    impl crate::Data for Decay {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
+            Some(if appearance == 2 { 2 } else { 0 })
+        }
+    }
+
+    /// A dead creature is placed plainly where `CreatePhysicsController` builds no capsule (0x006B1ED0: dead with a decay behaviour
+    /// other than 2, `CMP EAX, 2` at 0x006B1F36) or once its event set the manual placement flag (0x006A0E02); one of decay behaviour 2
+    /// keeps its capsule until then, and one alive is never placed plainly.
+    #[test]
+    fn plain_placed_follows_the_capsule_condition_0x006b1f36() {
+        let (mut w, area) = world();
+        let corpse = creature(&mut w, area, 0, [3.0, 0.0, 0.0]);
+        let kept = creature(&mut w, area, 0, [4.0, 0.0, 0.0]);
+        let alive = creature(&mut w, area, 0, [5.0, 0.0, 0.0]);
+        for c in [corpse, kept, alive] {
+            crate::test_support::set_health(&mut w, c, if c == alive { 10.0 } else { 0.0 });
+        }
+        w.get_mut(kept).unwrap().appearance = 2;
+        let d = Decay;
+        assert!(crate::movement::plain_placed(&mut w, Some(&d), corpse));
+        assert!(
+            !crate::movement::plain_placed(&mut w, Some(&d), kept),
+            "decay 2: the capsule stays"
+        );
+        assert!(!crate::movement::plain_placed(&mut w, Some(&d), alive));
+        disable_controller_collision(&mut w, kept);
+        assert!(crate::movement::plain_placed(&mut w, Some(&d), kept), "+0x420 set");
+    }
+}

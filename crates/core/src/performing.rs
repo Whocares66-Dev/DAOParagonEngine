@@ -1949,4 +1949,63 @@ mod tests {
         assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 1, &mut slow));
         assert_eq!(m.waiting(), [0, 0, 0]);
     }
+
+    /// The draw on the move (`SetWeaponState` 0x007A4F90 with its overlay, row 108 `equip`) ending leaves the combat trees on,
+    /// whatever the weapons' bytes say; only the sheathe's 109 `unequip` (0x6D) ends them, and only out of combat (combat state
+    /// not 1, `IsInCombat` 0x006A2580) with the weapons sheathed (`FadeOutFinishedAnimation` 0x006AA8F0; #437).
+    #[test]
+    fn fade_out_finished_animation_drops_the_combat_trees_only_for_a_finished_sheathe() {
+        const EQUIP_ROW: i32 = 108;
+        for drawn in [false, true] {
+            for state in [0, 1, 2] {
+                assert!(
+                    !finished_animation_ends_stance(EQUIP_ROW, state, drawn),
+                    "a finished draw keeps the trees (state {state}, drawn {drawn})"
+                );
+            }
+        }
+        assert!(finished_animation_ends_stance(UNEQUIP_ROW, 0, false));
+        assert!(
+            !finished_animation_ends_stance(UNEQUIP_ROW, 1, false),
+            "in combat the trees stay"
+        );
+        assert!(
+            !finished_animation_ends_stance(UNEQUIP_ROW, 0, true),
+            "weapons still out, the trees stay"
+        );
+    }
+
+    /// `SetCombatTrees` replays the animation playing only where the name of the tree its clip is found in changed, compared
+    /// without case (0x006A82DA), and with a ModelTree or CombatModelTree empty leaves the trees as they were: no change, no replay.
+    #[test]
+    fn set_combat_trees_replays_only_for_a_changed_tree_0x006a82da() {
+        use crate::animation::trees::{AppearanceTrees, TreeSet};
+        assert!(!combat_trees_replay(Some("Humanoid"), Some("humanoid")));
+        assert!(combat_trees_replay(Some("humanoid"), Some("combat_humanoid")));
+        assert!(!combat_trees_replay(None, None));
+        let full = AppearanceTrees {
+            model: "humanoid.anb".into(),
+            combat_model: "combat_humanoid.anb".into(),
+            ..AppearanceTrees::default()
+        };
+        let mut set = TreeSet::for_appearance(&full, false, &|_| false);
+        let before: Vec<String> = set.names().map(str::to_owned).collect();
+        let no_combat_tree = AppearanceTrees {
+            combat_model: String::new(),
+            ..full
+        };
+        set.set_combat_trees(true, &no_combat_tree, &[]);
+        assert_eq!(set.names().map(str::to_owned).collect::<Vec<_>>(), before);
+    }
+
+    /// The release of an effect's lent tree (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, `ApplyAnimationTree` kind 2): a clip
+    /// playing from the tree is played again, its row if it loops, else the pause (row 1); one of the creature's own is left.
+    #[test]
+    fn on_sync_effect_removed_0x006b9330_replays_a_clip_of_the_lent_tree() {
+        let loops = |row: i32| row == 2054;
+        assert_eq!(lent_tree_replay(Some(2054), true, loops), Some(2054));
+        assert_eq!(lent_tree_replay(Some(2019), true, loops), Some(1));
+        assert_eq!(lent_tree_replay(None, true, loops), Some(1));
+        assert_eq!(lent_tree_replay(Some(2054), false, loops), None);
+    }
 }

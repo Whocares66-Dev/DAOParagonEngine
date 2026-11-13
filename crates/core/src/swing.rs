@@ -1133,4 +1133,18 @@ mod tests {
         assert!(plan.steps.iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
         assert_eq!(plan.fire_seconds, 0.0);
     }
+
+    /// `CProjectile::GetTargetHookNode` 0x007E6F00: an arrow aims at the target's node of its own hook (+0x4A8, 0x007E6F38) and,
+    /// where the target's model has none, at hook 1 (0x007E6F4A); a target with no nodes is aimed at above its feet.
+    #[test]
+    fn get_target_hook_node_0x007e6f00_tries_the_projectiles_hook_before_hook_one() {
+        let (mut w, area) = crate::test_support::world();
+        let target = crate::test_support::creature(&mut w, area, 0, [1.0, 2.0, 0.0]);
+        w.get_mut(target).unwrap().creature.crust_nodes = vec![(1, [1.0, 2.0, 1.0]), (3, [1.0, 2.0, 1.5])];
+        let aim = |hook| arrow_aim_of(&w, target, hook);
+        assert_eq!(aim(Some(3)), Some([1.0, 2.0, 1.5]));
+        assert_eq!(aim(Some(9)), Some([1.0, 2.0, 1.0]), "no such hook: hook 1");
+        assert_eq!(aim(None), Some([1.0, 2.0, 1.0]));
+        assert_eq!(arrow_aim_of(&w, crate::OBJECT_INVALID, None), None);
+    }
 }

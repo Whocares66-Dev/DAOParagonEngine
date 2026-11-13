@@ -3742,3 +3742,212 @@ fn a_destroyed_object_asks_for_its_visual_effects_to_stop_gracefully() {
     world.destroy(c);
     assert_eq!(world.vfx_removals, [c]);
 }
+
+/// apr_base's Height and Height_F of appearance 1, and placeable_types' Height of appearance 7.
+struct Heights;
+
+impl crate::Data for Heights {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        match (table, column, row) {
+            (2, "Height", 1) => Some(1.75),
+            (2, "Height_F", 1) => Some(1.6),
+            (93, "Height", 7) => Some(2.5),
+            _ => None,
+        }
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `UpdateRoom` 0x00695DA5: a creature's ray starts its appearance's height above it (`CCCreature::GetHeight` 0x006A1A30,
+/// the appearance's +0x64), the female column for a woman (`SizeFromAprBase` 0x00748A7C) and 1.8 for a row with none
+/// (0x00AFEBA0); a placeable's its type's height where it has a model (`CCPlaceable::GetHeight` 0x00750F80, +0x6C8 from
+/// `GetModelTopHeight` 0x0074CCA1), 0 with none; any other object's at its place (`CCObject::GetHeight` 0x0069A030).
+#[test]
+fn update_room_starts_the_ray_at_the_objects_height() {
+    use crate::test_support::{creature, world};
+    let (mut w, area) = world();
+    let man = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(man).unwrap().appearance = 1;
+    let woman = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(woman).unwrap().appearance = 1;
+    w.get_mut(woman).unwrap().state.insert("gender", 2);
+    let unknown = creature(&mut w, area, 0, [0.0; 3]);
+    w.get_mut(unknown).unwrap().appearance = 99;
+    let chest = w.add(ObjectType::Placeable, "p", "p", area, [0.0, 0.0, 3.0]);
+    w.get_mut(chest).unwrap().appearance = 7;
+    let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+    let d: Option<&dyn crate::Data> = Some(&Heights);
+    assert_eq!(get_height(&w, d, man, true), 1.75);
+    assert_eq!(get_height(&w, d, woman, true), 1.6);
+    assert_eq!(get_height(&w, d, unknown, true), 1.8);
+    assert_eq!(get_height(&w, d, chest, true), 2.5);
+    assert_eq!(get_height(&w, d, chest, false), 0.0, "a placeable with no model");
+    assert_eq!(get_height(&w, d, waypoint, true), 0.0);
+}
+
+/// A host with a talk table of one string.
+struct PopupTalk;
+
+impl crate::Data for PopupTalk {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ini_value(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        (id == 77).then(|| "Pull the lever".to_string())
+    }
+}
+
+/// `GetPlaceablePopupText` (0x0065F2E0, command 356): the placeable's LocPopupText, resolved through the talk table when asked
+/// (0x0065F35D), where it was always empty.
+#[test]
+fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
+    use crate::ObjectType;
+    use crate::script_commands::GET_PLACEABLE_POPUP_TEXT;
+    use crate::test_support::world;
+    use crate::vm::value::Value::Object as O;
+    use crate::{Functions, Machine, Op, Script, Value};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    w.get_mut(p).unwrap().state.insert("popup_strref", 77);
+    let ops = vec![
+        Op::Const(O(p)),
+        Op::Action {
+            command: GET_PLACEABLE_POPUP_TEXT,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = hero;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&PopupTalk);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [Value::String("Pull the lever".into())]);
+}
+
+// A pooled creature taken for a created object (`CCCreature::ResetPooledCreature` 0x006AB900, from `CCArea::CreateObject` and the CREATEOBJECT handler).
+mod pooled_creature {
+    use crate::test_support::world;
+    use crate::{Functions, Location, ObjectType};
+
+    /// A pool of one parked creature of team 2 in the hero's area, the hero its controlled creature.
+    fn pooled_world() -> (crate::World, u32, u32) {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        crate::select(&mut crate::Functions::new(&mut w), hero, false);
+        let id = w.add(
+            ObjectType::Creature,
+            "pool_hurlock0",
+            "hurlock",
+            area,
+            [65505.0, 65505.0, 0.0],
+        );
+        w.get_mut(id).unwrap().active = false;
+        w.ensure_pool_ref(id, "hurlock.utc");
+        w.add_pooled_object(area, id);
+        (w, area, id)
+    }
+
+    fn here(area: u32) -> Location {
+        Location {
+            area,
+            position: [3.0, 4.0, 0.0],
+            facing: 90.0,
+            orientation: None,
+        }
+    }
+
+    /// The reset's end (0x006ABA30) is slot 0xB0, `Play(1, 1.0, -1.0, 1)`, whatever the reset did: each run asks the host for the
+    /// idle row on the creature (a pooled creature's creation runs the reset twice, in `CCArea::CreateObject` and in the CREATEOBJECT handler).
+    #[test]
+    fn reset_pooled_creature_plays_the_idle_row_0x006aba30() {
+        let (mut w, area, id) = pooled_world();
+        let mut f = Functions::new(&mut w);
+        assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
+        assert_eq!(f.world.idle_plays, [id, id]);
+    }
+
+    /// The reset puts the creature back at the end of its original team's list (RemoveObjectFromTeam, then AddObjectToTeam,
+    /// 0x006AB9F6), and copies the original team to the current unconditionally (0x006AB9FB): an unchanged creature keeps its
+    /// team and loses its place to those that joined after it.
+    #[test]
+    fn reset_pooled_creature_renews_its_place_in_its_team_0x006ab9f6() {
+        let (mut w, area, id) = pooled_world();
+        let other = w.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        for (o, seq) in [(id, 1), (other, 2)] {
+            let x = w.get_mut(o).unwrap();
+            x.state.insert("team", 2);
+            x.state.insert("team_seq", seq);
+        }
+        let mut f = Functions::new(&mut w);
+        assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", true, 0), id);
+        let (team, seq) = {
+            let x = f.world.get(id).unwrap();
+            (x.state["team"], x.state["team_seq"])
+        };
+        assert_eq!(
+            team, 2,
+            "0x006AB9FB: the original is the current where none was recorded"
+        );
+        assert!(
+            seq > f.world.get(other).unwrap().state["team_seq"],
+            "the end of the list"
+        );
+    }
+}
+
+/// `CCArea::CreatePoolCreatures` (0x00687570) walks the area's `StringMap` (`stdext::hash_map`, MSVC 8: its constructor 0x00849EA0 starts
+/// with one bucket, so a map of fewer than four keys is one bucket kept in key order, 0x004C6E40), not the order the pools were opened
+/// in: the creatures of the pools made first get the lower ids.
+#[test]
+fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
+    use crate::test_support::world;
+    let (mut w, area) = world();
+    w.interface.game_mode = crate::GameMode::Loading;
+    for name in ["charlie", "alpha", "bravo"] {
+        assert!(w.create_pool(area, name, 1));
+    }
+    Functions::new(&mut w).create_pool_creatures(area);
+    let id = |name: &str| w.pool(area, name).unwrap()[0];
+    assert!(
+        id("alpha") < id("bravo") && id("bravo") < id("charlie"),
+        "alpha, bravo, charlie"
+    );
+}
+
+/// The same map past its first growth (`FUN_004C6A50` 0x004C6A5B: `maxidx <= size / 4`, so the fifth key grows it): `maxidx` 2 with the
+/// mask still 1, a key in the bucket of its CRC-32 (over the UTF-16 bytes) low bit, each bucket in key order, the bucket 0 first. The
+/// CRC-32 low bits of these names (zlib's, over UTF-16LE) are alpha 1, bravo 1, charlie 0, delta 1, echo 0.
+#[test]
+fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
+    use crate::test_support::world;
+    let (mut w, area) = world();
+    w.interface.game_mode = crate::GameMode::Loading;
+    for name in ["delta", "alpha", "echo", "bravo", "charlie"] {
+        assert!(w.create_pool(area, name, 1));
+    }
+    Functions::new(&mut w).create_pool_creatures(area);
+    let mut by_id: Vec<(u32, &str)> = ["alpha", "bravo", "charlie", "delta", "echo"]
+        .into_iter()
+        .map(|n| (w.pool(area, n).unwrap()[0], n))
+        .collect();
+    by_id.sort();
+    let order: Vec<&str> = by_id.into_iter().map(|(_, n)| n).collect();
+    assert_eq!(order, ["charlie", "echo", "alpha", "bravo", "delta"]);
+}

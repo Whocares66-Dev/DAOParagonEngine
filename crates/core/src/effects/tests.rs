@@ -3748,3 +3748,63 @@ fn set_active_0x00698cd0_hands_the_host_each_change() {
     assert!(crate::world::set_object_active(&mut world, c, true));
     assert_eq!(world.pictures.activity, [(c, false), (c, true)]);
 }
+
+/// `ApplyEffectOnObject` (0x0065CA20, command 597): the ability int is popped only for more than 5 arguments (0x0065CAB5); a
+/// call of 5 leaves the ability 0 and takes nothing that belongs to the caller.
+#[test]
+fn apply_effect_on_object_0x0065ca20_pops_the_ability_only_for_six_arguments() {
+    use crate::script_commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Engine as E, Float as F, Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+    let id = w.keep(crate::EngineData::Effect(crate::EffectData {
+        kind: 1000,
+        ..Default::default()
+    }));
+    let effect = E(crate::Engine { kind: 0x13, id });
+    // The duration type, the effect, the target, the duration, the creator; a value under them is the caller's.
+    let left = call(
+        &mut w,
+        hero,
+        ENGINE_APPLY_EFFECT_ON_OBJECT,
+        &[I(1), effect, O(c), F(0.0), O(hero)],
+    );
+    assert!(left.is_empty());
+    let e = w
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .find(|e| e.kind == 1000)
+        .cloned()
+        .unwrap();
+    assert_eq!(e.ability, 0);
+}
+
+/// `ApplyEffectOnObject` (0x0065CA20): a death effect (type 7, 0x0065CB34) on any taken target whose slot 0x168 answers non-zero
+/// has slot 0x16C(0) called (0x0065CB52), a placeable's too: its immortal int goes to 0.
+#[test]
+fn apply_effect_on_object_0x0065ca20_a_death_effect_clears_a_placeables_immortal() {
+    use crate::ObjectType;
+    use crate::script_commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+    use crate::test_support::{call, world};
+    use crate::vm::value::Value::{Engine as E, Float as F, Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
+    w.get_mut(p).unwrap().state.insert("immortal", 5);
+    let id = w.keep(crate::EngineData::Effect(crate::EffectData {
+        kind: 7,
+        ..Default::default()
+    }));
+    let effect = E(crate::Engine { kind: 0x13, id });
+    call(
+        &mut w,
+        hero,
+        ENGINE_APPLY_EFFECT_ON_OBJECT,
+        &[I(1), effect, O(p), F(0.0), O(hero), I(0)],
+    );
+    assert_eq!(w.get(p).unwrap().state.get("immortal").copied(), Some(0));
+}
