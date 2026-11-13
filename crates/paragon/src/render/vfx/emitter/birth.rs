@@ -8,53 +8,57 @@ use daolib_sys::Emitter;
 
 /// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (SampleSurface
 /// 0x0081D190, SampleInside 0x0081CE60; lib-agent-2's emat2 note). The direction is the engine's 162-vertex table's. A box is sampled axis-aligned, as the engine does; inside, a shape
-/// gives no normal.
+/// gives no normal, and the point is `Physics::GetRandomPointInShape`'s (0x0081CE60), drawn on the emitters' stream.
 pub(crate) fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
+    if !surface {
+        use paragon_core::physics_actor::{WorldShape as Inside, get_random_point_in_shape};
+        let inside = match shape.kind {
+            daolib_sys::ShapeKind::Capsule => Inside::Capsule {
+                p0: shape.a.to_array(),
+                p1: shape.b.to_array(),
+                radius: shape.radius,
+            },
+            daolib_sys::ShapeKind::Sphere => Inside::Sphere {
+                centre: shape.a.to_array(),
+                radius: shape.radius,
+            },
+            daolib_sys::ShapeKind::Box => Inside::Box {
+                centre: shape.a.to_array(),
+                half: shape.half.to_array(),
+            },
+            daolib_sys::ShapeKind::Other => Inside::Other,
+        };
+        let p = get_random_point_in_shape(&inside, || random.raw(), paragon_core::geodesic::random_direction);
+        return (Vec3::from_array(p), Vec3::ZERO);
+    }
     // The direction is a draw of the engine's 162-vertex table (GeodesicSphere::GetRandomVertex 0x00A3C9E0, its own
     // generator shared by all samplers), not the emitter's stream.
     let w = Vec3::from(paragon_core::geodesic::random_direction());
     match shape.kind {
         daolib_sys::ShapeKind::Capsule => {
             let (a, b, r) = (shape.a, shape.b, shape.radius);
-            if surface {
-                let u1 = random.u();
-                let u2 = random.u();
-                let x = a * u1 + b * (1.0 - u1) + w * (u2 * r);
-                let d = b - a;
-                if d.length_squared() <= 0.0 {
-                    return (x, (x - a).normalize_or(Vec3::X));
-                }
-                let t = ((x - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-                let k = a + d * t;
-                let n = (x - k).normalize_or(Vec3::X);
-                (if (x - k).length() < r { k + n * r } else { x }, n)
-            } else {
-                let t = random.u();
-                let h = random.u() * r;
-                (a * (1.0 - t) + b * t + w * h, Vec3::ZERO)
+            let u1 = random.u();
+            let u2 = random.u();
+            let x = a * u1 + b * (1.0 - u1) + w * (u2 * r);
+            let d = b - a;
+            if d.length_squared() <= 0.0 {
+                return (x, (x - a).normalize_or(Vec3::X));
             }
+            let t = ((x - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+            let k = a + d * t;
+            let n = (x - k).normalize_or(Vec3::X);
+            (if (x - k).length() < r { k + n * r } else { x }, n)
         }
-        daolib_sys::ShapeKind::Sphere => {
-            if surface {
-                (shape.a + w * shape.radius, w)
-            } else {
-                (shape.a + w * (random.u() * shape.radius), Vec3::ZERO)
-            }
-        }
+        daolib_sys::ShapeKind::Sphere => (shape.a + w * shape.radius, w),
         daolib_sys::ShapeKind::Box => {
             let (c, h) = (shape.a, shape.half);
-            if surface {
-                let face = random.raw() % 6;
-                let (s, t) = (random.signed(), random.signed());
-                let sign = if face.is_multiple_of(2) { -1.0 } else { 1.0 };
-                match face / 2 {
-                    0 => (c + Vec3::new(sign * h.x, h.y * s, h.z * t), Vec3::X * sign),
-                    1 => (c + Vec3::new(h.x * s, sign * h.y, h.z * t), Vec3::Y * sign),
-                    _ => (c + Vec3::new(h.x * s, h.y * t, sign * h.z), Vec3::Z * sign),
-                }
-            } else {
-                let (x, y, z) = (random.signed(), random.signed(), random.signed());
-                (c + h * Vec3::new(x, y, z), Vec3::ZERO)
+            let face = random.raw() % 6;
+            let (s, t) = (random.signed(), random.signed());
+            let sign = if face.is_multiple_of(2) { -1.0 } else { 1.0 };
+            match face / 2 {
+                0 => (c + Vec3::new(sign * h.x, h.y * s, h.z * t), Vec3::X * sign),
+                1 => (c + Vec3::new(h.x * s, sign * h.y, h.z * t), Vec3::Y * sign),
+                _ => (c + Vec3::new(h.x * s, h.y * t, sign * h.z), Vec3::Z * sign),
             }
         }
         daolib_sys::ShapeKind::Other => (shape.a, Vec3::ZERO),
