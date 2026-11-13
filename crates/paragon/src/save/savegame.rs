@@ -1510,6 +1510,7 @@ fn saved_trigger(s: &SavedTrigger) -> crate::world::area::Trigger {
     let (template, tag) = paragon_core::area_rules::names(&s.template, &s.tag);
     let [x, y, _] = s.position;
     let geometry = s.geometry.clone();
+    let kind = paragon_core::area_rules::trigger_kind(s.trigger_type);
     crate::world::area::Trigger {
         placed: placed_of(
             template,
@@ -1519,7 +1520,7 @@ fn saved_trigger(s: &SavedTrigger) -> crate::world::area::Trigger {
             s.active,
             SavedObject::Trigger(Box::new(s.clone())),
         ),
-        kind: paragon_core::area_rules::trigger_kind(s.trigger_type),
+        kind,
         // A save's without one reads 0 (0x00687B9D), as an older save of Paragon's, which kept none.
         class: s.trigger_type.unwrap_or(0),
         // A region's script is its event script, which the save's restore sets (`apply_saved`).
@@ -1528,7 +1529,15 @@ fn saved_trigger(s: &SavedTrigger) -> crate::world::area::Trigger {
         geometry,
         reverb: s.reverb.clone().unwrap_or_default(),
         // A sounds region's objects, each put at the region (`CCTriggerAudioVolume::LoadSoundListFromSave` 0x0079A620).
-        sounds: s.sounds.iter().map(|x| area_sound(x, Some(s.position))).collect(),
+        // Only the sounds region's load reads the list (`CCTriggerAudioVolume::LoadFromStruct` 0x0079AB40: CALL 0x0079A620
+        // at 0x0079AB56, its one caller, after the reverb region's fields, CALL 0x0079A9D0 at 0x0079AB4E): a struct of
+        // another class makes no sound objects. With no struct the exe loads nothing and returns 0 (`JZ 0x0079ab65` at
+        // 0x0079AB4B); a whole save makes a trigger only from a struct it holds, so there is none to refuse here.
+        sounds: if kind == paragon_core::area_rules::SOUNDS_REGION {
+            s.sounds.iter().map(|x| area_sound(x, Some(s.position))).collect()
+        } else {
+            Vec::new()
+        },
         music: Default::default(),
         saved_music: s.music,
     }
@@ -2897,30 +2906,28 @@ mod tests {
         assert!(t.sounds.is_empty());
     }
 
-    /// When there is no struct (CMP/JZ at 0x0079AB46/0x0079AB4B), nothing loads and the region keeps what it had. In
-    /// Paragon this is a sounds region that an older save of Paragon's holds no record of: the file's region stays as
-    /// it is, with its preset and its sounds.
+    /// Only the sounds region's load reads the sound list: 0x0079AB40 is the one caller of 0x0079A620 (CALL at
+    /// 0x0079AB56). A reverb region's struct loads through 0x0079A9D0 alone, which reads the preset (16108) and no 16111:
+    /// it makes no sound objects, whatever list the struct holds, and still takes its preset.
     #[test]
-    fn a_sounds_region_without_a_struct_keeps_its_own() {
+    fn a_saved_reverb_region_loads_no_sound_list() {
+        use paragon_core::area_rules::REVERB_REGION;
         let mut area = file_area();
-        area.triggers[2].reverb = "file_preset".into();
-        area.triggers[2].sounds = vec![daolib_sys::AreaSound {
-            event: "file_region_sound".into(),
-            ..Default::default()
-        }];
         let saved = daolib_sys::save::SavedArea {
-            triggers: vec![saved_trigger_of("trig_first", [1.0, 1.0, 0.0])],
+            whole: true,
+            triggers: vec![SavedTrigger {
+                trigger_type: Some(REVERB_REGION),
+                reverb: Some("cave".into()),
+                sounds: vec![saved_sound("stray", [1.0, 2.0, 3.0])],
+                ..saved_trigger_of("reverb_room", [5.0, 6.0, 0.0])
+            }],
             ..Default::default()
         };
         overlay_area(&mut area, &saved, 1);
-        let t = area
-            .triggers
-            .iter()
-            .find(|t| t.placed.tag == "reverb_hall")
-            .expect("the file's region");
-        assert_eq!(t.reverb, "file_preset");
-        let events: Vec<&str> = t.sounds.iter().map(|s| s.event.as_str()).collect();
-        assert_eq!(events, ["file_region_sound"]);
+        assert_eq!(area.triggers.len(), 1, "the save's region alone");
+        let t = &area.triggers[0];
+        assert_eq!((t.kind, t.reverb.as_str()), (REVERB_REGION, "cave"));
+        assert!(t.sounds.is_empty());
     }
 
     /// A save of Paragon's from before its lists were whole kept every trigger its script world had but no reverb or sounds
