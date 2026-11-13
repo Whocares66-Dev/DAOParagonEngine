@@ -1401,6 +1401,78 @@ fn get_entry_at_of_an_empty_list_has_none() {
     assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(0)]);
 }
 
+/// What the script commands read of the row EntryOf gives (or 0 for none): Enabled, Condition, Command,
+/// CommandParam.
+fn row_read(w: &mut World, c: u32, o: u32, i: i32) -> Vec<Value> {
+    [
+        IS_TACTIC_ENABLED,
+        GET_TACTIC_CONDITION,
+        GET_TACTIC_COMMAND,
+        GET_TACTIC_COMMAND_PARAM,
+    ]
+    .into_iter()
+    .flat_map(|f| call(w, c, f, &[O(o), I(i)]))
+    .collect()
+}
+
+/// EntryOf (0x007ADCF0): an id that is no creature has no tactics object (Of 0x007AD0D0 finds no creature, JZ at
+/// 0x007ADD02): no entry, whatever the index; a placeable and an id of nothing alike.
+#[test]
+fn entry_of_an_object_not_a_creature_has_none() {
+    let (mut w, c) = tactics_rows(2);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    w.get_mut(p).unwrap().state.insert("follower_state", 2);
+    for o in [p, 9999, OBJECT_INVALID] {
+        for i in [0, 1, 2] {
+            assert!(!has_entry(&mut w, o, i), "object {o} index {i}");
+            assert_eq!(
+                row_read(&mut w, c, o, i),
+                [I(0), I(0), I(0), I(0)],
+                "object {o} index {i}"
+            );
+        }
+        call(&mut w, c, SET_TACTIC_ENTRY, &[O(o), I(1), I(1), I(2), I(7), I(4), I(5)]);
+    }
+    // The creature's own rows are not reached through another id.
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(3)]);
+}
+
+/// EntryOf: a creature without a tactics object (+0xC00 null: one out of the pool) has no entry, even at an index its
+/// count would hold (JZ at 0x007ADD02).
+#[test]
+fn entry_of_a_creature_without_tactics_has_none() {
+    let (mut w, c) = tactics_rows(2);
+    assert_eq!(row_read(&mut w, c, c, 1), [I(1), I(3), I(4), I(5)]);
+    // Out of the pool: the rows the creature kept are not reached.
+    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    for i in [0, 1, 2] {
+        assert!(!has_entry(&mut w, c, i), "index {i}");
+        assert_eq!(row_read(&mut w, c, c, i), [I(0), I(0), I(0), I(0)], "index {i}");
+    }
+    // Nor written: back in the pool, the row is as it was.
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(1), I(1), I(2), I(7), I(4), I(5)]);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(3)]);
+}
+
+/// EntryOf hands GetEntryAt the index as it is given (0x007ADD04-0x007ADD0B); the script commands take 1 off first
+/// (0x0066AEE2), so every reader and SetTacticEntry reach rows 1..=count and none at 0 or past it.
+#[test]
+fn entry_of_reaches_the_rows_one_to_the_count_for_every_command() {
+    let (mut w, c) = tactics_rows(2);
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(1), I(2), I(7), I(8), I(9)]);
+    assert_eq!(row_read(&mut w, c, c, 1), [I(1), I(3), I(4), I(5)]);
+    assert_eq!(row_read(&mut w, c, c, 2), [I(1), I(7), I(8), I(9)]);
+    for i in [0, 3] {
+        assert!(!has_entry(&mut w, c, i), "index {i}");
+        assert_eq!(row_read(&mut w, c, c, i), [I(0), I(0), I(0), I(0)], "index {i}");
+        call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(i), I(1), I(2), I(6), I(6), I(6)]);
+        assert_eq!(row_read(&mut w, c, c, i), [I(0), I(0), I(0), I(0)], "index {i}");
+    }
+    assert_eq!(row_read(&mut w, c, c, 1), [I(1), I(3), I(4), I(5)]);
+    assert_eq!(row_read(&mut w, c, c, 2), [I(1), I(7), I(8), I(9)]);
+}
+
 #[test]
 fn rank_strength_permanent_death_and_the_cast_record() {
     let mut w = World::default();
