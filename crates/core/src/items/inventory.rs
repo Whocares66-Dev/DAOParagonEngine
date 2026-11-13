@@ -85,9 +85,12 @@ impl Functions<'_> {
     /// - Droppable, Stealable (0x00757884, 0x007578A3, default 0) and StackSize (0x007574FE, default the item's own): no
     ///   item template of the install has the fields (crates/daolib-sys/tests/templates.rs), so the defaults are what is
     ///   read;
-    /// - Icon, cut at its first '.', into +0x48C (0x00757870), and the int into +0x468 (0x007575C7, by the string
-    ///   table's layout `TintOverride`): `ItemTemplate` holds neither: the views read the icon from the template's file
+    /// - Icon, cut at its first '.', into +0x48C (0x00757870), and the int into +0x468 (0x007575C7, its label the
+    ///   string at 0x00B1C864): `ItemTemplate` holds neither: the views read the icon from the template's file
     ///   (crates/paragon/src/ui/gui.rs), and nothing of core reads +0x468;
+    /// - the on-hit property's two fields in the install's templates: the load's rule for them is `ItemData::of`'s, but
+    ///   their labels are the strings at 0x00B1C840 and 0x00B1C834, which the load's code does not hold, so the install's
+    ///   reader gives the reads' defaults (`ItemTemplate::on_hit`);
     /// - a template with no PropertiesList, which gets no on-hit property either (0x0075768E): every item template of
     ///   the install has the list.
     pub(crate) fn make_item(&mut self, resref: &str) -> Option<u32> {

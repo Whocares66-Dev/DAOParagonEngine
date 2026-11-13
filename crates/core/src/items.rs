@@ -178,10 +178,9 @@ pub struct ItemTemplate {
     pub properties: Vec<(i32, i32)>,
     /// Its OnHitEffectID and OnHitPower, the two ints the template load reads after CraftingRecipeID (0x00757638 with
     /// the default 200000, 0x00757652 with the default 0) and adds as one more property after the list's
-    /// (`ItemData::of`). INFERRED: the labels, which are data (0x00B1C840, 0x00B1C834) and not in the load's code; they are
-    /// the two ints of the `.uti` schema (DAOLib `Gff3Schema.cpp`, in every item template of the install) the load reads
-    /// by no other label, and their lengths fit the exe's string table between `PropertiesList` (0x00B1C824, 16 bytes
-    /// before 0x00B1C834) and `CraftingRecipeID` (0x00B1C850): 12 bytes for `OnHitPower`, 16 for `OnHitEffectID`.
+    /// (`ItemData::of`): the id, then the power. Their labels are the strings at 0x00B1C840 and 0x00B1C834, data the
+    /// load's code does not hold, so the install's reader (`item_template`, crates/paragon/src/scripting/install_data.rs)
+    /// reads neither field and gives the reads' defaults, for which the load adds nothing.
     pub on_hit: (i32, i32),
     /// Its CraftingRecipeID: a recipe's row of crafting_recipes (the template load 0x007572D0 reads it at 0x0075760F
     /// into the item's +0x670, the data tree's `RecipeID`; DAOLib dev/ITEMS.md, 806d525; 0 where the template has none).
