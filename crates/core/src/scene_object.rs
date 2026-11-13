@@ -120,10 +120,11 @@ impl ObjectFlags {
     ///
     /// The word is all of the function that is state here. After the set the exe takes the object's animation task (slot
     /// +8, `GetAnimationTask` 0x0054F660, the pointer at +0x2A4) and calls the task's slot +8 with 0.0 (FLDZ at
-    /// 0x0054961C): `Animation::AnimationTask::Execute` (0x008154D0; INFERRED, the task's vtable 0x00B26784 was not read,
-    /// its three functions lie in that order and `Execute` alone takes the one argument, which it does not read). With
-    /// the bit just set `Execute`'s `IsVisible` is true, so the clip lists, the pose and the bounds are made with the
-    /// weights and the controllers, by the manager's own frame time. Then `InvalidateDependencies` (0x00548E50) marks
+    /// 0x0054961C, CALL at 0x00549629). The task is the `Animation::AnimationTask` the object's constructor makes
+    /// (0x008154A0, called by `Object::Object` 0x0054F990), whose function of one stack argument is `Execute`
+    /// (0x008154D0, RET 0x4; it takes its time from the animation manager and makes no use of the argument). With the
+    /// bit just set `Execute`'s `IsVisible` is true, so the clip lists, the pose and the bounds are made with the
+    /// weights and the controllers. Then `InvalidateDependencies` (0x00548E50) marks
     /// the object (+0xED) and clears the byte +0x28 of every entry of its two lists (+0x1F8, +0x264). LEFT: both are the
     /// renderer's, Bevy's animation systems and transform propagation, which run every frame for every figure
     /// (creature/pose_gate.rs holds the pose of one unseen); no caller of this slot is ported, so nothing asks for a run
