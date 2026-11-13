@@ -84,13 +84,8 @@ fn open(lost: &Arc<AtomicBool>) -> Option<MixerDeviceSink> {
     }
 }
 
-/// Drops a lost stream and its sinks, and opens the default output again when it is time.
-fn reopen_output(
-    mut output: ResMut<AudioOutput>,
-    time: Res<Time<Real>>,
-    sinks: Query<Entity, With<AudioSink>>,
-    mut commands: Commands,
-) {
+/// Drops a lost stream and its sinks, so each sound plays again on the stream [`reopen_output`] opens next.
+fn drop_lost_output(mut output: ResMut<AudioOutput>, sinks: Query<Entity, With<AudioSink>>, mut commands: Commands) {
     if output.lost.swap(false, Ordering::Relaxed) {
         info!("audio device lost: reopening the default output");
         output.stream = None;
@@ -99,6 +94,10 @@ fn reopen_output(
             commands.entity(entity).remove::<AudioSink>();
         }
     }
+}
+
+/// Opens the default output again when there is none and it is time.
+fn reopen_output(mut output: ResMut<AudioOutput>, time: Res<Time<Real>>) {
     if output.stream.is_some() {
         return;
     }
@@ -241,7 +240,7 @@ impl Plugin for AudioDevicePlugin {
             .add_systems(PreUpdate, track_focus)
             .add_systems(PostUpdate, apply_focus.after(PlaySet))
             .add_device_audio::<bevy::audio::AudioSource>()
-            .add_systems(PostUpdate, reopen_output.before(PlaySet));
+            .add_systems(PostUpdate, (drop_lost_output, reopen_output).chain().before(PlaySet));
     }
 }
 
@@ -312,9 +311,10 @@ mod tests {
         assert_eq!(*app.world().resource::<AppActive>(), AppActive(true));
     }
 
-    /// A lost device drops every sink (so each sound plays again on the new stream) and clears the flag.
+    /// A lost device drops every sink (so each sound plays again on the new stream) and clears the flag. Only the drop is
+    /// run: opening the output would open the machine's sound device.
     #[test]
-    fn a_lost_device_drops_the_sinks_and_reopens() {
+    fn a_lost_device_drops_the_sinks() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.insert_resource(AudioOutput {
@@ -322,7 +322,7 @@ mod tests {
             lost: Arc::new(AtomicBool::new(false)),
             wait: 100.0,
         });
-        app.add_systems(PostUpdate, reopen_output);
+        app.add_systems(PostUpdate, drop_lost_output);
         let (player, _queue) = Player::new();
         let entity = app.world_mut().spawn(AudioSink::new(player)).id();
         app.update();
