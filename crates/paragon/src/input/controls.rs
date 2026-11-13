@@ -130,6 +130,30 @@ impl Orbit {
     pub fn disarm(&mut self) {
         self.pre_move = false;
     }
+
+    /// The latch of `CameraControllerBase::ReadInput` (0x007EDC60, +0x10 and its travel +0x18) for the frame: with neither
+    /// the act button (`look`, input 14) nor the middle one (`pan`, input 16) held, it and its travel go (0x007EE030).
+    /// Unlatched, the middle button or both buttons (`both`, input 6 `LookAndRunForward`) latch at once (0x007EDE74); the
+    /// act button alone adds the frame's whole mickeys `delta`, x and y with their signs (y not in the tactical view: the
+    /// controller's `IsTacticalView` at 0x007EDEBF), and latches once the travel is past [`ORBIT_LATCH`] either way
+    /// (0x007EDF31-0x007EDF43). Latching clears the travel.
+    pub fn read_input_latch(&mut self, look: bool, pan: bool, both: bool, tactical: bool, delta: [f32; 2]) {
+        if !look && !pan {
+            self.latched = false;
+            self.travel = 0.0;
+        } else if !self.latched {
+            if pan || both {
+                self.latched = true;
+            } else {
+                let y = if tactical { 0.0 } else { delta[1].round() };
+                self.travel += delta[0].round() + y;
+                self.latched = self.travel.abs() > ORBIT_LATCH;
+            }
+            if self.latched {
+                self.travel = 0.0;
+            }
+        }
+    }
 }
 
 /// The ground under a click that acted on no object, for the party's group move (walk.rs `click_route`).
@@ -325,23 +349,8 @@ pub(crate) fn act_button(
     let pan = camera_mode && mouse.pressed(MouseButton::Middle);
     let both = camera_mode && mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
     let was_latched = orbit.latched;
-    if !look && !pan {
-        orbit.latched = false;
-        orbit.travel = 0.0;
-    } else if !orbit.latched {
-        if pan || both {
-            orbit.latched = true;
-        } else {
-            // In the tactical view the mouse's y adds nothing (ReadInput asks `IsTacticalView` 0x0076EF10 at 0x007EDEBF).
-            let tactical = camera.as_ref().is_some_and(|c| c.is_tactical_view());
-            let y = if tactical { 0.0 } else { motion.delta.y.round() };
-            orbit.travel += motion.delta.x.round() + y;
-            orbit.latched = orbit.travel.abs() > ORBIT_LATCH;
-        }
-        if orbit.latched {
-            orbit.travel = 0.0;
-        }
-    }
+    let tactical = camera.as_ref().is_some_and(|c| c.is_tactical_view());
+    orbit.read_input_latch(look, pan, both, tactical, motion.delta.into());
     if !mouse.just_released(buttons.act) {
         if !mouse.pressed(buttons.act) {
             orbit.held = false;
@@ -1245,6 +1254,48 @@ fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `CameraControllerBase::ReadInput` (0x007EDC60): the middle button, or both buttons (input 6), latch at once
+    /// (0x007EDE74); the act button alone once the signed travel of x and y passes `DelayCameraLookOffset` either way
+    /// (0x007EDF31-0x007EDF43), y counting nothing in the tactical view; with neither button held the latch and travel go
+    /// (0x007EE030).
+    #[test]
+    fn read_input_latches_the_middle_button_at_once_and_the_act_button_past_its_travel() {
+        let mut orbit = Orbit::default();
+        orbit.read_input_latch(false, true, false, false, [0.0; 2]);
+        assert!(orbit.latched);
+        // Releasing both drops it.
+        orbit.read_input_latch(false, false, false, false, [0.0; 2]);
+        assert!(!orbit.latched);
+        orbit.read_input_latch(true, false, true, false, [0.0; 2]);
+        assert!(orbit.latched);
+        // The act button alone: 20 right and 10 down is exactly the offset, not past it; one more latches.
+        let mut orbit = Orbit::default();
+        orbit.read_input_latch(true, false, false, false, [20.0, 10.0]);
+        assert_eq!(orbit.travel, ORBIT_LATCH);
+        assert!(!orbit.latched);
+        orbit.read_input_latch(true, false, false, false, [1.0, 0.0]);
+        assert!(orbit.latched);
+        assert_eq!(orbit.travel, 0.0);
+        // Either way: 31 left latches.
+        let mut orbit = Orbit::default();
+        orbit.read_input_latch(true, false, false, false, [-31.0, 0.0]);
+        assert!(orbit.latched);
+        // Right and down cancel with their signs.
+        let mut orbit = Orbit::default();
+        orbit.read_input_latch(true, false, false, false, [40.0, -40.0]);
+        assert!(!orbit.latched);
+        // In the tactical view the y adds nothing.
+        let mut orbit = Orbit::default();
+        orbit.read_input_latch(true, false, false, true, [0.0, 100.0]);
+        assert!(!orbit.latched);
+        assert_eq!(orbit.travel, 0.0);
+        // Neither held: the travel goes too.
+        let mut orbit = Orbit::default();
+        orbit.read_input_latch(true, false, false, false, [10.0, 0.0]);
+        orbit.read_input_latch(false, false, false, false, [10.0, 0.0]);
+        assert_eq!(orbit.travel, 0.0);
+    }
 
     #[test]
     fn a_ray_meets_a_body_and_misses_beside_it() {

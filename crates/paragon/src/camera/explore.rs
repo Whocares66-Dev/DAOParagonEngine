@@ -9,9 +9,7 @@
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
-use super::{
-    CameraPose, CameraReset, CameraTarget, GameCamera, axis, bone_under, flat_forward, flat_right, orbit_direction,
-};
+use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_forward, flat_right, orbit_direction};
 use crate::coords::to_bevy;
 use crate::input::{KeyMessage, NumberedInput};
 use crate::scripting::install_data::InstallData;
@@ -21,8 +19,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{
-    CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, MICKEY, ORBIT_RATE_MAX, PAN_SPEED, TILT_KEY_RATE, View, Watched,
-    ZOOM_KEY_RATE, ZoomInput, edge_pan, tactical_step, wheel_notch,
+    CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, PAN_SPEED, View, Watched, ZoomInput, read_input_edge_pan,
+    read_input_pan, read_input_rate, read_input_tilt, read_input_zoom, tactical_step, wheel_notch,
 };
 
 /// The player's turning, tilting, zooming and panning; F between it and the free camera. The numbered inputs, through
@@ -85,20 +83,12 @@ pub(super) fn controls(
     if !game.on {
         return;
     }
-    // `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EE460) puts the rig's trail back to the rigid yaw while an orbit drag
-    // is latched or the controller's slot 2 (`IsTacticalCamera` 0x0076EF50, the view flag) holds.
-    if orbit.latched || game.is_tactical_view() {
-        game.trail.clear();
-    }
+    game.read_input_trail(orbit.latched);
     let dt = time.delta_secs().max(1e-4);
+    let pitch_mickeys = game.read_input_pitch_mickeys(held, motion.delta.y);
     // The explore update's order (0x007714B0): the view's switch (0x0076FBF0), then the base update's input and zoom.
     // The zoom (Camera::zoom_frame reads the exe): a wheel notch a message, the keys held notches a second.
     // The wheel's notches count only while the zoom-in key is up (`AddWheelZoomIn` 0x007EDB60: both test input 23).
-    let keys_zoom = axis(
-        &inputs,
-        NumberedInput::ControlCameraZoomIn,
-        NumberedInput::ControlCameraZoomOut,
-    );
     let wheel: f32 = zooms
         .read()
         .map(|m| match m {
@@ -107,7 +97,14 @@ pub(super) fn controls(
             _ => 0.0,
         })
         .sum();
-    let notches = wheel + keys_zoom * mouse_options.zoom_sensitivity * dt * ZOOM_KEY_RATE;
+    let notches = read_input_zoom(
+        wheel,
+        inputs.is_down(NumberedInput::ControlCameraZoomIn),
+        inputs.is_down(NumberedInput::ControlCameraZoomOut),
+        pitch_mickeys,
+        mouse_options.zoom_sensitivity,
+        dt,
+    );
     game.zoom_frame(
         ZoomInput {
             notches,
@@ -119,10 +116,9 @@ pub(super) fn controls(
     );
     // The orbit: the act button held past its latch (controls.rs: 30 mickeys, the motion before it dropped), the
     // frame's whole mickeys as rates (ReadInput 0x007EDC60, see the module).
-    let mickey = MICKEY * mouse_options.sensitivity / dt;
-    let rate = |d: f32| (d.round() * mickey).clamp(-ORBIT_RATE_MAX, ORBIT_RATE_MAX);
+    let rate = |d: f32| read_input_rate(d, mouse_options.sensitivity, dt);
     let mut rate_x = if held { rate(motion.delta.x) } else { 0.0 };
-    let mut rate_y = if held { rate(motion.delta.y) } else { 0.0 };
+    let rate_y = rate(pitch_mickeys);
     // A and D while no drag is on and the mouse turns nothing (0x007EE26D-0x007EE3F9): the turn's rate itself, at once
     // 0.1 and growing 3 a second to 1, A's negative (the view turned left).
     // Tested A first, `if A .. else if D`: with both down A wins.
@@ -134,17 +130,12 @@ pub(super) fn controls(
     if let Some(turn) = game.key_turn(turning, orbit.latched, dialogue.is_playing(), rate_x, dt) {
         rate_x = turn;
     }
-    if mouse_options.invert_x {
-        rate_x = -rate_x;
-    }
-    if mouse_options.invert_y {
-        rate_y = -rate_y;
-    }
-    if inputs.is_down(NumberedInput::ControlCameraIncreasePitch) {
-        rate_y += TILT_KEY_RATE;
-    } else if inputs.is_down(NumberedInput::ControlCameraDecreasePitch) {
-        rate_y -= TILT_KEY_RATE;
-    }
+    let [rate_x, rate_y] = read_input_tilt(
+        [rate_x, rate_y],
+        [mouse_options.invert_x, mouse_options.invert_y],
+        inputs.is_down(NumberedInput::ControlCameraIncreasePitch),
+        inputs.is_down(NumberedInput::ControlCameraDecreasePitch),
+    );
     game.orbit_frame(rate_x, rate_y, dt);
     game.pan_wanted = None;
     // The tactical view's pan (`CameraControllerExplore::TacticalStep` 0x00771060 → `PlayerPan` 0x007703F0): only with the
@@ -159,32 +150,27 @@ pub(super) fn controls(
         return;
     }
     let (forward, right) = (flat_forward(game.yaw), flat_right(game.yaw));
-    let mut way = Vec2::new(
-        axis(
-            &inputs,
-            NumberedInput::ControlCameraRight,
-            NumberedInput::ControlCameraLeft,
-        ),
-        axis(
-            &inputs,
-            NumberedInput::ControlCameraUp,
-            NumberedInput::ControlCameraDown,
-        ),
+    let arrows = read_input_pan(
+        inputs.is_down(NumberedInput::ControlCameraLeft),
+        inputs.is_down(NumberedInput::ControlCameraRight),
+        inputs.is_down(NumberedInput::ControlCameraUp),
+        inputs.is_down(NumberedInput::ControlCameraDown),
     );
     let middle = mode_allows && mouse.pressed(MouseButton::Middle);
     let at = pointer.position();
-    if way == Vec2::ZERO
-        && mode_allows
-        && mouse_options.edge_panning
-        && !middle
-        && let (Some(at), Ok(window)) = (at, windows.single())
-    {
-        way = edge_pan(
+    let cursor = match (at, windows.single()) {
+        (Some(at), Ok(window)) => Some((
             (at * window.scale_factor()).into(),
             window.physical_size().as_vec2().into(),
-        )
-        .into();
-    }
+        )),
+        _ => None,
+    };
+    let way = Vec2::from(read_input_edge_pan(
+        arrows,
+        mode_allows && mouse_options.edge_panning,
+        middle,
+        cursor,
+    ));
     if look {
         game.grab = None;
         return;

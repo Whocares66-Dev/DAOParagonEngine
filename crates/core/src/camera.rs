@@ -302,6 +302,90 @@ pub fn edge_pan(at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
     [near(at[0], size[0]), -near(at[1], size[1])]
 }
 
+/// The arrows' pan (`CameraControllerBase::ReadInput` 0x007EDC60, 0x007EDC85-0x007EDD46): inputs 21 and 22
+/// (`ControlCameraLeft`/`Right`) give x, -1 for left, which wins with both down; 19 and 20 (`ControlCameraUp`/`Down`)
+/// give y, 1 for up, which wins with both down. Any of the four down is a pan (the flag that keeps the screen's edge out).
+pub fn read_input_pan(left: bool, right: bool, up: bool, down: bool) -> [f32; 2] {
+    let pick = |first: bool, second: bool, sign: f32| {
+        if first {
+            sign
+        } else if second {
+            -sign
+        } else {
+            0.0
+        }
+    };
+    [pick(left, right, -1.0), pick(up, down, 1.0)]
+}
+
+/// The frame's zoom as `CameraControllerBase::ReadInput` (0x007EDC60) gives it to the base update's `ApplyZoomDelta`, in
+/// notches: none while the orbit's drag moves the mouse's y this frame (`pitch_mickeys`, input 12 read only latched with
+/// the act button held outside the tactical view: 0x007EE15E skips the zoom); else the zoom-in key held (input 23)
+/// MouseZoomSensitivity x dt x 5 (0x007EE1E7, 5.0 at 0x00B02CD0), else the zoom-out key (24) as much the other way
+/// (0x007EE220), else the wheel's notches gathered (+0x44, 0x007EE245). A held key leaves the wheel out.
+pub fn read_input_zoom(
+    wheel: f32,
+    zoom_in: bool,
+    zoom_out: bool,
+    pitch_mickeys: f32,
+    sensitivity: f32,
+    dt: f32,
+) -> f32 {
+    if pitch_mickeys != 0.0 {
+        0.0
+    } else if zoom_in {
+        sensitivity * dt * ZOOM_KEY_RATE
+    } else if zoom_out {
+        -dt * sensitivity * ZOOM_KEY_RATE
+    } else {
+        wheel
+    }
+}
+
+/// The screen's edge's pan (`CameraControllerBase::ReadInput` 0x007EDC60, 0x007EE515-0x007EE662): only with no arrow
+/// down (`arrows` zero), the edge panning on (`allowed`: ScreenEdgePanning, its pixels above 0, the mode's gate) and the
+/// middle button up; then [`edge_pan`] of the cursor `(at, size)`, and nothing with no cursor (0x007EE662). The arrows'
+/// pan, when there is one, is the answer.
+pub fn read_input_edge_pan(
+    arrows: [f32; 2],
+    allowed: bool,
+    middle: bool,
+    cursor: Option<([f32; 2], [f32; 2])>,
+) -> [f32; 2] {
+    if arrows != [0.0; 2] {
+        return arrows;
+    }
+    match cursor {
+        Some((at, size)) if allowed && !middle => edge_pan(at, size),
+        _ => [0.0; 2],
+    }
+}
+
+/// An orbit rate from a frame's mickeys (`CameraControllerBase::ReadInput` 0x007EDC60, 0x007EE0D6-0x007EE18F): the whole
+/// mickeys x MouseSensitivity x 0.04 (0x00B24560) x 0.05 (0x00AF70B0) / dt, clamped to [-20, 20] (0x00B24558).
+pub fn read_input_rate(mickeys: f32, sensitivity: f32, dt: f32) -> f32 {
+    (mickeys.round() * MICKEY * sensitivity / dt).clamp(-ORBIT_RATE_MAX, ORBIT_RATE_MAX)
+}
+
+/// The turn's and the tilt's rates past the mouse and the keys' turn (`CameraControllerBase::ReadInput` 0x007EDC60):
+/// InvertXAxis negates the turn (0x007EE497), InvertYAxis the tilt (0x007EE4B9); then Home (input 9) adds
+/// [`TILT_KEY_RATE`] to the tilt, else End (input 10) takes it away (0x007EE4C3-0x007EE50F).
+pub fn read_input_tilt(rates: [f32; 2], invert: [bool; 2], home: bool, end: bool) -> [f32; 2] {
+    let [mut x, mut y] = rates;
+    if invert[0] {
+        x = -x;
+    }
+    if invert[1] {
+        y = -y;
+    }
+    if home {
+        y += TILT_KEY_RATE;
+    } else if end {
+        y -= TILT_KEY_RATE;
+    }
+    [x, y]
+}
+
 /// The party's height the tactical view looks at (0x00770030): max(the highest member's z less [`PARTY_MARGIN`], the
 /// members' mean z); none without members.
 pub fn party_height(members: &[([f32; 3], bool)]) -> Option<f32> {
@@ -725,19 +809,40 @@ impl Camera {
         self.pitch = (self.pitch + tilted).clamp(PITCH_MIN.to_radians(), PITCH_MAX.to_radians());
     }
 
+    /// The orbit's vertical mickeys this frame (`CameraControllerBase::ReadInput` 0x007EDC60, 0x007EDF6D-0x007EDFEA): input
+    /// 12's, read only latched with the act button held (`held`), and not outside the close view (the controller's slot
+    /// 0xC, `IsTacticalView`, at 0x007EDF91). Whole mickeys.
+    pub fn read_input_pitch_mickeys(&self, held: bool, dy: f32) -> f32 {
+        if held && !self.is_tactical_view() {
+            dy.round()
+        } else {
+            0.0
+        }
+    }
+
+    /// `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EE460) puts the rig's trail back to the rigid yaw while the drag
+    /// is latched (+0x10) or the controller's slot 2 (`IsTacticalCamera` 0x0076EF50, the view flag) holds.
+    pub fn read_input_trail(&mut self, latched: bool) {
+        if latched || self.is_tactical_view() {
+            self.trail.clear();
+        }
+    }
+
     /// A and D while no drag is on and the mouse turns nothing (0x007EE26D-0x007EE3F9): the turn's rate itself, at once 0.1
     /// and growing 3 a second to 1, A's negative (the view turned left). `turning` is -1 for A, 1 for D, 0 for neither (A
-    /// tested first: with both down A wins). Returns the rate when the keys turn the camera this frame.
+    /// tested first: with both down A wins). Returns the rate when the keys turn the camera this frame. A frame the mouse
+    /// turns leaves the ramp (+0x6C) as it is, latched or not: ReadInput tests the turn's rate before the latch
+    /// (0x007EE279 jumps past the whole block, 0x007EE284 is under it).
     pub fn key_turn(&mut self, turning: f32, latched: bool, dialogue: bool, mouse_rate: f32, dt: f32) -> Option<f32> {
-        if latched || turning == 0.0 || dialogue {
+        if mouse_rate != 0.0 {
+            None
+        } else if latched || turning == 0.0 || dialogue {
             self.turn_ramp = 0.0;
             None
-        } else if mouse_rate == 0.0 {
+        } else {
             let ramp = (self.turn_ramp * turning + 3.0 * dt).clamp(0.1, 1.0);
             self.turn_ramp = ramp * turning;
             Some(self.turn_ramp)
-        } else {
-            None
         }
     }
 
@@ -2160,6 +2265,192 @@ mod tests {
         game.pan_wanted = Some([0.0, 3.0]);
         tactical_step(&mut game, &view, &alone(), None, FRAME);
         assert_eq!(game.pan, [0.0, 3.0]);
+    }
+
+    /// `ReadInput` (0x007EDD17-0x007EDD46): left gives x -1 and wins over right, up gives y 1 and wins over down.
+    #[test]
+    fn read_input_pan_takes_left_and_up_first() {
+        assert_eq!(read_input_pan(true, false, false, false), [-1.0, 0.0]);
+        assert_eq!(read_input_pan(false, true, false, false), [1.0, 0.0]);
+        assert_eq!(read_input_pan(false, false, true, false), [0.0, 1.0]);
+        assert_eq!(read_input_pan(false, false, false, true), [0.0, -1.0]);
+        assert_eq!(read_input_pan(true, true, true, true), [-1.0, 1.0]);
+        assert_eq!(read_input_pan(false, false, false, false), [0.0; 2]);
+    }
+
+    /// `ReadInput`: any arrow down is a pan (the flag at 0x007EDD15), which keeps the screen's edge out (0x007EE520), even
+    /// with the cursor on the edge; with no arrow the edge pans.
+    #[test]
+    fn an_arrow_down_keeps_the_screens_edge_out() {
+        let size = [800.0, 400.0];
+        let corner = Some(([0.0, 0.0], size));
+        for arrows in [
+            [true, false, false, false],
+            [false, true, false, false],
+            [false, false, true, false],
+            [false, false, false, true],
+            [true, true, false, false],
+            [false, false, true, true],
+        ] {
+            let pan = read_input_pan(arrows[0], arrows[1], arrows[2], arrows[3]);
+            assert_ne!(pan, [0.0; 2], "{arrows:?}");
+            assert_eq!(read_input_edge_pan(pan, true, false, corner), pan, "{arrows:?}");
+        }
+        assert_eq!(read_input_edge_pan([0.0; 2], true, false, corner), [-1.0, 1.0]);
+    }
+
+    /// `ReadInput`'s edge (0x007EE515-0x007EE662): not with the edge panning off, nor with the middle button held, nor with no
+    /// cursor (nothing then).
+    #[test]
+    fn the_screens_edge_pans_only_on_with_the_middle_button_up_and_a_cursor() {
+        let size = [800.0, 400.0];
+        let left = Some(([0.0, 200.0], size));
+        assert_eq!(read_input_edge_pan([0.0; 2], true, false, left), [-1.0, 0.0]);
+        assert_eq!(read_input_edge_pan([0.0; 2], false, false, left), [0.0; 2]);
+        assert_eq!(read_input_edge_pan([0.0; 2], true, true, left), [0.0; 2]);
+        assert_eq!(read_input_edge_pan([0.0; 2], true, false, None), [0.0; 2]);
+    }
+
+    /// `ReadInput` (0x007EE15E): with the drag's vertical mickeys nonzero the zoom is 0, the keys and the wheel both lost.
+    #[test]
+    fn read_input_zoom_is_nothing_while_the_drag_moves_the_mouse_up_or_down() {
+        assert_eq!(read_input_zoom(2.0, false, false, 1.0, 2.0, FRAME), 0.0);
+        assert_eq!(read_input_zoom(0.0, true, false, -3.0, 2.0, FRAME), 0.0);
+        assert_eq!(read_input_zoom(0.0, false, true, 1.0, 2.0, FRAME), 0.0);
+    }
+
+    /// `ReadInput` (0x007EE1E7, 0x007EE220): zoom-in held gives MouseZoomSensitivity x dt x 5 and wins over zoom-out, which
+    /// gives as much the other way; a held key leaves the wheel out.
+    #[test]
+    fn read_input_zoom_takes_the_zoom_in_key_first_and_drops_the_wheel() {
+        let (sensitivity, dt) = (2.0, FRAME);
+        let key = sensitivity * dt * ZOOM_KEY_RATE;
+        assert_eq!(read_input_zoom(0.0, true, false, 0.0, sensitivity, dt), key);
+        assert_eq!(read_input_zoom(0.0, false, true, 0.0, sensitivity, dt), -key);
+        assert_eq!(read_input_zoom(0.0, true, true, 0.0, sensitivity, dt), key);
+        assert_eq!(read_input_zoom(3.0, true, false, 0.0, sensitivity, dt), key);
+        assert_eq!(read_input_zoom(3.0, false, true, 0.0, sensitivity, dt), -key);
+    }
+
+    /// `ReadInput` (0x007EE245): with no key and no vertical mickeys the zoom is the wheel's notches gathered.
+    #[test]
+    fn read_input_zoom_is_the_wheel_with_no_key() {
+        assert_eq!(read_input_zoom(3.0, false, false, 0.0, 2.0, FRAME), 3.0);
+        assert_eq!(read_input_zoom(-1.0, false, false, 0.0, 2.0, FRAME), -1.0);
+    }
+
+    /// `ReadInput` (0x007EE279): a frame the mouse turns leaves the A/D ramp as it is, latched or not.
+    #[test]
+    fn a_mouse_turn_leaves_the_key_ramp() {
+        for latched in [false, true] {
+            let mut game = tactical_camera();
+            game.turn_ramp = 0.5;
+            assert_eq!(game.key_turn(1.0, latched, false, 2.0, FRAME), None);
+            assert_eq!(game.turn_ramp, 0.5, "latched {latched}");
+        }
+    }
+
+    /// `ReadInput` (0x007EE287, 0x007EE3F7): with no mouse turn, a latched drag or neither key sets the ramp to 0 and turns
+    /// nothing.
+    #[test]
+    fn a_latched_drag_or_no_key_sets_the_ramp_to_nothing() {
+        let mut game = tactical_camera();
+        game.turn_ramp = 0.5;
+        assert_eq!(game.key_turn(1.0, true, false, 0.0, FRAME), None);
+        assert_eq!(game.turn_ramp, 0.0);
+        game.turn_ramp = -0.5;
+        assert_eq!(game.key_turn(0.0, false, false, 0.0, FRAME), None);
+        assert_eq!(game.turn_ramp, 0.0);
+    }
+
+    /// `ReadInput` (0x007EE2AE-0x007EE3F5): A takes the ramp to clamp(r - 3 dt, -1, -0.1), D to clamp(r + 3 dt, 0.1, 1), and
+    /// the ramp is the turn's rate.
+    #[test]
+    fn the_key_ramp_grows_three_a_second_between_a_tenth_and_one() {
+        let mut game = tactical_camera();
+        // From nothing: at once a tenth.
+        assert_eq!(game.key_turn(-1.0, false, false, 0.0, 0.01), Some(-0.1));
+        assert_eq!(game.key_turn(1.0, false, false, 0.0, 0.01), Some(0.1));
+        game.turn_ramp = 0.5;
+        assert_eq!(game.key_turn(1.0, false, false, 0.0, 0.1), Some(0.5 + 3.0 * 0.1));
+        game.turn_ramp = 0.9;
+        assert_eq!(game.key_turn(1.0, false, false, 0.0, 0.1), Some(1.0));
+        game.turn_ramp = -0.9;
+        assert_eq!(game.key_turn(-1.0, false, false, 0.0, 0.1), Some(-1.0));
+        // D after A: up from -0.5 by 0.3 is still under a tenth, so a tenth.
+        game.turn_ramp = -0.5;
+        assert_eq!(game.key_turn(1.0, false, false, 0.0, 0.1), Some(0.1));
+        assert_eq!(game.turn_ramp, 0.1);
+    }
+
+    /// `ReadInput` (0x007EE0D6-0x007EE18F): whole mickeys x MouseSensitivity x 0.04 x 0.05 / dt, clamped to 20 either way.
+    #[test]
+    fn read_input_rate_scales_whole_mickeys_and_clamps_at_twenty() {
+        let (sensitivity, dt) = (2.0, 0.1);
+        assert_eq!(read_input_rate(10.0, sensitivity, dt), 10.0 * MICKEY * sensitivity / dt);
+        // Whole mickeys: 10.4 counts as 10.
+        assert_eq!(
+            read_input_rate(10.4, sensitivity, dt),
+            read_input_rate(10.0, sensitivity, dt)
+        );
+        assert_eq!(read_input_rate(1.0e6, sensitivity, dt), ORBIT_RATE_MAX);
+        assert_eq!(read_input_rate(-1.0e6, sensitivity, dt), -ORBIT_RATE_MAX);
+        assert_eq!(read_input_rate(0.0, sensitivity, dt), 0.0);
+    }
+
+    /// `ReadInput` (0x007EDF6D-0x007EDFEA): the vertical mickeys are read only latched with the act button held, and not in the
+    /// tactical view (0x007EDF91), where the zoom is then not dropped.
+    #[test]
+    fn read_input_reads_no_vertical_mickeys_in_the_tactical_view() {
+        let mut game = tactical_camera();
+        game.tactical_view = false;
+        assert_eq!(game.read_input_pitch_mickeys(true, 4.4), 4.0);
+        assert_eq!(game.read_input_pitch_mickeys(false, 4.0), 0.0);
+        game.tactical_view = true;
+        let mickeys = game.read_input_pitch_mickeys(true, 4.0);
+        assert_eq!(mickeys, 0.0);
+        assert_eq!(read_input_zoom(3.0, false, false, mickeys, 2.0, FRAME), 3.0);
+    }
+
+    /// `ReadInput` (0x007EE460-0x007EE47F): latched, or in the tactical view, the rig's trail is cleared; else it stays.
+    #[test]
+    fn read_input_clears_the_trail_latched_or_tactical() {
+        let armed = || {
+            let mut trail = Trail::default();
+            trail.arm();
+            trail
+        };
+        let mut game = tactical_camera();
+        game.tactical_view = false;
+        game.trail = armed();
+        game.read_input_trail(false);
+        assert_eq!(game.trail, armed());
+        game.read_input_trail(true);
+        assert_eq!(game.trail, Trail::default());
+        game.tactical_view = true;
+        game.trail = armed();
+        game.read_input_trail(false);
+        assert_eq!(game.trail, Trail::default());
+    }
+
+    /// `ReadInput` (0x007EE482-0x007EE50F): the inverts negate the turn and the tilt; then Home adds 0.4 to the tilt, else
+    /// End takes it away, after the invert.
+    #[test]
+    fn read_input_inverts_then_adds_the_tilt_keys() {
+        assert_eq!(read_input_tilt([1.0, 2.0], [true, false], false, false), [-1.0, 2.0]);
+        assert_eq!(read_input_tilt([1.0, 2.0], [false, true], false, false), [1.0, -2.0]);
+        assert_eq!(
+            read_input_tilt([0.0, 2.0], [false, true], true, false),
+            [0.0, -2.0 + TILT_KEY_RATE]
+        );
+        assert_eq!(
+            read_input_tilt([0.0, 2.0], [false, false], false, true),
+            [0.0, 2.0 - TILT_KEY_RATE]
+        );
+        assert_eq!(
+            read_input_tilt([0.0, 0.0], [false, false], true, true),
+            [0.0, TILT_KEY_RATE]
+        );
     }
 
     /// ReadInput's edge (0x007EE515): within a pixel of the left or the top edge, -1 x and +1 y; of the right or the bottom,

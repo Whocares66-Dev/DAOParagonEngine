@@ -22,7 +22,6 @@ pub(crate) mod rig;
 mod tactical;
 mod zoom;
 
-use crate::input::NumberedInput;
 use bevy::prelude::*;
 pub use rig::{CameraPose, CameraRig};
 
@@ -286,11 +285,6 @@ impl Scene<'_> {
     pub(crate) fn on(&self) -> bool {
         self.cutscenes.playing.is_some() || self.dialogue.speaker(&self.world).is_some()
     }
-}
-
-/// A numbered input pair as an axis: 1 for the first down, -1 for the second, 0 for both or neither.
-pub(super) fn axis(inputs: &crate::input::Inputs, plus: NumberedInput, minus: NumberedInput) -> f32 {
-    f32::from(i8::from(inputs.is_down(plus)) - i8::from(inputs.is_down(minus)))
 }
 
 /// The first bone of a name under a creature, in any case.
