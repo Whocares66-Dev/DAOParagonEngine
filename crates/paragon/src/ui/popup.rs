@@ -162,6 +162,10 @@ pub(crate) fn script_dialog_result(message: &str) -> Option<Vec<i64>> {
     Some(args.split_whitespace().filter_map(|a| a.parse().ok()).collect())
 }
 
+/// The owner's place among the callback's numbers (`<row> <button> <owner>`, ShowPopup 0x00663810): the message's +0xC, which
+/// the handler reads as the event's object 0 (0x00709937..0x0070993B).
+const OWNER_ARG: usize = 2;
+
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the
 /// engine's handler does).
 pub(crate) fn message(
@@ -180,11 +184,18 @@ pub(crate) fn message(
         tree.0.lock().unwrap().handle_message_dialog_box_closed_message();
         return true;
     };
-    handle_message_script_dialog_result_message(tree, world, kind, button, n.get(2).copied(), |world, module, e| {
-        if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), module, e) {
-            warn!("gui: popup result: {err}");
-        }
-    });
+    handle_message_script_dialog_result_message(
+        tree,
+        world,
+        kind,
+        button,
+        n.get(OWNER_ARG).copied(),
+        |world, module, e| {
+            if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), module, e) {
+                warn!("gui: popup result: {err}");
+            }
+        },
+    );
     // The popup layer's message is taken whatever the handler answers: no other handler has it.
     true
 }
