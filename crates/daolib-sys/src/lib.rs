@@ -36,7 +36,7 @@ pub use frame_effect::{
 mod effect;
 pub use effect::{
     AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, RemoteMaterial,
-    SpawnVolume, Splat, clip_events,
+    SpawnVolume, Splat, clip_events, load_row,
 };
 mod physics;
 pub use physics::{PhysicsShape, ShapeKind, physics_object_get_groups_mask, physics_shapes};

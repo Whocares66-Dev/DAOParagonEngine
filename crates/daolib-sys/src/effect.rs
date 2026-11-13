@@ -3,7 +3,7 @@
 //! emitter, a point light or a crust hook; and a clip's events (`clip::EventsOf`). Copied out of
 //! the shim into Rust values, as the other wrappers are.
 
-use crate::{Index, Result, ffi, last_error, text};
+use crate::{Cell, Index, Result, Row, ffi, last_error, text};
 use std::ffi::c_char;
 
 /// An effect's row of the visual effects table (table 8).
@@ -24,6 +24,16 @@ pub struct EffectRow {
     pub sound_impact: String,
     pub sound_duration: String,
     pub sound_cessation: String,
+    /// SoundImpactVolume and SoundImpactPitch, each where the row loader read one ([`load_row`]): `None` for a row
+    /// whose SoundImpact is empty, or with no such cell.
+    pub sound_impact_volume: Option<f32>,
+    pub sound_impact_pitch: Option<f32>,
+    /// SoundDurationVolume and SoundDurationPitch, as the impact's.
+    pub sound_duration_volume: Option<f32>,
+    pub sound_duration_pitch: Option<f32>,
+    /// SoundCessationVolume and SoundCessationPitch, as the impact's.
+    pub sound_cessation_volume: Option<f32>,
+    pub sound_cessation_pitch: Option<f32>,
     /// ModelName1 to 3 with Size1 to 3, those that name a model: the engine loads the one whose
     /// size is nearest its owner's (lib-agent-2's reading of 0x007EA550; it never reads ModelName).
     pub sizes: Vec<(String, f32)>,
@@ -31,6 +41,59 @@ pub struct EffectRow {
     pub tint: String,
     /// ShowInPaperDoll: the paperdoll copies the effect from the hero (`CopyEquipmentToPaperCreature` 0x007B8950).
     pub show_in_paper_doll: bool,
+}
+
+/// m2da_base's Visual Effects, vfx_base: the table the row loader asks `GdaStore::FindTable` for (`PUSH 0x8` at
+/// 0x007E9E10).
+const VISUAL_EFFECTS: i32 = 8;
+
+/// The impact sound's columns by their hashes: SoundImpact (0x007E9F0C), SoundImpactVolume (0x007E9F31) and
+/// SoundImpactPitch (0x007E9F4A).
+const SOUND_IMPACT_COLUMNS: [u32; 3] = [0x1416_9941, 0x4F23_F2A0, 0xF068_B861];
+
+/// The duration sound's columns by their hashes: SoundDuration (0x007E9F60), SoundDurationVolume (0x007E9F7F) and
+/// SoundDurationPitch (0x007E9F95).
+const SOUND_DURATION_COLUMNS: [u32; 3] = [0x17FB_7406, 0x1CE8_F87B, 0x6E4A_E829];
+
+/// The cessation sound's columns by their hashes: SoundCessation (0x007E9FAE), SoundCessationVolume (0x007E9FD3) and
+/// SoundCessationPitch (0x007E9FEC).
+const SOUND_CESSATION_COLUMNS: [u32; 3] = [0x896C_1D4F, 0xBB9B_D79B, 0x6697_4335];
+
+/// `VisualEffectCache::VisualEffectEntry::LoadRow` (0x007E9E00), its sounds' volumes and pitches: each of the row's
+/// three sounds, the impact's (0x007E9F00), the duration's (0x007E9F54) and the cessation's (0x007E9F9F), has its
+/// volume and its pitch read only when its name was read and is not empty (`TEST AL, AL` and the length's `CMP` at
+/// 0x007E9F16, 0x007E9F6A and 0x007E9FB8), the name as written: one of only spaces is a name. A value the loader
+/// does not read is `None`: the exe's entry keeps what it held, which nothing settles here (an entry is reused from
+/// the cache's queue, `TwoDimArrayCache::GetEntry` 0x004E1140), and `PlayPhaseSound` (0x007EA220) plays no sound
+/// without a name.
+///
+/// Left to core's `effect::RowOf`, which [`Index::effect_row`] takes the rest of the row from, the same cells of
+/// the same table: PauseAnimate (0x007E9E9E), CrustEffect (0x007E9EB4), FixedOrientation (0x007E9ECA), BlendTreeName
+/// (0x007E9EE0), Tint (0x007E9EF6) and the sounds' names. ModelName1 to 3 with Size1 to 3 too: the exe keeps three
+/// slots whatever the names (0x007EA001, 0x007EA010) and reads the second and third only with Size1 above 0
+/// (0x007EA063), where `RowOf` keeps the names up to the first empty one; `LoadFromRow` (0x007EA550), the slots' one
+/// reader known, counts the names up to the first empty one itself and takes the first slot unless Size1 is above 0,
+/// so it chooses the same model from either.
+///
+/// Left: the byte at the entry's +0x0C, set when any of three int cells is above 0 (0x007E9E74 to 0x007E9E96), their
+/// columns' hashes 0xBB94F826, 0xB7C35E1B and 0xADBB18BD (0x007E9E30, 0x007E9E53, 0x007E9E6A). The game's vfx_base
+/// has no column of those hashes (DAOLib dev/gda_schema.csv lists table 8's), so the getter writes none and the byte
+/// is 0 in every row; no reader of it is known. The exe's string and float getters (the table's slots +0x20 and
+/// +0x24) were not read: a name is taken from a text cell and a number from a number cell, what those columns hold.
+pub fn load_row(cells: &Row, out: &mut EffectRow) {
+    let levels = |[name, volume, pitch]: [u32; 3]| {
+        let named = cells.hashed(name).and_then(Cell::text).is_some_and(|n| !n.is_empty());
+        let number = |column: u32| {
+            named
+                .then(|| cells.hashed(column).and_then(Cell::number))
+                .flatten()
+                .map(|n| n as f32)
+        };
+        (number(volume), number(pitch))
+    };
+    (out.sound_impact_volume, out.sound_impact_pitch) = levels(SOUND_IMPACT_COLUMNS);
+    (out.sound_duration_volume, out.sound_duration_pitch) = levels(SOUND_DURATION_COLUMNS);
+    (out.sound_cessation_volume, out.sound_cessation_pitch) = levels(SOUND_CESSATION_COLUMNS);
 }
 
 fn fixed(chars: &[c_char]) -> String {
@@ -46,7 +109,7 @@ impl Index {
         if unsafe { ffi::dl_effect_row_of(self.0, id, &mut raw) } == 0 {
             return Err(last_error());
         }
-        Ok(EffectRow {
+        let mut row = EffectRow {
             id: raw.id,
             label: fixed(&raw.label),
             kind: fixed(&raw.kind),
@@ -64,7 +127,16 @@ impl Index {
                 .collect(),
             tint: fixed(&raw.tint),
             show_in_paper_doll: raw.show_in_paper_doll != 0,
-        })
+            ..EffectRow::default()
+        };
+        // The sounds' volumes and pitches by the row loader's rule (0x007E9E00), from the row's own cells.
+        if let Some(cells) = i32::try_from(id)
+            .ok()
+            .and_then(|id| self.worksheet_row(VISUAL_EFFECTS, id).ok())
+        {
+            load_row(&cells, &mut row);
+        }
+        Ok(row)
     }
 }
 
@@ -517,4 +589,150 @@ pub fn clip_events(bytes: &[u8]) -> Result<Vec<ClipEvent>> {
         .collect();
     unsafe { ffi::dl_events_free(raw) };
     Ok(events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(column: u32, value: &str) -> (u32, Cell) {
+        (column, Cell::Text(value.to_owned()))
+    }
+
+    fn number(column: u32, value: f64) -> (u32, Cell) {
+        (column, Cell::Number(value))
+    }
+
+    /// A sound's three cells: its name, its volume and its pitch.
+    fn sound(columns: [u32; 3], name: &str, volume: f64, pitch: f64) -> Vec<(u32, Cell)> {
+        vec![
+            text(columns[0], name),
+            number(columns[1], volume),
+            number(columns[2], pitch),
+        ]
+    }
+
+    fn loaded(cells: Vec<(u32, Cell)>) -> EffectRow {
+        let mut row = EffectRow::default();
+        load_row(&Row(cells), &mut row);
+        row
+    }
+
+    /// `LoadRow` 0x007E9E00 (0x007E9F16..0x007E9F52, 0x007E9F6A..0x007E9F9D, 0x007E9FB8..0x007E9FF4): a named sound's
+    /// volume and pitch come from that sound's own two columns, each sound apart from the other two.
+    #[test]
+    fn load_row_0x007e9e00_reads_each_named_sounds_volume_and_pitch() {
+        let mut cells = sound(SOUND_IMPACT_COLUMNS, "impact", 0.5, 2.0);
+        cells.extend(sound(SOUND_DURATION_COLUMNS, "duration", 0.25, 3.0));
+        cells.extend(sound(SOUND_CESSATION_COLUMNS, "cessation", 0.75, 4.0));
+        let row = loaded(cells);
+        assert_eq!(
+            (row.sound_impact_volume, row.sound_impact_pitch),
+            (Some(0.5), Some(2.0))
+        );
+        assert_eq!(
+            (row.sound_duration_volume, row.sound_duration_pitch),
+            (Some(0.25), Some(3.0))
+        );
+        assert_eq!(
+            (row.sound_cessation_volume, row.sound_cessation_pitch),
+            (Some(0.75), Some(4.0))
+        );
+    }
+
+    /// `LoadRow` 0x007E9E00 (`JZ` at 0x007E9F18 and 0x007E9F20, 0x007E9F6C and 0x007E9F71, 0x007E9FBA and 0x007E9FC2):
+    /// a sound with an empty name, or with no name cell, has neither value read though the row has both cells, and
+    /// the sound beside it is read all the same.
+    #[test]
+    fn load_row_0x007e9e00_reads_no_volume_or_pitch_of_an_unnamed_sound() {
+        let mut cells = sound(SOUND_IMPACT_COLUMNS, "", 0.5, 2.0);
+        cells.extend(sound(SOUND_DURATION_COLUMNS, "duration", 0.25, 3.0));
+        // The cessation's name cell is missing: its two numbers alone.
+        cells.extend(sound(SOUND_CESSATION_COLUMNS, "cessation", 0.75, 4.0).split_off(1));
+        let row = loaded(cells);
+        assert_eq!((row.sound_impact_volume, row.sound_impact_pitch), (None, None));
+        assert_eq!(
+            (row.sound_duration_volume, row.sound_duration_pitch),
+            (Some(0.25), Some(3.0))
+        );
+        assert_eq!((row.sound_cessation_volume, row.sound_cessation_pitch), (None, None));
+    }
+
+    /// `LoadRow` 0x007E9E00 (the length's `CMP` at 0x007E9F1A, 0x007E9F6E, 0x007E9FBC): the name is tested by its
+    /// length as written, so one of only spaces is a name.
+    #[test]
+    fn load_row_0x007e9e00_takes_a_name_of_only_spaces_as_a_name() {
+        let mut cells = sound(SOUND_IMPACT_COLUMNS, " ", 0.5, 2.0);
+        cells.extend(sound(SOUND_DURATION_COLUMNS, "  ", 0.25, 3.0));
+        cells.extend(sound(SOUND_CESSATION_COLUMNS, " \t", 0.75, 4.0));
+        let row = loaded(cells);
+        assert_eq!(
+            (row.sound_impact_volume, row.sound_impact_pitch),
+            (Some(0.5), Some(2.0))
+        );
+        assert_eq!(
+            (row.sound_duration_volume, row.sound_duration_pitch),
+            (Some(0.25), Some(3.0))
+        );
+        assert_eq!(
+            (row.sound_cessation_volume, row.sound_cessation_pitch),
+            (Some(0.75), Some(4.0))
+        );
+    }
+
+    /// `LoadRow` 0x007E9E00 (the two float reads at 0x007E9F39 and 0x007E9F52, neither's answer tested): a missing
+    /// volume or pitch cell leaves that value unread and the other of the pair read.
+    #[test]
+    fn load_row_0x007e9e00_reads_a_volume_and_a_pitch_apart() {
+        let row = loaded(vec![
+            text(SOUND_IMPACT_COLUMNS[0], "impact"),
+            number(SOUND_IMPACT_COLUMNS[2], 2.0),
+            text(SOUND_CESSATION_COLUMNS[0], "cessation"),
+            number(SOUND_CESSATION_COLUMNS[1], 0.75),
+        ]);
+        assert_eq!((row.sound_impact_volume, row.sound_impact_pitch), (None, Some(2.0)));
+        assert_eq!(
+            (row.sound_cessation_volume, row.sound_cessation_pitch),
+            (Some(0.75), None)
+        );
+        assert_eq!((row.sound_duration_volume, row.sound_duration_pitch), (None, None));
+    }
+
+    /// `LoadRow` 0x007E9E00 (`JZ` at 0x007E9E1D): with no table there is no cell to read, and the entry is left as it
+    /// was. Here that is a row of no cells: `Index::effect_row` hands the loader none when the install has no table.
+    #[test]
+    fn load_row_0x007e9e00_reads_nothing_where_there_are_no_cells() {
+        let before = EffectRow {
+            id: 7,
+            sound_impact: "impact".to_owned(),
+            sound_duration: "duration".to_owned(),
+            sound_cessation: "cessation".to_owned(),
+            ..EffectRow::default()
+        };
+        let mut row = before.clone();
+        load_row(&Row(Vec::new()), &mut row);
+        assert_eq!(row, before);
+    }
+
+    /// `load_row` beside `Index::effect_row`, which calls it on the row it took from the table: the sounds' numbers
+    /// alone are written, and the names, the flags and the models are as they were.
+    #[test]
+    fn load_row_0x007e9e00_leaves_the_rest_of_the_row() {
+        let before = EffectRow {
+            id: 7,
+            tree: "tree".to_owned(),
+            crust: true,
+            sound_impact: "impact".to_owned(),
+            sizes: vec![("model".to_owned(), 1.5)],
+            ..EffectRow::default()
+        };
+        let mut row = before.clone();
+        load_row(&Row(sound(SOUND_IMPACT_COLUMNS, "impact", 0.5, 2.0)), &mut row);
+        let expected = EffectRow {
+            sound_impact_volume: Some(0.5),
+            sound_impact_pitch: Some(2.0),
+            ..before
+        };
+        assert_eq!(row, expected);
+    }
 }
