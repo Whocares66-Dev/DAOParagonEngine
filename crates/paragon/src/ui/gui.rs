@@ -2016,18 +2016,16 @@ fn read_unsigned(rest: &mut &str) -> Option<u32> {
     if end == 0 {
         return None;
     }
-    let value = s[..end]
-        .bytes()
-        .try_fold(0u32, |n, d| n.checked_mul(10)?.checked_add(u32::from(d - b'0')))?;
+    let value: u32 = s[..end].parse().ok()?;
     *rest = &s[end..];
     Some(if negative { value.wrapping_neg() } else { value })
 }
 
 /// `GuiFSCommand::HasAbilityPreRequisites` 0x00715E10, "<creature> <ability>": whether the creature could take the ability
 /// (`CCCreatureStats::IsAbilityAvailable` 0x0071BEF0, [`paragon_core::ability_open`]), the boolean the movie gets back
-/// (0x00715F1A); no such creature, no answer (0x00715EE6). Both are read in turn from one stream (0x00715EBD, 0x00715ECF):
-/// a creature that does not read keeps its 0xFFFFFFFF, no creature, and fails the stream, and an ability that does not
-/// read keeps its 0 (0x00715ECB).
+/// (0x00715F1A); no such creature, no answer (0x00715EE6). Both come in turn from one stream's `operator>>` (0x00715EBD,
+/// 0x00715ECF), which leaves a value as preset when it finds no number: the creature then stays 0xFFFFFFFF (0x00715EB9),
+/// no creature, and the failed stream leaves the ability its 0 (0x00715ECB).
 pub(crate) fn has_ability_pre_requisites(tree: &Tree, data: &dyn paragon_core::Data, args: &str) -> Option<bool> {
     let mut rest = args;
     let creature = read_unsigned(&mut rest)?;
@@ -2037,7 +2035,7 @@ pub(crate) fn has_ability_pre_requisites(tree: &Tree, data: &dyn paragon_core::D
         .iter()
         .chain(tree.chargen_creature.iter())
         .find(|m| m.id == creature)?;
-    let level = m.attributes.get(&15).map_or(0.0, |a| a.1);
+    let level = m.attributes.get(&LEVEL_ATTRIBUTE).map_or(0.0, |a| a.1);
     let base = |p: i32| m.bases.get(&p).map_or(0.0, |b| b.0);
     Some(paragon_core::ability_open(
         data,
@@ -2048,13 +2046,17 @@ pub(crate) fn has_ability_pre_requisites(tree: &Tree, data: &dyn paragon_core::D
     ))
 }
 
+/// The Level attribute `IsAbilityAvailable` tests PrereqLevel against: element 15 of the creature's attributes
+/// (`[ESI + 0x3C]` at 0x00630484, called from 0x0071BF13).
+const LEVEL_ATTRIBUTE: i32 = 15;
+
 /// The steps `FirstPrereqOf` gives `FindPrereqRoot` (`PUSH 0x14` at 0x00716029).
 const FIRST_PREREQ_OF_STEPS: i32 = 20;
 
 /// `GuiFSCommand::FirstPrereqOf` 0x00715F70, "<ability>": the base of the ability's line,
 /// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`paragon_core::prereq_root`]), the unsigned id the movie gets
-/// back as a number (0x0071603A..0x00716040). The id is read from a stream as an unsigned int (0x00716020): one that does
-/// not read keeps its 0 (0x00716018), so it answers 0's line.
+/// back as a number (0x0071603A..0x00716040). The id comes from a stream's `operator>>` as an unsigned int (0x00716020),
+/// which leaves its preset 0 (0x00716018) when it finds no number, so it answers 0's line.
 pub(crate) fn first_prereq_of(data: &dyn paragon_core::Data, args: &str) -> u32 {
     let id = read_unsigned(&mut { args }).unwrap_or(0);
     paragon_core::prereq_root(data, id, FIRST_PREREQ_OF_STEPS)
@@ -6748,14 +6750,15 @@ mod tests {
         assert_eq!(has_ability_pre_requisites(&party_of(5.0), &abi_base(), "8 10"), None);
     }
 
-    /// 0x00715EB1: a creature that does not read keeps 0xFFFFFFFF, no creature; a later number is not taken for it.
+    /// 0x00715EB1: a first argument with no number leaves the creature 0xFFFFFFFF, no creature; a later number is not
+    /// taken for it.
     #[test]
     fn has_ability_pre_requisites_0x00715e10_unreadable_creature_no_answer() {
         assert_eq!(has_ability_pre_requisites(&party_of(5.0), &abi_base(), "x 7 10"), None);
         assert_eq!(has_ability_pre_requisites(&party_of(5.0), &abi_base(), ""), None);
     }
 
-    /// 0x00715ECB: an ability that is missing or does not read is 0.
+    /// 0x00715ECB: an ability argument missing or with no number leaves the ability 0.
     #[test]
     fn has_ability_pre_requisites_0x00715e10_unread_ability_is_zero() {
         let d = abi_base();
@@ -6857,7 +6860,7 @@ mod tests {
         assert_eq!(first_prereq_of(&d, "120"), 100);
     }
 
-    /// 0x00716018: an id that does not read is 0, so 0's line is answered, whatever follows.
+    /// 0x00716018: an argument with no number leaves the id 0, so 0's line is answered, whatever follows.
     #[test]
     fn first_prereq_of_0x00715f70_unread_id_answers_zeros_line() {
         let d = Line { from: 0, to: 3 };
