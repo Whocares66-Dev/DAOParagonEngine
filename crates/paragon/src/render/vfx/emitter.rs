@@ -342,6 +342,52 @@ fn motion_frames(
     previous.filter(|_| !teleported).unwrap_or((now, frame))
 }
 
+/// `GraphicsStructures::Object::PresimulateEmitters` 0x00548320, for one of the effect's emitters before its first step: with
+/// a blueprint presimulate time above 0 (`+0xD0`; 0, a negative time or a NaN runs nothing, 0x00548331-0x0054833E), each
+/// emitter is presimulated with it (slot +0x88 with (1, -1.0), 0x0054839C): max(1, trunc(T / 0.0666)) steps of 0.0666 s
+/// where it is, with the blueprint's values, emitting, no clip and no vertices. A mesh emitter has no visibility, emit-bit
+/// or opacity gate on its update, so it ages and spawns culled or faded (0x00583F80), and its presimulation has no minimum
+/// step; an emitter updated only when seen is not run (not yet seen then).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn presimulate_emitter(
+    sim: &mut EmitterSim,
+    emitter: &Emitter,
+    time: f32,
+    chunky: bool,
+    now: Affine3A,
+    frame: Affine3A,
+    target: Option<Vec3>,
+    ground: Option<&crate::movement::ground::Ground>,
+    scale: f32,
+    random: &mut Lcg,
+) {
+    // `time > 0.0` is false for a NaN, as the exe's unordered compare skips (JP 0x0054833E).
+    if sim.previous.is_some() || time.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return;
+    }
+    if !chunky && emitter.update_only_when_visible {
+        return;
+    }
+    let whole = (time / PRESIMULATE_STEP) as u32;
+    let steps = if chunky { whole } else { whole.max(1) };
+    for _ in 0..steps {
+        step_emitter(
+            sim,
+            emitter,
+            PRESIMULATE_STEP,
+            now,
+            now,
+            frame,
+            frame,
+            target,
+            true,
+            ground,
+            scale,
+            random,
+        );
+    }
+}
+
 /// Each emitter's step and its quads, after the frame's transforms are propagated: particles in
 /// the level's space, the emitter's place read from its node.
 #[allow(clippy::too_many_arguments)]
@@ -498,32 +544,18 @@ pub(crate) fn simulate_emitters(
                     .and_then(|n| globals.get(n).ok())
                     .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
             });
-            // A mesh emitter has no visibility, emit-bit or opacity gate on its update, so it ages and spawns culled or faded
-            // (0x00583F80), and its presimulation has no minimum step.
-            if sim.previous.is_none() && effect.presimulate > 0.0 && (chunky || !emitter.update_only_when_visible) {
-                // The presimulation, as the effect is added to the scene (0x00548320): its
-                // emitters run max(1, trunc(T / 0.0666)) steps of 0.0666 s where they are,
-                // with the blueprint's values, emitting, no clip and no vertices; an emitter
-                // updated only when seen is not run (not yet seen then).
-                let whole = (effect.presimulate / PRESIMULATE_STEP) as u32;
-                let steps = if chunky { whole } else { whole.max(1) };
-                for _ in 0..steps {
-                    step_emitter(
-                        sim,
-                        emitter,
-                        PRESIMULATE_STEP,
-                        now,
-                        now,
-                        frame,
-                        frame,
-                        target,
-                        true,
-                        ground,
-                        effect.scale,
-                        &mut random,
-                    );
-                }
-            }
+            presimulate_emitter(
+                sim,
+                emitter,
+                effect.presimulate,
+                chunky,
+                now,
+                frame,
+                target,
+                ground,
+                effect.scale,
+                &mut random,
+            );
             let (previous, previous_frame) = motion_frames(sim.previous, now, frame, teleported);
             step_emitter(
                 sim,
@@ -1102,5 +1134,81 @@ mod tests {
         assert_eq!(live.spin_acceleration, 0.0);
         assert_eq!(live.movement_spread, Vec2::ZERO);
         assert_eq!(live.gravity, 2.0);
+    }
+
+    fn presimulated(time: f32, emitter: &Emitter) -> EmitterSim {
+        let mut sim = EmitterSim::bare(emitter);
+        let a = Affine3A::IDENTITY;
+        presimulate_emitter(
+            &mut sim,
+            emitter,
+            time,
+            false,
+            a,
+            a,
+            None,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        sim
+    }
+
+    fn steady() -> Emitter {
+        Emitter {
+            birth_rate: 30.0,
+            life: 10.0,
+            ..Emitter::default()
+        }
+    }
+
+    #[test]
+    fn an_effect_with_a_presimulate_time_starts_its_emitters_already_running() {
+        assert!(!presimulated(1.0, &steady()).particles.is_empty());
+    }
+
+    #[test]
+    fn an_effect_with_no_presimulate_time_starts_its_emitters_bare() {
+        for time in [0.0, -1.0] {
+            let sim = presimulated(time, &steady());
+            assert!(sim.particles.is_empty(), "time {time}");
+            assert_eq!(sim.carry, 0.0, "time {time}");
+        }
+    }
+
+    #[test]
+    fn a_nan_presimulate_time_presimulates_nothing() {
+        let sim = presimulated(f32::NAN, &steady());
+        assert!(sim.particles.is_empty());
+        assert_eq!(sim.carry, 0.0);
+    }
+
+    #[test]
+    fn every_emitter_of_the_effect_is_presimulated() {
+        let emitters = [steady(), steady(), steady()];
+        for e in &emitters {
+            assert!(!presimulated(1.0, e).particles.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_emitter_already_stepped_is_not_presimulated_again() {
+        let emitter = steady();
+        let mut sim = EmitterSim::bare(&emitter);
+        let a = Affine3A::IDENTITY;
+        sim.previous = Some((a, a));
+        presimulate_emitter(
+            &mut sim,
+            &emitter,
+            1.0,
+            false,
+            a,
+            a,
+            None,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert!(sim.particles.is_empty());
     }
 }
