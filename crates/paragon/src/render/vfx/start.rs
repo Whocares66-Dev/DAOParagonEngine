@@ -1480,6 +1480,60 @@ mod tests {
         assert!(made.extra_nodes.is_empty());
     }
 
+    /// `HasSameNodeCounts` (0x00562E50) refuses AttachObject's pairing where an id both maps hold has different counts
+    /// (0x00562F80). The effect's copies of each id, a hook nested under another's included, number the owner's hooks of
+    /// it, so every id agrees and every owner hook is paired with one copy of each item of its id.
+    #[test]
+    fn has_same_node_counts_holds_for_every_crust_copy() {
+        let items = vec![
+            item(None, None),
+            item(Some(0), Some(HOOK)),
+            item(Some(1), Some(OTHER_HOOK)),
+        ];
+        let ids = [HOOK, OTHER_HOOK, HOOK, OTHER_HOOK, OTHER_HOOK];
+        let counts = copy_counts(&items, true, |id| ids.iter().filter(|&&i| i == id).count());
+        assert_eq!(counts, [1, 2, 3]);
+        let (ecs, made, _, hooks) = attach(items, true, &ids);
+        for (at, id) in [(1, HOOK), (2, OTHER_HOOK)] {
+            let mut paired: Vec<Entity> = (0..counts[at])
+                .map(|copy| parent(&ecs, node_of(&made.nodes, &made.extra_nodes, at, copy).unwrap()))
+                .collect();
+            paired.sort();
+            let mut owned: Vec<Entity> = ids
+                .iter()
+                .zip(&hooks)
+                .filter(|(i, _)| **i == id)
+                .map(|(_, h)| *h)
+                .collect();
+            owned.sort();
+            assert_eq!(paired, owned);
+        }
+    }
+
+    /// An id the effect holds and the owner does not is not compared (0x00562F52-0x00562F58): it does not stop the
+    /// effect's other ids pairing with the owner's hooks.
+    #[test]
+    fn has_same_node_counts_skips_an_id_only_one_map_holds() {
+        let items = vec![
+            item(None, None),
+            item(Some(0), Some(HOOK)),
+            item(Some(0), Some(OTHER_HOOK)),
+        ];
+        let (ecs, made, _, hooks) = attach(items, true, &[HOOK]);
+        assert_eq!(parent(&ecs, made.nodes[1]), hooks[0]);
+        assert_eq!(parent(&ecs, made.nodes[2]), made.root);
+    }
+
+    /// An empty map passes (0x00562E69): a crust effect with no hook nodes on an owner with no hooks keeps its nodes
+    /// under its own root.
+    #[test]
+    fn has_same_node_counts_passes_an_empty_map() {
+        let (ecs, made, _, _) = attach(vec![item(None, None), item(Some(0), None)], true, &[]);
+        assert_eq!(parent(&ecs, made.nodes[0]), made.root);
+        assert_eq!(parent(&ecs, made.nodes[1]), made.nodes[0]);
+        assert!(made.extra_nodes.is_empty());
+    }
+
     /// An owner with no hook of the node's id pairs nothing with it (0x00562FE0 has no node of the id to pair): the
     /// hook node is kept bare on the effect's root with its own transform.
     #[test]
