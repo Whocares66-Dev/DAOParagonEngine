@@ -1438,6 +1438,107 @@ mod tests {
         assert_eq!(e.strings, start.strings);
     }
 
+    /// Runs `SetEventString(start, index, value)` and answers the event it pushes back.
+    fn set_event_string(start: EventData, index: i32, value: &str) -> EventData {
+        let mut world = World::default();
+        let id = world.keep(EngineData::Event(start));
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                s(value),
+                Op::Const(Value::Int(index)),
+                Op::Const(Value::Engine(Engine { kind: EVENT, id })),
+                Op::Action {
+                    command: SET_EVENT_STRING,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        let [Value::Engine(Engine { id, .. })] = machine.stack() else {
+            panic!("one event pushed: {:?}", machine.stack());
+        };
+        match world.engine(*id) {
+            Some(EngineData::Event(e)) => e.clone(),
+            other => panic!("no event: {other:?}"),
+        }
+    }
+
+    fn with_strings(strings: &[&str]) -> EventData {
+        let mut e = EventData::new(5);
+        e.strings = strings.iter().map(|s| s.to_string()).collect();
+        e
+    }
+
+    /// CDataArrays::SetString 0x00A5BA10: an index at or past the end grows the list to exactly index + 1 (`JC` at
+    /// 0x00A5BA9A, resize at 0x00A5BAA0) and the string is stored there.
+    #[test]
+    fn set_string_0x00a5ba10_grows_to_the_index() {
+        let e = set_event_string(with_strings(&["a", "b"]), 2, "c");
+        assert_eq!(e.strings, ["a", "b", "c"]);
+        let e = set_event_string(EventData::new(5), 0, "x");
+        assert_eq!(e.strings, ["x"]);
+    }
+
+    /// The slots the growth adds before the index are empty strings (`resize` 0x00616F20 value-initialises them).
+    #[test]
+    fn set_string_0x00a5ba10_fills_the_gap_with_empty_strings() {
+        let e = set_event_string(with_strings(&["a"]), 3, "d");
+        assert_eq!(e.strings, ["a", "", "", "d"]);
+    }
+
+    /// An index inside the list overwrites that entry alone, the length and the others kept (no resize, 0x00A5BAA5).
+    #[test]
+    fn set_string_0x00a5ba10_overwrites_a_slot_inside() {
+        let e = set_event_string(with_strings(&["a", "b", "c"]), 1, "z");
+        assert_eq!(e.strings, ["a", "z", "c"]);
+        let e = set_event_string(with_strings(&["a", "b", "c"]), 2, "");
+        assert_eq!(e.strings, ["a", "b", ""]);
+    }
+
+    /// Index -1, unsigned, makes index + 1 wrap to 0: the resize empties the list and the string is not in it.
+    #[test]
+    fn set_string_0x00a5ba10_index_minus_one_empties_the_list() {
+        let e = set_event_string(with_strings(&["a", "b"]), -1, "z");
+        assert!(e.strings.is_empty());
+    }
+
+    /// GetEventString reads back, from the event SetEventString pushed, the string written and an empty string for a
+    /// slot the growth added.
+    #[test]
+    fn set_string_0x00a5ba10_reads_back_through_get_event_string() {
+        fn read_after_set(read: i32) -> Vec<Value> {
+            let mut world = World::default();
+            let id = world.keep(EngineData::Event(EventData::new(5)));
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    // GetEventString pops the event, then the index: the index lies under SetEventString's result.
+                    Op::Const(Value::Int(read)),
+                    s("v"),
+                    Op::Const(Value::Int(2)),
+                    Op::Const(Value::Engine(Engine { kind: EVENT, id })),
+                    Op::Action {
+                        command: SET_EVENT_STRING,
+                        args: 3,
+                    },
+                    Op::Action {
+                        command: GET_EVENT_STRING,
+                        args: 2,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+            machine.stack().to_vec()
+        }
+        assert_eq!(read_after_set(2), [Value::String(Arc::from("v"))]);
+        assert_eq!(read_after_set(0), [Value::String(Arc::from(""))]);
+    }
+
     #[test]
     fn a_wrong_argument_count_is_an_error() {
         let mut world = World::default();
