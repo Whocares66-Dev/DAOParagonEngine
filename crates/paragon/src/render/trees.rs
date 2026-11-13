@@ -1460,6 +1460,127 @@ mod tests {
         assert_eq!(still.texture_descriptor.size.depth_or_array_layers, 5);
     }
 
+    /// A PWND file of five winds and `samples` samples whose texel `t` of sample `s` in wind `k` holds the floats
+    /// (1000 k + 100 s + t, .1, .2, .3) offset per component, so that every row tells where it came from.
+    fn pwnd(samples: u32) -> Vec<u8> {
+        let mut bytes = b"PWND".to_vec();
+        for word in [1u32, 5, samples, super::WIND_TEXELS] {
+            bytes.extend(word.to_le_bytes());
+        }
+        for k in 0..5 {
+            for s in 0..samples {
+                for t in 0..super::WIND_TEXELS {
+                    let base = (1000 * k + 100 * s + t) as f32;
+                    for c in 0..4 {
+                        bytes.extend((base + c as f32 / 10.0).to_le_bytes());
+                    }
+                }
+            }
+        }
+        bytes
+    }
+
+    /// The float4 at (texel, sample, wind) of a wind table.
+    fn texel(image: &Image, texel: u32, sample: u32, wind: u32) -> [f32; 4] {
+        let size = image.texture_descriptor.size;
+        let data = image.data.as_deref().expect("the table's bytes");
+        let at = (((wind * size.height + sample) * size.width + texel) * 16) as usize;
+        let mut v = [0f32; 4];
+        for (c, value) in v.iter_mut().enumerate() {
+            let b = &data[at + c * 4..at + c * 4 + 4];
+            *value = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        }
+        v
+    }
+
+    #[test]
+    fn wind_matrices_are_28_float4() {
+        // GetInstanceWindMatrices 0x00534E80 reports 0x1c0 bytes on every path: 28 float4, four rows a matrix.
+        use super::{WIND_TEXELS, still_wind, wind_image};
+        assert_eq!(WIND_TEXELS * 16, 0x1c0);
+        let table = wind_image(&pwnd(3)).expect("a well-formed table");
+        assert_eq!(table.texture_descriptor.size.width, 28);
+        assert_eq!(still_wind().texture_descriptor.size.width, 28);
+    }
+
+    #[test]
+    fn instance_takes_its_wind_slot() {
+        // With no wind of its own the instance reads the library's array for its slot k (+0x128, the counter mod 5,
+        // 0x00531D00): the tag carries k, and the table's layer k is that wind's matrices.
+        use super::{wind_image, wind_tag};
+        let table = wind_image(&pwnd(1)).expect("a well-formed table");
+        for counter in 0..12u32 {
+            let k = (wind_tag(counter, 0) >> 16) & 7;
+            assert_eq!(k, counter % 5);
+            for t in 0..24 {
+                assert_eq!(texel(&table, t, 0, k)[0], (1000 * k + t) as f32);
+            }
+        }
+    }
+
+    #[test]
+    fn no_slot_array_still_gives_a_whole_table() {
+        // An empty or missing array still answers with 0x1c0 bytes (s_default 0x00C30438 at 0x0053524C): a file that
+        // is not a table is no table, and the still wind stands in, whole, for all five slots.
+        use super::{still_wind, wind_image};
+        assert!(wind_image(b"").is_none());
+        assert!(wind_image(&pwnd(0)).is_none());
+        let mut short = pwnd(2);
+        short.truncate(short.len() - 16);
+        assert!(wind_image(&short).is_none());
+        let still = still_wind();
+        let size = still.texture_descriptor.size;
+        assert_eq!((size.width, size.height, size.depth_or_array_layers), (28, 1, 5));
+    }
+
+    #[test]
+    fn matrix_m_is_rows_4m_to_4m_plus_3() {
+        // Matrix m's 16 floats, row by row as stored, are rows 4m..4m+3 (0x00534F2F..0x00535048), every component
+        // kept.
+        use super::wind_image;
+        let table = wind_image(&pwnd(1)).expect("a well-formed table");
+        for k in 0..5 {
+            for m in 0..6 {
+                for r in 0..4 {
+                    let row = 4 * m + r;
+                    let base = (1000 * k + row) as f32;
+                    assert_eq!(texel(&table, row, 0, k), [base, base + 0.1, base + 0.2, base + 0.3]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matrices_past_the_winds_are_the_identity() {
+        // Every matrix the wind does not give is the identity, rows (1,0,0,0) (0,1,0,0) (0,0,1,0) (0,0,0,1)
+        // (0x00535052..0x005351A4): with no wind, none is given.
+        use super::still_wind;
+        let still = still_wind();
+        for k in 0..5 {
+            for m in 0..6 {
+                for r in 0..4 {
+                    let mut row = [0.0; 4];
+                    row[r as usize] = 1.0;
+                    assert_eq!(texel(&still, 4 * m + r, 0, k), row);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_sample_is_a_whole_set_of_rows() {
+        // Each call rewrites all 28 rows in place (0x00534F03): a sample's rows are its own, none carried from
+        // the one before.
+        use super::wind_image;
+        let table = wind_image(&pwnd(3)).expect("a well-formed table");
+        assert_eq!(table.texture_descriptor.size.height, 3);
+        for s in 0..3 {
+            for t in 0..24 {
+                assert_eq!(texel(&table, t, s, 2)[0], (2000 + 100 * s + t) as f32);
+            }
+        }
+    }
+
     fn sample(branch: i32, alpha: f32, fade: f32) -> LodValues {
         LodValues {
             branch,
