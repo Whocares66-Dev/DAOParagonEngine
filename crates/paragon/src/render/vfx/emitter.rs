@@ -732,6 +732,30 @@ mod tests {
     }
 
     #[test]
+    fn an_emitter_within_its_reach_fades_in_by_the_frame_step() {
+        assert_eq!(distance_fade(0.0, true, 0.0625), 0.0625);
+        assert_eq!(distance_fade(0.5, true, 0.03125), 0.53125);
+        // A long frame moves it by the engine's longest step alone.
+        assert_eq!(distance_fade(0.0, true, 2.0), MOST_STEP);
+    }
+
+    #[test]
+    fn an_emitter_within_its_reach_already_faded_in_stays_at_1() {
+        assert_eq!(distance_fade(1.0, true, 0.0625), 1.0);
+        assert_eq!(distance_fade(1.0, true, 2.0), 1.0);
+    }
+
+    #[test]
+    fn a_fade_in_past_1_ends_at_exactly_1() {
+        assert_eq!(distance_fade(0.984375, true, 0.0625), 1.0);
+        // Then it is let back out from 1, not from above it.
+        assert_eq!(
+            distance_fade(distance_fade(0.984375, true, 0.0625), false, 0.0625),
+            0.9375
+        );
+    }
+
+    #[test]
     fn a_fade_out_past_0_ends_at_exactly_0() {
         assert_eq!(distance_fade(0.015625, false, 0.0625), 0.0);
         // Then it is let back in from 0, not from below it.
