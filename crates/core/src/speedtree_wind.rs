@@ -384,7 +384,7 @@ impl Wind {
         self.parameters.strength = strength;
         let unit = normalized(direction);
         let smoothers = std::iter::once(&mut self.strength).chain(&mut self.direction);
-        for (smoother, v) in smoothers.zip([strength, unit[0], unit[1], unit[2]]) {
+        for (smoother, v) in smoothers.zip(std::iter::once(strength).chain(unit)) {
             smoother.target = v;
             if all {
                 smoother.value = v;
