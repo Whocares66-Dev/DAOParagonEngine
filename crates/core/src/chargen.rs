@@ -1301,6 +1301,88 @@ mod tests {
         }
     }
 
+    /// `HandleMessage_CharGenSelectSpecializationMessage` (0x00736B80): a nonzero specialization (message +8) raises one
+    /// CHARGEN_SPECIALIZATION event (0x34, 0x00736C0F) whose only int is the specialization (0x00736C16).
+    #[test]
+    fn a_specialization_is_raised_alone() {
+        assert_eq!(CHARGEN_SPECIALIZATION, 0x34);
+        let steps = Select::parse(SelectKind::Specialization, &["130", "7", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, CHARGEN_SPECIALIZATION);
+        assert_eq!(events[0].ints, [7]);
+    }
+
+    /// 0x00736B80: a zero specialization raises no event (0x00736BD6).
+    #[test]
+    fn a_zero_specialization_raises_nothing() {
+        assert!(
+            Select::parse(SelectKind::Specialization, &["130", "0", "0"])
+                .handle_message(9, true)
+                .is_empty()
+        );
+    }
+
+    /// 0x00736B80: the message is `<creature> <specialization> <update>`. There is no old value, so at most one event is
+    /// raised and nothing is unselected, and the update flag is the third word (+0xC, 0x00736C39), not a fourth.
+    #[test]
+    fn the_specialization_message_has_no_old_value() {
+        let s = Select::parse(SelectKind::Specialization, &["130", "7", "1"]);
+        assert_eq!((s.creature, s.old, s.new, s.update), (130, 0, 7, true));
+        assert_eq!(delivered(&s.handle_message(9, true)).len(), 1);
+        let s = Select::parse(SelectKind::Specialization, &["130", "7", "0", "1"]);
+        assert!(!s.update);
+    }
+
+    /// 0x00736B80: the event's object 0 is the message's creature (+4, 0x00736BFA).
+    #[test]
+    fn the_specialization_event_is_for_the_messages_creature() {
+        let steps = Select::parse(SelectKind::Specialization, &["130", "7", "0"]).handle_message(9, true);
+        assert_eq!(delivered(&steps)[0].objects, [130]);
+    }
+
+    /// 0x00736B80: the event goes at once to the module, as its creator and target (`DeliverNow(module, module, 10, …)` at
+    /// 0x00736C34).
+    #[test]
+    fn the_specialization_event_is_delivered_on_the_module() {
+        let steps = Select::parse(SelectKind::Specialization, &["130", "7", "0"]).handle_message(9, true);
+        let e = delivered(&steps)[0];
+        assert_eq!((e.creator, e.target), (9, 9));
+    }
+
+    /// 0x00736B80: only a nonzero update flag (0x00736C39), after the event, rebuilds the paper creature for a
+    /// specialization (kind 4, 0x00736C3F) and loads the head's first preset if there is a paperdoll (0x00736C50). The
+    /// update happens even with no specialization.
+    #[test]
+    fn the_specialization_update_rebuilds_after_the_event() {
+        assert_eq!(SelectKind::Specialization.paper_kind(), 4);
+        let steps = Select::parse(SelectKind::Specialization, &["130", "7", "1"]).handle_message(9, true);
+        assert_eq!(steps.len(), 3);
+        assert!(matches!(&steps[0], SelectStep::DeliverNow(_)));
+        assert_eq!(steps[1], SelectStep::RebuildPaperCreature(4));
+        assert_eq!(steps[2], SelectStep::LoadHeadPreset);
+        assert_eq!(
+            Select::parse(SelectKind::Specialization, &["130", "0", "1"]).handle_message(9, false),
+            vec![SelectStep::RebuildPaperCreature(4)]
+        );
+        let steps = Select::parse(SelectKind::Specialization, &["130", "7", "0"]).handle_message(9, true);
+        assert!(steps.iter().all(|s| matches!(s, SelectStep::DeliverNow(_))));
+    }
+
+    /// 0x00736B80: every specialization message is handled (AL = 1 at 0x00736C61), even one that raises nothing.
+    #[test]
+    fn every_specialization_message_is_handled() {
+        assert_eq!(
+            SelectKind::from_name("CharGenSelectSpecialization"),
+            Some(SelectKind::Specialization)
+        );
+        for tokens in [&[][..], &["x"][..], &["130", "0", "0"][..]] {
+            let s = Select::parse(SelectKind::Specialization, tokens);
+            assert_eq!(s.kind, SelectKind::Specialization);
+            assert!(s.handle_message(9, true).is_empty());
+        }
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
