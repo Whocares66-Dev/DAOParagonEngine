@@ -2407,13 +2407,12 @@ impl Host for Hook {
                 self.sounds.event(args.trim());
                 None
             }
-            // As PlayGUISound, stopping the event (`GuiFSCommand::StopGUISound` 0x0051BC50 → 0x00522DC0).
+            // As PlayGUISound, stopping the event (`GuiFSCommand::StopGUISound` 0x0051BC50, core's
+            // `gui_fs_command_stop_gui_sound`, → 0x00522DC0). The column trimmed is `GUIManager::StopGUISound`'s
+            // `ECString::Trim` (0x00522E49).
             "StopGUISound" => {
-                if let Some((row, column)) = args.trim().split_once(' ')
-                    && let Ok(row) = row.trim().parse::<i32>()
-                {
-                    self.sounds.stop(row, column.trim());
-                }
+                let (row, column) = paragon_core::gui_fs_command_stop_gui_sound(args);
+                self.sounds.stop(row, column.trim());
                 None
             }
             "SendMessage" => {

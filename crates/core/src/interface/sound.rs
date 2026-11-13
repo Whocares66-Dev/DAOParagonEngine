@@ -71,6 +71,22 @@ pub fn gui_fs_command_play_gui_sound(args: &str) -> (i32, &str) {
     }
 }
 
+/// The character `StopGUISound`'s argument is cut at (`PUSH 0x20` at 0x0051BC90, `std::wstring::find` from 0).
+const STOP_GUI_SOUND_SEPARATOR: char = '\u{20}';
+
+/// `GuiFSCommand::StopGUISound` 0x0051BC50, a movie's "<row of sound_gui> <column>": the row and the column it hands
+/// `GUI::GUIManager::StopGUISound` (0x00522DC0, called at 0x0051BCEC whatever the argument), read as `PlayGUISound`'s are.
+/// The argument is not trimmed: it is cut at its first space (0x0051BC9E); the row is the text before it as
+/// `ForScript_StringToInt` reads it (`wcstol` base 0, 0x004C0950), and the column the text after it (`substr(pos + 1)`,
+/// 0x0051BCD5). With no space the find answers npos: the row is read from the whole argument, and npos + 1 wraps to 0, so
+/// the column is the whole argument too.
+pub fn gui_fs_command_stop_gui_sound(args: &str) -> (i32, &str) {
+    match args.split_once(STOP_GUI_SOUND_SEPARATOR) {
+        Some((row, column)) => (crate::vm::strings::wcstol(row), column),
+        None => (crate::vm::strings::wcstol(args), args),
+    }
+}
+
 /// A sound object's Active (+0x4A0, the template's `Active`, saved) and playing (+0x4A1) flags,
 /// keys in its `Object.state`. Active is taken as 1 where the host gives none.
 pub const SOUND_ACTIVE: &str = "sound_active";
@@ -245,5 +261,60 @@ mod tests {
         assert_eq!(gui_fs_command_play_gui_sound("-1 Click"), (-1, "Click"));
         assert_eq!(gui_fs_command_play_gui_sound(" "), (0, ""));
         assert_eq!(gui_fs_command_play_gui_sound("  "), (0, " "));
+    }
+
+    /// `GuiFSCommand::StopGUISound` 0x0051BC50 cuts at the first space (0x0051BC9E): the row before it, the column all of
+    /// what follows (`substr(pos + 1)`, 0x0051BCD5), later spaces and all.
+    #[test]
+    fn stop_gui_sound_0x0051bc50_cuts_at_the_first_space() {
+        assert_eq!(gui_fs_command_stop_gui_sound("43 Click"), (43, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("7 Click Two "), (7, "Click Two "));
+        let cut = format!("5{STOP_GUI_SOUND_SEPARATOR}Open");
+        assert_eq!(gui_fs_command_stop_gui_sound(&cut), (5, "Open"));
+    }
+
+    /// The argument is not trimmed first: a leading space is the cut (row 0), and a second space stays in the column.
+    #[test]
+    fn stop_gui_sound_0x0051bc50_does_not_trim_the_argument() {
+        assert_eq!(gui_fs_command_stop_gui_sound(" 43 Click"), (0, "43 Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("7  Click"), (7, " Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("43 "), (43, ""));
+    }
+
+    /// The row is `ForScript_StringToInt`'s (0x004C0950, `wcstol` base 0): leading blanks skipped, the base from the
+    /// prefix, a sign, the rest ignored, 0 for no digits.
+    #[test]
+    fn stop_gui_sound_0x0051bc50_reads_the_row_as_wcstol_base_0() {
+        assert_eq!(gui_fs_command_stop_gui_sound("0x10 Click"), (16, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("010 Click"), (8, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("-3 Click"), (-3, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("12z Click"), (12, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("abc Click"), (0, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("\t9 Click"), (9, "Click"));
+    }
+
+    /// Only the space (0x20) cuts: a tab does not, so with no space the column is the whole argument.
+    #[test]
+    fn stop_gui_sound_0x0051bc50_cuts_only_at_a_space() {
+        assert_eq!(gui_fs_command_stop_gui_sound("5\tOpen"), (5, "5\tOpen"));
+    }
+
+    /// No space: `find` answers npos, the row is read from the whole argument and npos + 1 wraps to 0 (0x0051BCC6), so
+    /// the column is the whole argument too.
+    #[test]
+    fn stop_gui_sound_0x0051bc50_without_a_space_uses_the_whole_argument_for_both() {
+        assert_eq!(gui_fs_command_stop_gui_sound("43"), (43, "43"));
+        assert_eq!(gui_fs_command_stop_gui_sound("Click"), (0, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound(""), (0, ""));
+    }
+
+    /// `GUIManager::StopGUISound` (0x00522DC0) is called on every path (0x0051BCEC): every argument gives a row and a
+    /// column, a negative row and an empty column included (the callee is what drops a negative row).
+    #[test]
+    fn stop_gui_sound_0x0051bc50_always_hands_a_row_and_column_on() {
+        assert_eq!(gui_fs_command_stop_gui_sound("-1 Click"), (-1, "Click"));
+        assert_eq!(gui_fs_command_stop_gui_sound("0 "), (0, ""));
+        assert_eq!(gui_fs_command_stop_gui_sound(" "), (0, ""));
+        assert_eq!(gui_fs_command_stop_gui_sound("  "), (0, " "));
     }
 }

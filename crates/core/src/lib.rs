@@ -236,7 +236,7 @@ pub use interface::quickbar::{
     QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, rebuild_movie_quick_slots, set_quickslot,
     update_quickbar_usable, update_quickbars,
 };
-pub use interface::sound::{SoundRequest, gui_fs_command_play_gui_sound};
+pub use interface::sound::{SoundRequest, gui_fs_command_play_gui_sound, gui_fs_command_stop_gui_sound};
 pub use interface::target_cycle::{
     AreaObjectsIterator, Candidate, TARGET_RADIUS, TargetRule, get_targeting_start_object_id, step_sorted_target,
 };
