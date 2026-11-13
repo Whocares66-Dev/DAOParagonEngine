@@ -376,7 +376,7 @@ fn fade_arrows(
     children: Query<&Children>,
     mut meshes: Query<(
         &mut crate::render::render_path::PathMaterials,
-        Has<crate::scripting::death::Fading>,
+        Option<&crate::scripting::death::Fading>,
     )>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {

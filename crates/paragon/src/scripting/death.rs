@@ -20,9 +20,10 @@ use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
 use paragon_core::DeathPlay;
 
-/// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own.
+/// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which the
+/// fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
 #[derive(Component)]
-pub(crate) struct Fading;
+pub(crate) struct Fading(crate::render::state::Draw);
 
 /// A decaying corpse's fade (decay.rs, the creature's alpha at +0x190, 1 to 0 over its last 2 s): drawn as the game's
 /// mml_fOpacityMultiplier over its character materials, which blend while it is below 1 (the corpse is destroyed when
@@ -32,7 +33,7 @@ pub(super) fn fade_corpses(
     world: Res<ScriptWorld>,
     creatures: Query<(Entity, &ScriptObject)>,
     children: Query<&Children>,
-    mut meshes: Query<(&mut crate::render::render_path::PathMaterials, Has<Fading>)>,
+    mut meshes: Query<(&mut crate::render::render_path::PathMaterials, Option<&Fading>)>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {
     for (entity, object) in &creatures {
@@ -51,31 +52,42 @@ pub(super) fn fade_corpses(
     }
 }
 
-/// One mesh faded to `alpha`: mml_fOpacityMultiplier on its character material, blended. The first fade makes the
-/// material its own (`Fading`), as a model drawn at run time (an arrow, arrows.rs) shares its materials with those drawn
-/// with it.
+/// One mesh given the model's opacity `alpha` (`AnimBase::ApplyModelOpacity` 0x00A61280,
+/// `render::material_fade::apply_model_opacity`): below 1 mml_fOpacityMultiplier on its character material is `alpha`,
+/// blended; at 1 it is 1, under the pass's own state. The first fade makes the material its own (`Fading`), as a model
+/// drawn at run time (an arrow, arrows.rs) shares its materials with those drawn with it.
 pub(crate) fn fade_part(
     commands: &mut Commands,
     part: Entity,
     materials: &mut crate::render::render_path::PathMaterials,
-    fading: bool,
+    fading: Option<&Fading>,
     alpha: f32,
     characters: &mut Assets<crate::render::material::DaoCharacter>,
 ) {
-    if !fading {
-        if let crate::render::render_path::Vanilla::Character(handle) = &materials.vanilla
-            && let Some(own) = characters.get(handle).cloned()
-        {
-            materials.vanilla = crate::render::render_path::Vanilla::Character(characters.add(own));
+    use crate::render::material_fade::{ENDED_MULTIPLIER, ModelOpacity, apply_model_opacity};
+    use crate::render::render_path::Vanilla;
+    let own = match fading {
+        Some(fading) => fading.0,
+        None => {
+            let Vanilla::Character(handle) = &materials.vanilla else {
+                return;
+            };
+            let Some(own) = characters.get(handle).cloned() else {
+                return;
+            };
+            let state = own.state;
+            materials.vanilla = Vanilla::Character(characters.add(own));
+            commands.entity(part).insert(Fading(state));
+            state
         }
-        commands.entity(part).insert(Fading);
-    }
-    if let crate::render::render_path::Vanilla::Character(handle) = &materials.vanilla
+    };
+    if let Vanilla::Character(handle) = &materials.vanilla
         && let Some(mut m) = characters.get_mut(handle)
     {
-        m.params.misc.x = alpha;
-        // AnimBase::ApplyModelOpacity (0x00A61280): the model's opacity blends the pass over its own state.
-        m.state = m.state.faded(crate::render::state::FadeMode::Model);
+        (m.params.misc.x, m.state) = match apply_model_opacity(alpha) {
+            ModelOpacity::Faded(alpha) => (alpha, own.faded(crate::render::state::FadeMode::Model)),
+            ModelOpacity::Ended => (ENDED_MULTIPLIER, own),
+        };
     }
 }
 
@@ -349,5 +361,193 @@ pub(super) fn die(
                 commands.entity(entity).insert(Dying);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::material::{DaoCharacter, DaoCharacterParams};
+    use crate::render::material_fade::{ENDED_MULTIPLIER, MODEL_OPACITY_FLOOR};
+    use crate::render::render_path::{PathMaterials, Vanilla};
+    use crate::render::state::{Draw, FadeMode};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::render::render_resource::{CompareFunction, Face};
+
+    /// Fixture: a pass's own state, opaque and depth-written.
+    fn pass() -> Draw {
+        Draw {
+            depth_test: true,
+            depth_write: true,
+            depth_compare: CompareFunction::LessEqual,
+            cull: Some(Face::Back),
+            blend: None,
+            color_write_mask: 0xF,
+            depth_bias: 0,
+            slope_bias: 0,
+            alpha_test: None,
+        }
+    }
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.init_resource::<Assets<DaoCharacter>>();
+        world
+    }
+
+    /// A character material whose own mml_fOpacityMultiplier is `opacity`.
+    fn material(world: &mut World, opacity: f32) -> Handle<DaoCharacter> {
+        world.resource_mut::<Assets<DaoCharacter>>().add(DaoCharacter {
+            params: DaoCharacterParams {
+                misc: Vec4::new(opacity, 1.0, 0.0, 0.0),
+                ..default()
+            },
+            decal: default(),
+            tint_mask: default(),
+            normal_map: default(),
+            specular_mask: default(),
+            noise: default(),
+            reflection: default(),
+            emissive: default(),
+            emotions_mask0: default(),
+            emotions_mask1: default(),
+            emotions_normal: default(),
+            age_normal: default(),
+            brow_stubble: default(),
+            brow_stubble_normal: default(),
+            gore: default(),
+            remote_decal: default(),
+            state: pass(),
+            order: 0.0,
+            after_opaque: false,
+        })
+    }
+
+    fn part(world: &mut World, vanilla: Vanilla) -> Entity {
+        world
+            .spawn(PathMaterials {
+                vanilla,
+                instance: None,
+            })
+            .id()
+    }
+
+    fn fade(world: &mut World, part: Entity, alpha: f32) {
+        world
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: Query<(&mut PathMaterials, Option<&Fading>)>,
+                      mut characters: ResMut<Assets<DaoCharacter>>| {
+                    let (mut materials, fading) = meshes.get_mut(part).unwrap();
+                    fade_part(&mut commands, part, &mut materials, fading, alpha, &mut characters);
+                },
+            )
+            .unwrap();
+    }
+
+    fn handle(world: &World, part: Entity) -> Handle<DaoCharacter> {
+        match &world.get::<PathMaterials>(part).unwrap().vanilla {
+            Vanilla::Character(h) => h.clone(),
+            _ => panic!("a character mesh"),
+        }
+    }
+
+    /// The multiplier and the state the part is drawn with.
+    fn drawn(world: &World, part: Entity) -> (f32, Draw) {
+        let m = world
+            .resource::<Assets<DaoCharacter>>()
+            .get(&handle(world, part))
+            .unwrap();
+        (m.params.misc.x, m.state)
+    }
+
+    /// `ApplyModelOpacity` 0x00A61280 below 1: the multiplier is the opacity itself (0x004F43C0), not times the material's
+    /// own, blended under mode 4; the material shared with others is untouched.
+    #[test]
+    fn a_corpse_part_below_one_is_drawn_at_the_opacity_blended() {
+        let mut world = world();
+        let material = material(&mut world, 0.5);
+        let part = part(&mut world, Vanilla::Character(material.clone()));
+        fade(&mut world, part, 0.25);
+        assert_eq!(drawn(&world, part), (0.25, pass().faded(FadeMode::Model)));
+        assert_eq!(
+            world
+                .resource::<Assets<DaoCharacter>>()
+                .get(&material)
+                .unwrap()
+                .params
+                .misc
+                .x,
+            0.5
+        );
+    }
+
+    /// Below 0 is 0 (0x00A612D3-0x00A612E0).
+    #[test]
+    fn a_corpse_part_below_zero_is_drawn_at_zero() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = part(&mut world, Vanilla::Character(material));
+        fade(&mut world, part, -1.0);
+        assert_eq!(
+            drawn(&world, part),
+            (MODEL_OPACITY_FLOOR, pass().faded(FadeMode::Model))
+        );
+    }
+
+    /// 1 or more ends it (End 0x004F3200): multiplier 1 and the pass's own state, unblended, whether faded before or not.
+    #[test]
+    fn a_corpse_part_at_one_is_drawn_unblended_at_one() {
+        let mut world = world();
+        let material = material(&mut world, 0.5);
+        let at_once = part(&mut world, Vanilla::Character(material.clone()));
+        fade(&mut world, at_once, 1.0);
+        assert_eq!(drawn(&world, at_once), (ENDED_MULTIPLIER, pass()));
+        let after = part(&mut world, Vanilla::Character(material));
+        fade(&mut world, after, 0.5);
+        fade(&mut world, after, 1.0);
+        assert_eq!(drawn(&world, after), (ENDED_MULTIPLIER, pass()));
+        fade(&mut world, after, 0.25);
+        assert_eq!(drawn(&world, after), (0.25, pass().faded(FadeMode::Model)));
+    }
+
+    /// A NaN ends the fade (the unordered FCOMP at 0x00A61346).
+    #[test]
+    fn a_corpse_part_given_nan_is_drawn_unblended_at_one() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = part(&mut world, Vanilla::Character(material));
+        fade(&mut world, part, 0.5);
+        fade(&mut world, part, f32::NAN);
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+    }
+
+    /// Every part of the model at the same opacity (0x00A61371-0x00A6143A), each on its own copy of a shared material.
+    #[test]
+    fn every_part_of_a_corpse_is_given_the_same_opacity_on_its_own_material() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let parts = [
+            part(&mut world, Vanilla::Character(material.clone())),
+            part(&mut world, Vanilla::Character(material.clone())),
+        ];
+        for p in parts {
+            fade(&mut world, p, 0.25);
+        }
+        for p in parts {
+            assert_eq!(drawn(&world, p).0, 0.25);
+            assert_ne!(handle(&world, p), material);
+        }
+        assert_ne!(handle(&world, parts[0]), handle(&world, parts[1]));
+    }
+
+    /// No model, nothing done (0x00A612C1): a part with no character material is left as it is.
+    #[test]
+    fn a_part_with_no_model_material_is_left_alone() {
+        let mut world = world();
+        let part = part(&mut world, Vanilla::Character(Handle::default()));
+        fade(&mut world, part, 0.25);
+        assert_eq!(handle(&world, part), Handle::default());
+        assert!(world.get::<Fading>(part).is_none());
     }
 }
