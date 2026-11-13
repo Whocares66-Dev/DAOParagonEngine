@@ -2139,10 +2139,9 @@ impl Host for Hook {
                 // Scaleform does (#73).
                 Some(ExternalValue::String(text).into())
             }
-            // "<decimals> <number>": the number's text formatted as GetNumberFormatW does (tree.rs's `format_number`).
+            // "<decimals> <number>": the number's text formatted as GetNumberFormatW does (core's `format_float`, 0x0051D4B0).
             "FormatFloat" => {
-                let (decimals, number) = args.split_once(' ').unwrap_or(("0", args));
-                let text = crate::ui::tree::format_number(decimals.trim().parse().unwrap_or(0), number);
+                let text = paragon_core::panels::datetime::format_float(args);
                 Some(ExternalValue::String(text).into())
             }
             // "<item> <stat>": itemstats at the item's base item for the stat's column (itemstatdefines' Label), times

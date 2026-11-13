@@ -6,7 +6,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-pub(crate) use paragon_core::panels::datetime::format_number;
 pub use paragon_core::views::{
     BookBack, ChainView, CodexGroupView, CodexView, ContainerView, ConversationView, ExternalDrag, GroupView,
     HeroEntry, Hud, Invoke, ItemView, JournalView, Member, PaperdollView, PinView, QuestView, SaveEntry, SaveView,

@@ -101,6 +101,16 @@ impl Dates {
     }
 }
 
+/// `GuiFSCommand::FormatFloat` (0x0051D4B0): the movies' "<decimals> <number>". The text is cut at its first space
+/// (`find(' ', 0)`, 0x0051D514): before it the decimals, read by `String::WideToLong` (`wcstoul` base 0, 0x0051D565) and
+/// handed on as an int, after it the number; with no space `find` gives npos, so both halves are the whole text
+/// (`substr(0, npos)` and `substr(npos + 1 = 0, npos)`). The answer is `FormatNumber`'s text in a fresh string, so empty
+/// where `FormatNumber` refuses the number (0x0051D575); it goes back to the movie as a string (type 5, 0x0051D593).
+pub fn format_float(args: &str) -> String {
+    let (decimals, number) = args.split_once(' ').unwrap_or((args, args));
+    format_number(crate::vm::strings::wcstoul(decimals) as i32, number)
+}
+
 /// The movies' `FormatFloat` ("<decimals> <number>", `GuiFSCommand::FormatFloat` 0x0051D4B0 → `DateTimeLocalization::FormatNumber`
 /// 0x00620680): the number's text through Win32 `GetNumberFormatW` with `NumDigits` the decimals, the thousands grouped by 3
 /// with the locale's separator, a leading zero and a leading minus. The system rounds the decimal text half away from zero, so
@@ -431,5 +441,58 @@ mod tests {
         assert_eq!(format_number(0, "0.4"), "0");
         assert_eq!(format_number(1, "-2.25"), "-2.3");
         assert_eq!(format_number(0, "abc"), "");
+    }
+
+    /// FormatFloat (0x0051D4B0) cuts at the first space: before it the decimals, all after it the number.
+    #[test]
+    fn format_float_0x0051d4b0_cuts_at_the_first_space() {
+        assert_eq!(format_float("2 1234.567"), "1,234.57");
+        assert_eq!(format_float("0 79505"), "79,505");
+        // A second space stays in the number, which GetNumberFormatW then refuses.
+        assert_eq!(format_float("0 1 2"), "");
+    }
+
+    /// The decimals are read by String::WideToLong (wcstoul base 0, 0x0051D565): blanks skipped, prefixes choose the base,
+    /// junk after the digits ignored.
+    #[test]
+    fn format_float_0x0051d4b0_reads_the_decimals_as_wcstoul_base_0() {
+        assert_eq!(format_float("0x2 5"), "5.00");
+        assert_eq!(format_float("1abc 3.14"), "3.1");
+        assert_eq!(format_float("010 1"), "1.00000000");
+        // The text before the first space is empty when the text starts with one: blanks are skipped only within it.
+        assert_eq!(format_float(" 44.5"), "45");
+    }
+
+    /// Decimals that are no number read as 0 (wcstoul of no digits).
+    #[test]
+    fn format_float_0x0051d4b0_reads_decimals_without_digits_as_zero() {
+        assert_eq!(format_float("x 44.5"), "45");
+        assert_eq!(format_float("x 43.5"), "44");
+    }
+
+    /// With no space find gives npos, and substr(0, npos) and substr(npos + 1 = 0, npos) are both the whole text.
+    #[test]
+    fn format_float_0x0051d4b0_without_a_space_reads_the_whole_text_twice() {
+        assert_eq!(format_float("5"), "5.00000");
+        assert_eq!(format_float("2"), "2.00");
+        assert_eq!(format_float("0"), "0");
+        // wcstoul stops at the point: 1 decimal.
+        assert_eq!(format_float("1.25"), "1.3");
+    }
+
+    /// The answer is FormatNumber's output in a fresh empty string: a number it refuses gives an empty answer.
+    #[test]
+    fn format_float_0x0051d4b0_gives_empty_text_for_a_refused_number() {
+        assert_eq!(format_float("0 abc"), "");
+        assert_eq!(format_float("1 "), "");
+        assert_eq!(format_float(""), "");
+    }
+
+    /// The answer goes back to the movie as text (type 5, 0x0051D593): the formatted digits themselves, minus included.
+    #[test]
+    fn format_float_0x0051d4b0_answers_the_formatted_text() {
+        let answer: String = format_float("1 -2.25");
+        assert_eq!(answer, "-2.3");
+        assert_eq!(format_float("0 -1234"), "-1,234");
     }
 }

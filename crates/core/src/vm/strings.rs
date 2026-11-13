@@ -191,7 +191,6 @@ fn long((negative, value, overflow): (bool, u64, bool)) -> i32 {
 
 /// `wcstoul(s, &end, 0)`, which `String::WideToLong` (0x004C0990) is: as `wcstol` but unsigned: past the end `u32::MAX`,
 /// and a minus sign negates the value modulo 2^32 (the CRT's).
-#[allow(dead_code)] // no caller is ported yet: the exe's callers of WideToLong are in other batches
 pub(crate) fn wcstoul(s: &str) -> u32 {
     let (negative, value, overflow) = crt_integer(s, 0);
     if overflow || value > u64::from(u32::MAX) {
