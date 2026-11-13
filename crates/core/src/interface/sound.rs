@@ -87,6 +87,14 @@ pub fn gui_fs_command_stop_gui_sound(args: &str) -> (i32, &str) {
     }
 }
 
+/// `GuiFSCommand::PlaySound` 0x0051D300, a movie's "<event path>": the event `GUI::GUIManager::PlaySound` (0x00522BF0)
+/// plays, as the backend's `ForScript_PlaySound` (0x005BC7F0) is called with it, no position and no settings (2-D). The
+/// whole argument is the path, not trimmed and not cut (0x0051D32E to 0x0051D36E); an empty one plays nothing, the backend
+/// returning before it makes an instance (0x005BC819). None is that nothing.
+pub fn gui_fs_command_play_sound(args: &str) -> Option<&str> {
+    (!args.is_empty()).then_some(args)
+}
+
 /// A sound object's Active (+0x4A0, the template's `Active`, saved) and playing (+0x4A1) flags,
 /// keys in its `Object.state`. Active is taken as 1 where the host gives none.
 pub const SOUND_ACTIVE: &str = "sound_active";
@@ -261,6 +269,32 @@ mod tests {
         assert_eq!(gui_fs_command_play_gui_sound("-1 Click"), (-1, "Click"));
         assert_eq!(gui_fs_command_play_gui_sound(" "), (0, ""));
         assert_eq!(gui_fs_command_play_gui_sound("  "), (0, " "));
+    }
+
+    /// `GuiFSCommand::PlaySound` 0x0051D300 hands the whole argument on as the event's path, exactly as sent: not trimmed,
+    /// not cut at a space (0x0051D32E to 0x0051D36E).
+    #[test]
+    fn play_sound_0x0051d300_plays_the_whole_argument_untrimmed() {
+        assert_eq!(gui_fs_command_play_sound("gui/click"), Some("gui/click"));
+        assert_eq!(gui_fs_command_play_sound(" gui/click "), Some(" gui/click "));
+        assert_eq!(gui_fs_command_play_sound("gui/a b"), Some("gui/a b"));
+        assert_eq!(gui_fs_command_play_sound("\tgui/click\n"), Some("\tgui/click\n"));
+    }
+
+    /// The event plays in 2-D, with no settings: `GUIManager::PlaySound` passes 0 for the position, the flag and the
+    /// settings (0x00522BF4 to 0x00522BFA), so the path is all that is handed on (no row or column read from it).
+    #[test]
+    fn play_sound_0x0051d300_hands_on_only_the_path() {
+        assert_eq!(gui_fs_command_play_sound("43 Click"), Some("43 Click"));
+        assert_eq!(gui_fs_command_play_sound("0"), Some("0"));
+    }
+
+    /// An empty argument plays nothing: the backend returns before it makes an instance (0x005BC819); a blank one is not
+    /// empty and is handed on.
+    #[test]
+    fn play_sound_0x0051d300_with_an_empty_argument_plays_nothing() {
+        assert_eq!(gui_fs_command_play_sound(""), None);
+        assert_eq!(gui_fs_command_play_sound(" "), Some(" "));
     }
 
     /// `GuiFSCommand::StopGUISound` 0x0051BC50 cuts at the first space (0x0051BC9E): the row before it, the column all of

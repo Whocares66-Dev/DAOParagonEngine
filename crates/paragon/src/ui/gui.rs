@@ -2521,9 +2521,12 @@ impl Host for Hook {
                 gui_fs_command_quit_game(&mut self.tree.lock().unwrap());
                 None
             }
-            // "<event path>": an event played as it is (`GuiFSCommand::PlaySound` 0x0051D300 → 0x00522BF0).
+            // "<event path>": the whole argument, untrimmed, is the event's path, played in 2-D (`GuiFSCommand::PlaySound`
+            // 0x0051D300, core's `gui_fs_command_play_sound`, → 0x00522BF0); an empty one plays nothing.
             "PlaySound" => {
-                self.sounds.event(args.trim());
+                if let Some(path) = paragon_core::gui_fs_command_play_sound(args) {
+                    self.sounds.event(path);
+                }
                 None
             }
             // As PlayGUISound, stopping the event (`GuiFSCommand::StopGUISound` 0x0051BC50, core's
