@@ -225,7 +225,9 @@ pub fn plain_line(tags: &[(String, String)], world: &ScriptWorld, text: &str) ->
         }
     }
     // The party's names (`CCParty::SetHero` 0x00630240; `GetFirstNameString` 0x0062ECA0, `GetLastNameString` 0x0062ECB0,
-    // `GetFullNameString` 0x0062ECC0).
+    // `GetFullNameString` 0x0062ECC0, `GetDogNameString` 0x0062ED50). With no party `ExpandDesignerTag` (0x0051D620) gives the
+    // tag back as it is (0x0051D667), which the movie's htmlText then drops.
+    let party = world.0.get(world.0.party()).is_some();
     let names = &world.0.party_state.names;
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
@@ -236,9 +238,10 @@ pub fn plain_line(tags: &[(String, String)], world: &ScriptWorld, text: &str) ->
             break;
         };
         match &rest[open..=close] {
-            "<FirstName/>" => out.push_str(&names.first),
-            "<LastName/>" => out.push_str(&names.last),
-            "<FullName/>" => out.push_str(&names.full()),
+            "<FirstName/>" if party => out.push_str(&names.first),
+            "<LastName/>" if party => out.push_str(&names.last),
+            "<FullName/>" if party => out.push_str(&names.full()),
+            "<DogName/>" if party => out.push_str(&names.dog),
             _ => {}
         }
         rest = &rest[close + 1..];
@@ -2835,6 +2838,35 @@ mod tests {
             "(sighs) I told you. <"
         );
         assert_eq!(plain_line(&tags, &world, "no markup"), "no markup");
+    }
+
+    /// ExpandDesignerTag (0x0051D620): the dog's name (GetDogNameString 0x0062ED50) as well as the hero's.
+    #[test]
+    fn expand_designer_tag_0x0051d620_a_drawn_line_gives_the_partys_names() {
+        let mut world = ScriptWorld(paragon_core::World::default());
+        let names = &mut world.0.party_state.names;
+        names.first = "Ana".to_owned();
+        names.last = "Cousland".to_owned();
+        names.dog = "Rex".to_owned();
+        assert_eq!(
+            plain_line(&[], &world, "<FirstName/>|<LastName/>|<FullName/>|<DogName/>"),
+            "Ana|Cousland|Ana Cousland|Rex"
+        );
+    }
+
+    /// ExpandDesignerTag (0x0051D620): with no party (GetParty 0x005D57C0 null) a name tag comes back as it is
+    /// (0x0051D667), and the text field drops it as a tag it does not know.
+    #[test]
+    fn expand_designer_tag_0x0051d620_a_drawn_line_with_no_party_drops_the_name_tags() {
+        let mut world = ScriptWorld(paragon_core::World::default());
+        world.0.party_state.names.first = "Ana".to_owned();
+        world.0.party_state.names.dog = "Rex".to_owned();
+        let party = world.0.party();
+        world.0.destroy(party);
+        assert_eq!(
+            plain_line(&[], &world, "Hail, <FirstName/> and <DogName/>!"),
+            "Hail,  and !"
+        );
     }
 
     /// #245: a request waiting behind a cutscene (Jowan's wake-up, behind the tower's opening cutscene) is let go with the

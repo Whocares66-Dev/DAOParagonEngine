@@ -288,6 +288,9 @@ pub struct Tree {
     pub hero: u32,
     /// The party's names (`CCParty` +0x454, +0x470, +0x48C, set by `SetHero` 0x00630240), for the name tokens.
     pub names: paragon_core::PartyNames,
+    /// The world has no party (`CClientExoApp::GetParty` 0x005D57C0 null): `ExpandDesignerTag` (0x0051D620) then gives
+    /// every tag back as it is (0x0051D667).
+    pub partyless: bool,
     /// The area's name, for the minimap.
     pub area: String,
     pub slots: Vec<Slot>,
@@ -1090,6 +1093,10 @@ impl Tree {
 
     /// What one `<Name/>` stands for, if the engine knows it.
     fn designer_token(&self, tag: &str, string: &impl Fn(u32) -> Option<String>) -> Option<String> {
+        // `ExpandDesignerTag` (0x0051D620): with no party every tag is copied back unchanged before the switch (0x0051D667).
+        if self.partyless {
+            return None;
+        }
         let name = tag.strip_prefix('<')?.strip_suffix("/>")?;
         // The mouse's words (the same switch, 0x0051D620: each case a pair of talk-table strings, the second where the
         // options swap the buttons, ClientOptions +0x350 as controls.rs reads it; the cases' hashes are the CRC-32 of
@@ -2212,6 +2219,163 @@ mod tests {
             t.replace_designer_tags("é\u{1F600} <FirstName/> ñ\u{1F600}", &rows, |_| None),
             "é\u{1F600} Ana ñ\u{1F600}"
         );
+    }
+
+    /// ExpandDesignerTag (0x0051D620): with no party (GetParty 0x005D57C0 null) every tag, a known one too, is copied back
+    /// as it came (0x0051D667), before the switch.
+    #[test]
+    fn expand_designer_tag_0x0051d620_with_no_party_gives_every_tag_back() {
+        let mut t = named_tree();
+        t.keys
+            .insert("ToggleInventory".to_owned(), ["I".to_owned(), String::new()]);
+        t.partyless = true;
+        let words = |id: u32| Some(format!("#{id}"));
+        let text = "<FirstName/> <LastName/> <FullName/> <DogName/> <InventoryKey/> <LeftClickDefault/> <Nope/>";
+        assert_eq!(t.replace_designer_tags(text, &[], words), text);
+    }
+
+    /// ExpandDesignerTag (0x0051D620): the four name tags give the party's names (GetFirstNameString 0x0062ECA0,
+    /// GetLastNameString 0x0062ECB0, GetFullNameString 0x0062ECC0 first + space + last, GetDogNameString 0x0062ED50).
+    #[test]
+    fn expand_designer_tag_0x0051d620_gives_the_partys_names() {
+        let mut t = named_tree();
+        assert_eq!(
+            t.replace_designer_tags("<FirstName/>|<LastName/>|<FullName/>|<DogName/>", &[], |_| None),
+            "Ana|Cousland|Ana Cousland|Rex"
+        );
+        t.names.last = String::new();
+        assert_eq!(t.replace_designer_tags("[<FullName/>]", &[], |_| None), "[Ana ]");
+    }
+
+    /// ExpandDesignerTag (0x0051D620): each key tag gives GetKeyText (0x00894710) of the action its case pushes.
+    #[test]
+    fn expand_designer_tag_0x0051d620_gives_each_key_tag_its_actions_key() {
+        let cases = [
+            ("InventoryKey", "ToggleInventory"),
+            ("JournalKey", "ToggleJournal"),
+            ("PauseKey", "TogglePause"),
+            ("TacticsKey", "ToggleTactics"),
+            ("AreaMapKey", "ToggleMap"),
+            ("MainMenuKey", "ToggleMainMenu"),
+            ("CharacterRecordKey", "ToggleCharacterRecord"),
+            ("SkillsKey", "ToggleSkills"),
+            ("PartySelectKey", "ToggleFullPartySelect"),
+            ("HoldPositionsKey", "ToggleHoldParty"),
+            ("SwapWeaponsKey", "SwapWeaponSets"),
+            ("RunWalkKey", "ToggleRunWalk"),
+            ("QuickSaveKey", "QuickSave"),
+            ("QuickLoadKey", "QuickLoad"),
+            ("ScreenshotKey", "Screenshot"),
+            ("HighlightKey", "HighlightObjects"),
+            ("MoveForwardKey", "RunCharacterForward"),
+            ("MoveBackwardKey", "RunCharacterBackward"),
+            ("MoveLeftKey", "RunCharacterLeft"),
+            ("MoveRightKey", "RunCharacterRight"),
+            ("CameraLeft", "MoveCameraLeft"),
+            ("CameraRight", "MoveCameraRight"),
+            ("ZoomInMouse", "ZoomIn"),
+            ("ZoomOutMouse", "ZoomOut"),
+            ("SelectChar1", "SelectPartyMember1"),
+            ("SelectChar2", "SelectPartyMember2"),
+            ("SelectChar3", "SelectPartyMember3"),
+            ("SelectChar4", "SelectPartyMember4"),
+            ("SpellsTalentsKey", "ToggleSpellsTalents"),
+        ];
+        assert_eq!(cases.len(), 29);
+        let mut t = named_tree();
+        for (_, action) in cases {
+            t.keys
+                .insert(action.to_owned(), [format!("key of {action}"), String::new()]);
+        }
+        for (tag, action) in cases {
+            assert_eq!(
+                t.replace_designer_tags(&format!("<{tag}/>"), &[], |_| None),
+                format!("key of {action}"),
+                "{tag}"
+            );
+        }
+    }
+
+    /// GetKeyText (0x00894710), as ExpandDesignerTag's key cases use it: the primary key's text, else the secondary's,
+    /// else talk string 399143 ("No key mapped", pushed at 0x00894784).
+    #[test]
+    fn expand_designer_tag_0x0051d620_key_text_falls_back_to_the_secondary_then_no_key() {
+        let mut t = named_tree();
+        let no_key = |id: u32| (id == 399_143).then(|| "No key mapped".to_owned());
+        t.keys
+            .insert("TogglePause".to_owned(), ["Space".to_owned(), "P".to_owned()]);
+        t.keys.insert("ToggleMap".to_owned(), [String::new(), "M".to_owned()]);
+        t.keys
+            .insert("ToggleJournal".to_owned(), [String::new(), String::new()]);
+        assert_eq!(t.replace_designer_tags("<PauseKey/>", &[], no_key), "Space");
+        assert_eq!(t.replace_designer_tags("<AreaMapKey/>", &[], no_key), "M");
+        assert_eq!(t.replace_designer_tags("<JournalKey/>", &[], no_key), "No key mapped");
+    }
+
+    /// ExpandDesignerTag (0x0051D620): each mouse tag is one of a pair of talk strings, the first with the buttons as they
+    /// are and the second where ClientOptions +0x350 swaps them (the `TEST BL,BL` of each case, e.g. 0x0051E2BD).
+    #[test]
+    fn expand_designer_tag_0x0051d620_gives_the_mouse_words_by_the_swap() {
+        let cases = [
+            ("LeftClickDefault", 399_132, 399_131),
+            ("RightClickDefault", 399_131, 399_132),
+            ("LeftClickDefaultCapped", 330_711, 330_712),
+            ("RightClickDefaultCapped", 330_712, 330_711),
+            ("RightClickingDefault", 399_133, 399_134),
+            ("LeftClickingDefault", 399_134, 399_133),
+            ("RightClickingDefaultCapped", 399_135, 399_136),
+            ("LeftClickingDefaultCapped", 399_136, 399_135),
+            ("RightButtonDefault", 399_137, 399_138),
+            ("LeftButtonDefault", 399_138, 399_137),
+        ];
+        let words = |id: u32| Some(format!("#{id}"));
+        let mut t = named_tree();
+        for (tag, plain, _) in cases {
+            assert_eq!(
+                t.replace_designer_tags(&format!("<{tag}/>"), &[], words),
+                format!("#{plain}"),
+                "{tag}"
+            );
+        }
+        t.options.set("ControlOptions.SwapMouseButtons", "1");
+        for (tag, _, swapped) in cases {
+            assert_eq!(
+                t.replace_designer_tags(&format!("<{tag}/>"), &[], words),
+                format!("#{swapped}"),
+                "{tag} swapped"
+            );
+        }
+    }
+
+    /// ExpandDesignerTag (0x0051D620): a tag no case has is copied back as it is (0x0051E8C4).
+    #[test]
+    fn expand_designer_tag_0x0051d620_leaves_a_tag_it_does_not_know() {
+        let t = named_tree();
+        let words = |id: u32| Some(format!("#{id}"));
+        for tag in ["<Nope/>", "<HeroName/>", "<b>", "</i>", "<DogNameKey/>"] {
+            assert_eq!(t.replace_designer_tags(tag, &[], words), tag);
+        }
+    }
+
+    /// ExpandDesignerTag (0x0051D620): the case is picked by the CRC-32 of the tag's whole text (0x004C1150, Crc32Wide
+    /// 0x004CA9A0 folding no case), brackets and slash included: another case, no slash or a space is not the tag.
+    #[test]
+    fn expand_designer_tag_0x0051d620_matches_the_whole_tag_exactly() {
+        let mut t = named_tree();
+        t.keys
+            .insert("ToggleInventory".to_owned(), ["I".to_owned(), String::new()]);
+        let words = |id: u32| Some(format!("#{id}"));
+        for tag in [
+            "<firstname/>",
+            "<FIRSTNAME/>",
+            "<FirstName>",
+            "<FirstName />",
+            "< FirstName/>",
+            "<inventorykey/>",
+            "<leftclickdefault/>",
+        ] {
+            assert_eq!(t.replace_designer_tags(tag, &[], words), tag);
+        }
     }
 
     #[test]
