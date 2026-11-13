@@ -102,7 +102,7 @@ pub(crate) fn step_emitter(
     // A mesh emitter's update (`ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80) writes no +0x3D0: its particles'
     // update reads it (`MeshParticle::Update` 0x005AC5E0, params +0xA0 with the params at +0x330, 0x005843DB) as the node's
     // constructor left it, 0 (`EmitterParameters` 0x0053E280, 0x0053E2C0), the maker copying the blueprint's into +0x3C0
-    // alone (0x00560AEC). That a clip's world axis acceleration channel writes +0x3C0 too, not +0x3D0, is inferred.
+    // alone (0x00560AEC); only the sprite's update fills +0x3D0 from +0x3C0 (0x00553074-0x005530BE).
     let mesh = crate::render::vfx::emitter::is_mesh_emitter(emitter);
     let acceleration = if mesh {
         Vec3::ZERO
