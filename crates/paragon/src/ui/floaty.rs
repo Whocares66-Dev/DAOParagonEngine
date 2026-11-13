@@ -1545,6 +1545,49 @@ mod tests {
         assert!(has_description_floaty(&mut layer, 1));
     }
 
+    const KINDS: [Kind; 5] = [Kind::Stats, Kind::Message, Kind::Icon, Kind::ActionBar, Kind::Offscreen];
+
+    /// 0x0063E4C2: the floaty made carries the kind it was made for (+0x28), what `IsKind` reads.
+    #[test]
+    fn create_floaty_0x0063e4a0_the_floaty_carries_its_kind() {
+        let mut layer = FloatyLayer::default();
+        for kind in KINDS {
+            let id = layer.add_floaty(1, kind);
+            assert_eq!(layer.floaties[&id].kind, kind);
+        }
+    }
+
+    /// The jump table at 0x0063E50C: kinds 1 to 5 each make their own floaty, stats, message, icon, action bar and
+    /// off-screen indicator, each created in the movie as its own symbol.
+    #[test]
+    fn create_floaty_0x0063e4a0_each_kind_makes_its_own_floaty() {
+        let mut layer = FloatyLayer::default();
+        let ids: Vec<u32> = KINDS.iter().map(|&k| layer.add_floaty(1, k)).collect();
+        assert_eq!(KINDS.map(|k| k as i32), [1, 2, 3, 4, 5]);
+        assert_eq!(layer.floaties.len(), KINDS.len());
+        assert_eq!(layer.batch.create_ids, ids);
+        assert_eq!(layer.batch.create_symbols, [0, 1, 2, 3, 4]);
+    }
+
+    /// 0x0063E4A8, 0x0063E505: only kinds 1 to 6 make a floaty, so every kind Paragon can ask for is one of them.
+    #[test]
+    fn create_floaty_0x0063e4a0_only_kinds_one_to_six_make_a_floaty() {
+        for kind in KINDS {
+            assert!((1..=6).contains(&(kind as i32)), "{kind:?}");
+        }
+    }
+
+    /// `Acquire` 0x0063D3F0 grows the pool when it is out: there is no limit to a kind's floaties.
+    #[test]
+    fn create_floaty_0x0063e4a0_a_kinds_floaties_have_no_limit() {
+        let mut layer = FloatyLayer::default();
+        for _ in 0..500 {
+            layer.add_floaty(1, Kind::Icon);
+        }
+        assert_eq!(layer.floaties.values().filter(|f| f.kind == Kind::Icon).count(), 500);
+        assert_eq!(layer.batch.create_ids.len(), 500);
+    }
+
     /// Gives `owner` `n` plain message floaties (style 0), each made.
     fn messages(layer: &mut FloatyLayer, owner: u32, n: usize) {
         for i in 0..n {
