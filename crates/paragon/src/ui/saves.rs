@@ -866,11 +866,20 @@ fn clear_saves(t: &mut crate::ui::tree::Tree) {
 
 /// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member whose
 /// main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot panel is
-/// the same scene, so its close does it too.
+/// the same scene, so its close does it too. Then [`inventory_let_go`].
 pub(crate) fn inventory_close(cx: &mut crate::ui::gui::Cx) {
     crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         paragon_core::move_lone_off_hands(f)
     });
+    inventory_let_go(&mut cx.tree.0.lock().unwrap(), &mut cx.world.0);
+}
+
+/// The end of the inventory's close (`GUIInventory::Close` 0x007318A4-0x007318ED): the screen's tab goes back to 0 (+0x1F4,
+/// the tab `SetItemListFilterMessage` 0x00731B10 keeps, zeroed at 0x007318C1) and the `Container` token is cleared
+/// (`TokenManager::ClearObject` at 0x007318ED): no container is shown any more.
+pub(crate) fn inventory_let_go(t: &mut crate::ui::tree::Tree, world: &mut paragon_core::World) {
+    t.category = 0;
+    world.interface.open_container = None;
 }
 
 fn close_screens(world: &mut World) {
@@ -995,5 +1004,33 @@ mod tests {
         assert!(!tree.chargen_import);
         assert_eq!(tree.saves.hero, "Lyna");
         assert_eq!(tree.saves.files.len(), 1);
+    }
+
+    /// `GUIInventory::Close` zeroes the screen's tab (+0x1F4, 0x007318C1).
+    #[test]
+    fn closing_the_inventory_puts_its_tab_back_to_the_first() {
+        let mut tree = crate::ui::tree::Tree::default();
+        let mut world = paragon_core::World::default();
+        tree.category = 3;
+        inventory_let_go(&mut tree, &mut world);
+        assert_eq!(tree.category, 0);
+    }
+
+    /// `GUIInventory::Close` clears the `Container` token (`ClearObject` at 0x007318ED): the container shown is let go.
+    #[test]
+    fn closing_the_inventory_lets_its_container_go() {
+        let mut tree = crate::ui::tree::Tree::default();
+        let mut world = paragon_core::World::default();
+        let chest = world.add(
+            paragon_core::ObjectType::Placeable,
+            "chest",
+            "chest",
+            world.module(),
+            [0.0; 3],
+        );
+        world.interface.open_container = Some(chest);
+        inventory_let_go(&mut tree, &mut world);
+        assert_eq!(world.interface.open_container, None);
+        assert!(world.get(chest).is_some(), "the container itself stays");
     }
 }

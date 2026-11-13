@@ -2544,27 +2544,143 @@ fn a_cost_is_counted_again_when_the_material_or_a_rune_changes() {
     assert!(f.world.get(rune).is_none());
 }
 
-/// The inventory's close (0x007317B9-0x0073189E): a party member's lone off-hand weapon goes to the main hand of its
-/// active set; a lone shield stays, and so does an off-hand weapon beside a main-hand one.
-#[test]
-fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
-    let data = Tables::new();
-    let (mut w, c) = rigged(&data);
+/// What a creature holds in a slot of its active set.
+fn held(w: &World, o: u32, slot: i32) -> Option<u32> {
+    in_slot(w, o, slot, active_set(w, o))
+}
+
+/// Two party members (`set_follower_state` 1) beside the rigged creature, which is one of them.
+fn two_members(data: &Tables) -> (World, u32, u32) {
+    let (mut w, c) = rigged(data);
     let d = w.add(ObjectType::Creature, "d", "d", w.get(c).unwrap().area, [0.0; 3]);
     crate::party::set_follower_state(&mut w, c, 1);
     crate::party::set_follower_state(&mut w, d, 1);
+    (w, c, d)
+}
+
+/// The inventory's close (0x007317B9-0x0073189E) goes over each member of the active party (+0x234): one whose main hand
+/// is empty and whose off hand holds a weapon has it unequipped (0x0073186D) and equipped in the main hand (0x00731881).
+#[test]
+fn closing_the_inventory_moves_each_members_lone_off_hand_weapon_to_the_main_hand() {
+    let data = Tables::new();
+    let (mut w, c, d) = two_members(&data);
+    let (a, b) = (made(&mut w, 2), made(&mut w, 2));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, a, SLOT_OFFHAND, -1));
+    assert!(f.equip(d, b, SLOT_OFFHAND, -1));
+    move_lone_off_hands(&mut f);
+    for (o, item) in [(c, a), (d, b)] {
+        assert_eq!(held(f.world, o, SLOT_MAIN), Some(item));
+        assert_eq!(held(f.world, o, SLOT_OFFHAND), None);
+    }
+}
+
+/// Only the active party is gone over: a creature outside it keeps its lone off-hand weapon.
+#[test]
+fn closing_the_inventory_leaves_a_creature_outside_the_party_alone() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
     let sword = made(&mut w, 2);
-    let shield = made(&mut w, 6);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     assert!(f.equip(c, sword, SLOT_OFFHAND, -1));
-    assert!(f.equip(d, shield, SLOT_OFFHAND, -1));
-    crate::items::move_lone_off_hands(&mut f);
-    let held = |w: &World, o: u32, slot: i32| w.get(o).unwrap().equipped.get(&slot).copied();
-    assert_eq!(held(f.world, c, SLOT_MAIN), Some(sword));
+    move_lone_off_hands(&mut f);
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(sword));
+    assert_eq!(held(f.world, c, SLOT_MAIN), None);
+}
+
+/// The move is into the main hand of the active weapon set (`ItemIn` 0x007F4EA0 asks no set; `Equip(item, 0, -1)`).
+#[test]
+fn closing_the_inventory_moves_the_off_hand_of_the_active_set() {
+    let data = Tables::new();
+    let (mut w, c, _) = two_members(&data);
+    let sword = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.switch_weapon_set(c, 1);
+    assert!(f.equip(c, sword, SLOT_OFFHAND, -1));
+    assert_eq!(in_slot(f.world, c, SLOT_OFFHAND, 1), Some(sword));
+    move_lone_off_hands(&mut f);
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, 1), Some(sword));
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), None);
+}
+
+/// A shield (bitm_base `Type` 3, 0x0073185C) in the off hand stays, the main hand empty or not.
+#[test]
+fn closing_the_inventory_leaves_a_lone_shield_in_the_off_hand() {
+    let data = Tables::new();
+    let (mut w, c, _) = two_members(&data);
+    let shield = made(&mut w, 6);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    f.log.clear();
+    move_lone_off_hands(&mut f);
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(shield));
+    assert_eq!(held(f.world, c, SLOT_MAIN), None);
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+}
+
+/// A main hand that holds anything (0x00731863) leaves both hands as they are.
+#[test]
+fn closing_the_inventory_leaves_both_hands_where_the_main_hand_is_held() {
+    let data = Tables::new();
+    let (mut w, c, _) = two_members(&data);
+    let (main, off) = (made(&mut w, 2), made(&mut w, 2));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, main, SLOT_MAIN, -1));
+    assert!(f.equip(c, off, SLOT_OFFHAND, -1));
+    f.log.clear();
+    move_lone_off_hands(&mut f);
+    assert_eq!(held(f.world, c, SLOT_MAIN), Some(main));
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(off));
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+}
+
+/// The equip is the plain `CCCreature::Equip` (flags 0x52 at 0x006BC83B, not the wrappers' bypass 0x100): a weapon the
+/// main hand does not take (its `EquippableSlots` the off hand's bit alone) is still unequipped, its result not looked
+/// at (0x00731872), and stays in the backpack.
+#[test]
+fn closing_the_inventory_leaves_in_the_backpack_a_weapon_the_main_hand_refuses() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "type".into(), 200), 2);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 2);
+    let (mut w, c, _) = two_members(&data);
+    let dagger = made(&mut w, 200);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, dagger, SLOT_OFFHAND, -1));
+    move_lone_off_hands(&mut f);
+    assert_eq!(held(f.world, c, SLOT_MAIN), None);
     assert_eq!(held(f.world, c, SLOT_OFFHAND), None);
-    assert_eq!(held(f.world, d, SLOT_OFFHAND), Some(shield));
-    assert_eq!(held(f.world, d, SLOT_MAIN), None);
+    assert!(f.world.backpack(c).contains(&dagger));
+}
+
+/// The move is an unequip and an equip, so the member is sent the item's UNEQUIP and then its EQUIP.
+#[test]
+fn closing_the_inventory_sends_the_moved_weapons_unequip_and_equip() {
+    let data = Tables::new();
+    let (mut w, c, _) = two_members(&data);
+    let sword = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_OFFHAND, -1));
+    f.log.clear();
+    move_lone_off_hands(&mut f);
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    let unequip = f
+        .log
+        .iter()
+        .position(|l| l.starts_with(&format!("event {EVENT_UNEQUIP} of {c}:")));
+    let equip = f
+        .log
+        .iter()
+        .position(|l| l.starts_with(&format!("event {EVENT_EQUIP} of {c}:")));
+    assert!(unequip < equip);
 }
 
 #[test]

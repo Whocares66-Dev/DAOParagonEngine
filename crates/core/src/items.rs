@@ -635,7 +635,9 @@ pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
 /// The inventory's close (`GUIInventory::Close` 0x007315E0, 0x007317B9-0x0073189E): for each active party member whose
 /// active set's main hand is empty and whose off hand holds anything but a shield (bitm_base `Type` 3), that item
 /// is unequipped (`CCCreature::Unequip` 0x006B7690) and equipped in the main hand of the active set
-/// (`CCCreature::Equip(item, 0, -1)` 0x006BC7F0), so its UNEQUIP and EQUIP reach the scripts.
+/// (`CCCreature::Equip(item, 0, -1)` 0x006BC7F0), so its UNEQUIP and EQUIP reach the scripts. The unequip's result is not
+/// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
+/// main hand that does not take the item leaves it in the backpack.
 pub fn move_lone_off_hands(f: &mut Functions<'_>) {
     for member in crate::party::members_in_order(f.world) {
         let set = active_set(f.world, member);
@@ -648,7 +650,7 @@ pub fn move_lone_off_hands(f: &mut Functions<'_>) {
             && off_type != 3
         {
             f.unequip(member, item);
-            f.with_flags(NO_WRAPPER_CHECK, |f| f.equip(member, item, SLOT_MAIN, -1));
+            f.equip(member, item, SLOT_MAIN, -1);
         }
     }
 }
