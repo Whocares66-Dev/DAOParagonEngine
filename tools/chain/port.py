@@ -40,9 +40,11 @@ CODE = "python %s" % os.path.join(HERE, "packet.py").replace("\\", "/")  # any e
 # wrote Python against its JSON), and piping a command's output through tail, head or grep. Editing stays with Edit.
 TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(%s:*)" % CHECK, "Bash(%s:*)" % CHECK_APP, "Bash(%s:*)" % CODE,
          "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)"]
-SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "summary", "contract", "left", "needs"],
+SUBJECT = 90  # characters of a commit's subject after the function's name and address
+FIRST_PERSON = re.compile(r"\b(I|I'm|I've|I'd|my|we|our)\b")
+SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "summary", "commit", "contract", "left", "needs"],
                      "properties": {"verdict": {"type": "string", "enum": ["same", "changed", "cannot"]},
-                                    "summary": {"type": "string"},
+                                    "summary": {"type": "string"}, "commit": {"type": "string"},
                                     "contract": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["behaviour", "test"],
                                                  "properties": {"behaviour": {"type": "string"}, "test": {"type": "string"}}}},
                                     "left": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["address", "reason"],
@@ -69,7 +71,7 @@ second copy of state, no parallel path. crates/core is plain Rust without Bevy. 
 in snake case, its doc gives the function's name and address, and every number you add is a const whose doc gives the
 exe address holding it. Rust that already does what the function does stays exactly as it is. Write no tests in this
 stage. Answer `changed` if you changed code, `same` if Paragon already did all of it, or `cannot` with the addresses you
-need in `needs` when the functions' code does not settle something. Leave `contract` and `left` empty.""",
+need in `needs` when the functions' code does not settle something. Leave `contract`, `left` and `commit` empty.""",
     "contract": """STAGE: CONTRACT. From the exe function's code, extract its contract: what it promises its callers, one
 behaviour an item, in `contract` (leave each item's `test` empty for now). What is only an accident of how the exe is
 built is incidental: list each in `left`, with its instruction's address and the reason, which cites code (an exe
@@ -80,13 +82,16 @@ work, calling public functions only: one test for each item, and a test for each
 calls or is called by that is easy to get wrong. A test already there that is wrong is corrected to what the exe does;
 one that pins nothing the function promises is deleted. Each test says what the exe does, whatever your port does.
 Where the source names a value, a test uses that constant; a test's own values are plain. Answer with the same
-`contract`, each item now naming its test fn.""",
+`contract`, each item now naming its test fn, and with `commit`: your whole change (port and tests) as one line of the
+project's history, at most {subject} characters, saying what Paragon now does, or what the tests now pin where you
+changed no code. Present tense, no "I", nothing about how you worked or what you ran.""".replace("{subject}", str(SUBJECT)),
     "pass": """STAGE: PASS. The script ran the lint and the tests over the batch your function is in, and this fails:
 
 {why}
 
 Put right what is yours. For a failing test, work out from the exe's code which is wrong, the port or the test, and fix
-that one. Never bend either to make the other pass. Answer with the contract as it now stands.""",
+that one. Never bend either to make the other pass. Answer with the contract as it now stands, and with `commit`: what
+this fix changes, as one line of the project's history (the same form as before).""",
 }
 JUDGE = """Two agents were given this function independently and their outcomes differ. Their changes are below (an
 empty diff means that agent judged Paragon already the same); agent A's is in the worktree now. Decide from the
@@ -188,7 +193,7 @@ def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA):
             last = json.loads(line)
     if not last.get("structured_output") and USAGE_LIMIT.search(open(log, encoding="utf-8", errors="replace").read()[-4000:]):
         STOP.append("a usage limit was hit")
-    answer = last.get("structured_output") or {"verdict": "cannot", "summary": "no answer (exit %s)" % rc,
+    answer = last.get("structured_output") or {"verdict": "cannot", "summary": "no answer (exit %s)" % rc, "commit": "",
                                                 "contract": [], "left": [], "needs": [], "equivalent": False, "keep": "neither",
                                                 "differences": ["the comparison gave no answer (exit %s)" % rc]}
     return answer, last.get("total_cost_usd") or 0.0, last.get("num_turns") or 0, (time.time() - t0) / 60, last.get("session_id") or session
@@ -247,6 +252,25 @@ def untested(a, wt, env):
     return typechecks(wt, env)
 
 
+def subject(name, addr, a, fallback):
+    """A commit's first line: the function, then the agent's one line where it has the form asked for (one line, in the
+    project's voice, no longer than SUBJECT), else `fallback`. The agent's account of its own work is never a subject:
+    whole summaries, cut at 400 characters and beginning "I added", once went to master as subjects."""
+    line = " ".join((a.get("commit") or "").split()).rstrip(".")
+    if not 15 <= len(line) <= SUBJECT or FIRST_PERSON.search(line):
+        line = fallback
+    return "%s %s: %s" % (name, addr, line)
+
+
+def message(name, addr, a, fallback):
+    """A function's commit message: its subject, then what the change stands on: the contract, and what was left."""
+    one = lambda text: " ".join(text.split())
+    body = ["", "Contract:"] + ["- " + one(i["behaviour"]) for i in a["contract"]]
+    if a["left"]:
+        body += ["", "Left unported:"] + ["- %s: %s" % (one(i["address"]), one(i["reason"])) for i in a["left"]]
+    return "\n".join([subject(name, addr, a, fallback)] + body)
+
+
 def commit(wt, env, message):
     """What the worktree holds under crates and dev, formatted and committed; the commit's hash, or None when nothing
     changed. Anything an agent left elsewhere (a scratch file at the root was once committed) is thrown away."""
@@ -284,6 +308,7 @@ def stages(addr, wt, env, model, intro, folder, name, session=None, before=0.0):
         return a, why
 
     a, why = stage("port", intro + STAGES["port"], lambda a: typechecks(wt, env) if dirty(wt) else None)
+    ported = a["verdict"] == "changed"
     for name_, problem in (("contract", no_contract), ("tests", lambda a: untested(a, wt, env))):
         if a["verdict"] != "cannot" and not why:
             a, why = stage(name_, STAGES[name_], problem)
@@ -291,7 +316,8 @@ def stages(addr, wt, env, model, intro, folder, name, session=None, before=0.0):
         sh("git", "reset", "-q", "--hard", cwd=wt)
         sh("git", "clean", "-fdq", cwd=wt)
     else:
-        c = commit(wt, env, "%s %s: %s" % (pk.facts(addr)["name"], addr, a["summary"].strip()[:400]))
+        c = commit(wt, env, message(pk.facts(addr)["name"], addr, a, "ported from the exe's code, with its contract's tests"
+                                    if ported else "its contract pinned by tests; the code already matched"))
         r["commits"] += [c] if c else []
     r.update(answer=a, failed=why)
     return r
@@ -377,7 +403,7 @@ def settle(wt, env, results, model, log):
             a, c, t, m, _ = ask(STAGES["pass"].format(why=why), wt, env, model, os.path.join(r["folder"], "%s.pass.%d.jsonl" % (r["slot"], attempt)), r["session"])
             r.update(answer=a if a["contract"] else r["answer"], cost=r["cost"] + max(0.0, c - r["total"]), total=max(r["total"], c),
                      turns=r["turns"] + t, minutes=round(r["minutes"] + m, 1))
-            c = commit(wt, env, "%s %s: the batch's check" % (pk.facts(r["address"])["name"], r["address"]))
+            c = commit(wt, env, subject(pk.facts(r["address"])["name"], r["address"], a, "put right after the batch's check"))
             r["commits"] += [c] if c else []
 
 

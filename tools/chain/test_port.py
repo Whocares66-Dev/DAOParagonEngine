@@ -55,6 +55,21 @@ class Rules(unittest.TestCase):
         self.assertTrue(port.ENVIRONMENT.search("error: failed to run custom build command for `daolib-sys v0.1.0`"))
         self.assertIsNone(port.ENVIRONMENT.search("error[E0308]: mismatched types\n  --> crates/core/src/x.rs:3:5"))
 
+    def test_a_commit_subject_is_the_agents_line_only_in_the_form_asked_for(self):
+        fallback = "its contract pinned by tests; the code already matched"
+        good = {"commit": "A resize keeps live rows and fills new ones from the preset (0x007AF2E0)."}
+        self.assertEqual(port.subject("PartyTactics::ResizeEntries", "0x007AF2E0", good, fallback),
+                         "PartyTactics::ResizeEntries 0x007AF2E0: A resize keeps live rows and fills new ones from the preset (0x007AF2E0)")
+        for bad in ("I added seven ResizeEntries tests to the mod tests", "", "x" * (port.SUBJECT + 1), "Tests for my port of the resize"):
+            self.assertTrue(port.subject("F", "0x1", {"commit": bad}, fallback).endswith(": " + fallback), bad)
+
+    def test_a_commit_body_is_the_contract_and_what_was_left(self):
+        a = {"commit": "", "contract": [{"behaviour": "A count of zero\n  clears the rows.", "test": "t"}],
+             "left": [{"address": "0x007AF300", "reason": "the allocator's own bookkeeping"}]}
+        self.assertEqual(port.message("F", "0x1", a, "ported").splitlines(),
+                         ["F 0x1: ported", "", "Contract:", "- A count of zero clears the rows.", "", "Left unported:",
+                          "- 0x007AF300: the allocator's own bookkeeping"])
+
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
 
