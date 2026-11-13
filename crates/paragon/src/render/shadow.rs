@@ -412,6 +412,21 @@ struct Fitted {
     cast: bool,
 }
 
+/// `Renderer::ShadowMaps::Partition::FitProjection` (0x00453240), its bounds: when the last frame had casters (+0x678),
+/// min and max move from the last frame's `EASE` of the way to this frame's (0x00453266 to 0x004532F5); else they are
+/// this frame's as they are. What it returns is kept as the next frame's last (0x640 to 0x66C), its `cast` this frame's
+/// (HasCasters 0x004517D0, at 0x0045342B); `cascade_of` makes the map's projection over it.
+fn fit_projection(last: Option<&Fitted>, now: Fitted) -> Fitted {
+    match last {
+        Some(was) if was.cast => Fitted {
+            min: was.min + EASE * (now.min - was.min),
+            max: was.max + EASE * (now.max - was.max),
+            cast: now.cast,
+        },
+        _ => now,
+    }
+}
+
 /// The sun's frame for light going `going` (0x00452A90): rows across, up, and toward the sun.
 fn sun_axes(going: Vec3) -> [Vec3; 3] {
     let mut d = going.normalize_or(Vec3::NEG_Z);
@@ -483,7 +498,8 @@ fn cascade_of(axes: &[Vec3; 3], world_from_level: Mat4, fitted: &Fitted, texels:
         (Vec3::splat(-1.0e6), Vec3::splat(-1.0e6 + 1.0))
     };
     let (x0, x1, y0, y1) = (min.x.floor(), max.x.ceil(), min.y.floor(), max.y.ceil());
-    let (z0, z1) = (min.z, max.z.max(min.z + 1.0e-3));
+    // The bounds' own depth, as they are (FitProjection 0x00453367 and 0x0045335D: no least thickness).
+    let (z0, z1) = (min.z, max.z);
     let clip_from_cascade = Mat4::from_cols(
         Vec4::new(2.0 / (x1 - x0), 0.0, 0.0, 0.0),
         Vec4::new(0.0, 2.0 / (y1 - y0), 0.0, 0.0),
@@ -604,15 +620,12 @@ fn fit(
                 }
                 // A sphere wholly outside the hull in x or y leaves the box inverted: no caster (inferred).
                 cast &= box_.min.x <= box_.max.x && box_.min.y <= box_.max.y;
-                let (min, max) = (box_.min, box_.max);
-                let mut fitted = Fitted { min, max, cast };
-                if let Some(was) = last.get(&(view, index))
-                    && was.cast
-                    && cast
-                {
-                    fitted.min = was.min + EASE * (min - was.min);
-                    fitted.max = was.max + EASE * (max - was.max);
-                }
+                let now = Fitted {
+                    min: box_.min,
+                    max: box_.max,
+                    cast,
+                };
+                let fitted = fit_projection(last.get(&(view, index)), now);
                 last.insert((view, index), fitted);
                 fitted_cascades.push(cascade_of(&axes, world_from_level, &fitted, map.size as f32));
             }
@@ -809,6 +822,73 @@ mod tests {
             Vec4::new(t[0], t[1], t[2], 1.0),
         );
         assert_eq!(m, expected);
+    }
+
+    fn fitted(min: Vec3, max: Vec3, cast: bool) -> Fitted {
+        Fitted { min, max, cast }
+    }
+
+    /// `FitProjection` (0x00453240, 0x00453266 to 0x004532F5): after a frame with casters, each of min and max x, y, z is the
+    /// last's plus 0.35 (0x00BF2088) of the way to this frame's.
+    #[test]
+    fn the_bounds_ease_from_the_last_frames_with_casters() {
+        let was = fitted(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0), true);
+        let now = fitted(Vec3::new(10.0, -10.0, 20.0), Vec3::new(30.0, 0.0, 10.0), true);
+        let got = fit_projection(Some(&was), now);
+        assert_eq!(got.min, was.min + EASE * (now.min - was.min));
+        assert_eq!(got.max, was.max + EASE * (now.max - was.max));
+        assert!((got.min - Vec3::new(3.5, -3.5, 7.0)).length() < 1e-5);
+        assert!((got.max - Vec3::new(17.0, 6.5, 10.0)).length() < 1e-5);
+        assert!(got.cast);
+    }
+
+    /// 0x00453260: after a frame without casters, or with no last frame, the bounds are this frame's as they are.
+    #[test]
+    fn the_bounds_are_the_frames_own_after_a_frame_without_casters() {
+        let was = fitted(Vec3::ZERO, Vec3::splat(10.0), false);
+        let now = fitted(Vec3::new(10.0, -10.0, 20.0), Vec3::new(30.0, 0.0, 21.0), true);
+        for last in [Some(&was), None] {
+            let got = fit_projection(last, now);
+            assert_eq!((got.min, got.max, got.cast), (now.min, now.max, true));
+        }
+    }
+
+    /// 0x00453367 and 0x0045335D: the depth is the bounds' own min z to max z, unrounded and with no least thickness, so an
+    /// inverted z gives a negative depth scale.
+    #[test]
+    fn the_depth_is_the_bounds_own_even_inverted() {
+        let thin = ortho_of(Vec3::new(0.0, 0.0, 2.0), Vec3::new(1.0, 1.0, 2.0001));
+        assert!((thin.z_axis.z - 1.0 / (2.0001f32 - 2.0)).abs() < 1.0);
+        let inverted = ortho_of(Vec3::new(0.0, 0.0, 3.0), Vec3::new(1.0, 1.0, 1.0));
+        assert_eq!(inverted.z_axis.z, -0.5);
+        assert_eq!(inverted.w_axis.z, 1.5);
+    }
+
+    /// 0x004533C3: with no caster the map's matrix maps nothing of the bounds into the map: it is empty.
+    #[test]
+    fn a_map_without_casters_holds_nothing_of_the_bounds() {
+        let none = fitted(Vec3::splat(-5.0), Vec3::splat(5.0), false);
+        let c = cascade_of(&[Vec3::X, Vec3::Y, Vec3::Z], Mat4::IDENTITY, &none, 512.0);
+        for p in [Vec3::ZERO, Vec3::splat(-5.0), Vec3::splat(5.0)] {
+            let q = c.clip_from_world.project_point3(p);
+            let inside = q.x.abs() <= 1.0 && q.y.abs() <= 1.0 && (0.0..=1.0).contains(&q.z);
+            assert!(!inside, "{p} lands in the map at {q}");
+        }
+    }
+
+    /// 0x00453266 and 0x0045342B: what a frame fits is the next's last, and its casters decide whether the next eases: casters,
+    /// casters (eased), none, casters (not eased).
+    #[test]
+    fn the_next_frame_eases_only_after_a_frame_with_casters() {
+        let a = fitted(Vec3::ZERO, Vec3::splat(10.0), true);
+        let b = fitted(Vec3::splat(10.0), Vec3::splat(20.0), true);
+        let first = fit_projection(None, a);
+        let second = fit_projection(Some(&first), b);
+        assert!((second.min - Vec3::splat(3.5)).length() < 1e-5);
+        let third = fit_projection(Some(&second), fitted(Vec3::splat(1.0e33), Vec3::splat(-1.0e33), false));
+        assert!(!third.cast);
+        let fourth = fit_projection(Some(&third), b);
+        assert_eq!((fourth.min, fourth.max), (b.min, b.max));
     }
 
     /// `Partition::SetUmbraCameraParameters` (0x00451790): the light's camera sees a square image, the map's size (the
