@@ -1175,8 +1175,9 @@ impl FrameEffects {
 }
 
 /// A colour curve out of the install (`cc_<area>.dds`, `da_defaultcc.dds`; 256 by 1 in the game's files), as stored and
-/// whatever its size: TextureManager::Load 0x00845D80 takes the texture as it is.
+/// whatever its size, under the name `texture_load_name` gives: TextureManager::Load 0x00845D80 takes the texture as it is.
 fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
+    let name = texture_load_name(|f| install.has(f), name);
     let read = install
         .read_shipped(&format!("{name}.dds"))
         .and_then(|bytes| daolib_sys::Picture::decode(&bytes, false));
@@ -1198,11 +1199,11 @@ fn curve_image(picture: &daolib_sys::Picture) -> Image {
     )
 }
 
-/// The name an area's colour curve is loaded under (`FrameBufferEffects::SetAreaColorCurve` 0x00458990, by
-/// TextureManager::Load 0x00845D80): its own, or, where the install has no such texture, `default_missing` (Load loads
-/// again under the global 0x00C39DA0 at 0x008461CA). So an area naming a curve the game lacks draws through
-/// default_missing, not the default curve (GetColorCurveTextureRef 0x004560D0 takes the default only for no area curve).
-fn area_color_curve_name<'a>(has: impl Fn(&str) -> bool, name: &'a str) -> &'a str {
+/// The name TextureManager::Load 0x00845D80 loads a texture under: its own, or, where the install has no such texture,
+/// `default_missing` (Load loads again under the global 0x00C39DA0 at 0x008461CA). So an area naming a curve the game
+/// lacks draws through default_missing, not the default curve (GetColorCurveTextureRef 0x004560D0 takes the default only
+/// for no area curve), and so does the start-up's default curve where da_defaultcc is missing.
+fn texture_load_name<'a>(has: impl Fn(&str) -> bool, name: &'a str) -> &'a str {
     if has(&format!("{name}.dds")) {
         name
     } else {
@@ -1211,12 +1212,15 @@ fn area_color_curve_name<'a>(has: impl Fn(&str) -> bool, name: &'a str) -> &'a s
 }
 
 /// `FrameBufferEffects::SetAreaColorCurve` 0x00458990: the area's curve loaded at once (Load's flags 1, no async,
-/// 0x004589B7) into the area's slot 0x00C1EB18, as `area_color_curve_name` names it.
+/// 0x004589B7) into the area's slot 0x00C1EB18, as `texture_load_name` names it.
 fn set_area_color_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option<Handle<Image>> {
-    load_curve(install, images, area_color_curve_name(|f| install.has(f), name))
+    load_curve(install, images, name)
 }
 
-/// Part of `Renderer::FrameBufferEffects::Startup`: FrameBufferEffects::Startup 0x00458B10 (the default curve, 0x00458CDA) and ScreenFade::CreateEffects 0x0064C630 (the blur
+/// The default colour curve's texture, the string 0x00AE74EC Startup 0x00458B10 loads at 0x00458CDA.
+const DEFAULT_COLOR_CURVE: &str = "da_defaultcc";
+
+/// Part of `Renderer::FrameBufferEffects::Startup`: FrameBufferEffects::Startup 0x00458B10 (the default curve da_defaultcc, 0x00458CDA, by Load 0x00458D04 into the default slot 0x00C1EB20, so default_missing where the install lacks it) and ScreenFade::CreateEffects 0x0064C630 (the blur
 /// off in the last list, 0x0064C9FE), with the options: detail (0x00458EB0) and EnableFrameBufferEffects (0x00459128). da_init,
 /// the initial effects the start-up would load, is no resource of the game.
 fn frame_buffer_effects_startup(
@@ -1231,7 +1235,7 @@ fn frame_buffer_effects_startup(
         on: options.number("VideoOptions.EnableFrameBufferEffects") != 0.0,
         ..default()
     };
-    if let Some(curve) = load_curve(&install.0, &mut images, "da_defaultcc") {
+    if let Some(curve) = load_curve(&install.0, &mut images, DEFAULT_COLOR_CURVE) {
         effects.default_curve = curve.clone();
         effects.curve = curve;
     }
@@ -1634,7 +1638,7 @@ mod tests {
     #[test]
     fn set_area_color_curve_0x00458990_loads_the_areas_own_curve_where_the_install_has_it() {
         let has = |f: &str| f == "cc_lothering.dds";
-        assert_eq!(area_color_curve_name(has, "cc_lothering"), "cc_lothering");
+        assert_eq!(texture_load_name(has, "cc_lothering"), "cc_lothering");
     }
 
     /// TextureManager::Load 0x00845D80 loads `default_missing` (0x00C39DA0, at 0x008461CA) for a name it does not find, and
@@ -1642,7 +1646,7 @@ mod tests {
     #[test]
     fn set_area_color_curve_0x00458990_takes_default_missing_for_a_curve_the_install_lacks() {
         let has = |f: &str| f == crate::world::level::MISSING_TEXTURE || f == "da_defaultcc.dds";
-        let name = area_color_curve_name(has, "cc_lothering");
+        let name = texture_load_name(has, "cc_lothering");
         assert_eq!(format!("{name}.dds"), crate::world::level::MISSING_TEXTURE);
     }
 
@@ -1657,6 +1661,35 @@ mod tests {
         };
         let image = curve_image(&picture);
         assert_eq!((image.width(), image.height()), (4, 1));
+    }
+
+    /// Startup 0x00458B10: the default curve is da_defaultcc (0x00AE74EC at 0x00458CDA), loaded under its own name by
+    /// Load 0x00458D04 where the install has it.
+    #[test]
+    fn startup_0x00458b10_loads_da_defaultcc_as_the_default_curve() {
+        let has = |f: &str| f == format!("{DEFAULT_COLOR_CURVE}.dds");
+        assert_eq!(texture_load_name(has, DEFAULT_COLOR_CURVE), "da_defaultcc");
+    }
+
+    /// Load 0x00845D80 answers a missing da_defaultcc with default_missing (0x00C39DA0, at 0x008461CA): the default slot
+    /// 0x00C1EB20 is never left empty.
+    #[test]
+    fn startup_0x00458b10_takes_default_missing_for_a_missing_default_curve() {
+        let has = |f: &str| f == crate::world::level::MISSING_TEXTURE;
+        let name = texture_load_name(has, DEFAULT_COLOR_CURVE);
+        assert_eq!(format!("{name}.dds"), crate::world::level::MISSING_TEXTURE);
+    }
+
+    /// Nothing between Load 0x00458D04 and the store 0x00458D14 checks the default curve's size.
+    #[test]
+    fn startup_0x00458b10_takes_the_default_curve_whatever_its_size() {
+        let picture = daolib_sys::Picture {
+            width: 2,
+            height: 2,
+            rgba: vec![3; 16],
+        };
+        let image = curve_image(&picture);
+        assert_eq!((image.width(), image.height()), (2, 2));
     }
 
     /// Frame effects whose library holds programs of these names, layers and requirements, as loaded files.
