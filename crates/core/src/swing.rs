@@ -81,18 +81,18 @@ pub const NO_LIST_ANSWER: i32 = 0;
 pub const SWING_TABLE: i32 = 104;
 
 impl CombatAnimTable {
-    /// The table as `Load` reads it: from the second row on (the first is "Invalid"), a row used only if its key columns read
-    /// (0x00A3AEF0), the animation being the AttackerAnimation of the row (read at the pick, 0x007A8A47).
+    /// The table as `Load` reads it: the row numbers from 1 up to the table's row count (the first, 0, is "Invalid"), each a
+    /// row ID, a row used only if its key columns read (`read_row_columns`), the animation being the AttackerAnimation of
+    /// the row (read at the pick, 0x007A8A47).
     pub fn load(data: &dyn crate::world::game::Data) -> Self {
         let count = data.m2da_rows(SWING_TABLE, "").unwrap_or(0);
         let rows = (1..count)
-            .filter_map(|index| {
-                let id = data.m2da_row_id(SWING_TABLE, index, "")?;
-                let column = |name: &str| data.m2da_int(SWING_TABLE, name, id, "");
+            .filter_map(|row| {
+                let [wield, result] = Self::read_row_columns(data, row, ["WeaponWield", "AttackerResult"])?;
                 Some(AnimRow {
-                    wield: u32::try_from(column("WeaponWield")?).ok()?,
-                    result: u32::try_from(column("AttackerResult")?).ok()?,
-                    animation: column("AttackerAnimation").unwrap_or(0),
+                    wield,
+                    result,
+                    animation: data.m2da_int(SWING_TABLE, "AttackerAnimation", row, "").unwrap_or(0),
                 })
             })
             .collect();
@@ -102,6 +102,23 @@ impl CombatAnimTable {
                 .m2da_int(SWING_TABLE, "AttackerAnimation", NO_LIST_ANSWER, "")
                 .unwrap_or(0),
         }
+    }
+
+    /// `CombatAnimTable::ReadRowColumns` (0x00A3AEF0): the values of a field's columns in the table's row `row`, read by the
+    /// table's getter (its slot 10, `CALL EDX` at 0x00A3AF5D, the one `GetHashedM2DAInt` 0x00654700 calls), which takes the
+    /// row's ID: `Load` (0x00A3B240) hands it its row counter, so the table's row ID, not its position. Every column is read,
+    /// and the row reads only if all of them do (`AND` at 0x00A3AF5F); a value is the getter's int kept as the key's unsigned
+    /// bits (0x00A3AF8D), a negative one too.
+    pub fn read_row_columns<const N: usize>(
+        data: &dyn crate::world::game::Data,
+        row: i32,
+        columns: [&str; N],
+    ) -> Option<[u32; N]> {
+        let values = columns.map(|name| data.m2da_int(SWING_TABLE, name, row, ""));
+        values
+            .iter()
+            .all(Option::is_some)
+            .then(|| values.map(|v| v.unwrap_or(0) as u32))
     }
 
     /// The table of these rows, its row [`NO_LIST_ANSWER`] without an animation.
@@ -770,6 +787,128 @@ mod tests {
         assert!(narrow.animations_for(2, 1).is_empty());
         let both = CombatAnimTable::new(vec![row(0, 1, 10), row(1, 3, 11), row(2, 3, 12)]);
         assert_eq!(both.animations_for(2, 1), [10]);
+    }
+
+    /// Table 104 as plain cells: its row IDs in their order, and each row's (ID, column, value).
+    struct Cells {
+        ids: Vec<i32>,
+        cells: Vec<(i32, &'static str, i32)>,
+    }
+
+    impl crate::world::game::Data for Cells {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == SWING_TABLE).then_some(())?;
+            self.cells
+                .iter()
+                .find(|(id, name, _)| *id == row && *name == column)
+                .map(|c| c.2)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == SWING_TABLE).then_some(self.ids.len() as i32)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == SWING_TABLE).then_some(())?;
+            self.ids.get(usize::try_from(index).ok()?).copied()
+        }
+    }
+
+    /// A row of three cells: WeaponWield, AttackerResult, AttackerAnimation.
+    fn cells(id: i32, wield: i32, result: i32, animation: i32) -> [(i32, &'static str, i32); 3] {
+        [
+            (id, "WeaponWield", wield),
+            (id, "AttackerResult", result),
+            (id, "AttackerAnimation", animation),
+        ]
+    }
+
+    /// `ReadRowColumns` (0x00A3AEF0) reads through the table's getter by row ID (slot 10, 0x00A3AF5D), and `Load` (0x00A3B240)
+    /// hands it its counter, 1 up to the row count: in a table of IDs 0, 2 and 5 it reads IDs 1 (none) and 2, never 5.
+    #[test]
+    fn a_rows_columns_are_read_by_its_id_not_its_place() {
+        let data = Cells {
+            ids: vec![0, 2, 5],
+            cells: [cells(0, 0, 0, 1), cells(2, 1, 1, 20), cells(5, 1, 1, 50)].concat(),
+        };
+        assert_eq!(CombatAnimTable::load(&data), CombatAnimTable::new(vec![row(1, 1, 20)]));
+        assert_eq!(
+            CombatAnimTable::read_row_columns(&data, 2, ["WeaponWield", "AttackerResult"]),
+            Some([1, 1])
+        );
+        assert_eq!(
+            CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield", "AttackerResult"]),
+            None
+        );
+    }
+
+    /// Every column is read and the row reads only if all of them do (`AND` at 0x00A3AF5F): a row missing its WeaponWield or
+    /// its AttackerResult is not loaded.
+    #[test]
+    fn a_row_reads_only_if_every_column_does() {
+        let data = Cells {
+            ids: vec![0, 1, 2, 3],
+            cells: vec![
+                (1, "WeaponWield", 1),
+                (1, "AttackerAnimation", 10),
+                (2, "AttackerResult", 1),
+                (2, "AttackerAnimation", 20),
+                (3, "WeaponWield", 2),
+                (3, "AttackerResult", 3),
+                (3, "AttackerAnimation", 30),
+            ],
+        };
+        assert_eq!(CombatAnimTable::load(&data), CombatAnimTable::new(vec![row(2, 3, 30)]));
+        assert_eq!(
+            CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield", "AttackerResult"]),
+            None
+        );
+        assert_eq!(
+            CombatAnimTable::read_row_columns(&data, 2, ["WeaponWield", "AttackerResult"]),
+            None
+        );
+        assert_eq!(CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield"]), Some([1]));
+    }
+
+    /// The values come back one per column in the columns' order (appended at 0x00A3AF8D): the hands are WeaponWield's and the
+    /// result AttackerResult's, never the other way about.
+    #[test]
+    fn the_values_come_back_in_the_columns_order() {
+        let data = Cells {
+            ids: vec![0, 1],
+            cells: cells(1, 2, 9, 10).to_vec(),
+        };
+        assert_eq!(
+            CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield", "AttackerResult"]),
+            Some([2, 9])
+        );
+        assert_eq!(
+            CombatAnimTable::read_row_columns(&data, 1, ["AttackerResult", "WeaponWield"]),
+            Some([9, 2])
+        );
+        assert_eq!(CombatAnimTable::load(&data), CombatAnimTable::new(vec![row(2, 9, 10)]));
+    }
+
+    /// A value is the getter's int kept as unsigned bits (0x00A3AF8D), with no sign check: a negative cell reads, and its row
+    /// is loaded.
+    #[test]
+    fn a_negative_cell_reads_as_its_unsigned_bits() {
+        let data = Cells {
+            ids: vec![0, 1],
+            cells: cells(1, -1, 1, 10).to_vec(),
+        };
+        assert_eq!(
+            CombatAnimTable::read_row_columns(&data, 1, ["WeaponWield", "AttackerResult"]),
+            Some([0xFFFF_FFFF, 1])
+        );
+        assert_eq!(
+            CombatAnimTable::load(&data),
+            CombatAnimTable::new(vec![row(0xFFFF_FFFF, 1, 10)])
+        );
     }
 
     #[test]
