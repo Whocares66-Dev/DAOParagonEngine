@@ -782,18 +782,30 @@ impl FrameEffects {
     }
 
     /// A material's EffectParameter at its load (MaterialEffectParamTemp::Build 0x00509FB0): the effect it names queued
-    /// into the first list if not there, and switched on, with what it requires. One already there is switched on too
-    /// (SetEnabled(true) at 0x0050A015 follows either way), so one a release had switched off rises again.
+    /// into the first list if not there (0x00457AA0, 0x004578D0) and found again (0x00509FFA). Found or loaded, it is given
+    /// `SetEnabled(true)` (0x0050A015): one a release had switched off rises again, and one loaded here, which starts off
+    /// (the constructor 0x00461400 clears +4), is switched on by that same rising edge, so `UpdateDependencies(1)` switches
+    /// back on a requirement already in the list but off.
+    ///
+    /// Left: the material's own parameter bound to the effect's resource (FindResource at 0x0050A00A, the switch at
+    /// 0x0050A030, the +0x20 store at 0x0050A0D8, the cleared reference at 0x0050A108), which is the material's drawing
+    /// state: the distortion family binds the effect's mask itself (distortion_mask.rs). The request's file field
+    /// (+0x40, 0x00509FEA): `program` reads the file named after the effect. A name no file gives: the exe goes on with
+    /// a null effect (0x0050A00A), and nothing is switched here.
     fn load_named_by_material(&mut self, name: &str) {
         // FindFrameBufferEffect 0x00456E60: the first list (0x00C1EAB0), by name without regard to case.
-        if let Some(at) = self.first.iter().position(|i| i.program.id.eq_ignore_ascii_case(name)) {
-            self.set_enabled((List::First, at), true);
-            return;
+        let found = |first: &[Instance]| first.iter().position(|i| i.program.id.eq_ignore_ascii_case(name));
+        if found(&self.first).is_none() {
+            if let Some(program) = self.program(name) {
+                self.load_requirements(&program.clone());
+                let mut instance = Instance::new(program, Owner::Game);
+                instance.enabled = false;
+                self.first.push(instance);
+                sort_by_layer(&mut self.first, |i| i.program.layer);
+            }
         }
-        if let Some(program) = self.program(name) {
-            self.load_requirements(&program.clone());
-            self.first.push(Instance::new(program, Owner::Game));
-            sort_by_layer(&mut self.first, |i| i.program.layer);
+        if let Some(at) = found(&self.first) {
+            self.set_enabled((List::First, at), true);
         }
     }
 
@@ -2509,6 +2521,32 @@ mod tests {
         }
         effects.load_named_by_material("named");
         assert!(effects.first.iter().all(|i| i.enabled && i.time == 5.0));
+        // No rising edge, so no UpdateDependencies(1): a requirement that is off stays off.
+        let required = effects
+            .first
+            .iter()
+            .position(|i| i.program.id == "required")
+            .expect("required");
+        effects.first[required].enabled = false;
+        effects.load_named_by_material("named");
+        assert!(!effects.first[required].enabled);
+        assert_eq!(effects.first.len(), 2);
+    }
+
+    /// A new effect starts off (the constructor 0x00461400 clears +4), so SetEnabled(true) at 0x0050A015 is a rising
+    /// edge on the one just loaded: UpdateDependencies(1) (0x0045FA50) switches back on a requirement already in the
+    /// first list but off, which the load does not add again.
+    #[test]
+    fn build_0x00509fb0_a_loaded_effects_rising_edge_switches_an_off_requirement_on() {
+        let mut effects = library_with_requirement();
+        let required = effects.library["required"].clone().expect("required");
+        let mut instance = Instance::new(required, Owner::Game);
+        instance.enabled = false;
+        effects.first.push(instance);
+        effects.load_named_by_material("named");
+        let ids: Vec<&str> = effects.first.iter().map(|i| i.program.id.as_str()).collect();
+        assert_eq!(ids, ["required", "named"]);
+        assert!(effects.first.iter().all(|i| i.enabled));
     }
 
     /// An effect copying into a target `name` sized `width` by `height`.
