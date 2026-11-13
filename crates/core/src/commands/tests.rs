@@ -294,26 +294,57 @@ fn a_restored_command_with_no_sub_action_ends_at_the_first_step() {
     assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
 }
 
+/// CommandEquipItem's and CommandUnequipItem's start (`Stub::ReturnTrue_8` 0x007421D0, `mov eax,1`) adds no sub-action and
+/// touches nothing: the command is made current with nothing to carry out, the item stays where it was, and it is still
+/// current until the next step.
 #[test]
-fn equip_and_unequip_do_nothing_and_succeed() {
-    // commands.md: their start adds no sub-action, so they complete with success on the next step, each its own.
+fn equip_and_unequip_start_with_nothing_to_do() {
     let mut w = World::default();
     let c = creature(&mut w);
     let item = w.add(ObjectType::Item, "i", "i", w.module(), [0.0; 3]);
     let equip = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(0), I(-1)]).remove(0);
     assert_eq!(command(&w, &equip).ints, [0, -1]);
     let unequip = call(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item)]).remove(0);
+    for (v, kind) in [(&equip, EQUIP_ITEM), (&unequip, UNEQUIP_ITEM)] {
+        add(&mut w, c, v);
+        assert!(w.start_next(c).is_none());
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(kind));
+        assert!(w.finished(c) && w.under_way(c).is_none());
+        assert!(w.get(c).unwrap().equipped.is_empty());
+        assert_eq!(w.get(item).unwrap().area, w.module());
+        // Nothing ends it in the step it started.
+        crate::vm::events::end_finished_commands(&mut w, None, None);
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(kind));
+        assert!(completions(&mut w).is_empty());
+        w.advance_step();
+        let _ = completions(&mut w);
+    }
+}
+
+/// The step after it starts, a CommandEquipItem or CommandUnequipItem ends with COMMAND_SUCCESSFUL (StepCommands 0x0073D320
+/// ends a command with no sub-action as a success, StartNextCommand 0x0073C7D0 having dropped the start's answer), its
+/// COMMAND_COMPLETE carrying its own type, and the queue goes on to the next command.
+#[test]
+fn equip_and_unequip_succeed_at_the_next_step() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), [0.0; 3]);
+    let equip = call(&mut w, c, COMMAND_EQUIP_ITEM, &[O(item), I(0), I(-1)]).remove(0);
+    let unequip = call(&mut w, c, COMMAND_UNEQUIP_ITEM, &[O(item)]).remove(0);
     let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     for v in [&equip, &unequip, &wait] {
         add(&mut w, c, v);
     }
     assert!(w.start_next(c).is_none());
-    assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(EQUIP_ITEM));
     w.advance_step();
     assert!(w.start_next(c).is_none());
+    assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(UNEQUIP_ITEM));
     w.advance_step();
     assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
-    assert_eq!(completions(&mut w), [(EQUIP_ITEM, 1), (UNEQUIP_ITEM, 1)]);
+    assert_eq!(
+        completions(&mut w),
+        [(EQUIP_ITEM, SUCCESSFUL), (UNEQUIP_ITEM, SUCCESSFUL)]
+    );
     let previous = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(c)]).remove(0);
     assert_eq!(command(&w, &previous).kind, UNEQUIP_ITEM);
 }
