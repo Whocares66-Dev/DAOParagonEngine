@@ -1035,6 +1035,93 @@ mod tests {
         assert!(!s.has_instance);
     }
 
+    // 0x007C2099: the in-world flag (+0x4A2) is stored before either branch, with or without an instance.
+    #[test]
+    fn the_in_world_setter_always_stores_the_flag() {
+        for has_instance in [false, true] {
+            let mut s = SoundObjectState {
+                has_instance,
+                ..Default::default()
+            };
+            s.set_in_world(true);
+            assert!(s.in_world);
+            s.has_instance = has_instance;
+            s.set_in_world(false);
+            assert!(!s.in_world);
+        }
+    }
+
+    // 0x007C20D0-0x007C20E1: in the world with no instance, the event is made (+0x1C0).
+    #[test]
+    fn putting_a_sound_object_without_an_instance_in_the_world_makes_its_event() {
+        let mut s = SoundObjectState::default();
+        assert_eq!(s.set_in_world(true), InWorldOrder::MakeEvent);
+    }
+
+    // 0x007C20D7: in the world with an instance already, nothing: no event, the flags and the instance kept.
+    #[test]
+    fn putting_a_sound_object_with_an_instance_in_the_world_does_nothing_more() {
+        let mut s = SoundObjectState {
+            has_instance: true,
+            playing: true,
+            ..Default::default()
+        };
+        assert_eq!(s.set_in_world(true), InWorldOrder::Nothing);
+        assert!(s.has_instance && s.playing);
+    }
+
+    // 0x007C20A2 calls StopSoundObject 0x007C1FF0: the playing flag cleared only where there is an instance.
+    #[test]
+    fn taking_a_sound_object_out_of_the_world_stops_it_only_where_it_has_an_instance() {
+        let mut s = SoundObjectState {
+            has_instance: true,
+            playing: true,
+            in_world: true,
+            ..Default::default()
+        };
+        assert_eq!(s.set_in_world(false), InWorldOrder::StopAndDelete);
+        assert!(!s.playing);
+        let mut s = SoundObjectState {
+            playing: true,
+            in_world: true,
+            ..Default::default()
+        };
+        s.set_in_world(false);
+        assert!(s.playing, "no instance: the stop leaves the flag");
+    }
+
+    // 0x007C20B3-0x007C20C1: the instance is destroyed and cleared, so the next entry into the world makes a new event.
+    #[test]
+    fn taking_a_sound_object_out_of_the_world_deletes_its_instance() {
+        let mut s = SoundObjectState {
+            has_instance: true,
+            in_world: true,
+            ..Default::default()
+        };
+        assert_eq!(s.set_in_world(false), InWorldOrder::StopAndDelete);
+        assert!(!s.has_instance);
+        assert_eq!(s.set_in_world(true), InWorldOrder::MakeEvent);
+    }
+
+    // 0x007C2090 never writes Active (+0x4A0): after out and back in, an active object not playing is started by the
+    // tick (AIUpdate 0x007C2150).
+    #[test]
+    fn the_in_world_setter_leaves_active_so_the_tick_starts_the_object_again() {
+        let mut s = SoundObjectState {
+            active: true,
+            playing: true,
+            in_world: true,
+            has_instance: true,
+        };
+        s.set_in_world(false);
+        assert!(s.active);
+        assert!(!s.ai_update_plays(GameMode::Explore), "out of the world");
+        s.set_in_world(true);
+        s.has_instance = true;
+        assert!(s.active);
+        assert!(s.ai_update_plays(GameMode::Explore));
+    }
+
     // Play 0x007C20F0 and Stop 0x007C1FF0 keep the playing flag (+0x4A1) apart from Active (+0x4A0): a script's play
     // does not make the object active, and an active object a script stopped is started again by the tick.
     #[test]
