@@ -2353,8 +2353,9 @@ impl Host for Hook {
                 };
                 let creature = at(0) as u32;
                 let (a, b) = match name {
+                    // `GuiFSCommand::ListTacticTargets` 0x00714860: target types as `_root.fsc_retval`, ids as `fsc_retval2`.
                     "ListTacticTargets" => {
-                        let (t, ids) = lists.targets(creature);
+                        let (t, ids) = lists.list_tactic_targets(args);
                         (t, Some(ids))
                     }
                     "ListTacticBaseConditions" => (lists.base_conditions(at(0) as i32), None),

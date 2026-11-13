@@ -203,6 +203,14 @@ impl Lists<'_> {
         (types, ids)
     }
 
+    /// `GuiFSCommand::ListTacticTargets` 0x00714860, "<creature>": the creature `atoi` reads from the whole argument
+    /// (0x007148AF, [`crate::atol`]: the leading number only, clamped to a long, 0 for none) taken as unsigned, given to
+    /// `ListTargets` (0x007B0A80, [`Self::targets`]); the target types are set as `_root.fsc_retval`'s int array
+    /// (0x00714902), their creature ids as `_root.fsc_retval2`'s (0x00714952), each empty list as an empty array.
+    pub fn list_tactic_targets(&self, args: &str) -> (Vec<i32>, Vec<i32>) {
+        self.targets(crate::atol(args) as u32)
+    }
+
     /// 0x007AF570: each base condition (139) the follower AI may use, valid for the target's type (ValidForTarget & 140
     /// Type) and with at least one condition (0x007AEB50).
     pub fn base_conditions(&self, target: i32) -> Vec<i32> {
@@ -1329,6 +1337,120 @@ mod tests {
         assert_eq!(list_tactic_items(&party_items, &format!(" {TARGET_SELF}.9")), vec![10]);
         assert_eq!(list_tactic_items(&party_items, &format!("{TARGET_SELF}e1")), vec![10]);
         assert_eq!(list_tactic_items(&party_items, &format!("x {TARGET_ENEMY}")), vec![20]);
+    }
+
+    /// The hero (1) and three followers (7, 8 and the highest long), with target types Enemy (one row, mask 4) and a
+    /// per-follower one (4, mask 2), each with an action (a command of UseType 0 valid for both).
+    const TARGETS_HERO: u32 = 1;
+    const PER_FOLLOWER: i32 = 4;
+    const HIGHEST: u32 = i32::MAX as u32;
+
+    fn target_tables(with_commands: bool) -> Tables {
+        Tables {
+            targets: vec![
+                Row {
+                    id: TARGET_ENEMY,
+                    follower_ai: 1,
+                    mask: 4,
+                    ..Row::default()
+                },
+                Row {
+                    id: PER_FOLLOWER,
+                    follower_ai: 1,
+                    mask: 2,
+                    per_follower: true,
+                    ..Row::default()
+                },
+            ],
+            commands: if with_commands {
+                vec![Row {
+                    id: 1,
+                    follower_ai: 1,
+                    mask: 6,
+                    ..Row::default()
+                }]
+            } else {
+                Vec::new()
+            },
+            ..Tables::default()
+        }
+    }
+
+    /// `ListTacticTargets` 0x00714860 over [`target_tables`] and the pool, given its argument.
+    fn list_tactic_targets(with_commands: bool, args: &str) -> (Vec<i32>, Vec<i32>) {
+        let tables = target_tables(with_commands);
+        let ability = |a| ability_columns(a);
+        let pool = [
+            (TARGETS_HERO, String::new()),
+            (7, String::new()),
+            (8, String::new()),
+            (HIGHEST, String::new()),
+        ];
+        Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &pool,
+            hero: TARGETS_HERO,
+            party_items: &[],
+        }
+        .list_tactic_targets(args)
+    }
+
+    /// 0x00714860 gives `ListTargets` `atoi` of the whole argument (0x007148AF): the leading digits only, so trailing
+    /// text, a fraction or an exponent is ignored, and an argument with no number is creature 0.
+    #[test]
+    fn list_tactic_targets_reads_the_creature_with_atoi() {
+        let for_7 = (
+            vec![TARGET_ENEMY, PER_FOLLOWER, PER_FOLLOWER],
+            vec![-1, 8, HIGHEST as i32],
+        );
+        assert_eq!(list_tactic_targets(true, "7"), for_7);
+        assert_eq!(list_tactic_targets(true, " 7abc"), for_7);
+        assert_eq!(list_tactic_targets(true, "7.9"), for_7);
+        let for_8 = (
+            vec![TARGET_ENEMY, PER_FOLLOWER, PER_FOLLOWER],
+            vec![-1, 7, HIGHEST as i32],
+        );
+        assert_eq!(list_tactic_targets(true, "8e1"), for_8, "8, not 80");
+        let for_none = (
+            vec![TARGET_ENEMY, PER_FOLLOWER, PER_FOLLOWER, PER_FOLLOWER],
+            vec![-1, 7, 8, HIGHEST as i32],
+        );
+        assert_eq!(list_tactic_targets(true, "x 7"), for_none);
+        assert_eq!(list_tactic_targets(true, ""), for_none);
+    }
+
+    /// `atoi` clamps a number past a long to its ends rather than wrapping it, and a negative one is the creature
+    /// as unsigned (-1 is 0xFFFFFFFF, no follower here).
+    #[test]
+    fn list_tactic_targets_clamps_a_long_and_takes_a_negative_as_unsigned() {
+        let for_highest = (vec![TARGET_ENEMY, PER_FOLLOWER, PER_FOLLOWER], vec![-1, 7, 8]);
+        assert_eq!(list_tactic_targets(true, "99999999999"), for_highest);
+        assert_eq!(list_tactic_targets(true, "2147483647"), for_highest);
+        let every = (
+            vec![TARGET_ENEMY, PER_FOLLOWER, PER_FOLLOWER, PER_FOLLOWER],
+            vec![-1, 7, 8, HIGHEST as i32],
+        );
+        assert_eq!(list_tactic_targets(true, "-1"), every);
+        assert_eq!(list_tactic_targets(true, "-99999999999"), every);
+    }
+
+    /// `_root.fsc_retval` is every target type `ListTargets` lists, in its order, and `fsc_retval2` one creature id
+    /// for each in the same order: -1 for a type that is not per follower, the follower's id for one that is.
+    #[test]
+    fn list_tactic_targets_answers_the_types_and_their_ids_in_step() {
+        let (types, ids) = list_tactic_targets(true, &TARGETS_HERO.to_string());
+        assert_eq!(types, vec![TARGET_ENEMY, PER_FOLLOWER, PER_FOLLOWER, PER_FOLLOWER]);
+        assert_eq!(ids, vec![-1, 7, 8, HIGHEST as i32]);
+        assert_eq!(types.len(), ids.len());
+    }
+
+    /// With nothing listed (no target type has an action) both answers are still set, as empty arrays (0x007148EA,
+    /// 0x0071493A), not left missing.
+    #[test]
+    fn list_tactic_targets_answers_empty_arrays_when_nothing_is_listed() {
+        assert_eq!(list_tactic_targets(false, "7"), (Vec::new(), Vec::new()));
     }
 
     #[test]
