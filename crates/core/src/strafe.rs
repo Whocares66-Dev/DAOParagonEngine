@@ -132,18 +132,20 @@ pub const STRAFE_BACKWARD_OVER: f32 = 91.0;
 pub const STRAFE_BACK_FULL: f32 = 179.0;
 /// The right angle the forward and backward weights are measured from and over (the double at 0x00B02CC0, 0x00A6A193 and
 /// 0x00A6A1C2).
-pub const STRAFE_RIGHT_ANGLE: f32 = 90.0;
+pub const STRAFE_RIGHT_ANGLE: f64 = 90.0;
 
 /// `ComputeMoveFlags`' strafing branch (0x00A6A14C..0x00A6A21C, [`crate::movement::compute_move_flags`]): `angle` the degrees
 /// between the move direction and the facing (`Vector3::AngleBetween`), `cross_z` the z of their cross product (move
 /// direction x facing). Every test is the exe's as its `FCOM` falls: an angle that is not under 89 nor over 91 (a NaN too)
-/// is the dead zone, and a side whose z is not under 0 (a NaN too, 0x00A6A209) is the right.
+/// is the dead zone, and a side whose z is not under 0 (a NaN too, 0x00A6A209) is the right. The weight's difference and
+/// quotient stay on the x87 stack against the double 90 and are rounded to a float once, at the store to +0x4C (0x00A6A19B
+/// to 0x00A6A19D, 0x00A6A1C8 to 0x00A6A1CA, 0x00A6A1D0).
 pub fn strafe(angle: f32, cross_z: f32) -> Strafe {
     let (mut forward, mut backward) = (false, false);
     let s = if angle < STRAFE_FORWARD_UNDER {
         forward = true;
         if angle >= 1.0 {
-            (STRAFE_RIGHT_ANGLE - angle) / STRAFE_RIGHT_ANGLE
+            ((STRAFE_RIGHT_ANGLE - f64::from(angle)) / STRAFE_RIGHT_ANGLE) as f32
         } else {
             1.0
         }
@@ -152,7 +154,7 @@ pub fn strafe(angle: f32, cross_z: f32) -> Strafe {
     } else {
         backward = true;
         if angle <= STRAFE_BACK_FULL {
-            (angle - STRAFE_RIGHT_ANGLE) / STRAFE_RIGHT_ANGLE
+            ((f64::from(angle) - STRAFE_RIGHT_ANGLE) / STRAFE_RIGHT_ANGLE) as f32
         } else {
             1.0
         }
