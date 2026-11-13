@@ -4601,6 +4601,53 @@ mod tests {
         assert_eq!(kinds(&w), [2, 3, 1, 4]);
     }
 
+    /// `HostilityRow::FindGroupIndex` (0x0064B5B0) finds a group its row holds wherever it sits, first, between or last
+    /// (the binary search's last compare, 0x0064B669), the row built by `AddHostileGroup` (0x0064BC00) whatever order the
+    /// save listed it in (`HostilityRow::Load` 0x0064BD20), so `IsHostileTo` (0x0064B810) answers true, either way round.
+    #[test]
+    fn find_group_index_0x0064b5b0_finds_a_held_group_anywhere_in_the_row() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![7, 3, 5])]);
+        for lower in [3, 5, 7] {
+            assert!(w.hostile(10, lower), "{lower} held");
+            assert!(w.hostile(lower, 10), "{lower} held, asked the other way");
+        }
+        w.set_hostile(20, 12, true);
+        assert!(w.hostile(12, 20));
+        assert!(w.hostile(20, 12));
+    }
+
+    /// A group the row does not hold answers -1 (the compare at 0x0064B669 fails, 0x0064B67C): not hostile, one between
+    /// two held groups, one below the first and one above the last alike.
+    #[test]
+    fn find_group_index_0x0064b5b0_misses_a_group_the_row_does_not_hold() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3, 5, 7])]);
+        for missing in [4, 6, 2, 8, 9] {
+            assert!(!w.hostile(10, missing), "{missing} not held");
+        }
+        w.set_hostile(20, 12, true);
+        assert!(!w.hostile(20, 13));
+        assert!(!w.hostile(20, 11));
+    }
+
+    /// A row with no groups answers -1 at once (the empty vector's test at 0x0064B5D8, 0x0064B686): none set after a load
+    /// that held none, and a pair set and then taken out (`RemoveHostileGroup` 0x0064BB10), read as not hostile.
+    #[test]
+    fn find_group_index_0x0064b5b0_answers_none_for_an_empty_row() {
+        let mut w = World::default();
+        w.restore_hostility(&[]);
+        assert!(!w.hostile(0, 1));
+        assert!(!w.hostile(1, 2));
+        assert!(!w.hostile(10, 3));
+        w.restore_hostility(&[(10, Vec::new())]);
+        assert!(!w.hostile(10, 3));
+        w.set_hostile(10, 3, true);
+        w.set_hostile(10, 3, false);
+        assert!(!w.hostile(10, 3));
+        assert!(!w.hostile(3, 10));
+    }
+
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
     /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
     /// stack and an unforced base request is filed in the base slot, the mode staying 4.
