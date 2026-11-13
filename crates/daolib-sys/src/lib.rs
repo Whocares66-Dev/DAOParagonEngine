@@ -6615,8 +6615,7 @@ impl MorphConfig {
     /// (0x00800B20) makes them for each opening tag and `HandleEndElement` (0x007FF990) unmakes them for each closing one.
     /// No `morph_config` root read at all is an error (nothing to offer the sliders).
     pub fn parse(text: &[u8]) -> Result<Self> {
-        // The bytes as DAOLib's reader took them, as 8-bit text (the shipped file's); a UTF-8 mark is before the first tag.
-        let text = String::from_utf8_lossy(text);
+        let text = morph_config_text(text);
         let mut reader = MorphConfigReader::default();
         xml_elements(&text, &mut reader)?;
         if !reader.rooted {
@@ -6781,7 +6780,33 @@ impl MorphConfigReader {
     }
 }
 
-/// An XML attribute value with its named references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`).
+/// `chargenmorphcfg.xml`'s bytes as text: UTF-16 by its byte order mark (or a NUL after its first byte), else UTF-8 (its
+/// mark dropped).
+fn morph_config_text(bytes: &[u8]) -> String {
+    let utf16 = |little: bool, body: &[u8]| {
+        let units: Vec<u16> = body
+            .chunks_exact(2)
+            .map(|p| {
+                if little {
+                    u16::from_le_bytes([p[0], p[1]])
+                } else {
+                    u16::from_be_bytes([p[0], p[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(true, rest),
+        [0xFE, 0xFF, rest @ ..] => utf16(false, rest),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        [_, 0, ..] => utf16(true, bytes),
+        [0, _, ..] => utf16(false, bytes),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// An XML attribute value or text with its references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`, `&#xN;`).
 fn xml_unescape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -6797,8 +6822,11 @@ fn xml_unescape(raw: &str) -> String {
             "quot" => Some('"'),
             "apos" => Some('\''),
             _ => entity
-                .strip_prefix('#')
-                .and_then(|n| n.parse::<u32>().ok())
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .map(|h| u32::from_str_radix(h, 16))
+                .or_else(|| entity.strip_prefix('#').map(str::parse::<u32>))
+                .and_then(|n| n.ok())
                 .and_then(char::from_u32),
         };
         match c {
@@ -6963,6 +6991,19 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "hairs", 2), ["a", "b", "c"]);
         assert_eq!(entries(&config, "hairs", 3), ["d"]);
         assert_eq!(entries(&config, "tattoos", 0), ["t"]);
+    }
+
+    /// The parser that calls `EndElementCallback` (0x007FFA60) is made with no encoding named (0x008514F8), so it takes
+    /// the file's own: a UTF-16 file's closing tags are reported and pop as an 8-bit file's do, and a hexadecimal
+    /// character reference in a name is read as its character.
+    #[test]
+    fn closing_tags_of_a_utf16_file_pop_as_an_8_bit_files_do() {
+        let text = r#"<morph_config><heads><elf_male><resource name="&#x61;"/><other></other><resource name="b"/></elf_male></heads><skins><resource name="s"/></skins></morph_config>"#;
+        let mut bytes = vec![0xFF, 0xFE];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        let config = MorphConfig::parse(&bytes).expect("a morph config");
+        assert_eq!(entries(&config, "heads", 4), ["a", "b"]);
+        assert_eq!(entries(&config, "skins", 0), ["s"]);
     }
 
     /// `LookupKeyword` (0x007FFD70) finds a resource's `name` among its attributes in any case (`String::EqualsNoCase`
