@@ -308,4 +308,48 @@ mod tests {
         modes.pop_context(a);
         assert_eq!(modes.slot(Slot::Interface), Some(b));
     }
+
+    #[test]
+    fn create_context_makes_a_new_name_a_group_with_default_rules() {
+        let mut modes = InputModes::default();
+        assert_eq!(modes.named("InventoryContext"), None);
+        let a = modes.create("InventoryContext");
+        assert_eq!(modes.named("InventoryContext"), Some(a));
+        // A new group (0x0088FBF0) bars nothing: beside the explore mode, the mode's text still goes through.
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.push(a);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        // And it allows nothing: on alone, nothing goes through.
+        modes.deactivate(Slot::GameMode, Group::GameModeExplore);
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+        assert!(!modes.allows_input(NumberedInput::MoveCharacterForward));
+    }
+
+    #[test]
+    fn create_context_keeps_a_named_group_as_it_is() {
+        let mut modes = InputModes::default();
+        let a = modes.create("InventoryContext");
+        modes.allow_text(a, "SelectResponseMessage 3");
+        assert_eq!(modes.create("InventoryContext"), a);
+        modes.push(a);
+        assert!(modes.allows_text("SelectResponseMessage 3"));
+        // A built-in group's name keeps its rules too.
+        assert_eq!(modes.create("GameModeExplore"), Group::GameModeExplore.into());
+        modes.pop(a);
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    #[test]
+    fn create_context_names_the_group_by_its_argument_exactly() {
+        let mut modes = InputModes::default();
+        let a = modes.create("PopupContext");
+        let b = modes.create("PopupContext2");
+        let c = modes.create("popupcontext");
+        assert_ne!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(b, c);
+        assert_eq!(modes.named("PopupContext"), Some(a));
+        assert_eq!(modes.named("popupcontext"), Some(c));
+    }
 }
