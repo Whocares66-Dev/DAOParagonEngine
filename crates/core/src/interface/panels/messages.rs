@@ -572,6 +572,32 @@ mod tests {
         assert_eq!(GUI_MESSAGES.iter().filter(|m| m.name == first).count(), 1);
     }
 
+    /// `StopDraggingMessage::GetType` 0x0060A1D0: every call returns the one class (0xBFB5A4, 0x0060A1ED), whatever name of
+    /// it a movie sends, and not its neighbour `StartDraggingMessage`'s.
+    #[test]
+    fn stop_dragging_message_get_type() {
+        let class = find("GUI.StopDragging").unwrap();
+        assert_eq!(class.name, "StopDraggingMessage");
+        assert_eq!(class.fields, Some(&[Field::Bool][..]));
+        assert!(std::ptr::eq(class, find("StopDraggingMessage").unwrap()));
+        assert!(std::ptr::eq(class, find("GUI.StopDraggingMessage").unwrap()));
+        assert!(std::ptr::eq(class, find("GUI.StopDragging").unwrap()));
+        assert!(!std::ptr::eq(class, find("GUI.StartDragging").unwrap()));
+        assert_eq!(
+            GUI_MESSAGES.iter().filter(|m| m.name == "StopDraggingMessage").count(),
+            1
+        );
+    }
+
+    /// `StopDraggingMessage::GetType` 0x0060A1D0: the class's parent is `Message` (0x0060A1E3 stores 0xBF0C2C at
+    /// 0x00BFB5A8): one of the GUI's messages, not another system's.
+    #[test]
+    fn stop_dragging_message_get_type_parent_is_message() {
+        let class = find("StopDraggingMessage").unwrap();
+        assert!(GUI_MESSAGES.iter().any(|m| std::ptr::eq(m, class)));
+        assert!(!SYSTEM_MESSAGES.iter().any(|m| m.name == class.name));
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
