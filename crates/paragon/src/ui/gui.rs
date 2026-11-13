@@ -6994,6 +6994,95 @@ mod tests {
         assert_eq!(t.finishing, [Screen::MainMenu, Screen::WorldMap]);
     }
 
+    /// The app that runs the book's switches ([`book_scene`]) over `tree`.
+    fn book_app(tree: &SharedTree) -> App {
+        let mut app = App::new();
+        app.insert_resource(tree.clone()).add_systems(Update, book_scene);
+        app
+    }
+
+    /// `GUIWorldMap::Close` (0x0072EF40) first runs `GUIScene`'s Close (0x00A55910): the map has no outro, so it is taken
+    /// away at once and its movie told to finish (whose `FinishScene` sends `WorldMapClosed`).
+    #[test]
+    fn close_0x0072ef40_takes_the_world_map_away_at_once_and_finishes_it() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            ..Tree::default()
+        };
+        pop_full_screens(&mut t);
+        assert!(!t.up(Screen::WorldMap));
+        assert!(!t.closing, "no outro to wait for");
+        assert_eq!(t.finishing, [Screen::WorldMap]);
+    }
+
+    /// `GUIWorldMap::Close` (0x0072EF40) then sets the book backing's ShowBlack false (0x0072EF5D, 0x00716A00): the black the
+    /// map as the loading screen turned on (0x006C60D5) stays while the map is up and is off once it is closed; off stays off.
+    #[test]
+    fn close_0x0072ef40_turns_the_black_backing_off() {
+        let tree = book_tree();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.front_end = 2;
+            t.screen = Screen::WorldMap;
+            t.loading_map = true;
+            t.loading_up = true;
+        }
+        let mut app = book_app(&tree);
+        app.update();
+        assert!(tree.0.lock().unwrap().bookback.show_black, "on under the load");
+        tree.0.lock().unwrap().loading_up = false;
+        app.update();
+        assert!(tree.0.lock().unwrap().bookback.show_black, "the map still up");
+        pop_full_screens(&mut tree.0.lock().unwrap());
+        app.update();
+        assert!(!tree.0.lock().unwrap().bookback.show_black, "off at the close");
+
+        // Already off: the close leaves it off.
+        let tree = book_tree();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.front_end = 2;
+            t.screen = Screen::WorldMap;
+        }
+        let mut app = book_app(&tree);
+        app.update();
+        assert!(!tree.0.lock().unwrap().bookback.show_black);
+        pop_full_screens(&mut tree.0.lock().unwrap());
+        app.update();
+        assert!(!tree.0.lock().unwrap().bookback.show_black);
+    }
+
+    /// SetShowBlack (0x00716A00) writes ShowBlack (+0xD0) alone: the world map closed off a book screen still up leaves
+    /// ShowContents and the two book scenes (0x3B, 0x3C) as they were.
+    #[test]
+    fn close_0x0072ef40_changes_only_show_black() {
+        let tree = book_tree();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.front_end = 2;
+            t.screen = Screen::Journal;
+            t.pushed = vec![Screen::WorldMap];
+        }
+        let mut app = book_app(&tree);
+        app.update();
+        let before = {
+            let mut t = tree.0.lock().unwrap();
+            t.bookback.show_contents = true;
+            t.bookback.show_black = true;
+            (t.bookback.show_contents, t.bookback.front_up, t.bookback.back_up)
+        };
+        app.update();
+        tree.0.lock().unwrap().pushed.clear();
+        app.update();
+        let t = tree.0.lock().unwrap();
+        assert!(!t.bookback.show_black);
+        assert_eq!(
+            (t.bookback.show_contents, t.bookback.front_up, t.bookback.back_up),
+            before
+        );
+    }
+
     #[test]
     fn a_screen_already_told_is_not_told_again() {
         let mut t = Tree {
