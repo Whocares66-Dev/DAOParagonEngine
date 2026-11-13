@@ -2834,3 +2834,116 @@ fn game_mode_loading_enter_clears_the_interruptible_byte() {
     assert_eq!(world.interface.game_mode, GameMode::Loading);
     assert!(!world.interface.loading.interruptible);
 }
+
+/// `DisplayFloatyMessage` (0x00662180) through its message's constructor (0x0064F5D0): the floaty request the script's
+/// call yields, the one message the layer takes.
+fn floaty_message(world: &mut World, args: &[Value]) -> crate::interface::FloatyRequest {
+    let hero = world.hero();
+    world.interface.floaties.clear();
+    crate::combat::tests::call(world, hero, DISPLAY_FLOATY_MESSAGE, args);
+    assert_eq!(world.interface.floaties.len(), 1, "one message per call");
+    world.interface.floaties.pop().unwrap()
+}
+
+fn floaty_args(object: u32, text: &str, style: i32, colour: i32, duration: f32) -> [Value; 5] {
+    [
+        Value::Object(object),
+        Value::String(Arc::from(text)),
+        Value::Int(style),
+        Value::Int(colour),
+        Value::Float(duration),
+    ]
+}
+
+/// 0x0064F617 stores the object as given (+0x4): a placeable's id as well as a creature's.
+#[test]
+fn display_floaty_message_names_the_object_given() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let chest = world.add(ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
+    let foe = world.add(ObjectType::Creature, "foe", "", 0, [0.0; 3]);
+    for o in [chest, foe] {
+        let FloatyRequest::Message { object, .. } = floaty_message(&mut world, &floaty_args(o, "x", 0, 1, 1.0)) else {
+            panic!("a message")
+        };
+        assert_eq!(object, o);
+    }
+}
+
+/// 0x0064F61A copies the text (+0x8) unaltered: case, spaces and the empty string kept.
+#[test]
+fn display_floaty_message_copies_the_text_unaltered() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    for t in ["  Mixed Case, punctuation!  ", ""] {
+        let FloatyRequest::Message { text, .. } = floaty_message(&mut world, &floaty_args(hero, t, 0, 1, 1.0)) else {
+            panic!("a message")
+        };
+        assert_eq!(text, t);
+    }
+}
+
+/// 0x0064F631 stores the style (+0x24) with no range test: one past the five styles and a negative one kept.
+#[test]
+fn display_floaty_message_keeps_any_style() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    for st in [4, 5, -1, 1000] {
+        let FloatyRequest::Message { style, .. } = floaty_message(&mut world, &floaty_args(hero, "x", st, 1, 1.0))
+        else {
+            panic!("a message")
+        };
+        assert_eq!(style, st);
+    }
+}
+
+/// 0x0064F62E stores the colour's 32 bits (+0x28): the high byte kept.
+#[test]
+fn display_floaty_message_keeps_every_colour_bit() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    for c in [0xFF00_00FFu32, 0x8000_0000, 0, 0xFFFF_FFFF] {
+        let FloatyRequest::Message { colour, .. } =
+            floaty_message(&mut world, &floaty_args(hero, "x", 0, c as i32, 1.0))
+        else {
+            panic!("a message")
+        };
+        assert_eq!(colour, c);
+    }
+}
+
+/// 0x0064F61F/0x0064F627 store the duration (+0x2C) as given: zero and negative kept.
+#[test]
+fn display_floaty_message_keeps_the_duration() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    for d in [0.0f32, -2.5, 3.25] {
+        let FloatyRequest::Message { duration, .. } = floaty_message(&mut world, &floaty_args(hero, "x", 0, 1, d))
+        else {
+            panic!("a message")
+        };
+        assert_eq!(duration, d);
+    }
+}
+
+/// The arguments land each in its own field (0x0064F617-0x0064F631), none swapped: distinct values come out where given.
+#[test]
+fn display_floaty_message_fields_are_not_swapped() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let foe = world.add(ObjectType::Creature, "foe", "", 0, [0.0; 3]);
+    assert_eq!(
+        floaty_message(&mut world, &floaty_args(foe, "Ouch", 2, 7, 3.0)),
+        FloatyRequest::Message {
+            object: foe,
+            text: "Ouch".into(),
+            style: 2,
+            colour: 7,
+            duration: 3.0,
+        }
+    );
+}
