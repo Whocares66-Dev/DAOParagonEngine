@@ -313,6 +313,49 @@ pub fn recheck_weapons_drawn(world: &mut crate::world::World, creature: u32, for
     Recheck::Queued
 }
 
+/// The mode `AnimBase::OnModelActivated` (0x00A5D660) hands the creature's callback for its model's first activation, the model
+/// just added to the scene (0x00A5D66B): `CCCreature::OnModelLoaded`'s test against 0 (`CMP EAX, EBX` with EBX 0, 0x006C0509).
+pub const MODEL_LOADED: i32 = 0;
+/// The mode for a model of another level of detail taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910, 0x00A5D6AC):
+/// `OnModelLoaded`'s `CMP EAX, 0x1` (0x006C0635).
+pub const MODEL_LEVEL_SWAPPED: i32 = 1;
+
+/// `CCCreature::OnModelLoaded` (0x006C04C0), the callback `BuildModel` (0x006BDC70) hangs on a combat humanoid's model
+/// (0x006BDD8E) and `OnModelActivated` calls through `OnModelLoadedCallback` (0x006C13B0, `GetCreatureById`: a creature alone).
+///
+/// - [`MODEL_LOADED`]: the model's place, facing and head parts, the build of the appearance waiting (+0x7BC), the melee rings
+///   (0x006AC2A0) and the model's shown state (slot 0x140 with `IsActive`) are the host's. Each mode in the stats' list is told to
+///   the interface as on (`SetAbilityGuiAttribute(mode, 1)`, 0x006C060A), which
+///   [`CreatureData::ability_status`](crate::combat::CreatureData::ability_status) answers for a mode with no other record. Then
+///   the weapons drawn at once with no clip where the template says so (`RecheckWeaponsDrawn(1, 0)` 0x006A8580, 0x006C061C,
+///   [`recheck_instant`]) and the statue byte (+0xC94) given again to `SetIsStatue` (0x0069F4A0, 0x006C062B, [`set_is_statue`]).
+/// - [`MODEL_LEVEL_SWAPPED`]: the head's morph on a near model (`GetModelLodLevel` below 2, 0x006C0647) is the host's; then the
+///   synced-kill alignment refreshed with its partner's (`SyncAlign::RefreshWithPartner` 0x007C1A60, 0x006C06B9,
+///   [`crate::animation::sync_align::refresh_with_partner`]) and the hand items' stealth made due again (+0x7F8 = 1, 0x006C06BE).
+///
+/// Either way the fade is applied to the model (`ApplyFade(1)` 0x00695080, 0x006C06C9), the host's drawing of
+/// [`crate::combat::decay::CorpseDecay::fade`]. Any other mode does nothing more.
+pub fn on_model_loaded(world: &mut crate::world::World, creature: u32, mode: i32) {
+    if !world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+        return;
+    }
+    match mode {
+        MODEL_LOADED => {
+            let Some(o) = world.get_mut(creature) else { return };
+            recheck_instant(o, false); // CALL 0x006A8580 at 0x006C061C
+            let statue = o.state.get("statue").copied().unwrap_or(0) != 0; // MOVZX EAX, byte [ESI + 0xC94]
+            set_is_statue(world, creature, statue); // CALL 0x0069F4A0 at 0x006C062B
+        }
+        MODEL_LEVEL_SWAPPED => {
+            crate::animation::sync_align::refresh_with_partner(world, creature); // CALL 0x007C1A60 at 0x006C06B9
+            if let Some(o) = world.get_mut(creature) {
+                o.creature.timers.stealth_dirty = true; // MOV byte [ESI + 0x7F8], 1 at 0x006C06BE
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A state's key by its name, for setting one an object has not been given yet.
 pub fn state_key(name: &str) -> Option<&'static str> {
     STATES.iter().map(|s| s.2).find(|k| *k == name)
@@ -1956,6 +1999,179 @@ mod tests {
         assert!(super::creature_should_show_interactive_effect(&w, other));
         w.get_mut(other).unwrap().state.insert("interactive", 0);
         assert!(!super::creature_should_show_interactive_effect(&w, other));
+    }
+
+    /// A creature, its weapon-set record 0 (one weapon, drawn with the main hand), with one queued command that is not static.
+    fn loaded_creature() -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        w.get_mut(c).unwrap().state.insert(super::WEAPON_RECORD, 0);
+        w.add_command(
+            c,
+            crate::commands::CommandData {
+                kind: crate::commands::SHEATHING,
+                ..Default::default()
+            },
+        );
+        (w, c)
+    }
+
+    /// `OnModelLoadedCallback` (0x006C13B0) finds a creature only (`GetCreatureById`, 0x006C13BB): a placeable with a drawn
+    /// template and the statue byte, and an id with no object, are left as they were in every mode.
+    #[test]
+    fn on_model_loaded_answers_a_creature_alone() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        w.get_mut(p).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        w.get_mut(p).unwrap().state.insert("statue", 1);
+        for mode in [super::MODEL_LOADED, super::MODEL_LEVEL_SWAPPED] {
+            super::on_model_loaded(&mut w, p, mode);
+            super::on_model_loaded(&mut w, 999_999, mode);
+        }
+        let o = w.get(p).unwrap();
+        assert!(!super::hand_drawn(o, true) && !super::hand_drawn(o, false));
+        assert!(!o.creature.timers.stealth_dirty);
+        assert!(w.statues.is_empty());
+    }
+
+    /// Mode 0 (0x006C0509): `RecheckWeaponsDrawn(1, 0)` (0x006C061C) raises both hands' draws at once for a template with
+    /// WeaponsDrawn whose weapons are sheathed.
+    #[test]
+    fn on_model_loaded_draws_a_drawn_templates_weapons_at_once() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        let o = w.get(c).unwrap();
+        assert!(super::hand_drawn(o, true) && super::hand_drawn(o, false) && super::weapons_drawn(o));
+        assert_eq!(
+            o.creature.tree_orders.len(),
+            2,
+            "the events 3 and 4, one tree order each"
+        );
+    }
+
+    /// Mode 0 passes force 0 (PUSH 0 at 0x006C0616): weapons already drawn as the template says raise nothing again.
+    #[test]
+    fn on_model_loaded_leaves_weapons_already_as_the_template_says() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        super::set_weapons_drawn(w.get_mut(c).unwrap(), true, super::DrawnHand::Both);
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
+    }
+
+    /// Mode 0 on a creature whose template is not drawn: the instant recheck does nothing, so drawn weapons stay drawn and no draw
+    /// is raised.
+    #[test]
+    fn on_model_loaded_raises_no_draw_for_a_template_not_drawn() {
+        let (mut w, c) = loaded_creature();
+        super::set_weapons_drawn(w.get_mut(c).unwrap(), true, super::DrawnHand::Both);
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        let o = w.get(c).unwrap();
+        assert!(o.creature.tree_orders.is_empty());
+        assert!(super::weapons_drawn(o));
+    }
+
+    /// Mode 0 gives the statue byte (+0xC94, 0x006C0621) to `SetIsStatue` (0x0069F4A0, 0x006C062B): a statue's commands go in the
+    /// hard clear and its change is queued for the host.
+    #[test]
+    fn on_model_loaded_makes_a_statue_again() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        assert!(w.get(c).unwrap().commands.is_empty());
+        assert_eq!(w.statues, [(c, true)]);
+    }
+
+    /// Mode 0 on a creature that is not a statue: `SetIsStatue(0)` keeps its commands and queues its unpause.
+    #[test]
+    fn on_model_loaded_gives_a_creature_not_a_statue_its_byte() {
+        let (mut w, c) = loaded_creature();
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+        assert_eq!(w.statues, [(c, false)]);
+    }
+
+    /// Mode 0 runs the weapons' recheck (0x006C061C) and then `SetIsStatue` (0x006C062B): a statue whose template is drawn has
+    /// both draws raised and is still made a statue.
+    #[test]
+    fn on_model_loaded_draws_then_makes_the_statue() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        let o = w.get(c).unwrap();
+        assert!(super::weapons_drawn(o) && o.commands.is_empty());
+        assert_eq!(w.statues, [(c, true)]);
+    }
+
+    /// Mode 0 tells the interface each mode in the stats' list is on (`SetAbilityGuiAttribute(mode, 1)`, 0x006C05E0 to
+    /// 0x006C0614); an ability not in the list is not told.
+    #[test]
+    fn on_model_loaded_shows_each_active_mode_as_on() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().creature.modal = vec![10, 20];
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        let o = &w.get(c).unwrap().creature;
+        assert_eq!((o.ability_status(10), o.ability_status(20)), (1, 1));
+        assert_eq!(o.ability_status(30), 0);
+    }
+
+    /// Mode 1 (0x006C0635): `SyncAlign::RefreshWithPartner` (0x007C1A60, 0x006C06B9) refreshes the record of the creature its link
+    /// names where that record is bound to it, then its own: each takes its bound creature's hook as the host has it now.
+    #[test]
+    fn on_model_loaded_refreshes_the_synced_partner_and_its_own_record() {
+        use crate::animation::sync_align::{HOOK_ID, attach_record};
+        let (mut w, a) = loaded_creature();
+        let b = w.add(ObjectType::Creature, "b", "b", w.module(), [0.0; 3]);
+        // a's record bound to b (b's link is a), then b's bound to a: both made before either model has its hook.
+        w.sync_bind(a, b);
+        attach_record(&mut w, a, true);
+        w.sync_bind(b, a);
+        attach_record(&mut w, b, false);
+        let slot = |w: &World, o: u32| w.sync_align(o).and_then(|s| s.record()).and_then(|r| r.a);
+        assert_eq!((slot(&w, a), slot(&w, b)), (None, None));
+        w.get_mut(a).unwrap().creature.crust_nodes = vec![(HOOK_ID, [0.0; 3])];
+        w.get_mut(b).unwrap().creature.crust_nodes = vec![(HOOK_ID, [0.0; 3])];
+        super::on_model_loaded(&mut w, b, super::MODEL_LEVEL_SWAPPED);
+        assert_eq!(slot(&w, a), Some(HOOK_ID as u32), "the partner's record, bound to b");
+        assert_eq!(slot(&w, b), Some(HOOK_ID as u32), "its own");
+    }
+
+    /// Mode 1 makes the hand items' stealth refresh due again (+0x7F8 = 1, 0x006C06BE).
+    #[test]
+    fn on_model_loaded_makes_the_hand_items_stealth_due() {
+        let (mut w, c) = loaded_creature();
+        super::on_model_loaded(&mut w, c, super::MODEL_LEVEL_SWAPPED);
+        assert!(w.get(c).unwrap().creature.timers.stealth_dirty);
+    }
+
+    /// Mode 1 is not the load: no weapons' recheck, no `SetIsStatue`; mode 0 neither refreshes the alignment nor makes the
+    /// stealth due.
+    #[test]
+    fn on_model_loaded_modes_do_only_their_own_steps() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        super::on_model_loaded(&mut w, c, super::MODEL_LEVEL_SWAPPED);
+        let o = w.get(c).unwrap();
+        assert!(!super::weapons_drawn(o) && o.commands.len() == 1);
+        assert!(w.statues.is_empty());
+        let (mut w, c) = loaded_creature();
+        super::on_model_loaded(&mut w, c, super::MODEL_LOADED);
+        assert!(!w.get(c).unwrap().creature.timers.stealth_dirty);
+    }
+
+    /// Any other mode (JNZ 0x006C06C5 at 0x006C0638) does nothing to the creature.
+    #[test]
+    fn on_model_loaded_ignores_any_other_mode() {
+        let (mut w, c) = loaded_creature();
+        w.get_mut(c).unwrap().state.insert(super::TEMPLATE_DRAWN, 1);
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        super::on_model_loaded(&mut w, c, 2);
+        let o = w.get(c).unwrap();
+        assert!(!super::weapons_drawn(o) && o.commands.len() == 1);
+        assert!(!o.creature.timers.stealth_dirty && w.statues.is_empty());
     }
 }
 

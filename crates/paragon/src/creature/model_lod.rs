@@ -57,6 +57,9 @@ pub const fn level_bit(lod: usize) -> u8 {
 pub struct ModelLods {
     meshes: Vec<(Entity, u8)>,
     lod: usize,
+    /// Whether [`show_lod`] has drawn a level yet: the model's first activation (`OnModelActivated` 0x00A5D660 in mode 0) is
+    /// the creature's load, each later change of level a swap ([`paragon_core::MODEL_LEVEL_SWAPPED`]).
+    activated: bool,
 }
 
 #[cfg(test)]
@@ -68,7 +71,11 @@ impl crate::creature::figure::Holds for ModelLods {
 
 impl ModelLods {
     pub fn new(meshes: Vec<(Entity, u8)>) -> Self {
-        Self { meshes, lod: 0 }
+        Self {
+            meshes,
+            lod: 0,
+            activated: false,
+        }
     }
 
     /// Whether a node is drawn at the level now: a mesh by its levels, any other node always.
@@ -128,13 +135,18 @@ pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
         .unwrap_or(row)
 }
 
-/// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed.
+/// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed. A change after the
+/// first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
+/// `AnimBase::OnModelActivated` 0x00A5D660 in mode 1), which calls back `CCCreature::OnModelLoaded` (0x006C04C0,
+/// [`paragon_core::on_model_loaded`]) where `BuildModel` hung the callback, a combat humanoid's model (0x006BDD61).
 fn show_lod(
     mut world: ResMut<ScriptWorld>,
+    install: Option<Res<crate::world::level::Install>>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut ModelLods)>,
     objects: Query<&ScriptObject>,
     mut visibility: Query<&mut Visibility>,
 ) {
+    let mut swapped = Vec::new();
     for (of, mut lods) in &mut figures {
         let object = objects.get(of.0).ok();
         // The band's choice with the model's unavailable levels (slot 0x44, 0x00A5D5D0 reading `UnavailableLevels` 0x00A5CB10).
@@ -148,10 +160,14 @@ fn show_lod(
         {
             world.0.model_levels.insert(o.0, lod as i32);
         }
+        let first = !std::mem::replace(&mut lods.activated, true);
         if lod == lods.lod {
             continue;
         }
         lods.lod = lod;
+        if !first && let Some(o) = object {
+            swapped.push(o.0);
+        }
         for &(mesh, levels) in &lods.meshes {
             if let Ok(mut shown) = visibility.get_mut(mesh) {
                 *shown = if levels & level_bit(lod) != 0 {
@@ -161,6 +177,15 @@ fn show_lod(
                 };
             }
         }
+    }
+    let Some(install) = install else { return };
+    for object in swapped {
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            // The callback BuildModel hangs on a combat humanoid's model alone (0x006BDD61 to 0x006BDD8E).
+            if paragon_core::combat_humanoid(f, object) {
+                paragon_core::on_model_loaded(f.world, object, paragon_core::MODEL_LEVEL_SWAPPED); // CALL [+0x160] at 0x00A5D6A7
+            }
+        });
     }
 }
 

@@ -7231,11 +7231,10 @@ fn make_area_contents(
                     .insert(crate::scripting::performer::StartRow(row));
             }
         }
-        // The load's last step (0x006C04C0 -> RecheckWeaponsDrawn(1, 0) 0x006A8580), after the equipment, whose equip events sheathe
-        // (`refresh_wielded_weapons`): a template with WeaponsDrawn raises the draws of both hands at once, with no clip.
-        if let Some(o) = world.0.get_mut(object) {
-            paragon_core::recheck_instant(o, false);
-        }
+        // The load's last step, its model loaded (`CCCreature::OnModelLoaded` 0x006C04C0 in its first mode), after the equipment,
+        // whose equip events sheathe (`refresh_wielded_weapons`): a template with WeaponsDrawn raises the draws of both hands at
+        // once, with no clip (RecheckWeaponsDrawn(1, 0) 0x006A8580), and the statue byte is given again to SetIsStatue.
+        paragon_core::on_model_loaded(&mut world.0, object, paragon_core::MODEL_LOADED);
         if let (Some(d), Some((entity, built))) = (d.as_deref_mut(), drawn_as) {
             d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
             if !placed.active {

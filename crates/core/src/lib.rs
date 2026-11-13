@@ -303,10 +303,11 @@ pub use interface::mode_effects;
 pub use combat::{HEALTH, MANA_STAMINA};
 pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 pub use world::creature::{
-    DEFAULT_SOUND_SET, DrawnHand, IGNORES_2DA_PROBABILITIES, Recheck, SOUND_SET, TEMPLATE_DRAWN, WEAPON_RECORD,
-    equip_animation_event, hand_drawn, ignores_2da_probabilities, load_sound_set, recheck_instant,
-    recheck_weapons_drawn, refresh_wielded_weapons, restore_immortal, set_ignores_2da_probabilities, set_immortal,
-    set_sound_set, set_weapons_drawn, sound_set, state_key, update_weapon_trees, weapon_style, weapons_drawn,
+    DEFAULT_SOUND_SET, DrawnHand, IGNORES_2DA_PROBABILITIES, MODEL_LEVEL_SWAPPED, MODEL_LOADED, Recheck, SOUND_SET,
+    TEMPLATE_DRAWN, WEAPON_RECORD, equip_animation_event, hand_drawn, ignores_2da_probabilities, load_sound_set,
+    on_model_loaded, recheck_instant, recheck_weapons_drawn, refresh_wielded_weapons, restore_immortal,
+    set_ignores_2da_probabilities, set_immortal, set_sound_set, set_weapons_drawn, sound_set, state_key,
+    update_weapon_trees, weapon_style, weapons_drawn,
 };
 pub use world::creature::{
     appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
