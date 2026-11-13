@@ -6615,7 +6615,8 @@ impl MorphConfig {
     /// (0x00800B20) makes them for each opening tag and `HandleEndElement` (0x007FF990) unmakes them for each closing one.
     /// No `morph_config` root read at all is an error (nothing to offer the sliders).
     pub fn parse(text: &[u8]) -> Result<Self> {
-        let text = morph_config_text(text);
+        // The bytes as DAOLib's reader took them, as 8-bit text (the shipped file's); a UTF-8 mark is before the first tag.
+        let text = String::from_utf8_lossy(text);
         let mut reader = MorphConfigReader::default();
         xml_elements(&text, &mut reader)?;
         if !reader.rooted {
@@ -6707,8 +6708,8 @@ fn lookup_keyword<'a>(attributes: &'a [(String, String)], key: &str) -> Option<&
 
 impl MorphConfigReader {
     /// `GUI::CharGenMorphConfig::HandleElement` (0x00800B20): an opening tag, its element's kind pushed where it may stand
-    /// (a resource under a race or a list, a race under a list, a list under the root, the root first), else the
-    /// placeholder; a resource's `name` then put in the list it stands in.
+    /// (a resource under a race or a list, a race under a list, a list under the root, the root first); where it pushed
+    /// nothing, 0x16 ([`MORPH_OTHER`], 0x00801BCD). A resource's `name` is then put in the list it stands in.
     fn handle_element(&mut self, name: &str, attributes: &[(String, String)]) {
         let before = self.stack.len();
         let top = self.stack.last().copied();
@@ -6748,11 +6749,13 @@ impl MorphConfigReader {
         let Some(value) = lookup_keyword(attributes, "name") else {
             return;
         };
-        let n = self.stack.len();
-        let parent = self.stack[n - 2];
+        // The resource's parent and the parent's parent (0x00801C52 to 0x00801C72; 0x00801C8C to 0x00801CAE).
+        let mut above = self.stack.iter().rev().skip(1).copied();
+        let parent = above.next().unwrap_or(MORPH_OTHER);
+        let grandparent = above.next().unwrap_or(MORPH_OTHER);
         if parent <= MORPH_LAST_RACE {
             let race = parent as usize;
-            match self.stack[n - 3] {
+            match grandparent {
                 MORPH_HEADS => self.heads[race].push(value.to_owned()),
                 MORPH_BEARDS => self.beards[race].push(value.to_owned()),
                 MORPH_HAIRS => {
@@ -6778,33 +6781,7 @@ impl MorphConfigReader {
     }
 }
 
-/// `chargenmorphcfg.xml`'s bytes as text: UTF-16 by its byte order mark (or a NUL after its first byte), else UTF-8 (its
-/// mark dropped).
-fn morph_config_text(bytes: &[u8]) -> String {
-    let utf16 = |little: bool, body: &[u8]| {
-        let units: Vec<u16> = body
-            .chunks_exact(2)
-            .map(|p| {
-                if little {
-                    u16::from_le_bytes([p[0], p[1]])
-                } else {
-                    u16::from_be_bytes([p[0], p[1]])
-                }
-            })
-            .collect();
-        String::from_utf16_lossy(&units)
-    };
-    match bytes {
-        [0xFF, 0xFE, rest @ ..] => utf16(true, rest),
-        [0xFE, 0xFF, rest @ ..] => utf16(false, rest),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        [_, 0, ..] => utf16(true, bytes),
-        [0, _, ..] => utf16(false, bytes),
-        _ => String::from_utf8_lossy(bytes).into_owned(),
-    }
-}
-
-/// An XML attribute value or text with its references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`, `&#xN;`).
+/// An XML attribute value with its named references read (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`).
 fn xml_unescape(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -6820,11 +6797,8 @@ fn xml_unescape(raw: &str) -> String {
             "quot" => Some('"'),
             "apos" => Some('\''),
             _ => entity
-                .strip_prefix("#x")
-                .or_else(|| entity.strip_prefix("#X"))
-                .map(|h| u32::from_str_radix(h, 16))
-                .or_else(|| entity.strip_prefix('#').map(str::parse::<u32>))
-                .and_then(|n| n.ok())
+                .strip_prefix('#')
+                .and_then(|n| n.parse::<u32>().ok())
                 .and_then(char::from_u32),
         };
         match c {
