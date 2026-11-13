@@ -1105,6 +1105,17 @@ mod tests {
     use super::*;
     use crate::world::ObjectType;
 
+    /// `CAmbientDialogManager::Update` (0x006FF570) drains its restore queue with `SwapRemoveAt(0)` (0x0071D580, called at
+    /// 0x006FF897) while it is not empty: the first is taken, the last moved into its place, and so on.
+    #[test]
+    fn restore_order_takes_the_first_then_each_last() {
+        assert_eq!(restore_order(0), Vec::<usize>::new());
+        assert_eq!(restore_order(1), [0]);
+        assert_eq!(restore_order(2), [0, 1]);
+        assert_eq!(restore_order(4), [0, 3, 2, 1]);
+        assert_eq!(restore_order(5), [0, 4, 3, 2, 1]);
+    }
+
     /// `GameModeDialog::AbortConversation` (0x0068F470, CALL at 0x0068F4E1): the dialogue mode's owner, found as a creature
     /// (`GetCreatureById` 0x005D58C0), has its effects resumed; an owner already reset (-1), or not a creature, none.
     #[test]

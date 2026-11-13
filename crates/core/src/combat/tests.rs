@@ -927,6 +927,38 @@ fn ability_lists_by_type_and_cooldown() {
     assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![])]);
 }
 
+/// `SwapRemoveAt` (0x0071D580) of the last index copies the last onto itself and shrinks the list by one
+/// (0x0071D5FF-0x0071D61F): GetAbilityList's cooldown walk from the end drops a last that is not cooling and leaves the
+/// rest in their order.
+#[test]
+fn ability_list_cooldown_filter_drops_the_last_in_place() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.extend([10, 11, 12]);
+    w.interface.quickbars.insert(c, Default::default()); // party data, or GetStats is 0 (0x00673144)
+    for a in [10, 11] {
+        call(&mut w, c, SET_COOLDOWN, &[O(c), I(a), F(5.0), Value::String("".into())]);
+    }
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(1)),
+            Op::Const(I(1)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: GET_ABILITY_LIST,
+                args: 3,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Abilities);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [Value::Array(INTS, vec![I(10), I(11)])]);
+}
+
 /// #215: GetAbilityList (0x0071D920) gives each type's vector in the order its abilities were given, talents, then
 /// spells, then skills; the cooldown filter's swap-removal from the end (0x0071D580) leaves its own order.
 #[test]
