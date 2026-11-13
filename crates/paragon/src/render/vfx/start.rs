@@ -249,6 +249,38 @@ fn hook_bones(
         .collect()
 }
 
+/// `Object::AttachEffectObject` (0x00543BD0), the owner model's slot 0xDC, which `AttachToOwnerModel` (0x0079D690) calls
+/// for a crust-attached effect ([`crate::render::vfx::remote::crust_attached`]): the effect's root is moved from the owner
+/// to the owner's node named GOB ([`paragon_core::scene_object::attach_effect_object`], over the owner's nodes depth
+/// first, each before its children), a child of it with no offset; where the owner has no such node the effect is
+/// attached to nothing and stays in the level's space. Its hooks are already paired with the owner's by [`spawn_effect`].
+fn attach_effect_object(
+    commands: &mut Commands,
+    effect: &VisualEffect,
+    children: &Query<&Children>,
+    names: &Query<&Name>,
+    level_root: Entity,
+) {
+    let mut nodes = Vec::new();
+    let mut stack: Vec<Entity> = children
+        .get(effect.owner)
+        .map(|below| below.iter().rev().collect())
+        .unwrap_or_default();
+    while let Some(node) = stack.pop() {
+        nodes.push(node);
+        if let Ok(below) = children.get(node) {
+            stack.extend(below.iter().rev());
+        }
+    }
+    let found = paragon_core::scene_object::attach_effect_object(
+        nodes
+            .iter()
+            .map(|&node| names.get(node).map_or("", |name| name.as_str())),
+    );
+    let parent = found.map_or(level_root, |at| nodes[at]);
+    commands.entity(effect.root).insert(ChildOf(parent));
+}
+
 /// The owner's hooks of an id, in the order the owner holds them (the crust map's vector for the id, 0x00563450).
 fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<Item = Entity> + '_ {
     owner_hooks.iter().filter(move |h| h.0 == id).map(|h| h.1)
@@ -634,6 +666,7 @@ pub(crate) fn start_effects(
             continue;
         }
         let crust = asset.row.crust;
+        let crust_attached = crate::render::vfx::remote::crust_attached(&asset);
         let mut effect = spawn_effect(
             &mut commands,
             &mut assets.meshes,
@@ -644,6 +677,9 @@ pub(crate) fn start_effects(
             id.map(|id| (object, id)),
             scale,
         );
+        if crust_attached {
+            attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
+        }
         if crust && owner_hooks.is_empty() {
             for sim in effect.emitters.drain(..) {
                 commands.entity(sim.mesh_entity).despawn();
@@ -840,6 +876,7 @@ pub(crate) fn start_paperdoll_effects(
                 None,
                 scale,
             );
+            attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
             let items = &effect.asset.effect.items;
             let (hidden, kept): (Vec<_>, Vec<_>) = effect.emitters.drain(..).partition(|sim| {
                 items[sim.item]
@@ -863,8 +900,8 @@ pub(crate) fn start_paperdoll_effects(
     }
 }
 
-/// An effect's nodes spawned on its owner: the whole at the owner's root (its GOB: a crust row's
-/// is attached there too, 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
+/// An effect's nodes spawned on its owner: the whole at the owner (a crust-attached one's is then moved to
+/// the owner's GOB, [`attach_effect_object`] 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
 /// taking their place (`NodeAttachDependency`, 0x0079D690); and each sprite emitter's drawing
 /// under the level's root. `scale` is the model's (its size's ratio, 0x007E9C40).
 #[allow(clippy::too_many_arguments)]
@@ -1430,16 +1467,81 @@ mod tests {
         ecs.get::<ChildOf>(e).expect("a parent").parent()
     }
 
-    /// 0x00543BD0 attaches the effect's whole at the owner's "GOB" node (0x00543C2C-0x00543C92), with crust hooks
-    /// or without: its root is the owner's child.
+    /// The owner's nodes of `names`, each under the node at its `parents` index (the owner itself where none), spawned in
+    /// order; then an effect with a crust hook node spawned on the owner, which holds no hooks, and attached to it.
+    /// Answers the world, the effect, the owner's nodes and the level's root.
+    fn attached_to(names: &[&str], parents: &[Option<usize>]) -> (World, VisualEffect, Vec<Entity>, Entity) {
+        let items = vec![item(None, None), item(Some(0), Some(HOOK))];
+        let (mut ecs, made, owner, _) = attach(items, true, &[]);
+        let mut nodes: Vec<Entity> = Vec::new();
+        for (name, up) in names.iter().zip(parents) {
+            let under = up.map_or(owner, |p| nodes[p]);
+            nodes.push(ecs.spawn((Name::new(name.to_string()), ChildOf(under))).id());
+        }
+        let level_root = ecs.spawn_empty().id();
+        let mut state = bevy::ecs::system::SystemState::<(Commands, Query<&Children>, Query<&Name>)>::new(&mut ecs);
+        {
+            let (mut commands, children, named) = state.get_mut(&mut ecs).expect("the queries");
+            attach_effect_object(&mut commands, &made, &children, &named, level_root);
+        }
+        state.apply(&mut ecs);
+        (ecs, made, nodes, level_root)
+    }
+
+    /// 0x00543C2C-0x00543C92: the effect is attached at the owner's node named "GOB" (the owner's `FindNodeByName`, CALL
+    /// 0x00543C52; the effect's `AttachToObjectNode`, CALL 0x00543C92), not at the owner itself: its root is the GOB
+    /// node's child, wherever the node is under the owner, and its own nodes stay under its root.
     #[test]
     fn attach_effect_object_hangs_the_whole_at_the_owners_gob() {
-        for crust in [false, true] {
-            let (ecs, made, owner, _) = attach(vec![item(None, None), item(Some(0), Some(HOOK))], crust, &[HOOK]);
-            assert_eq!(made.owner, owner);
-            assert_eq!(parent(&ecs, made.root), owner);
-            assert_eq!(parent(&ecs, made.nodes[0]), made.root);
-        }
+        let gob = paragon_core::scene_object::EFFECT_OBJECT_NODE;
+        let (ecs, made, nodes, _) = attached_to(&["body", gob, "spine"], &[None, Some(0), Some(1)]);
+        assert_eq!(parent(&ecs, made.root), nodes[1]);
+        assert_ne!(parent(&ecs, made.root), made.owner);
+        assert_eq!(parent(&ecs, made.nodes[0]), made.root);
+    }
+
+    /// `ObjectNode::FindNodeByName` (0x0055E280) tests a node before its children's subtrees, each in order
+    /// (0x0055E2D0-0x0055E300), without case (0x0055E29F): of two nodes of the name, the one deep in the first child's
+    /// subtree is the attach node, not the owner's later child.
+    #[test]
+    fn attach_effect_object_takes_the_first_gob_depth_first_in_any_case() {
+        // 0 body, 1 spine under body, 2 gob under spine, 3 GOB under the owner.
+        let (ecs, made, nodes, _) = attached_to(&["body", "spine", "gob", "GOB"], &[None, Some(0), Some(1), None]);
+        assert_eq!(parent(&ecs, made.root), nodes[2]);
+    }
+
+    /// An owner with no node named GOB gives a null node, which `AttachToObjectNode` refuses (0x0054D898): the effect is
+    /// attached to nothing, neither the owner nor any node of it.
+    #[test]
+    fn attach_effect_object_without_a_gob_attaches_to_nothing_of_the_owner() {
+        let (ecs, made, nodes, level_root) = attached_to(&["body", "GOBLIN"], &[None, Some(0)]);
+        assert_eq!(parent(&ecs, made.root), level_root);
+        assert_ne!(parent(&ecs, made.root), made.owner);
+        assert!(!nodes.contains(&parent(&ecs, made.root)));
+    }
+
+    /// The attach is given no offsets (the two PUSH 0 at 0x00543C7D and 0x00543C7F): the effect sits on the GOB node
+    /// itself, no translation and no turn from it, and keeps its own scale.
+    #[test]
+    fn attach_effect_object_sits_on_the_gob_with_no_offset() {
+        let gob = paragon_core::scene_object::EFFECT_OBJECT_NODE;
+        let (ecs, made, nodes, _) = attached_to(&[gob], &[None]);
+        assert_eq!(parent(&ecs, made.root), nodes[0]);
+        let at = ecs.get::<Transform>(made.root).unwrap();
+        assert_eq!(at.translation, Vec3::ZERO);
+        assert_eq!(at.rotation, Quat::IDENTITY);
+        assert_eq!(at.scale, Vec3::ONE);
+    }
+
+    /// Both skips of the hook pairing (JZ 0x00543C03, JZ 0x00543C18) land on the lookup at 0x00543C2C: an owner with no
+    /// crust hooks pairs nothing, the effect's hook node bare on its root, and the effect is at the GOB all the same.
+    #[test]
+    fn attach_effect_object_attaches_at_the_gob_where_no_hooks_are_paired() {
+        let gob = paragon_core::scene_object::EFFECT_OBJECT_NODE;
+        let (ecs, made, nodes, _) = attached_to(&[gob], &[None]);
+        assert!(made.extra_nodes.is_empty());
+        assert_eq!(parent(&ecs, made.nodes[1]), made.root);
+        assert_eq!(parent(&ecs, made.root), nodes[0]);
     }
 
     /// Both maps held (0x00543BF8, 0x00543C10): `CrustHookMap::AttachObject` (0x00562FE0) puts the effect's copy i of a

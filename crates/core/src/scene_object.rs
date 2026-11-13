@@ -298,9 +298,72 @@ pub fn trigger_emitter_burst<'a>(
         .map(|(at, _)| at)
 }
 
+/// The name of the owner's node an effect object is attached at (the wide string at 0x00AF83B8, pushed at 0x00543C2C for
+/// the lookup and at 0x00543C67 for the attach).
+pub const EFFECT_OBJECT_NODE: &str = "GOB";
+
+/// `GraphicsStructures::Object::AttachEffectObject` (0x00543BD0): which of the owner's nodes the effect object is attached
+/// at. `names` are the owner's nodes depth first from its root, each node before its children's subtrees in order, as the
+/// owner's `FindNodeByName` (slot 0x10, CALL 0x00543C52: 0x005426A0 from the root node at +0x58, then
+/// `ObjectNode::FindNodeByName` 0x0055E280) walks them: the first named [`EFFECT_OBJECT_NODE`] in any case (`EqualsNoCase`,
+/// 0x0055E29F) is the node, its index answered. The effect's `AttachToObjectNode` (slot 0xF0, CALL 0x00543C92; 0x0054D860)
+/// is given it with no offsets (0x00543C7D, 0x00543C7F), so the effect sits on the node itself. None where no node has the
+/// name: `AttachToObjectNode` refuses a null node (0x0054D898) and the effect object is left attached to nothing.
+///
+/// Before the lookup, where both the owner and the effect object hold a crust hook map (+0x274 of each: 0x00543BF8,
+/// 0x00543C10), the effect's crust hooks are paired with the owner's (`CrustHookMap::AttachObject` 0x00562FE0, CALL
+/// 0x00543C27), which Paragon does as it spawns the effect's nodes; the pairing does not decide the attach.
+///
+/// Left: `SetForceUpdate` (0x00542960, CALL 0x00543C1C) writes the effect's byte +0xEE, and Paragon simulates every
+/// playing effect each frame with no culling of its update to switch off. The null test on the effect (0x00543C05) only
+/// adjusts the pointer: the effect is dereferenced unconditionally at 0x00543C75 and its one caller (`AttachToOwnerModel`
+/// 0x0079D690) passes a model it has tested. The answer is the constant true (0x00543CA5) whatever the attach did, and
+/// Paragon's caller does not branch on it. The two temporary strings, the SEH frame and the cookie are plumbing.
+pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<usize> {
+    names
+        .into_iter()
+        .position(|name| name.eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x00543C2C-0x00543C92: the effect object is attached at the owner's node named GOB (0x00AF83B8), wherever it is
+    /// in the walk.
+    #[test]
+    fn attach_effect_object_attaches_at_the_node_named_gob() {
+        assert_eq!(attach_effect_object([EFFECT_OBJECT_NODE]), Some(0));
+        assert_eq!(
+            attach_effect_object(["root", "spine", EFFECT_OBJECT_NODE, "head"]),
+            Some(2)
+        );
+    }
+
+    /// `ObjectNode::FindNodeByName`'s `EqualsNoCase` (0x0055E29F): the name is matched in any case, and whole: a name
+    /// that only contains GOB is not it.
+    #[test]
+    fn attach_effect_object_matches_gob_in_any_case_and_whole() {
+        assert_eq!(attach_effect_object(["mesh", "gob"]), Some(1));
+        assert_eq!(attach_effect_object(["Gob"]), Some(0));
+        assert_eq!(attach_effect_object(["GOBLIN", "gob_01", "a gob", "gOB"]), Some(3));
+    }
+
+    /// 0x005426A0 -> 0x0055E280: the walk is depth first from the root, so of several nodes named GOB the first in that
+    /// order is the one.
+    #[test]
+    fn attach_effect_object_takes_the_first_gob_in_the_walk() {
+        assert_eq!(attach_effect_object(["root", "GOB", "gob"]), Some(1));
+        assert_eq!(attach_effect_object(["gob", "GOB"]), Some(0));
+    }
+
+    /// 0x0055E302 and 0x0054D898: with no node named GOB there is no node, and the effect object is attached to nothing.
+    #[test]
+    fn attach_effect_object_without_a_gob_attaches_nowhere() {
+        assert_eq!(attach_effect_object(["root", "spine", "GOBX"]), None);
+        assert_eq!(attach_effect_object(std::iter::empty()), None);
+        assert_eq!(attach_effect_object([""]), None);
+    }
 
     /// A shown object's nodes are drawn; either hiding it or flagging it suppressed takes them off, and a change that
     /// touches neither flag leaves the nodes alone (`OnFlagsChanged` 0x005489A0).
