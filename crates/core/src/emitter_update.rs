@@ -1,6 +1,7 @@
 //! A sprite emitter's update (`ObjectNodeEmitterSprite<SpriteParticle>::Update` 0x00552CF0, which the linked emitter
 //! inherits): whether it runs at all, and how its births are shared over the physics shapes it is bound to; and the
-//! target node its blueprint gives it (`ObjectNodeEmitterBlueprint::ResolveTargetNode` 0x00560370).
+//! target node its blueprint gives it (`ObjectNodeEmitterBlueprint::ResolveTargetNode` 0x00560370), and the contact sheet
+//! its node's material is made with (`CreateStandardEmitter` 0x005609E0).
 
 /// The kind (slot 0x34) of a node an emitter may take as its target, an `ObjectNodeEmitterTarget` ("emtg"): the only kind
 /// kept (`CMP EAX, 0x12` at 0x00560399).
@@ -75,9 +76,64 @@ pub fn shape_share(carry: f32, count: u32, volume: f32, total: f32) -> (f32, u32
     }
 }
 
+/// `ObjectNodeEmitterBlueprint::CreateStandardEmitter` (0x005609E0), the part of it a rule decides: the
+/// `mml_vContactSheetParams` its node's new material instance is given. Only an emitter whose flipbook has a type (the
+/// blueprint's byte +0x200, `CMP byte ptr [ESI + 0x200], BL; JZ` at 0x00560C5F) has the parameter set (`SetParameter`
+/// 0x004F3F40, CALL 0x00560CD9), to (columns, rows, rows times columns, 0): the bytes +0x202 and +0x201 as integers
+/// (`FILD` at 0x00560CAA and 0x00560CA2) and their product (`FILD; FIMUL` at 0x00560C8E, stored as a float once). With
+/// none the instance keeps its material's own value (None). Nothing else is made of the counts: a zero is written as it
+/// is. The instance exists only where its material object does (`CreateInstance` 0x004F79E0; `JZ` at 0x00560C59); the
+/// caller makes none otherwise.
+///
+/// The rest of the function is the host's: the node it builds (a mesh emitter where the blueprint has a mesh particle
+/// model, +0x2C0, 0x00560A0E; else a linked one where +0x130 has bit 0x20, 0x00560A29; else a sprite one) is Paragon's
+/// `is_ribbon` and its mesh particles, and the blueprint's numbers copied onto it are read from the blueprint itself.
+pub fn create_standard_emitter(flipbook_type: u32, flipbook_rows: u32, flipbook_columns: u32) -> Option<[f32; 4]> {
+    (flipbook_type != 0).then(|| {
+        [
+            flipbook_columns as f32,
+            flipbook_rows as f32,
+            (f64::from(flipbook_rows) * f64::from(flipbook_columns)) as f32,
+            0.0,
+        ]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CreateStandardEmitter 0x005609E0: the parameter is set only where the flipbook's type byte (+0x200) is not 0
+    /// (`CMP byte ptr [ESI + 0x200], BL; JZ` at 0x00560C5F); a type of 0 leaves the material's own value, whatever the
+    /// counts.
+    #[test]
+    fn create_standard_emitter_0x005609e0_no_flipbook_type_sets_no_contact_sheet() {
+        assert_eq!(create_standard_emitter(0, 4, 2), None);
+        assert_eq!(create_standard_emitter(0, 0, 0), None);
+        assert!(create_standard_emitter(1, 4, 2).is_some());
+        assert!(create_standard_emitter(3, 4, 2).is_some());
+    }
+
+    /// CreateStandardEmitter 0x005609E0: (columns, rows, rows times columns, 0). x is the byte +0x202 (FILD at
+    /// 0x00560CAA, the first float pushed), y the byte +0x201 (0x00560CA2), z their product (0x00560C8E), w 0 (0x00560C72).
+    #[test]
+    fn create_standard_emitter_0x005609e0_the_sheet_is_columns_rows_frames_and_0() {
+        // 3 rows of 5 columns.
+        assert_eq!(create_standard_emitter(1, 3, 5), Some([5.0, 3.0, 15.0, 0.0]));
+        // Swapped, the components swap: columns lead.
+        assert_eq!(create_standard_emitter(1, 5, 3), Some([3.0, 5.0, 15.0, 0.0]));
+        // The largest byte counts: 255 x 255 = 65025, exact.
+        assert_eq!(create_standard_emitter(2, 255, 255), Some([255.0, 255.0, 65025.0, 0.0]));
+    }
+
+    /// CreateStandardEmitter 0x005609E0: the counts are written as they are (0x00560C6B-0x00560CAE have no minimum): a
+    /// zero count gives 0 in its place and in the product, not 1.
+    #[test]
+    fn create_standard_emitter_0x005609e0_zero_counts_are_not_raised_to_1() {
+        assert_eq!(create_standard_emitter(1, 0, 4), Some([4.0, 0.0, 0.0, 0.0]));
+        assert_eq!(create_standard_emitter(1, 4, 0), Some([0.0, 4.0, 0.0, 0.0]));
+        assert_eq!(create_standard_emitter(1, 0, 0), Some([0.0, 0.0, 0.0, 0.0]));
+    }
 
     /// 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.
     #[test]

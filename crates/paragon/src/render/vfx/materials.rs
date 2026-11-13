@@ -70,7 +70,12 @@ impl EffectLibrary {
             assets,
             look,
             &emitter.material,
-            (emitter.flipbook_columns, emitter.flipbook_rows),
+            paragon_core::emitter_update::create_standard_emitter(
+                emitter.flipbook_type,
+                emitter.flipbook_rows,
+                emitter.flipbook_columns,
+            )
+            .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames)),
             tint,
             emitter.use_variation_tint,
         )
@@ -87,14 +92,16 @@ impl EffectLibrary {
         look: &AreaLook,
         object: &str,
     ) -> Option<Handle<DaoVfx>> {
-        match self.material_object(install, definitions, assets, look, object, (1, 1), None, false)? {
+        match self.material_object(install, definitions, assets, look, object, Some(Vec3::ONE), None, false)? {
             VfxMaterial::Sprite(handle) => Some(handle),
             VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => None,
         }
     }
 
-    /// A material object's material, for a sheet of `columns` by `rows` frames (an emitter's; a trail's is 1 by 1), its
-    /// object given `tint` and its node's UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
+    /// A material object's material, its `mml_vContactSheetParams` `sheet` (columns, rows, frames) where its node sets
+    /// them (an emitter's, [`paragon_core::emitter_update::create_standard_emitter`]; a trail's is 1 by 1), and its
+    /// material's own (1 by 1 where it has none) where `sheet` is None; its object given `tint` and its node's
+    /// UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn material_object(
         &mut self,
@@ -103,13 +110,13 @@ impl EffectLibrary {
         assets: &mut VfxAssets,
         look: &AreaLook,
         object: &str,
-        (flipbook_columns, flipbook_rows): (u32, u32),
+        sheet: Option<Vec3>,
         tint: Option<Vec4>,
         use_variation_tint: bool,
     ) -> Option<VfxMaterial> {
         let object = object.to_ascii_lowercase();
         let key = format!(
-            "{object}/{flipbook_columns}x{flipbook_rows}/{:?}/{}",
+            "{object}/{sheet:?}/{:?}/{}",
             set_variation_tint(tint, use_variation_tint, None),
             definitions.detail()
         );
@@ -135,7 +142,14 @@ impl EffectLibrary {
                     .find(|t| t.slot.eq_ignore_ascii_case(slot))
                     .map(|t| t.resource)
             };
-            let (columns, rows) = (flipbook_columns.max(1) as f32, flipbook_rows.max(1) as f32);
+            // The node's sheet, or the material's own value where the node sets none (0x00560C65 skips SetParameter).
+            let sheet = sheet
+                .or_else(|| {
+                    parameter("mml_vContactSheetParams")
+                        .and_then(|v| crate::render::material::vector(&v))
+                        .map(|v| v.truncate())
+                })
+                .unwrap_or(Vec3::ONE);
             if pixel == "distortiongeom.psh" {
                 // DADistortionMask.mat's Particle (DistortionVFX.vsh) and Particle_CS
                 // (DistortionVFX_CS.vsh).
@@ -152,7 +166,7 @@ impl EffectLibrary {
                 let modifiers = texture_of("mml_tDistortionModifiers")
                     .and_then(|m| self.image(install, &mut assets.images, &m))
                     .unwrap_or(white);
-                let sheet = vertex.contains("_cs");
+                let sheet_shader = vertex.contains("_cs");
                 return Ok(VfxMaterial::Distortion(assets.distortions.add(DaoDistortion {
                     params: DaoDistortionParams {
                         params: Vec4::new(
@@ -161,7 +175,7 @@ impl EffectLibrary {
                             number("mml_fdistortion_fade_distance", 50.0).max(1e-3),
                             number("mml_fdistortion_fade_multiplier", 0.0),
                         ),
-                        contact_sheet: Vec4::new(columns, rows, columns * rows, if sheet { 1.0 } else { 0.0 }),
+                        contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
                     },
                     distortion,
                     modifiers,
@@ -197,11 +211,11 @@ impl EffectLibrary {
             let (blank_2d, blank_3d) = self.blanks(&mut assets.images);
             let (decal, volume_decal) = if volume { (blank_2d, read) } else { (read, blank_3d) };
             // The contact sheet's vertex shader takes (columns, rows, columns times rows) from
-            // the emitter's blueprint (0x00560CB7).
-            let sheet = vertex.contains("contactsheet") || vertex.contains("_cs");
+            // the emitter's blueprint where its flipbook has a type (0x00560CB7).
+            let sheet_shader = vertex.contains("contactsheet") || vertex.contains("_cs");
             let mut params = DaoVfxParams {
                 user_colour,
-                contact_sheet: Vec4::new(columns, rows, columns * rows, if sheet { 1.0 } else { 0.0 }),
+                contact_sheet: sheet.extend(if sheet_shader { 1.0 } else { 0.0 }),
                 misc: Vec4::new(
                     0.0,
                     if addv {

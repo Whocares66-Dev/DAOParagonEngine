@@ -901,6 +901,33 @@ mod tests {
         shapes.map(|s| s.iter().map(|w| w.a.x).collect())
     }
 
+    /// CreateStandardEmitter 0x005609E0: a blueprint with a mesh particle model (+0x2C0, 0x00560A0E) is a mesh emitter
+    /// (0x00560080), its link bit (+0x130 bit 0x20) not looked at: linked and meshed is no ribbon.
+    #[test]
+    fn create_standard_emitter_0x005609e0_a_mesh_model_wins_over_the_link() {
+        let mut emitter = Emitter {
+            link_particles_together: true,
+            mesh_particle_model: "fx_rock".into(),
+            ..Default::default()
+        };
+        assert!(!is_ribbon(&emitter));
+        emitter.link_particles_together = false;
+        assert!(!is_ribbon(&emitter));
+    }
+
+    /// CreateStandardEmitter 0x005609E0: with no mesh model, the link bit (0x00560A29) makes a linked sprite node
+    /// (0x005600E0), and its absence a plain sprite node (0x00560140).
+    #[test]
+    fn create_standard_emitter_0x005609e0_without_a_mesh_the_link_makes_a_ribbon() {
+        let mut emitter = Emitter {
+            link_particles_together: true,
+            ..Default::default()
+        };
+        assert!(is_ribbon(&emitter));
+        emitter.link_particles_together = false;
+        assert!(!is_ribbon(&emitter));
+    }
+
     /// 0x00548B66-0x00548C0E: every type-4 emitter of a non-crust effect is born on the followed actor's shapes.
     #[test]
     fn bind_emitters_to_followed_actor_shapes_binds_every_type_4_emitter() {
