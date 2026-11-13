@@ -92,4 +92,30 @@ mod tests {
         assert_eq!(name_or_empty(&Rows, 7), "");
         assert_eq!(name_or_empty(&Rows, 250), "die");
     }
+
+    /// The null stub 0x004137B0 at vtable +0x10 answers "not a creature" for any non-creature object, whatever row it is asked:
+    /// `CCObject::Play` (0x0069B3D0) then never reads the row's Replacement nor asks whether the object has it.
+    #[test]
+    fn a_non_creature_never_asks_for_a_replacement() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let has = |r: i32| {
+            asked.borrow_mut().push(r);
+            r == 110 || r == 120
+        };
+        for row in [100, 0x1_0064, 7] {
+            asked.borrow_mut().clear();
+            assert_eq!(play_target(&Rows, row, false, has), None);
+            assert_eq!(*asked.borrow(), [row], "only the row itself is asked");
+        }
+        // A creature (Stub::ReturnThis 0x0079AF30) lacking the same row does take its replacement, the row masked to 16 bits.
+        assert_eq!(play_target(&Rows, 100, true, |r| r == 110), Some(110));
+        assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
+    }
+
+    /// The stub only matters on the fallback: a non-creature that has the row asked plays it.
+    #[test]
+    fn a_non_creature_plays_a_row_it_has() {
+        assert_eq!(play_target(&Rows, 100, false, |r| r == 100), Some(100));
+        assert_eq!(play_target(&Rows, 250, false, |r| r == 250), Some(250));
+    }
 }

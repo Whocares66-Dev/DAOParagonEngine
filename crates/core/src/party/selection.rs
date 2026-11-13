@@ -414,6 +414,51 @@ mod tests {
         assert_eq!((rows[2].creature, rows[2].state), (OBJECT_INVALID, 0));
     }
 
+    struct Rooms(Vec<(u32, Vec<i32>)>);
+
+    impl Data for Rooms {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn object_rooms(&self, _: &World, o: u32) -> Vec<i32> {
+            self.0
+                .iter()
+                .find(|r| r.0 == o)
+                .map(|r| r.1.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    /// Slot 0x24 is the null stub 0x004137B0 on every class but `CCPlaceable` (0x0079AF30 at 0x00B1C0A8), so an object
+    /// other than a placeable counts by its own room (+0x150) alone: a creature whose room no member stands in is out,
+    /// while a placeable is in by either of its two rooms (+0x6A8, +0x6AC) (0x00637460).
+    #[test]
+    fn only_a_placeable_counts_by_its_two_rooms() {
+        let (w, hero, a, b) = party_of_three();
+        let (creature, placeable) = (900, 901);
+        let data = Rooms(vec![
+            (hero, vec![1]),
+            (a, vec![2]),
+            (b, vec![-1]),
+            (creature, vec![9]),
+            (placeable, vec![9, 5, 2]),
+        ]);
+        assert!(!is_object_in_member_room(&w, &data, creature));
+        assert!(is_object_in_member_room(&w, &data, placeable));
+        // Its own room counts for any object.
+        let own = Rooms(vec![(hero, vec![1]), (a, vec![2]), (creature, vec![2])]);
+        assert!(is_object_in_member_room(&w, &own, creature));
+        // A member's room of -1 is none: an object in room -1 is not in a member's room.
+        let none = Rooms(vec![(hero, vec![1]), (b, vec![-1]), (creature, vec![-1])]);
+        assert!(!is_object_in_member_room(&w, &none, creature));
+    }
+
     /// Figures go to the stage's marks in table order, those without a row last, and creatures with equal keys in the order
     /// they were given (0x0076AE90 sorting by 0x007657C0).
     #[test]
