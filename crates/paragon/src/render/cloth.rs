@@ -625,4 +625,80 @@ mod tests {
         }
         assert!(sheet.places[15].x > 0.05, "{}", sheet.places[15].x);
     }
+
+    /// An app running the cloth's update over a level root, an eye and nothing else.
+    fn world_with(wind: Option<ClothWindBlock>) -> App {
+        let mut app = App::new();
+        app.add_plugins(ClothPlugin)
+            .init_resource::<Time>()
+            .init_resource::<Assets<Mesh>>()
+            .insert_resource(LevelClothWind(wind));
+        app.world_mut().spawn((LevelRoot, GlobalTransform::IDENTITY));
+        app.world_mut().spawn((Camera3d::default(), GlobalTransform::IDENTITY));
+        app
+    }
+
+    /// A cloth node, the banner, at the root.
+    fn spawn_cloth(app: &mut App) -> Entity {
+        let (places, indices) = banner();
+        let cloth = Cloth {
+            material: String::new(),
+            stretching_stiffness: 1.0,
+            bending_stiffness: 0.1,
+            damping: 0.0,
+            density: 1.0,
+            solver_iterations: 5,
+            external_acceleration: [0.0; 3],
+            flags: Cloth::GRAVITY,
+            positions: places.iter().map(|p| p.to_array()).collect(),
+            uvs: vec![[0.0, 0.0]; places.len()],
+            indices,
+            attachments: Vec::new(),
+        };
+        app.world_mut()
+            .spawn((
+                ClothNode::new(&cloth, Handle::default()),
+                GlobalTransform::IDENTITY,
+                InheritedVisibility::VISIBLE,
+            ))
+            .id()
+    }
+
+    fn taken(app: &App, cloth: Entity) -> Option<ClothWindBlock> {
+        app.world()
+            .get::<ClothNode>(cloth)
+            .expect("cloth")
+            .wind
+            .as_ref()
+            .map(|train| train.block)
+    }
+
+    /// `SetWind` (0x005329C0) stores the wind as the world's (+0x4): a cloth sampling the world's wind after it takes
+    /// that wind's numbers.
+    #[test]
+    fn a_cloth_takes_the_wind_set_as_the_worlds() {
+        let mut app = world_with(Some(block()));
+        let cloth = spawn_cloth(&mut app);
+        app.update();
+        assert_eq!(taken(&app, cloth), Some(block()));
+    }
+
+    /// `SetWind` (0x005329C0) re-points every wind proxy (`UpdateWindProxies` 0x005324E0) at the new wind: what
+    /// samples after a later `SetWind` reads the new wind, never the one it replaced.
+    #[test]
+    fn a_later_wind_replaces_the_one_before() {
+        let mut app = world_with(Some(block()));
+        let first = spawn_cloth(&mut app);
+        app.update();
+        let next = ClothWindBlock {
+            world_strength: 3.0,
+            world_direction: [0.0, 1.0, 0.0],
+            ..block()
+        };
+        app.insert_resource(LevelClothWind(Some(next)));
+        app.world_mut().despawn(first);
+        let second = spawn_cloth(&mut app);
+        app.update();
+        assert_eq!(taken(&app, second), Some(next));
+    }
 }
