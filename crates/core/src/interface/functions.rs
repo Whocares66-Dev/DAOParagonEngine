@@ -40,7 +40,8 @@ use crate::vm::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
 use std::sync::Arc;
 
-/// The achievements table (`achievements.gda`, table 268, 0x10C).
+/// The achievements table (`achievements.gda`, table 268, 0x10C): `InitializeOfflineAchievements` 0x00486B80 finds it by the
+/// `PUSH 0x10c` at 0x00486BC5.
 pub(crate) const ACHIEVEMENTS: i32 = 268;
 /// The classes table (`classes.gda`, table 3).
 const CLASSES: i32 = 3;
