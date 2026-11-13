@@ -296,11 +296,13 @@ fn combat_state(world: &World, o: u32) -> i32 {
         .unwrap_or(0)
 }
 
-/// Whether `leader` perceives `follower` (0x00760940: in its perception list).
-fn perceives(world: &World, leader: u32, follower: u32) -> bool {
-    world
-        .get(leader)
-        .is_some_and(|l| l.creature.perceived.contains(&follower))
+/// `PartyFollow::LeaderPerceives` (0x00760940): whether `leader` perceives `follower`, the follower's id in the leader's
+/// perception set (+0xC18); with either missing (a null pointer, 0x00760945-0x0076094F) it is taken as perceived.
+pub fn leader_perceives(world: &World, leader: u32, follower: u32) -> bool {
+    match (world.get(leader), world.get(follower)) {
+        (Some(l), Some(_)) => l.creature.perceived.contains(&follower),
+        _ => true,
+    }
 }
 
 /// Whether a follower is to be moved (0x00760980): past its start distance, and idle, playing an
@@ -361,7 +363,7 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     combat_state(world, leader) != 1
         && combat_state(world, follower) != 1
         && !world.creature_dead(follower)
-        && !perceives(world, leader, follower)
+        && !leader_perceives(world, leader, follower)
 }
 
 /// `PartyFollow::SetCatchUp` (0x00760460): a follower out of combat (its combat state 0) more than 2 m from the leader, in 3-D,
@@ -552,7 +554,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         if distance_2d(spot, here) <= NEAR {
             continue;
         }
-        if perceives(f.world, leader, follower) {
+        if leader_perceives(f.world, leader, follower) {
             // `SetCatchUp` first (0x00761031), before the command's tests: a finished move gets its catch-up too.
             set_catch_up(f.world, leader, follower);
             // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a current
@@ -877,6 +879,66 @@ mod tests {
         let hero = w.hero();
         set_catch_up(&mut w, hero, f[0]);
         assert!((w.party_state.catch_up[&f[0]] - (3.0 - 2.0) / 2.5).abs() < 1e-5);
+    }
+
+    /// No object is ever given this id in these tests' worlds: a null pointer's.
+    const MISSING: u32 = 999_999;
+
+    /// `LeaderPerceives` (0x00760940, Contains 0x00760968; JNZ 0x0076096F): a follower in the leader's perception set
+    /// is perceived.
+    #[test]
+    fn leader_perceives_0x00760940_a_follower_in_its_set() {
+        let (w, f) = party(2, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        assert!(leader_perceives(&w, hero, f[0]));
+        assert!(leader_perceives(&w, hero, f[1]));
+    }
+
+    /// `LeaderPerceives` (0x00760971: Contains' false returned): a follower out of the leader's set is not perceived.
+    #[test]
+    fn leader_perceives_0x00760940_not_a_follower_out_of_its_set() {
+        let (mut w, f) = party(2, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().creature.perceived.retain(|&o| o != f[0]);
+        assert!(!leader_perceives(&w, hero, f[0]));
+        assert!(leader_perceives(&w, hero, f[1]), "the other is still in it");
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        assert!(!leader_perceives(&w, hero, f[1]));
+    }
+
+    /// `LeaderPerceives` (LEA ECX,[ESI+0xC18], ESI the leader, 0x00760962): the leader's set is asked, not the
+    /// follower's.
+    #[test]
+    fn leader_perceives_0x00760940_asks_the_leaders_set() {
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(f[0]).unwrap().creature.perceived.push(hero);
+        assert!(
+            !leader_perceives(&w, hero, f[0]),
+            "only the follower perceives the leader"
+        );
+        assert!(leader_perceives(&w, f[0], hero), "the other way round");
+    }
+
+    /// `LeaderPerceives` (TEST ESI,ESI; JZ 0x00760975): with no leader, the follower is taken as perceived.
+    #[test]
+    fn leader_perceives_0x00760940_with_no_leader_is_true() {
+        let (mut w, f) = party(1, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        assert!(leader_perceives(&w, MISSING, f[0]));
+    }
+
+    /// `LeaderPerceives` (TEST EAX,EAX; JZ 0x00760975): with no follower, it is taken as perceived, though the leader's
+    /// set does not have it.
+    #[test]
+    fn leader_perceives_0x00760940_with_no_follower_is_true() {
+        let (w, _) = party(1, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        assert!(!w.get(hero).unwrap().creature.perceived.contains(&MISSING));
+        assert!(leader_perceives(&w, hero, MISSING));
+        assert!(leader_perceives(&w, MISSING, MISSING));
     }
 
     /// `GetSlotLength` (0x00760520, 0x00760577-0x00760595): a slot in the walking formation is as long as its offset,
