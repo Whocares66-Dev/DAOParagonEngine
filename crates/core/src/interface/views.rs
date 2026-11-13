@@ -195,6 +195,9 @@ pub struct ItemView {
     /// The entry's `GroupSize` (`FilteredGroupedItemView::Entry` +0x68): how many items of a stacking group the list's
     /// entry stands for, set by item_list.rs; 0 on an item not listed.
     pub group_size: i32,
+    /// The ability (item +0x660) and tag (+0xB8) the entry's `AbilityInstance` (`Entry` +0x78) is looked up by: the ones of
+    /// the item of its group `Refresh` walked last (0x007FB9CB, after every item); set by item_list.rs.
+    pub instance_key: (i32, String),
     /// A store holds it in infinite supply.
     pub infinite: bool,
     /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`, 0x007532D0): the equipment slots a rune fits.

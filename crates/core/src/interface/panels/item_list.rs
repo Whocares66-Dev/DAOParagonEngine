@@ -5,6 +5,7 @@
 use super::item_order::sorted;
 use crate::crafting::BASE_ITEM_RECIPE;
 use crate::views::ItemView;
+use crate::world::World;
 
 /// The item lists' filters, keyed as the view's map is (the constructor 0x007FAEB0): the `SetItemListFilter` value of a tab.
 /// `SetFilterByKey` (0x007FBBD0) takes `filters[key]`, which inserts a null filter for an unknown key: [`Self::All`] is
@@ -70,7 +71,8 @@ fn is_crafting_item(item: &ItemView) -> bool {
 /// What `Refresh` makes of a location's items (`items`, in the location's order) for the list's filter and the
 /// location's sort mode. `known_recipes` are the party's learnt recipes (its inventory +0x20C list +0x38), `grouping_off`
 /// the client option `DisableItemGrouping`. Each item returned stands for its entry: its `group_size` is the entry's
-/// `GroupSize`, and it shows as newly acquired if any item of its group is.
+/// `GroupSize`, it shows as newly acquired if any item of its group is (which [`mark_newly_acquired`] writes back to the
+/// world), and its `instance_key` is the ability and tag of its group's item walked last.
 ///
 /// The steps, as read: collect the items the filter accepts, leaving out a recipe (base item 108) whose `RecipeID` the
 /// party knows; walk them from the last to the first, folding an item into the newest entry when its `StackingGroupID` is
@@ -90,18 +92,39 @@ pub fn refresh(
         .filter(|i| filter.accepts(i) && !(i.base_item == BASE_ITEM_RECIPE && known_recipes.contains(&i.recipe)))
     {
         let group = item.stacking_group;
+        // Whichever branch, the newest entry's AbilityInstance is then looked up by this item's ability and tag.
+        let key = (item.ability, item.tag.clone());
         match entries.last_mut() {
             Some(newest) if group != 0 && group == last && !grouping_off => {
                 newest.group_size += 1;
                 newest.newly_acquired |= item.newly_acquired;
+                newest.instance_key = key;
             }
             _ => {
                 last = group;
-                entries.push(ItemView { group_size: 1, ..item });
+                entries.push(ItemView {
+                    group_size: 1,
+                    instance_key: key,
+                    ..item
+                });
             }
         }
     }
     sorted(entries, sort)
+}
+
+/// What `Refresh` (0x007FB570) writes back to the items: an item folded into an entry that is newly acquired (item +0x620,
+/// 0x007FB842) makes the entry's own item newly acquired (`GetItemById` of the entry's `Item`, its +0x620 set to 1,
+/// 0x007FB8CF), so the flag is the world item's, which the save keeps and `ClearNewlyAcquiredFlag` clears. `entries` are
+/// [`refresh`]'s, whose `newly_acquired` is already that; an entry whose item is gone is skipped (0x007FB8BC).
+pub fn mark_newly_acquired(world: &mut World, entries: &[ItemView]) {
+    for e in entries.iter().filter(|e| e.newly_acquired) {
+        if let Some(i) = world.get_mut(e.id).and_then(|o| o.item.as_mut())
+            && !i.newly_acquired
+        {
+            i.newly_acquired = true;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +189,141 @@ mod tests {
         assert_eq!(ids(&refresh(all.clone(), ItemFilter::from_key(1), &[], 2, false)), [1]);
         assert_eq!(ids(&refresh(all.clone(), ItemFilter::from_key(2), &[], 2, false)), [2]);
         assert_eq!(refresh(all, ItemFilter::from_key(99), &[], 2, false).len(), 2);
+    }
+
+    /// A view with no filter (+0x5C null, 0x007FB67A) lists every item; a tab's filter keeps only what it accepts.
+    #[test]
+    fn a_list_holds_only_what_its_filter_accepts() {
+        let plot = ItemView {
+            id: 1,
+            plot: true,
+            ..Default::default()
+        };
+        let all = vec![plot, item(2, 0)];
+        assert_eq!(ids(&refresh(all.clone(), ItemFilter::All, &[], 2, false)), [2, 1]);
+        assert_eq!(ids(&refresh(all, ItemFilter::Plot, &[], 2, false)), [1]);
+    }
+
+    /// Base item 108 (+0x4EC, 0x007FB6A2) with a RecipeID (+0x670) the party knows is left out; a recipe it does not know,
+    /// or another base item with that RecipeID, is listed.
+    #[test]
+    fn only_a_known_recipe_is_left_out() {
+        let recipe = |id, base, r| ItemView {
+            id,
+            base_item: base,
+            recipe: r,
+            ..Default::default()
+        };
+        let items = vec![
+            recipe(1, BASE_ITEM_RECIPE, 5),
+            recipe(2, BASE_ITEM_RECIPE, 6),
+            recipe(3, BASE_ITEM_RECIPE + 1, 5),
+        ];
+        assert_eq!(ids(&refresh(items, ItemFilter::All, &[5], 2, false)), [3, 2]);
+    }
+
+    /// The walk is from the location's last item to its first (0x007FB7A4): a mode other than 0 or 1 leaves that order.
+    #[test]
+    fn unsorted_the_list_is_the_location_reversed() {
+        let items = vec![item(1, 0), item(2, 0), item(3, 0)];
+        assert_eq!(ids(&refresh(items.clone(), ItemFilter::All, &[], 2, false)), [3, 2, 1]);
+        assert_eq!(ids(&refresh(items, ItemFilter::All, &[], 7, false)), [3, 2, 1]);
+    }
+
+    /// An item folds into the newest entry when its group is not 0, equals the group that entry was made by, and grouping
+    /// is not off (0x007FB7CC..0x007FB7E1); the entry's GroupSize counts it (0x007FB83D) and its Item stays the item that
+    /// made it (the location's last of the run).
+    #[test]
+    fn an_item_folds_into_the_newest_entry_of_its_group() {
+        let items = vec![item(1, 4), item(2, 4), item(3, 4), item(4, 0), item(5, 0)];
+        let out = refresh(items.clone(), ItemFilter::All, &[], 2, false);
+        assert_eq!(ids(&out), [5, 4, 3]);
+        assert_eq!(out.iter().map(|i| i.group_size).collect::<Vec<_>>(), [1, 1, 3]);
+        let off = refresh(items, ItemFilter::All, &[], 2, true);
+        assert_eq!(ids(&off), [5, 4, 3, 2, 1]);
+        assert!(off.iter().all(|i| i.group_size == 1));
+    }
+
+    /// Only a run folds: the group compared is the newest entry's (0x007FB944), so an item of a group after one of another
+    /// group starts its own entry.
+    #[test]
+    fn only_consecutive_items_of_a_group_fold() {
+        let out = refresh(vec![item(1, 4), item(2, 9), item(3, 4)], ItemFilter::All, &[], 2, false);
+        assert_eq!(ids(&out), [3, 2, 1]);
+        assert!(out.iter().all(|i| i.group_size == 1));
+    }
+
+    /// A folded item that is newly acquired (+0x620, 0x007FB848) makes the entry's own item newly acquired in the world
+    /// (0x007FB8CF); an entry no new item folded into is left as it is, and an entry whose item is gone is skipped.
+    #[test]
+    fn a_new_folded_item_marks_the_entrys_item_new_in_the_world() {
+        let mut world = World::default();
+        let add = |w: &mut World, new: bool| {
+            let id = w.add(crate::ObjectType::Item, "gem", "gem", crate::OBJECT_INVALID, [0.0; 3]);
+            let mut data = crate::ItemData::of(&crate::ItemTemplate::default());
+            data.newly_acquired = new;
+            w.get_mut(id).unwrap().item = Some(data);
+            id
+        };
+        let (older, newest, alone) = (add(&mut world, true), add(&mut world, false), add(&mut world, false));
+        let view = |w: &World, id: u32, group| ItemView {
+            id,
+            stacking_group: group,
+            newly_acquired: w.get(id).unwrap().item.as_ref().unwrap().newly_acquired,
+            ..Default::default()
+        };
+        let items = vec![view(&world, older, 3), view(&world, newest, 3), view(&world, alone, 0)];
+        let mut out = refresh(items, ItemFilter::All, &[], 2, false);
+        out.push(ItemView {
+            id: 999,
+            newly_acquired: true,
+            ..Default::default()
+        });
+        mark_newly_acquired(&mut world, &out);
+        let new = |id: u32| world.get(id).unwrap().item.as_ref().unwrap().newly_acquired;
+        assert!(new(newest));
+        assert!(new(older));
+        assert!(!new(alone));
+    }
+
+    /// The entry's AbilityInstance is set after every item from that item's ability (+0x660) and tag (+0xB8)
+    /// (0x007FB9CB): a group's is that of its item walked last, the location's first of the run.
+    #[test]
+    fn an_entrys_instance_is_looked_up_by_its_groups_last_walked_item() {
+        let with = |id, ability, tag: &str| ItemView {
+            id,
+            stacking_group: 4,
+            ability,
+            tag: tag.into(),
+            ..Default::default()
+        };
+        let out = refresh(
+            vec![with(1, 7, "first"), with(2, 8, "second")],
+            ItemFilter::All,
+            &[],
+            2,
+            false,
+        );
+        assert_eq!(ids(&out), [2]);
+        assert_eq!(out[0].instance_key, (7, "first".to_owned()));
+        let alone = refresh(vec![with(3, 9, "own")], ItemFilter::All, &[], 2, false);
+        assert_eq!(alone[0].instance_key, (9, "own".to_owned()));
+    }
+
+    /// After the walk the list is sorted by the location's mode (0x007FBA65): 0 by type (0x007FBAF3, InvSubgroup first),
+    /// 1 by name (0x007FBAB0), anything else not sorted.
+    #[test]
+    fn the_list_is_sorted_by_the_locations_mode() {
+        let with = |id, sub_group, name: &str| ItemView {
+            id,
+            sub_group,
+            name: name.into(),
+            ..Default::default()
+        };
+        let items = vec![with(1, 2, "b"), with(2, 1, "c"), with(3, 3, "a")];
+        assert_eq!(ids(&refresh(items.clone(), ItemFilter::All, &[], 0, false)), [2, 1, 3]);
+        assert_eq!(ids(&refresh(items.clone(), ItemFilter::All, &[], 1, false)), [3, 1, 2]);
+        assert_eq!(ids(&refresh(items, ItemFilter::All, &[], 2, false)), [3, 2, 1]);
     }
 
     #[test]

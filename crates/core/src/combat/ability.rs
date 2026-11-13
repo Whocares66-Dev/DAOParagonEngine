@@ -850,16 +850,35 @@ pub fn ability_pending(
 /// by the ability alone (`AbilityInstance::FindInList`). Type 4, an item's ability, is the creature's item-ability instances (the
 /// party's `item_abilities`); the others are the abilities the creature has. Whether one was found.
 pub fn find_instance(world: &World, data: Option<&dyn Data>, who: u32, ability: i32) -> bool {
+    find_instance_for(world, data, who, ability, "").is_some()
+}
+
+/// `CreatureAbilities::FindInstance(ability, tag)` (0x0062AF90) with an item's tag: as [`find_instance`], the list walked by
+/// `AbilityInstance::FindInList` for the ability and the tag (equal without case; an empty tag takes the ability's first).
+/// The creature's own abilities have instances with no tag, so a tag finds none of them. The instance found is given by its
+/// `SourceItem` (+0xB8): an item instance's item, `OBJECT_INVALID` for one of the creature's own abilities.
+fn find_instance_for(world: &World, data: Option<&dyn Data>, who: u32, ability: i32, tag: &str) -> Option<u32> {
     let kind = data
         .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
         .unwrap_or(0);
     if kind == 0 {
-        return false;
+        return None;
     }
     if kind == ITEM_TYPE {
-        return crate::party::item_abilities::instance_of(world, who, ability, "").is_some();
+        return crate::party::item_abilities::instance_of(world, who, ability, tag).map(|i| i.item);
     }
-    world.get(who).is_some_and(|o| o.abilities.contains(&ability))
+    (tag.is_empty() && world.get(who).is_some_and(|o| o.abilities.contains(&ability)))
+        .then_some(crate::vm::value::OBJECT_INVALID)
+}
+
+/// `CCCreatureStats::GetAbilityGuiInfo` (0x00719A70): the instance `FindInstance` finds for the ability and tag (as
+/// [`find_instance`], with the tag), by its `SourceItem`; none for stats without their `CreatureAbilities` (the party data,
+/// +0x1B4 null, 0x00719A78).
+pub fn get_ability_gui_info(world: &World, data: Option<&dyn Data>, who: u32, ability: i32, tag: &str) -> Option<u32> {
+    if !crate::interface::quickbar::has_party_data(world, who) {
+        return None;
+    }
+    find_instance_for(world, data, who, ability, tag)
 }
 
 /// `CSSubActionHandler::QueueAimFireIfSeen`'s test (0x007A4DD0): whether the caster sees what the use is aimed at, which decides that
@@ -2203,6 +2222,44 @@ mod item_tests {
         // At a point with no target: target -1, which an ability without the ground bit does not take.
         let why = use_with(&mut world, hero, item, Some(POULTICE), Some([1.0, 2.0, 0.0])).unwrap_err();
         assert!(why.contains("not valid"), "{why}");
+    }
+
+    /// `GetAbilityGuiInfo` (0x00719A70), which `Refresh` (0x007FB9CB) gives each entry as its AbilityInstance: none for a
+    /// creature without party data (+0x1B4 null, 0x00719A78); else `FindInstance` (0x0062AF90) for the ability and the
+    /// item's tag, an item ability's instance being the one of that tag, given by its SourceItem.
+    #[test]
+    fn an_entrys_ability_instance_is_the_creatures_for_the_items_ability_and_tag() {
+        let (mut world, hero, item) = scene(1);
+        let data: Option<&dyn Data> = Some(&ItemRows);
+        world.party_state.item_abilities.insert(
+            hero,
+            vec![crate::party::item_abilities::ItemInstance {
+                ability: POULTICE,
+                tag: "gen_im_cns_pot_hlt_01".into(),
+                item,
+            }],
+        );
+        assert_eq!(
+            get_ability_gui_info(&world, data, hero, POULTICE, "gen_im_cns_pot_hlt_01"),
+            None,
+            "no party data"
+        );
+        world.interface.quickbars.entry(hero).or_default();
+        assert_eq!(
+            get_ability_gui_info(&world, data, hero, POULTICE, "gen_im_cns_pot_hlt_01"),
+            Some(item)
+        );
+        assert_eq!(
+            get_ability_gui_info(&world, data, hero, POULTICE, "GEN_IM_CNS_POT_HLT_01"),
+            Some(item),
+            "tags compare without case"
+        );
+        assert_eq!(
+            get_ability_gui_info(&world, data, hero, POULTICE, "other"),
+            None,
+            "another tag's instance"
+        );
+        assert_eq!(get_ability_gui_info(&world, data, hero, 5, ""), None, "no AbilityType");
     }
 }
 

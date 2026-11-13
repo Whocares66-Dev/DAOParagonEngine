@@ -1191,7 +1191,7 @@ fn announce_selection_change(mut world: ResMut<ScriptWorld>, mut changed: Messag
 fn refresh_tree(
     mut selection_changes: MessageReader<SelectionChanged>,
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     talks: Res<Talks>,
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
@@ -1732,6 +1732,59 @@ fn refresh_tree(
             slot
         })
         .collect();
+    // GUIInventory's backpack view's entries' `AbilityInstance` (`Refresh` 0x007FB9CB): the selected character's instance
+    // (`GetAbilityGuiInfo` 0x00719A70) for each entry's ability and tag, read as the quickbar's slots read theirs.
+    let instances = tree
+        .backpack_items
+        .iter()
+        .map(|e| {
+            let (ability, tag) = (e.instance_key.0, e.instance_key.1.as_str());
+            let source = paragon_core::get_ability_gui_info(
+                w,
+                Some(&data as &dyn paragon_core::Data),
+                selected_id,
+                ability,
+                tag,
+            )?;
+            let mut slot = cache
+                .entry(ability)
+                .or_insert_with(|| ability_slot(&install.0, &talks, ability))
+                .clone();
+            if let Some(view) = item_view(w, &install.0, &talks, &mut item_names, source) {
+                slot.icon = view.icon.clone();
+                slot.ref_template = w.get(source).map(|o| o.resref.clone()).unwrap_or_default();
+                slot.source = Some(view);
+            }
+            slot.cooling = cooling(ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
+            let error = w
+                .interface
+                .quickbars
+                .get(&selected_id)
+                .map_or(-1, |bar| bar.error(ability, tag));
+            slot.unusable = error != -1;
+            slot.error = error;
+            slot.status = w.get(selected_id).map_or(0, |o| o.creature.ability_status(ability));
+            Some(slot)
+        })
+        .collect();
+    tree.backpack_instances = instances;
+    // `Refresh`'s write back (0x007FB8CF): an entry newly acquired through an item folded into it makes its own item so.
+    let marked: Vec<crate::ui::tree::ItemView> = tree
+        .backpack_items
+        .iter()
+        .chain(tree.container.iter().flat_map(|c| &c.items))
+        .chain(tree.store.iter().flat_map(|s| &s.items))
+        .filter(|e| {
+            e.newly_acquired
+                && w.get(e.id)
+                    .and_then(|o| o.item.as_ref())
+                    .is_some_and(|i| !i.newly_acquired)
+        })
+        .cloned()
+        .collect();
+    if !marked.is_empty() && !fake_loot() {
+        paragon_core::panels::item_list::mark_newly_acquired(&mut world.0, &marked);
+    }
 }
 
 /// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.
@@ -1936,6 +1989,7 @@ fn item_view(
         stacking_group: data.props.stacking_group as i32,
         recipe: data.props.crafting_recipe,
         group_size: 0,
+        instance_key: Default::default(),
         infinite: data.props.infinite,
         rune_mask: base.rune_mask,
         runes: data

@@ -192,6 +192,11 @@ pub struct Tree {
     pub backpack: (usize, usize),
     /// The party's backpack as the inventory's right page lists it (`GUIInventory.PartyBackpackView`), while the panel is up.
     pub backpack_items: Vec<ItemView>,
+    /// Each of `backpack_items`' entries' `AbilityInstance` in `GUIInventory.PartyBackpackView`, none for null: the instance
+    /// of the selected character (the view's creature, `SetCreatureId` 0x007FBBF0 from GUIInventory's
+    /// `SelectedGUICharacterChangedMessage` 0x007319E0) for the entry's `instance_key` (`Refresh` 0x007FB9CB). The store's
+    /// and the container's views have no creature, so their entries' instance is null (0x007FBA35).
+    pub backpack_instances: Vec<Option<Slot>>,
     /// `Party.Money.Total`, in copper.
     pub money: i32,
     /// `ClientOptions.GameOptions.SubtitlesLevel`, DragonAge.ini's: 0 shows a voiced line's text only once its voice is over.
@@ -876,10 +881,20 @@ impl Tree {
                         .join(","),
                 ),
                 ["PartyBackpackView", n, tail @ ..] | ["PartyPlotItemsView", n, tail @ ..] => {
-                    let item = self.backpack_items.get(n.parse::<usize>().ok()?)?;
+                    let at = n.parse::<usize>().ok()?;
+                    let item = self.backpack_items.get(at)?;
+                    // Only the backpack's view has the creature (GUIInventory +0x1FC, 0x007319E0).
+                    let instance = self
+                        .backpack_instances
+                        .get(at)
+                        .and_then(Option::as_ref)
+                        .filter(|_| rest.first() == Some(&"PartyBackpackView"));
                     match tail {
                         ["GroupSize"] => Some(item.group_size.max(1).to_string()),
-                        ["AbilityInstance"] => Some("0".into()),
+                        // The pointer's text as the quickbar's `QuickSlots.<n>` answers it: the instance's ability, 0
+                        // for null.
+                        ["AbilityInstance"] => Some(instance.map_or(0, |s| s.ability).to_string()),
+                        ["AbilityInstance", field @ ..] => self.slot(instance?, field),
                         ["Item", field @ ..] => item.field(field),
                         _ => None,
                     }
@@ -1630,6 +1645,39 @@ mod tests {
     use paragon_core::panels::item_list::{ItemFilter, refresh};
 
     /// The backpack list `Refresh` (0x007FB570) makes of `items`, each entry built by `Entry::Entry` (0x007F8800).
+    /// Only GUIInventory's backpack view has a creature (`SetCreatureId` 0x007FBBF0 from 0x007319E0), so only its entries
+    /// hold an instance (`Refresh` 0x007FB9CB); the store's and the plot items' views have none (0x007FBA35).
+    #[test]
+    fn only_the_inventorys_backpack_view_shows_the_entrys_instance() {
+        let mut tree = backpack(vec![stacked(5, 0)]);
+        tree.backpack_instances = vec![Some(Slot {
+            ability: 7,
+            status: 1,
+            ..Slot::default()
+        })];
+        assert_eq!(
+            tree.get("GUIInventory.PartyBackpackView.0.AbilityInstance").as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            tree.get("GUIInventory.PartyBackpackView.0.AbilityInstance.Status")
+                .as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            tree.get("GUIInventory.PartyPlotItemsView.0.AbilityInstance").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            tree.get("GUIInventory.PartyPlotItemsView.0.AbilityInstance.Status"),
+            None
+        );
+        assert_eq!(
+            tree.get("GUIStore.PartyBackpackView.0.AbilityInstance").as_deref(),
+            Some("0")
+        );
+    }
+
     fn backpack(items: Vec<ItemView>) -> Tree {
         Tree {
             backpack_items: refresh(items, ItemFilter::All, &[], 2, false),
@@ -1683,9 +1731,9 @@ mod tests {
     }
 
     /// `Entry::Entry` (0x007F8800) builds its `AbilityInstance` member (+0x78, 0x00498650) from the 0 stored at
-    /// 0x007F8879: a null pointer, read as 0, whatever the item.
+    /// 0x007F8879: a null pointer, read as 0, which `Refresh` leaves null where it finds no instance.
     #[test]
-    fn an_entrys_ability_instance_is_null() {
+    fn an_entrys_ability_instance_is_null_until_one_is_found() {
         let tree = backpack(vec![stacked(5, 0), stacked(6, 9)]);
         for n in 0..2 {
             assert_eq!(
