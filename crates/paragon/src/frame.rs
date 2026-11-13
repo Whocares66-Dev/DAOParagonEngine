@@ -89,6 +89,29 @@ impl Plugin for FrameOrderPlugin {
     }
 }
 
+/// The longest frame the world timer steps: the float at 0x00AE7BD8 (0.1 s) that `EC::WorldTimer::Update` (0x00A358F0)
+/// takes in the frame's place when the frame is not below the double at 0x00AE7D70 (0.1).
+pub const WORLD_FRAME_MAX: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The world's clock as the app starts it (`EC::WorldTimer::Update` 0x00A358F0): at speed 1, a frame of at most
+/// [`WORLD_FRAME_MAX`], so below 10 fps the world runs slow rather than leaping. Bevy's own cap is 0.25 s; `TimePlugin`
+/// keeps a `Time<Virtual>` already there.
+pub fn world_clock() -> Time<Virtual> {
+    Time::<Virtual>::from_max_delta(WORLD_FRAME_MAX)
+}
+
+/// The world timer's speed (+0x54), which `EC::WorldTimer::Update` (0x00A358F0) multiplies the frame by after capping it
+/// (0x00A3593E the cap, 0x00A35963 the product): a long frame steps [`WORLD_FRAME_MAX`] times the speed. Bevy scales the
+/// frame first and caps the product, so the clock's cap is kept at the speed's share of [`WORLD_FRAME_MAX`], which gives the
+/// same step. At speed 0 every step is 0 and the cap, which Bevy refuses at zero, is left as it was.
+pub fn set_world_speed(time: &mut Time<Virtual>, speed: f32) {
+    time.set_relative_speed(speed);
+    let cap = WORLD_FRAME_MAX.mul_f64(f64::from(speed));
+    if !cap.is_zero() {
+        time.set_max_delta(cap);
+    }
+}
+
 /// The game's time scale for the frame (`CClientExoApp::FrameUpdate` 0x005D7560, after the mode's update): the fade advances by
 /// the frame's real seconds, none while the game is paused; a value of 0 or more is the world timer's speed (+0x54, which its
 /// next `Advance` takes: Bevy's relative speed, applied at the next `First`), and the animation manager's scale, which
@@ -98,7 +121,7 @@ pub fn step_time_scale(scale: &mut paragon_core::time_scale::TimeScale, time: &m
     scale.advance(if paused { 0.0 } else { real });
     let current = scale.current();
     if current >= 0.0 && time.relative_speed() != current {
-        time.set_relative_speed(current);
+        set_world_speed(time, current);
     }
     paragon_core::time_scale::animation_step(real, current, paused)
 }
@@ -122,6 +145,7 @@ fn animation_time_out(mut time: ResMut<Time>, mut kept: ResMut<WorldTime>) {
 mod tests {
     use super::*;
     use paragon_core::time_scale::TimeScale;
+    use std::time::Duration;
 
     #[derive(Resource, Default)]
     struct Log(Vec<&'static str>);
@@ -231,6 +255,126 @@ mod tests {
         assert!((step_time_scale(&mut scale, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
         scale.set_time_scale(-0.5, 0.0, None);
         assert!((step_time_scale(&mut scale, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
+    }
+
+    /// The world's clock as the app starts it and the machine's, which has been read once.
+    fn clocks() -> (Time<Virtual>, Time<Real>) {
+        let mut real = Time::<Real>::default();
+        real.update_with_duration(Duration::ZERO);
+        (world_clock(), real)
+    }
+
+    /// A frame `micros` after the last: the machine's clock read and the world's stepped, as Bevy's `First` does. Answers
+    /// the world's step.
+    fn frame(world: &mut Time<Virtual>, real: &mut Time<Real>, micros: u64) -> Duration {
+        real.update_with_duration(Duration::from_micros(micros));
+        bevy::time::update_virtual_time(&mut Time::default(), world, real);
+        world.delta()
+    }
+
+    /// 0x00A358F6: a frozen timer answers 0 and its total stands, paused (the virtual clock) or held (the world's `now`).
+    #[test]
+    fn a_frozen_world_timer_steps_nothing_and_its_total_stands() {
+        let (mut clock, mut real) = clocks();
+        frame(&mut clock, &mut real, 16_000);
+        clock.pause();
+        assert_eq!(frame(&mut clock, &mut real, 16_000), Duration::ZERO);
+        assert_eq!(frame(&mut clock, &mut real, 700_000), Duration::ZERO);
+        assert_eq!(clock.elapsed(), Duration::from_micros(16_000));
+
+        // Held (a cutscene): the clock goes on and the world's time does not.
+        let (mut clock, mut real) = clocks();
+        let mut world = paragon_core::World::default();
+        frame(&mut clock, &mut real, 16_000);
+        world.tick(clock.elapsed_secs_f64());
+        let stood = world.now;
+        world.set_held(true);
+        frame(&mut clock, &mut real, 16_000);
+        world.tick(clock.elapsed_secs_f64());
+        assert_eq!(world.now, stood);
+    }
+
+    /// 0x00A35931, 0x00A3595A: the frame is the clock's time since the last update's reading, each update's reading being
+    /// where the next is measured from.
+    #[test]
+    fn the_world_timer_steps_the_time_since_its_last_reading() {
+        let (mut clock, mut real) = clocks();
+        assert_eq!(frame(&mut clock, &mut real, 16_000), Duration::from_micros(16_000));
+        assert_eq!(frame(&mut clock, &mut real, 33_333), Duration::from_micros(33_333));
+        assert_eq!(frame(&mut clock, &mut real, 1), Duration::from_micros(1));
+        assert_eq!(frame(&mut clock, &mut real, 0), Duration::ZERO);
+    }
+
+    /// 0x00A3593E to 0x00A35950: a frame of 0.1 s (0x00AE7BD8) or more steps as 0.1 s; one below it is kept whole.
+    #[test]
+    fn a_long_frame_steps_the_world_by_the_cap() {
+        let (mut clock, mut real) = clocks();
+        assert_eq!(frame(&mut clock, &mut real, 500_000), WORLD_FRAME_MAX);
+        assert_eq!(frame(&mut clock, &mut real, 60_000_000), WORLD_FRAME_MAX);
+        assert_eq!(frame(&mut clock, &mut real, 100_000), WORLD_FRAME_MAX);
+        assert_eq!(frame(&mut clock, &mut real, 99_999), Duration::from_micros(99_999));
+    }
+
+    /// 0x00A3595D to 0x00A35963: the step is the capped frame times the speed (+0x54), the cap taken before the product:
+    /// a 150 ms frame at half speed steps 50 ms, not 75, and an 80 ms frame at double speed steps 160 ms, not 100.
+    #[test]
+    fn the_world_steps_the_capped_frame_times_the_speed() {
+        let (mut clock, mut real) = clocks();
+        set_world_speed(&mut clock, 0.5);
+        assert_eq!(frame(&mut clock, &mut real, 20_000), Duration::from_millis(10));
+        assert_eq!(frame(&mut clock, &mut real, 150_000), WORLD_FRAME_MAX / 2);
+        assert_eq!(frame(&mut clock, &mut real, 2_000_000), WORLD_FRAME_MAX / 2);
+        set_world_speed(&mut clock, 2.0);
+        assert_eq!(frame(&mut clock, &mut real, 80_000), Duration::from_millis(160));
+        assert_eq!(frame(&mut clock, &mut real, 150_000), WORLD_FRAME_MAX * 2);
+        // Speed 0 steps nothing, and the speed after it caps as its own.
+        set_world_speed(&mut clock, 0.0);
+        assert_eq!(frame(&mut clock, &mut real, 150_000), Duration::ZERO);
+        set_world_speed(&mut clock, 1.0);
+        assert_eq!(frame(&mut clock, &mut real, 150_000), WORLD_FRAME_MAX);
+    }
+
+    /// 0x00A3595D: the speed is the one stored before the update (`FrameUpdate` 0x005D7560 stores it after the frame's
+    /// `Advance`), so a speed set in a frame leaves that frame's step and scales the next, a long one from the cap.
+    #[test]
+    fn a_speed_set_in_a_frame_scales_the_world_from_the_next() {
+        let (mut clock, mut real) = clocks();
+        let mut scale = TimeScale::default();
+        scale.acquire(7);
+        scale.animation_event("0.5", 7);
+        assert_eq!(frame(&mut clock, &mut real, 16_000), Duration::from_micros(16_000));
+        step_time_scale(&mut scale, &mut clock, 0.016);
+        let speed = f64::from(scale.current());
+        assert!(speed < 1.0);
+        assert_eq!(
+            clock.delta(),
+            Duration::from_micros(16_000),
+            "the frame stepped already"
+        );
+        assert_eq!(
+            frame(&mut clock, &mut real, 16_000),
+            Duration::from_micros(16_000).mul_f64(speed)
+        );
+        step_time_scale(&mut scale, &mut clock, 0.0);
+        assert_eq!(frame(&mut clock, &mut real, 400_000), WORLD_FRAME_MAX.mul_f64(speed));
+    }
+
+    /// 0x00A35972: each step is added to the timer's total, which the world's time is read from (`World::tick`).
+    #[test]
+    fn the_worlds_steps_add_up_to_its_total() {
+        let (mut clock, mut real) = clocks();
+        let mut world = paragon_core::World::default();
+        let mut total = Duration::ZERO;
+        for micros in [16_000, 250_000, 8_000] {
+            total += frame(&mut clock, &mut real, micros);
+            assert_eq!(clock.elapsed(), total);
+            world.tick(clock.elapsed_secs_f64());
+            assert_eq!(world.now, total.as_secs_f64());
+        }
+        assert_eq!(
+            total,
+            Duration::from_micros(16_000) + WORLD_FRAME_MAX + Duration::from_micros(8_000)
+        );
     }
 
     /// The animation's cap is 0.1 s (0xAE7D70) and the world's is too (0xAE7BD8): a long frame steps both by 0.1 s.
