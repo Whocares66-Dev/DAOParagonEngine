@@ -61,6 +61,33 @@ pub(crate) fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) 
     }
 }
 
+/// The sphere's yaw span in degrees (the double at 0x00AF2658, `FMUL` at 0x0053E420).
+const SPHERE_YAW_SPAN: f64 = 360.0;
+/// The sphere's pitch span in degrees (the double at 0x00AF7ED8, `FMUL` at 0x0053E436).
+const SPHERE_PITCH_SPAN: f64 = 180.0;
+
+/// `GraphicsStructures::SpawnVolumeSphere::Sample` (0x0053E380): the radius (+0x4), times a draw u within (crowding the
+/// centre); then a yaw of u * 360 and a pitch of u * 180 degrees (crowding the poles), each product rounded to a float,
+/// turn unit z (`Quaternion::FromYawPitchRoll` 0x004EE200 with no roll, `RotateVector` 0x004CB6D0, `Vector3::Normalized`
+/// 0x00451A30). The point is that unit vector times the radius; the normal is it, its negation when inverted, or unit z
+/// without NormalsAsDirection.
+fn spawn_volume_sphere_sample(
+    v: &daolib_sys::SpawnVolume,
+    random: &mut Lcg,
+    as_direction: impl Fn(Vec3) -> Vec3,
+) -> (Vec3, Vec3) {
+    use paragon_core::angle;
+    let mut r = v.radius;
+    if v.within {
+        r *= random.u();
+    }
+    let yaw = (f64::from(random.u()) * SPHERE_YAW_SPAN) as f32;
+    let pitch = (f64::from(random.u()) * SPHERE_PITCH_SPAN) as f32;
+    let turn = paragon_core::animation::quat::Quat::from_yaw_pitch_roll(yaw, pitch, 0.0);
+    let n = Vec3::from_array(angle::normalized(turn.rotate(angle::UNIT_Z)));
+    (n * r, as_direction(n))
+}
+
 /// A point of an emitter's spawn volume and its normal, in the emitter's space, as each shape's
 /// sampler draws them (slot 2, called from 0x00560010; lib-agent-2's reading): none of them is
 /// uniform over its volume or surface, and the formulas are kept so. u is in [0, 1], s in
@@ -72,18 +99,7 @@ fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) 
         (true, true) => -n,
     };
     match v.kind {
-        // The sphere (0x0053E380): the radius, times u within (crowding the centre); yaw u * 360,
-        // pitch u * 180 (crowding the poles).
-        1 => {
-            let mut r = v.radius;
-            if v.within {
-                r *= random.u();
-            }
-            let a = random.u() * std::f32::consts::TAU;
-            let b = random.u() * std::f32::consts::PI;
-            let n = (Quat::from_rotation_z(a) * Quat::from_rotation_x(b) * Vec3::Z).normalize_or(Vec3::Z);
-            (n * r, as_direction(n))
-        }
+        1 => spawn_volume_sphere_sample(v, random, as_direction),
         // The cylinder's side (0x0053E540), centred on the node along its axis (unnormalized: its
         // length scales the height).
         2 => {
@@ -307,6 +323,126 @@ mod tests {
             assert!(((p - k).length() - 0.25).abs() < 1e-4, "{p:?}");
             assert!((n.length() - 1.0).abs() < 1e-4);
         }
+    }
+
+    /// The generator's state whose next step is `s`: `(s - 0x269EC3) * 0x343FD^-1` modulo 2^32.
+    fn before(s: u32) -> u32 {
+        let a: u32 = 0x343FD;
+        let mut inverse: u32 = a; // Newton's iteration for the inverse of an odd number modulo 2^32.
+        for _ in 0..5 {
+            inverse = inverse.wrapping_mul(2u32.wrapping_sub(a.wrapping_mul(inverse)));
+        }
+        s.wrapping_sub(0x269EC3).wrapping_mul(inverse)
+    }
+
+    fn sphere(within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
+        daolib_sys::SpawnVolume {
+            kind: 1,
+            within,
+            normals_as_direction: as_direction,
+            invert_normals: invert,
+            radius: 2.5,
+            ..Default::default()
+        }
+    }
+
+    /// Unit z turned by a yaw of `yaw` degrees about z after a pitch of `pitch` degrees about x.
+    fn turned_z(yaw: f32, pitch: f32) -> Vec3 {
+        let (sy, cy) = yaw.to_radians().sin_cos();
+        let (sp, cp) = pitch.to_radians().sin_cos();
+        Vec3::new(sy * sp, -cy * sp, cp)
+    }
+
+    /// 0x0053E3D1-0x0053E43C: on the surface, two draws, a yaw of u * 360 and a pitch of u * 180 degrees turning unit z;
+    /// the point is that direction times the radius.
+    #[test]
+    fn the_spheres_surface_point_is_unit_z_turned_by_two_draws_times_the_radius() {
+        let v = sphere(false, true, false);
+        for seed in [1u32, 7, 12345, 0xDEAD_BEEF, 0x8000_0001] {
+            let mut random = Lcg(seed);
+            let mut expected = Lcg(seed);
+            let yaw = (f64::from(expected.u()) * SPHERE_YAW_SPAN) as f32;
+            let pitch = (f64::from(expected.u()) * SPHERE_PITCH_SPAN) as f32;
+            let (p, n) = sample_volume(&v, &mut random);
+            assert_eq!(random.0, expected.0, "two draws, no more");
+            let d = turned_z(yaw, pitch);
+            assert!((n - d).length() < 1e-5, "{n} against {d}");
+            assert!((p - d * 2.5).length() < 1e-4, "{p}");
+            assert!((p.length() - 2.5).abs() < 1e-4);
+        }
+    }
+
+    /// 0x0053E3A1-0x0053E3CD: within, a first draw scales the radius, and the angles take the next two.
+    #[test]
+    fn within_the_sphere_a_first_draw_scales_the_radius() {
+        let v = sphere(true, true, false);
+        for seed in [1u32, 99, 0x1234_5678] {
+            let mut random = Lcg(seed);
+            let mut expected = Lcg(seed);
+            let r = 2.5 * expected.u();
+            let yaw = (f64::from(expected.u()) * SPHERE_YAW_SPAN) as f32;
+            let pitch = (f64::from(expected.u()) * SPHERE_PITCH_SPAN) as f32;
+            let (p, n) = sample_volume(&v, &mut random);
+            assert_eq!(random.0, expected.0, "three draws");
+            let d = turned_z(yaw, pitch);
+            assert!((n - d).length() < 1e-5);
+            assert!((p - d * r).length() < 1e-4, "{p} against {}", d * r);
+        }
+    }
+
+    /// 0x0053E508-0x0053E533: without NormalsAsDirection the normal is unit z, inverted or not.
+    #[test]
+    fn without_normals_as_direction_the_spheres_normal_is_unit_z() {
+        for invert in [false, true] {
+            let mut random = Lcg(4242);
+            let (_, n) = sample_volume(&sphere(false, false, invert), &mut random);
+            assert_eq!(n, Vec3::Z);
+        }
+    }
+
+    /// 0x0053E4D7: with NormalsAsDirection and no invert, the normal is the point's direction.
+    #[test]
+    fn the_spheres_normal_as_direction_points_out() {
+        let mut random = Lcg(31337);
+        let (p, n) = sample_volume(&sphere(false, true, false), &mut random);
+        assert!((n.length() - 1.0).abs() < 1e-5);
+        assert!((p / 2.5 - n).length() < 1e-5);
+    }
+
+    /// 0x0053E4DF-0x0053E4FE: inverted, the normal is the direction negated, toward the centre.
+    #[test]
+    fn the_spheres_inverted_normal_points_in() {
+        let (mut a, mut b) = (Lcg(31337), Lcg(31337));
+        let (p, n) = sample_volume(&sphere(false, true, true), &mut a);
+        let (q, m) = sample_volume(&sphere(false, true, false), &mut b);
+        assert_eq!(p, q, "the point does not depend on the invert");
+        assert_eq!(n, -m);
+        assert!((p / 2.5 + n).length() < 1e-5);
+    }
+
+    /// FromYawPitchRoll (0x004EE200) turns by yaw about z after pitch about x: a pitch draw of 0 leaves unit z whatever the
+    /// yaw, one of 32767 (180 degrees) turns it to -z.
+    #[test]
+    fn the_spheres_pitch_draw_tilts_unit_z_and_the_yaw_only_turns_about_it() {
+        let v = sphere(false, true, false);
+        // The pitch's draw is 0: the state after its step has zero high bits.
+        let mut random = Lcg(before(before(0x0000_1234)));
+        let (p, n) = sample_volume(&v, &mut random);
+        assert_eq!(n, Vec3::Z);
+        assert_eq!(p, Vec3::new(0.0, 0.0, 2.5));
+        // The pitch's draw is 32767.
+        let mut random = Lcg(before(before(0x7FFF_0000)));
+        let (_, n) = sample_volume(&v, &mut random);
+        assert!((n - Vec3::NEG_Z).length() < 1e-5, "{n}");
+        // A pitch draw of 16383 (about 90 degrees): the yaw turns the tipped direction about z, leaving its height.
+        let pitch_state = 0x3FFF_0000u32;
+        let yaw_state = before(pitch_state);
+        let mut random = Lcg(before(yaw_state));
+        let yaw = (f64::from(((yaw_state >> 16) & 0x7FFF) as f32 / 32767.0) * SPHERE_YAW_SPAN) as f32;
+        let (_, n) = sample_volume(&v, &mut random);
+        let pitch = (f64::from(16383.0f32 / 32767.0) * SPHERE_PITCH_SPAN) as f32;
+        assert!((n - turned_z(yaw, pitch)).length() < 1e-5, "{n}");
+        assert!((n.z - pitch.to_radians().cos()).abs() < 1e-5, "the yaw leaves z alone");
     }
 
     #[test]
