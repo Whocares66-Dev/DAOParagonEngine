@@ -881,7 +881,9 @@ impl Camera {
         let dt = dt.min(MANAGER_STEP);
         let close = !self.is_tactical_view();
         let band = !close && self.scene() > 0.0;
-        let dir = normalize_or(sub(pivot, raw), [1.0, 0.0, 0.0]);
+        // `CameraRig::GetOrbitDirection` (0x006C31F0): `Vector3::Normalized` of the orbit's centre less its place, the unit x
+        // at a squared length of 1e-6 or under.
+        let dir = crate::angle::normalized(sub(pivot, raw));
         // The scene's mode 3 (`UpdateCollisionMode` 0x0076F0B0: the zoom all the way out in a level that is not of rooms)
         // only asks whether the camera's place is in the level (`UpdateTacticalCollision` 0x006C3180), and flags the
         // controller for the wheel (`FlagControllerBlocked` 0x006C2930); a level of rooms (mode 0) asks nothing.
@@ -932,7 +934,7 @@ impl Camera {
         let want = length(sub(touch, raw)).min((length(sub(pivot, raw)) - PULL_RADIUS).max(0.0));
         if let Some(was) = self.placed {
             let moved = sub(add(raw, scale(dir, want)), was);
-            if dot(moved, moved) > 1e-6 && dot(normalize_or(moved, [0.0; 3]), dir) < 0.0 {
+            if dot(moved, moved) > 1e-6 && dot(crate::angle::normalized(moved), dir) < 0.0 {
                 return;
             }
         }
@@ -2055,6 +2057,152 @@ mod tests {
         }
         assert_eq!(cam.pull, 0.0);
         assert_eq!(eye, raw);
+    }
+
+    /// A pull-in scene for `ApplyPullInHit` (0x006C32C0): the sweep's touch, and whether the ray back to the centre is clear.
+    struct Hit {
+        touch: Option<[f32; 3]>,
+        clear: bool,
+    }
+    impl Sweeps for Hit {
+        fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], _: f32, _: u32) -> Option<[f32; 3]> {
+            self.touch
+        }
+        fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+            self.clear
+        }
+        fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
+            true
+        }
+    }
+
+    /// A close-view camera with `pull` and `release`, a switch's ease running so the release (0x006C35A0) leaves both alone.
+    fn pulling(pull: f32, release: f32, placed: Option<[f32; 3]>) -> Camera {
+        Camera {
+            zoom: 1.0,
+            pull,
+            release,
+            placed,
+            easing: Some(([0.0; 3], 0.0, 1.0)),
+            ..Camera::default()
+        }
+    }
+
+    const PIVOT: [f32; 3] = [0.0, 0.0, 0.0];
+    const PLACE: [f32; 3] = [0.0, 10.0, 0.0];
+
+    /// `ApplyPullInHit`: the want is the place's distance to the hit, at most the distance to the centre less 0.25, never
+    /// under 0 (taken at once here, the pull being further in).
+    #[test]
+    fn the_pull_wanted_is_the_hits_distance_capped_short_of_the_centre() {
+        let touch = |at: [f32; 3]| Hit {
+            touch: Some(at),
+            clear: true,
+        };
+        let mut cam = pulling(9.9, 0.0, None);
+        cam.pull_in(Some(&touch([0.0, 7.0, 0.0])), PLACE, PIVOT, 0.1);
+        assert_eq!(cam.pull, 3.0);
+        let mut cam = pulling(12.0, 0.0, None);
+        cam.pull_in(Some(&touch([0.0, -5.0, 0.0])), PLACE, PIVOT, 0.1);
+        assert_eq!(cam.pull, 10.0 - PULL_RADIUS);
+        let mut cam = pulling(0.5, 0.0, None);
+        cam.pull_in(Some(&touch([0.0, 0.05, 0.0])), [0.0, 0.1, 0.0], PIVOT, 0.1);
+        assert_eq!(cam.pull, 0.0);
+    }
+
+    /// `ApplyPullInHit`: a pulled place that would move the camera back against its look, more than 1e-3 m from where it
+    /// was, changes nothing; a move along the look, or one within 1e-3 m, goes on.
+    #[test]
+    fn a_pull_that_would_move_the_camera_back_against_its_look_changes_nothing() {
+        let hit = Hit {
+            touch: Some([0.0, 7.0, 0.0]),
+            clear: true,
+        };
+        let mut cam = pulling(1.0, 7.0, Some([0.0, 5.0, 0.0]));
+        cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
+        assert_eq!((cam.pull, cam.release), (1.0, 7.0));
+        let mut cam = pulling(1.0, 7.0, Some([0.0, 8.0, 0.0]));
+        cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
+        assert_eq!((cam.pull, cam.release), (1.0 + PULL_IN * 0.1, 0.0));
+        let mut cam = pulling(1.0, 7.0, Some([0.0, 6.9995, 0.0]));
+        cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
+        assert_eq!((cam.pull, cam.release), (1.0 + PULL_IN * 0.1, 0.0));
+    }
+
+    /// `ApplyPullInHit`: a want further in is eased toward at s_pullInRate (15 m/s, 0x00C038E4) a second while the ray from
+    /// the eased place to the centre is clear, never past the want.
+    #[test]
+    fn a_nearer_want_is_eased_in_at_the_pull_rate_up_to_it() {
+        let hit = Hit {
+            touch: Some([0.0, 7.0, 0.0]),
+            clear: true,
+        };
+        let mut cam = pulling(0.0, 0.0, None);
+        cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
+        assert_eq!(cam.pull, PULL_IN * 0.1);
+        cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
+        assert_eq!(cam.pull, 3.0);
+    }
+
+    /// `ApplyPullInHit`: with the ray from the eased place to the centre blocked (0x00648DA0 false), the want is taken at once.
+    #[test]
+    fn a_blocked_ray_takes_the_want_at_once() {
+        let hit = Hit {
+            touch: Some([0.0, 7.0, 0.0]),
+            clear: false,
+        };
+        let mut cam = pulling(0.0, 0.0, None);
+        cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
+        assert_eq!(cam.pull, 3.0);
+    }
+
+    /// `ApplyPullInHit`: a want at or out from the pull, or within 1e-6 of it, is taken at once, with no easing.
+    #[test]
+    fn a_want_further_out_is_taken_at_once() {
+        let hit = Hit {
+            touch: Some([0.0, 7.0, 0.0]),
+            clear: true,
+        };
+        for pull in [5.0, 3.0, 2.999_999_5] {
+            let mut cam = pulling(pull, 0.0, None);
+            cam.pull_in(Some(&hit), PLACE, PIVOT, 0.01);
+            assert_eq!(cam.pull, 3.0, "from {pull}");
+        }
+    }
+
+    /// `ApplyPullInHit`: every pull it sets, eased or taken, zeroes the release's speed (+0x38).
+    #[test]
+    fn a_pull_set_zeroes_the_release() {
+        for (pull, clear) in [(0.0, true), (0.0, false), (5.0, true)] {
+            let mut cam = pulling(pull, 7.0, None);
+            cam.pull_in(
+                Some(&Hit {
+                    touch: Some([0.0, 7.0, 0.0]),
+                    clear,
+                }),
+                PLACE,
+                PIVOT,
+                0.1,
+            );
+            assert_eq!(cam.release, 0.0, "from {pull}, clear {clear}");
+        }
+    }
+
+    /// `GetOrbitDirection` (0x006C31F0): the pull runs along the unit way from the place to the centre, (1, 0, 0) where they
+    /// are 1e-3 m or less apart (`Vector3::Normalized` 0x00451A30).
+    #[test]
+    fn the_pull_runs_along_the_orbits_direction() {
+        let open = Hit {
+            touch: None,
+            clear: true,
+        };
+        let mut cam = pulling(2.0, 0.0, None);
+        assert_eq!(cam.pull_in(Some(&open), PLACE, PIVOT, 0.1), [0.0, 8.0, 0.0]);
+        let mut cam = pulling(1.0, 0.0, None);
+        assert_eq!(
+            cam.pull_in(Some(&open), [0.0, 0.0, 0.0005], PIVOT, 0.1),
+            [1.0, 0.0, 0.0005]
+        );
     }
 
     /// The camera's frame looks along the pivot: a point on the look-at axis is straight ahead, one to the camera's right is
