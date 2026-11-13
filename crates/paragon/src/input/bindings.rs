@@ -18,7 +18,7 @@
 
 use super::modes::InputModes;
 use super::tables::{Action, DEFAULT_KEYS, NumberedInput, REGISTRATIONS, Registration, Trigger};
-use super::word::{Device, InputWord, Modifiers, mouse, mouse_code, scancode};
+use super::word::{Device, InputWord, Modifiers, held, mouse, mouse_code, scancode};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
@@ -613,7 +613,7 @@ pub fn read(
 ) {
     // `MouseButtons` has the left button act exactly when `SwapMouseButtons` is set (controls.rs).
     let swapped = mouse_buttons.is_some_and(|b| b.act == MouseButton::Left);
-    let modifiers = Modifiers::held(&keys);
+    let modifiers = held(&keys);
     let mut events = Vec::new();
     let is_modifier = |k: &KeyCode| {
         matches!(

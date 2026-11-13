@@ -41,6 +41,7 @@ pub mod geodesic;
 pub mod grid_cell;
 pub mod idle_twitch;
 pub mod in_way;
+pub mod input;
 mod interface;
 mod items;
 pub mod language;

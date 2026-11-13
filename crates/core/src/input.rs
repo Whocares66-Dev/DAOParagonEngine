@@ -1,0 +1,7 @@
+//! The engine's input as rules (#392): its input word, its registrations as data, the modes' gate and the movies'
+//! commands on it; the app's input/ reads the devices and runs the systems.
+
+pub mod contexts;
+pub mod modes;
+pub mod tables;
+pub mod word;
