@@ -177,17 +177,41 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// The point of the segment from `a` to `b` nearest `p` (0x004EED50, read: `a` where the two are equal in x, y and z,
-/// else `a` + t * (`b` - `a`) with t = (`p` - `a`) . (`b` - `a`) / |`b` - `a`|² held between 0 and 1, 0 for a segment
-/// of no length).
-fn nearest_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
-    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-    if len2 <= 0.0 {
+/// The top of the segment's share: the double 1.0 at 0x00ADE218 (`FCOM` at 0x004EEE5F).
+const SHARE_MAX: f32 = 1.0;
+/// The bottom of the segment's share: the double 0.0 at 0x00ADE210 (`FCOM` at 0x004EEE78).
+const SHARE_MIN: f32 = 0.0;
+
+/// The point of the segment from `a` to `b` nearest `p`: `Geometry::NearestPointOnSegment` (0x004EED50). `a` where the two
+/// are equal in x, y and z (`Vector3::Equals` 0x004D4EB0, exact; a NaN is never equal), else `a` + t * (`b` - `a`) with
+/// t = (`p` - `a`) . (`b` - `a`) / |`b` - `a`|², 0 where that length is 0 (the `FUCOM` at 0x004EEE1C; a NaN divides),
+/// over 1 taken as 1 and under 0 as 0 (a NaN kept).
+fn nearest_point_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
+    if a == b {
         return a;
     }
-    let t = (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / len2).clamp(0.0, 1.0);
-    [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t]
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; // SUBPS at 0x004EEDC0
+    let wide = |v: f32| f64::from(v);
+    // Each square stored as a float (0x004EEDE8, 0x004EEDF6, 0x004EEE06), summed y² + x² then + z² on the x87 stack and
+    // stored (0x004EEE12): the sums wider than a float, done in f64 here.
+    let square = |v: f32| wide(v * v);
+    let len2 = ((square(ab[1]) + square(ab[0])) + square(ab[2])) as f32;
+    let mut t = if len2 != 0.0 {
+        let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]]; // SUBPS at 0x004EEE31
+        // The products and sums kept on the x87 stack, the dot stored as a float (0x004EEE4F), then divided (0x004EEE53).
+        let dot = (wide(ap[1]) * wide(ab[1]) + wide(ab[0]) * wide(ap[0]) + wide(ab[2]) * wide(ap[2])) as f32;
+        dot / len2
+    } else {
+        len2
+    };
+    if t > SHARE_MAX {
+        t = SHARE_MAX;
+    }
+    if t < SHARE_MIN {
+        t = SHARE_MIN;
+    }
+    // Each t * (b - a) stored as a float (0x004EEE9E-0x004EEEAE), added to `a` by ADDPS (0x004EEEB7).
+    [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]]
 }
 
 /// Whether the creature is listed in the area of effect or trigger (IsInAOE, 0x006AE2B0 on its +0xBA8).
@@ -706,7 +730,7 @@ fn area_of_effect_membership(
     let inside = if a.shape == b'S' {
         if let Some(from) = from
             && !was
-            && distance(at, nearest_on_segment(centre, from, add(at, centre))) <= a.radius // 0x007E5B4D, 0x007E5B95
+            && distance(at, nearest_point_on_segment(centre, from, add(at, centre))) <= a.radius // 0x007E5B4D, 0x007E5B95
             && distance(at, from) > a.radius
         // 0x007E5BC5
         {
@@ -952,6 +976,86 @@ mod tests {
 
     /// objects.rs's array of objects (`object[]`).
     const OBJECTS: u8 = 0x43;
+
+    /// 0x004EED78: ends equal in x, y and z give `a` whatever `p` is, untouched: a -0 against a +0 is equal
+    /// (Vector3::Equals 0x004D4EB0's FUCOMPP), so the -0 is kept.
+    #[test]
+    fn nearest_point_on_segment_with_equal_ends_is_the_first_end() {
+        assert_eq!(
+            nearest_point_on_segment([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [7.0, 7.0, 7.0]),
+            [1.0, 2.0, 3.0]
+        );
+        let got = nearest_point_on_segment([-0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [5.0, 5.0, 5.0]);
+        assert_eq!(got[0].to_bits(), (-0.0f32).to_bits(), "a's -0 kept");
+    }
+
+    /// 0x004EEE27-0x004EEEBA: a point whose projection falls inside gives a + t * (b - a), t its share of the length.
+    #[test]
+    fn nearest_point_on_segment_projects_onto_the_segment() {
+        assert_eq!(
+            nearest_point_on_segment([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [1.0, 3.0, 0.0]),
+            [1.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            nearest_point_on_segment([2.0, 2.0, 0.0], [2.0, 6.0, 0.0], [-1.0, 5.0, 4.0]),
+            [2.0, 5.0, 0.0]
+        );
+    }
+
+    /// The dot product and the length are 3D: z counts.
+    #[test]
+    fn nearest_point_on_segment_counts_z() {
+        assert_eq!(
+            nearest_point_on_segment([0.0, 0.0, 0.0], [0.0, 0.0, 2.0], [5.0, 5.0, 1.0]),
+            [0.0, 0.0, 1.0]
+        );
+    }
+
+    /// 0x004EEE5F: a share over 1 is held to 1: a point past `b` gives `b`.
+    #[test]
+    fn nearest_point_on_segment_past_the_second_end_is_the_second_end() {
+        assert_eq!(
+            nearest_point_on_segment([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [9.0, 1.0, 0.0]),
+            [4.0, 0.0, 0.0]
+        );
+    }
+
+    /// 0x004EEE78: a share under 0 is held to 0: a point before `a` gives `a`.
+    #[test]
+    fn nearest_point_on_segment_before_the_first_end_is_the_first_end() {
+        assert_eq!(
+            nearest_point_on_segment([1.0, 1.0, 0.0], [4.0, 1.0, 0.0], [-3.0, 2.0, 0.0]),
+            [1.0, 1.0, 0.0]
+        );
+    }
+
+    /// 0x004EEE1C: unequal ends whose squared length is 0 as a float divide nothing: t is 0, and a + 0 * (b - a) turns
+    /// a's -0 into +0 (where the equal ends keep it).
+    #[test]
+    fn nearest_point_on_segment_of_no_length_but_unequal_ends_adds_zero() {
+        let got = nearest_point_on_segment([-0.0, 0.0, 0.0], [1.0e-30, 0.0, 0.0], [5.0, 5.0, 5.0]);
+        assert_eq!(got, [0.0, 0.0, 0.0]);
+        assert_eq!(got[0].to_bits(), 0.0f32.to_bits(), "+0, not a's -0");
+    }
+
+    /// Vector3::Equals 0x004D4EB0 compares exactly: ends one float step apart are unequal, so the share is worked and a
+    /// point far past `b` gives `b`, not `a`.
+    #[test]
+    fn nearest_point_on_segment_with_ends_one_float_step_apart_projects() {
+        let b = [f32::from_bits(1.0f32.to_bits() + 1), 1.0, 1.0];
+        assert_eq!(nearest_point_on_segment([1.0, 1.0, 1.0], b, [5.0, 1.0, 1.0]), b);
+    }
+
+    /// 0x004EEE6A, 0x004EEE83: a NaN share is held to neither 1 nor 0, so the result is NaN; NaN ends are never equal
+    /// (Vector3::Equals' JP), so they too are worked through to NaN rather than giving `a`.
+    #[test]
+    fn nearest_point_on_segment_keeps_a_nan() {
+        let got = nearest_point_on_segment([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [f32::NAN, 0.0, 0.0]);
+        assert!(got.iter().all(|v| v.is_nan()), "{got:?}");
+        let nan = [f32::NAN, 0.0, 0.0];
+        let got = nearest_point_on_segment(nan, nan, [1.0, 1.0, 1.0]);
+        assert!(got.iter().all(|v| v.is_nan()), "{got:?}");
+    }
 
     /// persistent.gda's rows the tests use: 10 the dwarven pressure plate (a 1.5 by 1.5 rectangle), 1 a sphere of 3.
     struct Persistent;
