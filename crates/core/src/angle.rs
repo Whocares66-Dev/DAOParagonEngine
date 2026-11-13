@@ -46,17 +46,14 @@ pub fn wrap_degrees(mut angle: f32, min: f32, max: f32) -> f32 {
     angle
 }
 
-/// `Vector3::SignedAngleBetweenRadians` (0x004D4CC0) of two unit vectors: `AngleBetweenUnit` (0x004D4B80: the 3D dot, summed
-/// z first, then x and y; 0 or pi where its magnitude reaches 1, else the x87 `acos` rounded to a float), negated when the xy
-/// cross `b.y * a.x - a.y * b.x` is below 0 (counterclockwise is positive).
+/// `Vector3::SignedAngleBetweenRadians` (0x004D4CC0) of two unit vectors: [`angle_between_unit`] (CALL 0x004D4B80 at
+/// 0x004D4CCC), negated (`FCHS` at 0x004D4CF7) when the xy cross `b.y * a.x - a.y * b.x` is below 0 (counterclockwise is
+/// positive). The cross stays on the x87 stack, unrounded to a float (0x004D4CD5 to 0x004D4CE4): each product of two floats
+/// is exact in a double, so only its true sign counts; 0 and a NaN cross leave the angle as it is (`TEST AH, 0x5`, `JP`).
 pub fn signed_angle_between_radians(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let dot = a[2] * b[2] + a[0] * b[0] + a[1] * b[1];
-    let angle = if dot.abs() >= 1.0 {
-        if dot < 0.0 { std::f32::consts::PI } else { 0.0 }
-    } else {
-        f64::from(dot).acos() as f32
-    };
-    if b[1] * a[0] - a[1] * b[0] < 0.0 { -angle } else { angle }
+    let angle = angle_between_unit(a, b); // CALL 0x004D4B80 at 0x004D4CCC
+    let [ax, ay, bx, by] = [a[0], a[1], b[0], b[1]].map(f64::from);
+    if by * ax - ay * bx < 0.0 { -angle } else { angle }
 }
 
 /// `AngleBetweenUnit` (0x004D4B80) of two unit vectors: the dot (y, then x, then z), 0 or pi where its magnitude reaches 1
@@ -115,7 +112,109 @@ mod tests {
         assert!((signed_angle_between(x, y) - 90.0).abs() < 1e-3);
         assert!((signed_angle_between(y, x) + 90.0).abs() < 1e-3);
         assert_eq!(signed_angle_between(x, x), 0.0);
-        assert!((signed_angle_between(x, [-1.0, 0.0, 0.0]).abs() - 180.0).abs() < 1e-3);
+        assert!(
+            (signed_angle_between(x, [-1.0, 0.0, 0.0]) - 180.0).abs() < 1e-3,
+            "pi behind, positive"
+        );
+    }
+
+    const X: [f32; 3] = [1.0, 0.0, 0.0];
+    const Y: [f32; 3] = [0.0, 1.0, 0.0];
+
+    /// 0x004D4CC0's size is AngleBetweenUnit's (0x004D4B80): acos of the 3D dot, rounded to a float.
+    #[test]
+    fn the_signed_angles_size_is_the_acos_of_the_dot() {
+        use super::signed_angle_between_radians;
+        let b = [0.6, 0.8, 0.0];
+        assert_eq!(signed_angle_between_radians(X, b), f64::from(0.6_f32).acos() as f32);
+        assert_eq!(signed_angle_between_radians(X, Y), std::f64::consts::FRAC_PI_2 as f32);
+    }
+
+    /// AngleBetweenUnit's ends (0x004D4BB0): a dot of magnitude 1 or more is 0 or pi exactly, never a NaN, and pi comes
+    /// back positive (the cross of two opposite ground vectors is 0).
+    #[test]
+    fn a_dot_past_one_is_zero_or_pi_exactly() {
+        use super::signed_angle_between_radians;
+        let long = [1.001, 0.0, 0.0];
+        assert_eq!(signed_angle_between_radians(long, long), 0.0);
+        assert_eq!(
+            signed_angle_between_radians(long, [-1.001, 0.0, 0.0]),
+            std::f32::consts::PI
+        );
+    }
+
+    /// The angle is negated exactly when the xy cross b.y*a.x - a.y*b.x is below 0 (FCHS 0x004D4CF7): counterclockwise
+    /// from a to b is positive, clockwise negative.
+    #[test]
+    fn the_signed_angle_is_negative_clockwise() {
+        use super::signed_angle_between_radians;
+        let quarter = std::f64::consts::FRAC_PI_2 as f32;
+        assert_eq!(signed_angle_between_radians(X, Y), quarter);
+        assert_eq!(signed_angle_between_radians(Y, X), -quarter);
+        assert_eq!(
+            signed_angle_between_radians(X, [0.6, -0.8, 0.0]),
+            -(f64::from(0.6_f32).acos() as f32)
+        );
+        assert_eq!(
+            signed_angle_between_radians(Y, [-0.6, 0.8, 0.0]),
+            f64::from(0.8_f32).acos() as f32
+        );
+    }
+
+    /// A cross of exactly 0 is not negated (0x004D4CF5 jumps over FCHS on equal): the same vector is 0 and the opposite one
+    /// +pi, in either order.
+    #[test]
+    fn a_zero_cross_leaves_the_angle_positive() {
+        use super::signed_angle_between_radians;
+        let pi = std::f32::consts::PI;
+        let west = [-1.0, 0.0, 0.0];
+        assert_eq!(signed_angle_between_radians(X, X), 0.0);
+        assert_eq!(signed_angle_between_radians(X, west), pi);
+        assert_eq!(signed_angle_between_radians(west, X), pi);
+        assert_eq!(signed_angle_between_radians(Y, [0.0, -1.0, 0.0]), pi);
+    }
+
+    /// Only x and y decide the sign; z enters the size alone, through the 3D dot.
+    #[test]
+    fn z_changes_the_size_but_not_the_sign() {
+        use super::signed_angle_between_radians;
+        // Straight up from east: cross 0, dot 0.
+        assert_eq!(
+            signed_angle_between_radians(X, [0.0, 0.0, 1.0]),
+            std::f64::consts::FRAC_PI_2 as f32
+        );
+        // Tilted east: cross 0, so positive whatever the z's sign.
+        assert_eq!(
+            signed_angle_between_radians(X, [0.6, 0.0, 0.8]),
+            f64::from(0.6_f32).acos() as f32
+        );
+        assert_eq!(
+            signed_angle_between_radians(X, [0.6, 0.0, -0.8]),
+            f64::from(0.6_f32).acos() as f32
+        );
+        // Tilted to the right of east, its z up or down: the dot 0.6, the cross -0.48, negative.
+        let up = [0.6, -0.48, 0.64];
+        let down = [0.6, -0.48, -0.64];
+        let size = f64::from(0.6_f32).acos() as f32;
+        assert_eq!(signed_angle_between_radians(X, up), -size);
+        assert_eq!(signed_angle_between_radians(X, down), -size);
+    }
+
+    /// Swapping the vectors keeps the size (the dot is symmetric) and flips the sign of a nonzero cross.
+    #[test]
+    fn swapping_the_vectors_flips_the_sign() {
+        use super::signed_angle_between_radians;
+        let pairs = [
+            (X, Y),
+            ([0.6, 0.8, 0.0], [-0.8, 0.6, 0.0]),
+            ([0.0, 0.6, 0.8], [0.8, 0.0, 0.6]),
+        ];
+        for (a, b) in pairs {
+            let ab = signed_angle_between_radians(a, b);
+            let ba = signed_angle_between_radians(b, a);
+            assert_ne!(ab, 0.0);
+            assert_eq!(ab, -ba, "{a:?} {b:?}");
+        }
     }
 }
 
