@@ -6716,6 +6716,29 @@ mod texture_quality_tests {
         set_language(" ");
         assert_eq!(language(), "en-us");
     }
+
+    /// The tests below set the one texture quality the process has; they take turns.
+    static QUALITY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// `BuildTextureFolders` (0x005FB800): quality 2 reads the "high" folder (0x005FB85A's JZ to L"high", 0xADE3A8).
+    #[test]
+    fn quality_two_reads_the_high_folder() {
+        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        super::set_texture_quality(2);
+        assert_eq!(super::texture_folder(), "high");
+    }
+
+    /// `BuildTextureFolders` (0x005FB800): every other quality reads "medium" (L"medium", 0xADE3B4), those outside 0 to
+    /// 2 as well: the exe asks only whether it is 2.
+    #[test]
+    fn every_other_quality_reads_the_medium_folder() {
+        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        for quality in [0, 1, 3, -1] {
+            super::set_texture_quality(quality);
+            assert_eq!(super::texture_folder(), "medium", "quality {quality}");
+        }
+        super::set_texture_quality(2);
+    }
 }
 
 #[cfg(test)]
