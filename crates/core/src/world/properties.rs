@@ -250,6 +250,11 @@ pub fn saved_current(world: &World, o: &Object, property: i32) -> Option<f32> {
     o.properties.get(&(property, CURRENT)).copied()
 }
 
+/// A property's modifier as a save writes it from the object `save_to_struct` answers: as stored, 0 where nothing set it.
+pub fn saved_modifier(o: &Object, property: i32) -> f32 {
+    o.properties.get(&(property, MODIFIER)).copied().unwrap_or(0.0)
+}
+
 /// A depletable's regeneration properties as a save writes them, out of combat and in it (`regen`, `combat_regen`): its
 /// own where a load set them, else the row's; none for a property that is not a depletable or has no row.
 pub fn regeneration_of(world: &World, o: &Object, property: i32) -> Option<(i32, i32)> {

@@ -344,7 +344,7 @@ pub use world::properties::{
     restore_party_property, restore_passives, restore_property, restore_regeneration, save_to_struct, tick_cooldowns,
     update_can_level_up,
 };
-pub use world::properties::{property_current, property_total, saved_current};
+pub use world::properties::{property_current, property_total, saved_current, saved_modifier};
 pub use world::rooms as room_rules;
 pub use world::rooms::RoomMask;
 pub use world::transition;

@@ -259,7 +259,7 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
             Stat {
                 property: p,
                 base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
-                modifier: o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
+                modifier: paragon_core::saved_modifier(o, p),
                 // Each property's slot 0x44 (its WriteToSave) from `CreatureProperties::WriteToSaveList` 0x00796CD0.
                 current: paragon_core::saved_current(world, o, p), // CALL EDX at 0x00796E43
                 regen: regeneration.map(|r| r.0),
