@@ -1535,6 +1535,80 @@ mod tests {
         assert_eq!(slider_value(&pose, 0x35), Some(-0.03));
     }
 
+    /// SetPortraitMoveLeftRight (0x007FF3D0) stores the value it is given as the record's left / right move (+0x64) as it is
+    /// (FLD at 0x007FF3E8, FSTP at 0x007FF3F0): no rounding, no clamp, no scale, no sign change. The camera takes that move
+    /// the other way (Render, 0x007F49C9), so `x` holds it negated.
+    #[test]
+    fn the_move_left_right_setter_stores_the_value_as_given() {
+        for v in [-0.036, -0.001, 0.0, 0.0123, 0.036, 65505.0] {
+            let mut pose = Pose::DEFAULT;
+            apply_moves(&mut pose, &[(0x35, v)]);
+            assert_eq!(slider_value(&pose, 0x35), Some(v));
+            assert_eq!(pose.x, -v);
+        }
+    }
+
+    /// SetPortraitMoveLeftRight (0x007FF3D0) writes the left / right move and nothing else of the record (its one store,
+    /// 0x007FF3F0).
+    #[test]
+    fn the_move_left_right_setter_writes_only_the_left_right_move() {
+        let before = Pose::DEFAULT;
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &[(0x35, -before.x + 0.02)]);
+        assert_eq!(slider_value(&pose, 0x35), Some(-before.x + 0.02));
+        assert_eq!(
+            (
+                pose.pitch,
+                pose.rotation,
+                pose.distance,
+                pose.z,
+                pose.tint,
+                pose.expression,
+                pose.light
+            ),
+            (
+                before.pitch,
+                before.rotation,
+                before.distance,
+                before.z,
+                before.tint,
+                before.expression,
+                before.light
+            )
+        );
+    }
+
+    /// SetPortraitMoveLeftRight (0x007FF3D0) ends in CCCreature::RenderPortrait (0x007FF3FA): the paper creature's portrait
+    /// is made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
+    /// slider moved shows in them with its new value, and moved again it shows the next one.
+    #[test]
+    fn moving_the_move_left_right_slider_has_the_portrait_made_again() {
+        let mut tree = Tree::default();
+        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+            id: 0x35,
+            name: String::new(),
+            group: 0,
+            value: 0.0,
+            stored: 0.0,
+            min: -0.036,
+            max: 0.036,
+            integral: false,
+        }];
+        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "0.01".into());
+        let first = paper_moves(&tree);
+        assert_eq!(first, vec![(0x35, 0.01)]);
+        tree.written
+            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "-0.02".into());
+        let second = paper_moves(&tree);
+        assert_ne!(first, second, "a new value is a new render");
+        assert_eq!(second, vec![(0x35, -0.02)]);
+        let mut pose = Pose::DEFAULT;
+        apply_moves(&mut pose, &second);
+        assert_eq!(slider_value(&pose, 0x35), Some(-0.02));
+    }
+
     /// GetPortraitMoveUpDown (0x007FE980) returns the record's up / down move (+0x68) as stored (0x007FE995): no clamp,
     /// no scale, and unlike left / right no sign change, so a record's move framed into a camera reads back as it was.
     #[test]
