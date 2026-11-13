@@ -240,4 +240,69 @@ mod tests {
         assert!(seen.iter().all(|&s| s));
         assert_eq!(r.below(0), 0);
     }
+
+    /// One component's step as `RandomGenerator::Next` (0x004E7050) takes it, from its own word alone: the left shift q
+    /// (+0x40), the right shift k - s (+0x20) and the mask `0xFFFFFFFF << (32 - k)` (+0x10), shifted left by s (+0x50).
+    fn component_step(z: u32, (k, q, s): (u32, u32, u32)) -> u32 {
+        (((z << q) ^ z) >> (k - s)) ^ ((z & (0xFFFF_FFFF << (32 - k))) << s)
+    }
+
+    /// Each word steps on its own component, as the constructor (0x004E7510) sets the degrees 31/29/28/25, the left shifts
+    /// 6/2/13/3 and the shifts 20/12/7/15: from the launch words the four words step to 0x12D8C633, 0x248EDB6D, 0x99997AAB
+    /// and 0x7CFE724D, and the first value is their XOR.
+    #[test]
+    fn each_word_steps_by_its_own_component() {
+        assert_eq!(COMPONENTS, [(31, 6, 20), (29, 2, 12), (28, 13, 7), (25, 3, 15)]);
+        let stepped: Vec<u32> = WORDS_LAUNCH
+            .iter()
+            .zip(COMPONENTS)
+            .map(|(&z, c)| component_step(z, c))
+            .collect();
+        assert_eq!(stepped, [0x12D8_C633, 0x248E_DB6D, 0x9999_7AAB, 0x7CFE_724D]);
+        assert_eq!(
+            Randoms::default().next_word(),
+            0x12D8_C633 ^ 0x248E_DB6D ^ 0x9999_7AAB ^ 0x7CFE_724D
+        );
+    }
+
+    /// The value returned is the XOR of the four new words (0x004E70D4 to 0x004E70DC), not of the words it began from.
+    #[test]
+    fn the_value_is_the_xor_of_the_new_words() {
+        let first = Randoms::default().next_word();
+        assert_eq!(first, 0xD331_15B8);
+        assert_ne!(first, WORDS_LAUNCH.iter().fold(0, |x, w| x ^ w));
+    }
+
+    /// A word's next value comes from that word alone: over many calls the stream is the XOR of four streams each stepped
+    /// apart from the others.
+    #[test]
+    fn the_words_step_apart_from_one_another() {
+        let mut r = Randoms::default();
+        let mut words = WORDS_LAUNCH;
+        for _ in 0..1000 {
+            for (z, &c) in words.iter_mut().zip(&COMPONENTS) {
+                *z = component_step(*z, c);
+            }
+            assert_eq!(r.next_word(), words[0] ^ words[1] ^ words[2] ^ words[3]);
+        }
+    }
+
+    /// The new words are written back (0x004E7088, 0x004E70A4, 0x004E70BF, 0x004E70D4): the next call goes on from them,
+    /// so it gives the sequence's second value, and two generators in the same state give the same sequence.
+    #[test]
+    fn the_state_carries_to_the_next_call() {
+        let mut r = Randoms::default();
+        let first = r.next_word();
+        let second = r.next_word();
+        let twice: Vec<u32> = WORDS_LAUNCH
+            .iter()
+            .zip(COMPONENTS)
+            .map(|(&z, c)| component_step(component_step(z, c), c))
+            .collect();
+        assert_eq!(second, twice[0] ^ twice[1] ^ twice[2] ^ twice[3]);
+        assert_ne!(second, first);
+        let mut a = Randoms::default();
+        let mut b = Randoms::default();
+        assert!((0..100).all(|_| a.next_word() == b.next_word()));
+    }
 }
