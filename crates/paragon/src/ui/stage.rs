@@ -486,13 +486,17 @@ fn keep_figure(
     ));
 }
 
+/// The appearance slots whose weapons `SetModelParts3And4Flag` (0x007B2D80) walks: from 3 (`MOV ESI,0x3` at 0x007B2DA7)
+/// while below 5 (`CMP ESI,0x5` at 0x007B2DD9).
+const HIDDEN_SLOTS: std::ops::Range<i32> = 3..5;
+
 /// `GUIPaperdoll::SetModelParts3And4Flag(false)` (0x007B2D80): the object flag bit 0 cleared of the models wielded in
 /// appearance slots 3 and 4, and `Object::OnFlagsChanged` (0x005489A0) then sets every renderable node's hidden flag 0x200
 /// (paragon-core's `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor
 /// 0x00A66880 sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always
 /// set). Nothing calls it with true: the weapons are shown again only by the figure made anew.
 fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::Weapons, commands: &mut Commands) {
-    for w in wielded.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {
+    for w in wielded.0.iter().filter(|w| HIDDEN_SLOTS.contains(&w.slot)) {
         commands.entity(w.holder).insert(Visibility::Hidden);
     }
 }
