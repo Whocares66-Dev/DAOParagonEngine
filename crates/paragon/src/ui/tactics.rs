@@ -627,4 +627,130 @@ mod tests {
     fn hook_message_rows(tree: &mut Tree, tables: &Tables, message: &str) -> bool {
         hook_message(tree, tables, None, message)
     }
+
+    /// Fixture: the property `SetBehaviour` writes, PROPERTY_SIMPLE_AI_BEHAVIOR (`PUSH 0x12` at 0x007AD147).
+    const BEHAVIOUR: i32 = 18;
+    /// Fixture: script.ldf's PROPERTY_VALUE_TOTAL, BASE and MODIFIER.
+    const TOTAL: i32 = 1;
+    const BASE: i32 = 2;
+    const MODIFIER: i32 = 4;
+
+    /// A world with two creatures, each alive (health 50) with a strength base of 15.
+    fn world_of_two() -> (crate::scripting::ScriptWorld, u32, u32) {
+        let mut world = paragon_core::World::default();
+        let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let mut made = Vec::new();
+        for tag in ["c", "d"] {
+            let c = world.add(paragon_core::ObjectType::Creature, tag, tag, area, [0.0; 3]);
+            let o = world.get_mut(c).unwrap();
+            o.properties.insert((paragon_core::HEALTH, BASE), 50.0);
+            o.properties.insert((paragon_core::HEALTH, 3), 50.0);
+            o.properties.insert((1, BASE), 15.0);
+            made.push(c);
+        }
+        (crate::scripting::ScriptWorld(world), made[0], made[1])
+    }
+
+    /// The screen's message sent with the tree's members `members`, `selected` picked; None without the game installed.
+    fn send(world: &mut crate::scripting::ScriptWorld, members: &[u32], selected: usize, text: &str) -> Option<bool> {
+        let install = crate::test_support::install()?;
+        let tree = crate::ui::gui::SharedTree::default();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.members = members
+                .iter()
+                .map(|&id| Member {
+                    id,
+                    ..Member::default()
+                })
+                .collect();
+            t.selected = selected;
+        }
+        let talks = crate::conversation::dialogue::Talks::default();
+        let mut cache = crate::scripting::ScriptCache::default();
+        Some(message(text, &tree, world, &install, &mut cache, &talks))
+    }
+
+    /// 0x007AD120: the creature's property 18 base set to the message's int, made a float exactly (FILD 0x007AD137,
+    /// SetBase 0x0071B230 at 0x007AD14B).
+    #[test]
+    fn set_behaviour_0x007ad120_sets_property_18s_base_to_the_int() {
+        let (mut world, c, _) = world_of_two();
+        let Some(handled) = send(&mut world, &[c], 0, "GUI.SelectedChar.Tactics.SetBehaviour 2") else {
+            return;
+        };
+        assert!(handled);
+        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, BASE), 2.0);
+        let Some(_) = send(&mut world, &[c], 0, "GUI.SelectedChar.Tactics.SetBehaviour 1") else {
+            return;
+        };
+        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, BASE), 1.0);
+    }
+
+    /// 0x007AD120: what the screen reads back (Attributes.18.Total, the mirror RefreshCreatureAttributes 0x0071E300 fills at
+    /// 0x007AD160) is the value sent.
+    #[test]
+    fn set_behaviour_0x007ad120_is_property_18s_total_after() {
+        let (mut world, c, _) = world_of_two();
+        let Some(_) = send(&mut world, &[c], 0, "GUI.SelectedChar.Tactics.SetBehaviour 2") else {
+            return;
+        };
+        assert_eq!(paragon_core::property_total(&world.0, c, BEHAVIOUR), 2.0);
+        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, TOTAL), 2.0);
+    }
+
+    /// 0x007AD120: one SetBase of property 0x12 on the tactics' own creature (+0x58): its modifier, its other properties
+    /// (health, strength) and the other member's are as they were.
+    #[test]
+    fn set_behaviour_0x007ad120_writes_only_property_18s_base_of_the_selected_creature() {
+        let (mut world, c, d) = world_of_two();
+        world
+            .0
+            .get_mut(c)
+            .unwrap()
+            .properties
+            .insert((BEHAVIOUR, MODIFIER), 0.0);
+        let before_c = world.0.get(c).unwrap().properties.clone();
+        let before_d = world.0.get(d).unwrap().properties.clone();
+        let Some(_) = send(&mut world, &[d, c], 1, "GUI.SelectedChar.Tactics.SetBehaviour 2") else {
+            return;
+        };
+        let mut expected = before_c;
+        expected.insert((BEHAVIOUR, BASE), 2.0);
+        assert_eq!(world.0.get(c).unwrap().properties, expected);
+        assert_eq!(world.0.get(d).unwrap().properties, before_d);
+        assert_eq!(paragon_core::property(&world.0, c, BEHAVIOUR, MODIFIER), 0.0);
+        assert_eq!(world.0.health_of(c), 50);
+        assert_eq!(paragon_core::property(&world.0, c, 1, BASE), 15.0);
+    }
+
+    /// 0x007AD120: no creature for the id (JZ 0x007AD166 at 0x007AD131): nothing is written.
+    #[test]
+    fn set_behaviour_0x007ad120_without_its_creature_writes_nothing() {
+        let (mut world, c, d) = world_of_two();
+        let gone = d + c + 100;
+        assert!(world.0.get(gone).is_none());
+        let before_c = world.0.get(c).unwrap().properties.clone();
+        let before_d = world.0.get(d).unwrap().properties.clone();
+        let Some(_) = send(&mut world, &[gone], 0, "GUI.SelectedChar.Tactics.SetBehaviour 2") else {
+            return;
+        };
+        assert!(world.0.get(gone).is_none());
+        assert_eq!(world.0.get(c).unwrap().properties, before_c);
+        assert_eq!(world.0.get(d).unwrap().properties, before_d);
+    }
+
+    /// 0x007AD120 answers handled (MOV AL, 1 at 0x007AD166) whether its creature was found or not.
+    #[test]
+    fn set_behaviour_0x007ad120_is_handled_with_or_without_its_creature() {
+        let (mut world, c, d) = world_of_two();
+        let Some(found) = send(&mut world, &[c], 0, "GUI.SelectedChar.Tactics.SetBehaviour 2") else {
+            return;
+        };
+        assert!(found);
+        let Some(missing) = send(&mut world, &[d + c + 100], 0, "GUI.SelectedChar.Tactics.SetBehaviour 2") else {
+            return;
+        };
+        assert!(missing);
+    }
 }
