@@ -1466,7 +1466,12 @@ mod tests {
 
     /// An effect whose one filter copies the back buffer to `into`, with `Copied` its one target.
     fn copying_to(into: &str) -> Arc<Program> {
-        program(&format!(
+        program(&copying_text(into))
+    }
+
+    /// The text of an effect that copies the back buffer into `into`.
+    fn copying_text(into: &str) -> String {
+        format!(
             r#"<Effect id="da_copy" layer="1" minlod="0">
                 <resources>
                     <target id="Copied" width="BACKBUFFER_WIDTH" height="BACKBUFFER_HEIGHT" format="A8R8G8B8" shared="true"/>
@@ -1479,23 +1484,24 @@ mod tests {
                     </stage>
                 </implementation>
             </Effect>"#
-        ))
+        )
     }
 
-    /// FBICopyBackbufferToTarget::Execute 0x0045D7B0: a copy whose target was not found (its flag at +4 clear, set by
-    /// 0x0045D780 only with a target) copies nothing.
+    /// FBICopyBackbufferToTarget::Execute 0x0045D7B0 copies nothing without a target (its flag at +4 clear), but no
+    /// copy is ever made without one: FBParseCopy (0x00460A40) builds it only for a target it found (0x0045D780 is
+    /// called past the FindResource test), and refuses the line otherwise, so the effect is not read at all.
     #[test]
     fn fbi_copy_backbuffer_to_target_execute_0x0045d7b0_copies_nothing_without_a_target() {
-        let copy = copying_to("Missing");
-        assert!(copy.steps.is_empty());
-        let mut effects = FrameEffects::default();
-        effects.last.push(Instance::new(copy, Owner::Game));
         assert!(
-            !effects
-                .plan()
-                .steps
-                .iter()
-                .any(|s| matches!(s, PlannedStep::Copy { .. }))
+            read_frame_effects(copying_text("Missing").as_bytes())
+                .expect("read")
+                .is_empty()
+        );
+        assert_eq!(
+            read_frame_effects(copying_text("Copied").as_bytes())
+                .expect("read")
+                .len(),
+            1
         );
     }
 
@@ -2118,6 +2124,11 @@ mod tests {
     /// An effect of two targets and a float whose filters, one a list of `lines`, each draw GenerateAppliedLightMask
     /// (its first input is the texture parameter Decal0).
     fn binding(filters: &[&str]) -> Arc<Program> {
+        program(&binding_text(filters))
+    }
+
+    /// The text of [`binding`]'s effect.
+    fn binding_text(filters: &[&str]) -> String {
         let filters: String = filters
             .iter()
             .map(|lines| {
@@ -2129,7 +2140,7 @@ mod tests {
                 )
             })
             .collect();
-        program(&format!(
+        format!(
             r#"<Effect id="da_binding" layer="1" minlod="0">
         <resources>
             <target id="One" width="4" height="4" format="A8R8G8B8" shared="true"/>
@@ -2142,7 +2153,7 @@ mod tests {
             </stage>
         </implementation>
     </Effect>"#
-        ))
+        )
     }
 
     /// Each draw's first input, in order.
@@ -2182,11 +2193,17 @@ mod tests {
         assert_eq!(decals(&program), vec![Texture::Target("One".into()); 3]);
     }
 
-    /// 0x0045D33E: only a render target (kind 0) is bound; a float, or a name of no resource, leaves the parameter unbound.
+    /// 0x0045D33E: only a render target (kind 0) is bound; a float leaves the parameter unbound. A name of no resource
+    /// is no binding at all: FBParseAssignment refuses the line (its lookup fails, 0x0046085D), so the effect is not read.
     #[test]
     fn a_name_of_no_target_binds_nothing() {
-        let program = binding(&["Decal0 = Weight", "Decal0 = Nothing"]);
-        assert_eq!(decals(&program), [Texture::None, Texture::None]);
+        let program = binding(&["Decal0 = Weight"]);
+        assert_eq!(decals(&program), [Texture::None]);
+        assert!(
+            read_frame_effects(binding_text(&["Decal0 = Nothing"]).as_bytes())
+                .expect("read")
+                .is_empty()
+        );
     }
 
     /// GetTextureParameter 0x0045D150 reads the filter's own parameters: a parameter bound in one filter is unbound in
@@ -2253,7 +2270,8 @@ mod tests {
         assert_eq!(draws(&program), [one.clone(), one, two]);
     }
 
-    /// An effect whose targets are given by `targets`, the lines of its resources.
+    /// An effect whose targets are given by `targets`, the lines of its resources, and one filter (a stage with none is
+    /// refused, 0x00469D88).
     fn sized(targets: &str) -> Arc<Program> {
         program(&format!(
             r#"<Effect id="da_sized" layer="1" minlod="0">
@@ -2262,6 +2280,9 @@ mod tests {
         </resources>
         <implementation>
             <stage id="default" event="EndFrame">
+                <filter id="f" material="DABloom">
+                    run semantic GenerateAppliedLightMask
+                </filter>
             </stage>
         </implementation>
     </Effect>"#

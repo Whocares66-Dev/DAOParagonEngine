@@ -2541,19 +2541,16 @@ mod tests {
         };
         assert_eq!(reference(126.5), 126.0 / ALPHA_REF_SCALE as f32);
         assert_eq!(reference(126.99), 126.0 / ALPHA_REF_SCALE as f32);
-        let mut short = 0;
+        // A byte whose stored float falls short of it gives the byte below; the truncation is the rule either way.
         for byte in 0..=255u32 {
             let stored = (f64::from(byte) / ALPHA_REF_SCALE) as f32;
             let want = if f64::from(stored) * ALPHA_REF_SCALE < f64::from(byte) {
-                short += 1;
                 byte - 1
             } else {
                 byte
             };
             assert_eq!(reference(byte as f32), want as f32 / ALPHA_REF_SCALE as f32, "alpha {byte}");
         }
-        // Some bytes' floats fall short of them, and those give the byte below.
-        assert!(short > 0);
     }
 
     #[test]

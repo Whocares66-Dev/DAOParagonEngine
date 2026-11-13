@@ -468,8 +468,10 @@ mod tests {
         assert!(!modes.allows_text("BMessage"));
     }
 
-    /// A pop from the bottom (index 0) empties the stack: the slot is emptied, a context that was above is gone, and a
-    /// later push starts alone, so its pop empties the slot again.
+    /// A pop from the bottom (index 0) empties the stack (0x0051FAE8 erases from it to the end), and with the stack empty
+    /// only the popped name's group is taken from the slot (`Deactivate` 0x00890DB0 clears the slot only when it holds
+    /// that group): a context pushed above it keeps its group in the slot, though its name is gone, so its own pop
+    /// changes nothing. A later push starts alone, and its pop empties the slot.
     #[test]
     fn pop_context_from_the_bottom_empties_the_stack() {
         let mut modes = InputModes::default();
@@ -480,9 +482,15 @@ mod tests {
         modes.push_context("BContext");
         modes.pop_context("AContext");
         assert!(!modes.allows_text("AMessage"));
-        assert!(!modes.allows_text("BMessage"));
+        assert!(
+            modes.allows_text("BMessage"),
+            "B's group stays: Deactivate takes only A's"
+        );
         modes.pop_context("BContext");
-        assert!(!modes.allows_text("BMessage"));
+        assert!(
+            modes.allows_text("BMessage"),
+            "B's name was erased with A's: its pop finds nothing"
+        );
         modes.push_context("CContext");
         assert!(modes.allows_text("CMessage"));
         modes.pop_context("CContext");
