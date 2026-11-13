@@ -681,6 +681,34 @@ mod tests {
         assert!(!default_tattoo(2, 2) && !default_tattoo(3, 1));
     }
 
+    /// A tattoo entry holds its own copy of the mask it is built with (0x007FEC70: wstring_copy into +0x00, 0x007FECB3):
+    /// the config's list dropped after the build leaves the entries' masks as they were.
+    #[test]
+    fn a_tattoo_entry_keeps_its_own_copy_of_the_mask() {
+        let mut config = vec!["mask_a".to_owned(), "mask_b".to_owned()];
+        let list = tattoo_list(0, 0, &config);
+        config[0].push_str("_changed");
+        drop(config);
+        let masks: Vec<&str> = list.iter().map(|e| e.mask.as_str()).collect();
+        assert_eq!(
+            masks,
+            [
+                "", "mask_a", "mask_a", "mask_a", "mask_a", "mask_b", "mask_b", "mask_b", "mask_b"
+            ]
+        );
+    }
+
+    /// A tattoo entry's component is the number it is built with, unchanged (0x007FEC70: e7 to +0x1C, 0x007FECBC): the
+    /// config's masks carry 0 to 3 in turn, the Dalish elf's first mask 2, 3, 0, 1, the casteless mark 3 alone.
+    #[test]
+    fn a_tattoo_entry_keeps_the_component_it_is_given() {
+        let config = vec!["m".to_owned()];
+        let components = |list: &[TattooEntry]| list.iter().map(|e| e.component).collect::<Vec<_>>();
+        assert_eq!(components(&tattoo_list(0, 0, &config)), [0, 0, 1, 2, 3]);
+        assert_eq!(components(&tattoo_list(2, 1, &config)[..5]), [0, 2, 3, 0, 1]);
+        assert_eq!(components(&tattoo_list(1, 2, &config)[..2]), [0, 3]);
+    }
+
     fn heads() -> Vec<String> {
         ["p0", "p1", "p2"].iter().map(|s| (*s).to_owned()).collect()
     }
