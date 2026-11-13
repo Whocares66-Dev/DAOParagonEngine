@@ -33,6 +33,7 @@ use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use daolib_sys::{Index, Materials};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -352,6 +353,8 @@ fn main() -> AppExit {
             }),
     )
     .add_plugins(GpuDiagnostics)
+    .insert_resource(Platform::from_options(&ui::options::load()))
+    .add_systems(First, pump_messages)
     .add_plugins(render::distortion_mask::DistortionMaskPlugin)
     .add_plugins((
         FreeCameraPlugin,
@@ -577,8 +580,8 @@ const MAIN_WINDOW_TITLE: &str = "Dragon Age";
 ///
 /// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
 /// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
-/// cannot be made (0x004167F5). The options' +0x410 byte copied to the platform's +0x5F (0x00416854) has no reader in
-/// Paragon. The cursors the exe loads next (`LoadCursors` 0x004158C0, at 0x004168B5) are input/cursor.rs's Startup
+/// cannot be made (0x004167F5). The options' +0x410 byte copied to the platform's +0x5F (0x00416854) is
+/// [`Platform::full_screen`]. The cursors the exe loads next (`LoadCursors` 0x004158C0, at 0x004168B5) are input/cursor.rs's Startup
 /// system, which needs no window handle.
 pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
     Window {
@@ -590,6 +593,81 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
             bevy::window::PresentMode::AutoNoVsync
         },
         ..default()
+    }
+}
+
+/// The platform's cursor clip state (`Eclipse::PlatformWin32`): `full_screen`, the +0x5F byte that `CreateMainWindow`
+/// (0x00416760, 0x00416854) copies from the client options' +0x410, `VideoOptions.FullScreen` (its name given at
+/// `CClientOptions::CClientOptions` 0x005E7DD0); `clipped`, the +0x5D byte that `ClipCursorToWindow` (0x00413900) sets and
+/// `UnclipCursor` (0x004139A0) clears. The cursor held by the orbit (the platform's +0x5E, set by slot 13 0x00414630) is
+/// the camera's `cursor_held`.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Platform {
+    pub full_screen: bool,
+    pub clipped: bool,
+}
+
+impl Platform {
+    /// The platform as `CreateMainWindow` (0x00416760) leaves it: the full-screen option read, nothing clipped yet.
+    pub fn from_options(options: &ui::options::Options) -> Self {
+        Self {
+            full_screen: options.number("VideoOptions.FullScreen") != 0.0,
+            clipped: false,
+        }
+    }
+
+    /// `Eclipse::PlatformWin32::ClipCursorToWindow` (0x00413900, the platform's vtable +0x2C): the cursor clipped to the
+    /// window's client area (the window's rect less half the width's border on each side and below, and the client's height
+    /// above that, 0x00413927-0x00413959: winit's Confined), unless the cursor is held, when the clip is kept for the
+    /// hold's release in place of being applied (+0x5E, 0x0041395B: +0x34 to +0x40 written). The clip is marked set
+    /// either way (+0x5D). The grab mode to apply, if any.
+    pub fn clip_cursor_to_window(&mut self, held: bool) -> Option<CursorGrabMode> {
+        self.clipped = true;
+        (!held).then_some(CursorGrabMode::Confined)
+    }
+
+    /// `Eclipse::PlatformWin32::UnclipCursor` (0x004139A0, the platform's vtable +0x30): a clip of the platform's own (+0x5D)
+    /// is let go (`ClipCursor(NULL)`) unless the cursor is held (+0x5E), and marked gone either way; with none, nothing. The
+    /// grab mode to apply, if any.
+    pub fn unclip_cursor(&mut self, held: bool) -> Option<CursorGrabMode> {
+        if !self.clipped {
+            return None;
+        }
+        self.clipped = false;
+        (!held).then_some(CursorGrabMode::None)
+    }
+
+    /// The cursor's part of `PumpMessages` (0x004147B0): the window's clip made again each frame when the platform is full
+    /// screen (+0x5F set: vtable +0x2C, [`Self::clip_cursor_to_window`]), let go when it is not (+0x30,
+    /// [`Self::unclip_cursor`]), 0x004147CB-0x004147DD.
+    pub fn pump_cursor(&mut self, held: bool) -> Option<CursorGrabMode> {
+        if self.full_screen {
+            self.clip_cursor_to_window(held)
+        } else {
+            self.unclip_cursor(held)
+        }
+    }
+}
+
+/// `Eclipse::PlatformWin32::PumpMessages` (0x004147B0), the frame's first act: the cursor's clip ([`Platform::pump_cursor`])
+/// given to the primary window. The rest is Bevy's and winit's, which run before the frame's schedule: the typed
+/// characters cleared (`RawInputWin32::ClearTypedInput` 0x0087EE60: Bevy's keyboard messages are the frame's), the
+/// thread's messages peeked, translated and dispatched until none is left (false returned), and WM_QUIT (0x12) asking the
+/// worker threads to stop (`ThreadManager::RequestShutdown` 0x004BC3A0) and handing its wParam back as the exit code
+/// (true returned): winit's loop exit, Bevy's `AppExit`.
+fn pump_messages(
+    mut platform: ResMut<Platform>,
+    camera: Option<Res<camera::GameCamera>>,
+    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+) {
+    let held = camera.is_some_and(|c| c.cursor_held);
+    let Some(mode) = platform.pump_cursor(held) else {
+        return;
+    };
+    for mut options in &mut cursor {
+        if options.grab_mode != mode {
+            options.grab_mode = mode;
+        }
     }
 }
 
@@ -687,6 +765,81 @@ fn screenshot_and_quit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn platform(full_screen: bool, clipped: bool) -> Platform {
+        Platform { full_screen, clipped }
+    }
+
+    /// Full screen (+0x5F set): `PumpMessages` (0x004147D5) calls vtable +0x2C, `ClipCursorToWindow` 0x00413900, which
+    /// clips the cursor to the window's client area (0x0041398E) and marks the clip (+0x5D, 0x00413995).
+    #[test]
+    fn full_screen_confines_the_cursor_to_the_window_each_frame() {
+        let mut p = platform(true, false);
+        assert_eq!(p.pump_cursor(false), Some(CursorGrabMode::Confined));
+        assert!(p.clipped);
+        // Every frame again, not only the first.
+        assert_eq!(p.pump_cursor(false), Some(CursorGrabMode::Confined));
+        assert!(p.clipped);
+    }
+
+    /// With the cursor held (+0x5E), `ClipCursorToWindow` keeps the rect for the hold's release (0x00413971) and applies
+    /// no clip, but still marks it (+0x5D, 0x0041397E).
+    #[test]
+    fn full_screen_with_the_cursor_held_applies_no_clip_but_marks_it() {
+        let mut p = platform(true, false);
+        assert_eq!(p.pump_cursor(true), None);
+        assert!(p.clipped);
+    }
+
+    /// Not full screen: vtable +0x30, `UnclipCursor` 0x004139A0, lets go of the platform's own clip (`ClipCursor(NULL)`)
+    /// and clears the mark.
+    #[test]
+    fn windowed_lets_go_of_the_platforms_clip() {
+        let mut p = platform(false, true);
+        assert_eq!(p.pump_cursor(false), Some(CursorGrabMode::None));
+        assert!(!p.clipped);
+    }
+
+    /// Not full screen, the cursor held: `UnclipCursor` releases nothing (the `CMP [+0x5E]` skips `ClipCursor`), so the
+    /// orbit's lock stays, but the mark is cleared.
+    #[test]
+    fn windowed_with_the_cursor_held_keeps_the_hold_and_clears_the_mark() {
+        let mut p = platform(false, true);
+        assert_eq!(p.pump_cursor(true), None);
+        assert!(!p.clipped);
+    }
+
+    /// Not full screen and nothing clipped by the platform: `UnclipCursor` does nothing, so a frame does not touch the
+    /// cursor's grab (a grab made elsewhere is not released).
+    #[test]
+    fn windowed_with_nothing_clipped_leaves_the_cursor_alone() {
+        let mut p = platform(false, false);
+        assert_eq!(p.pump_cursor(false), None);
+        assert_eq!(p.pump_cursor(true), None);
+        assert!(!p.clipped);
+    }
+
+    /// +0x5F is `VideoOptions.FullScreen` (client options +0x410, copied by `CreateMainWindow` at 0x00416854); the option's
+    /// start value is 1, so a file without it is full screen.
+    #[test]
+    fn full_screen_is_the_fullscreen_option_and_defaults_on() {
+        let read = |text: &str| Platform::from_options(&ui::options::Options::from_texts(Some(text), None));
+        assert_eq!(read("[VideoOptions]\nFullScreen=0\n"), platform(false, false));
+        assert_eq!(read("[VideoOptions]\nFullScreen=1\n"), platform(true, false));
+        assert_eq!(read("[VideoOptions]\nResolutionWidth=800\n"), platform(true, false));
+    }
+
+    /// The hold and the clip together: a clip marked during a hold is applied on the first frame after the hold ends, and
+    /// a windowed frame after a full-screen clip lets it go once only.
+    #[test]
+    fn a_clip_marked_while_held_is_applied_once_the_hold_ends() {
+        let mut p = platform(true, false);
+        assert_eq!(p.pump_cursor(true), None);
+        assert_eq!(p.pump_cursor(false), Some(CursorGrabMode::Confined));
+        p.full_screen = false;
+        assert_eq!(p.pump_cursor(false), Some(CursorGrabMode::None));
+        assert_eq!(p.pump_cursor(false), None);
+    }
 
     /// `CreateMainWindow` (0x00416760) makes the client area the resolution, the width first and the height second
     /// (MakeWindow 0x00413B10's arguments, pushed at 0x00416821 and 0x00416819).
