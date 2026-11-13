@@ -464,3 +464,123 @@ fn a_trees_collision_objects_stand_where_the_instance_puts_them() {
         hit.point
     );
 }
+
+/// One tree at (10, 0, 0), unturned and unscaled, holding one capsule (`CapsuleShapePrototype::CapsuleShapePrototype`
+/// 0x0052D380) of radius 0.5 and height 2 placed at `position` in the tree.
+fn one_capsule_tree(position: [f32; 3]) -> Collision {
+    use daolib_sys::{TreeActor, TreeObject};
+    let mut scene = Collision::new();
+    let added = scene.add_trees(&[TreeActor {
+        objects: std::sync::Arc::new(vec![TreeObject {
+            kind: 1,
+            position,
+            dimensions: [0.5, 2.0, 0.0],
+            angles: [0.0; 3],
+        }]),
+        at: [10.0, 0.0, 0.0],
+        yaw: 0.0,
+        scale: 1.0,
+    }]);
+    assert_eq!(added, 1);
+    scene
+}
+
+/// The tree's mask, 0x01001020, has this bit.
+const TREE_RAY: u32 = 0x1000;
+
+/// 0x0052D380 builds a ShapePrototype of type 3, a capsule: its top is rounded. Straight down onto its axis a ray meets
+/// the top at 3, but 0.3 off the axis it meets the cap lower, at 2.5 + sqrt(0.25 - 0.09) = 2.9. A box or cylinder would
+/// be flat there.
+#[test]
+fn the_capsule_prototype_is_a_capsule_with_rounded_caps() {
+    let scene = one_capsule_tree([0.0; 3]);
+    let on_axis = scene
+        .cast([10.0, 0.0, 10.0], [10.0, 0.0, -10.0], TREE_RAY)
+        .expect("the top is met");
+    assert!((on_axis.point[2] - 3.0).abs() < 0.01, "met at {:?}", on_axis.point);
+    let off_axis = scene
+        .cast([10.3, 0.0, 10.0], [10.3, 0.0, -10.0], TREE_RAY)
+        .expect("the cap is met");
+    assert!((off_axis.point[2] - 2.9).abs() < 0.01, "met at {:?}", off_axis.point);
+}
+
+/// The radius given (stored at +0xE0, 0x0052D3E2) is the capsule's radius in every direction across its axis.
+#[test]
+fn the_capsule_keeps_the_radius_it_is_given() {
+    let scene = one_capsule_tree([0.0; 3]);
+    let along_x = scene
+        .cast([0.0, 0.0, 1.5], [20.0, 0.0, 1.5], TREE_RAY)
+        .expect("met along x");
+    assert!((along_x.point[0] - 9.5).abs() < 0.01, "met at {:?}", along_x.point);
+    let along_y = scene
+        .cast([10.0, -10.0, 1.5], [10.0, 10.0, 1.5], TREE_RAY)
+        .expect("met along y");
+    assert!((along_y.point[1] + 0.5).abs() < 0.01, "met at {:?}", along_y.point);
+}
+
+/// The height given (stored at +0xE4, 0x0052D3F3) is the distance between the caps' centres. With radius 0.5 and height
+/// 2 the capsule reaches 0.5 + 2 + 0.5 = 3: a ray at 2.95 meets it and one at 3.05 does not.
+#[test]
+fn the_capsule_keeps_the_height_it_is_given() {
+    let scene = one_capsule_tree([0.0; 3]);
+    assert!(scene.cast([0.0, 0.0, 2.95], [20.0, 0.0, 2.95], TREE_RAY).is_some());
+    assert!(scene.cast([0.0, 0.0, 3.05], [20.0, 0.0, 3.05], TREE_RAY).is_none());
+}
+
+/// The inner pose turns by -pi/2 about x (0x00AF6F68), laying the capsule's own y along z: it stands upright. A ray at
+/// 2.6 meets it, though a capsule lying along y around 1.5 would reach only 2. A ray 1.2 to the side does not, though a
+/// lying capsule would reach 1.5 there.
+#[test]
+fn the_capsules_inner_turn_stands_it_upright() {
+    let scene = one_capsule_tree([0.0; 3]);
+    assert!(
+        scene.cast([0.0, 0.0, 2.6], [20.0, 0.0, 2.6], TREE_RAY).is_some(),
+        "upright, it reaches 2.6"
+    );
+    assert!(
+        scene.cast([0.0, 1.2, 1.5], [20.0, 1.2, 1.5], TREE_RAY).is_none(),
+        "and is 0.5 wide, not 1.5 along y"
+    );
+}
+
+/// The inner pose moves the capsule radius + height * 0.5 up z (the 0.5 at 0x00AE70F8): its centre is at 1.5 and its
+/// bottom cap touches the ground at 0. Rising from below, a ray meets it at 0.
+#[test]
+fn the_capsules_inner_offset_stands_it_on_the_ground() {
+    let scene = one_capsule_tree([0.0; 3]);
+    let from_below = scene
+        .cast([10.0, 0.0, -10.0], [10.0, 0.0, 10.0], TREE_RAY)
+        .expect("the bottom is met");
+    assert!(from_below.point[2].abs() < 0.01, "met at {:?}", from_below.point);
+    let at_centre = scene
+        .cast([0.0, 0.0, 1.5], [20.0, 0.0, 1.5], TREE_RAY)
+        .expect("the centre is met");
+    assert!(
+        (at_centre.point[0] - 9.5).abs() < 0.01,
+        "full radius at the centre: {:?}",
+        at_centre.point
+    );
+}
+
+/// `CreatePhysicsActor` (0x005313E0) applies the prototype's inner pose inside the object's own place, not around it. A
+/// capsule placed at (0, 0, 1) has its bottom at 1 and its top at 4.
+#[test]
+fn the_capsules_inner_pose_is_taken_from_the_objects_place() {
+    let scene = one_capsule_tree([0.0, 0.0, 1.0]);
+    let from_below = scene
+        .cast([10.0, 0.0, -10.0], [10.0, 0.0, 10.0], TREE_RAY)
+        .expect("the bottom is met");
+    assert!(
+        (from_below.point[2] - 1.0).abs() < 0.01,
+        "met at {:?}",
+        from_below.point
+    );
+    let from_above = scene
+        .cast([10.0, 0.0, 10.0], [10.0, 0.0, -10.0], TREE_RAY)
+        .expect("the top is met");
+    assert!(
+        (from_above.point[2] - 4.0).abs() < 0.01,
+        "met at {:?}",
+        from_above.point
+    );
+}
