@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn stop_dragging_message_get_type_parent_is_message() {
         let class = find("StopDraggingMessage").unwrap();
-        assert!(GUI_MESSAGES.iter().any(|m| std::ptr::eq(m, class)));
+        assert!(GUI_MESSAGES.iter().any(|m| m.name == class.name));
         assert!(!SYSTEM_MESSAGES.iter().any(|m| m.name == class.name));
     }
 
