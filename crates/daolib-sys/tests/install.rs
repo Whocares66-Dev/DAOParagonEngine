@@ -1531,7 +1531,7 @@ fn placeables_by_actor(index: &Index) -> Vec<ActorMasks> {
             let actors = actor_order(&nodes)
                 .into_iter()
                 .map(|at| &nodes[at])
-                .filter(|node| held(*node))
+                .filter(|node| held(node))
                 .map(|node| shapes.iter().filter(|s| s.node == node.name).fold(0, |m, s| m | s.mask))
                 .collect();
             Some(ActorMasks { name, phy, mmh, actors })
