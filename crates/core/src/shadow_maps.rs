@@ -315,6 +315,34 @@ mod tests {
             assert_eq!(maps.reaches(), CREATED_REACHES, "level {level}: Create's reaches");
         }
     }
+
+    /// Renderer::ShadowMaps::SetDetailLevel 0x004556E0: the maps are made with the reaches 10 and 30 (0x004555E6), and a level
+    /// changed while the game runs writes near {0, 5, 7, 10} and far {0, 15, 20, 30} by the level (0x00455728); a level equal
+    /// to the stored one changes nothing (0x004556FC).
+    #[test]
+    fn set_detail_level_0x004556e0_sets_the_reaches_by_the_level() {
+        let mut options = Options::from_texts(None, None);
+        options.set("VideoOptions.GraphicsDetailLevel", "3");
+        let mut maps = ShadowMaps::at_start(&options);
+        assert_eq!(maps.reaches(), (10.0, 30.0));
+        maps.set_graphics_detail_level(3);
+        assert_eq!(maps.reaches(), (10.0, 30.0));
+        maps.set_graphics_detail_level(1);
+        assert_eq!(maps.reaches(), (5.0, 15.0));
+        maps.set_graphics_detail_level(2);
+        assert_eq!(maps.reaches(), (7.0, 20.0));
+        maps.set_graphics_detail_level(3);
+        assert_eq!(maps.reaches(), (10.0, 30.0));
+    }
+
+    /// SetGraphicsDetailLevel 0x00458EB0: the emitters' fade distances by the level (0x00458F89 on).
+    #[test]
+    fn set_graphics_detail_level_0x00458eb0_gives_the_emitter_distances_by_the_level() {
+        assert_eq!(emitter_lod_distances(0), [100.0, 25.0, 5.0]);
+        assert_eq!(emitter_lod_distances(1), [1000.0, 40.0, 15.0]);
+        assert_eq!(emitter_lod_distances(2), [1000.0, 60.0, 30.0]);
+        assert_eq!(emitter_lod_distances(3), [1000.0, 80.0, 30.0]);
+    }
 }
 
 #[cfg(test)]
