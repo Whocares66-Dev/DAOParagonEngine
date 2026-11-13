@@ -229,6 +229,59 @@ mod tests {
         ))
     }
 
+    fn options(shadows: &str, detail: &str) -> Options {
+        Options::from_texts(
+            Some(&format!(
+                "[VideoOptions]\nEnableShadows={shadows}\nGraphicsDetailLevel={detail}\n"
+            )),
+            None,
+        )
+    }
+
+    /// CClientOptions::ApplyChangedOptions 0x005E1370: a changed EnableShadows reaches the flag at once (0x005E18CD calls 0x00451800
+    /// with the option's byte).
+    #[test]
+    fn client_options_apply_changed_options_0x005e1370_flips_the_flag_with_the_shadows_option() {
+        let mut maps = ShadowMaps::at_start(&options("1", "2"));
+        assert!(maps.enabled());
+        maps.apply_changed_options(&options("0", "2"));
+        assert!(!maps.enabled(), "0x00451805: EnableShadows turned off clears the flag");
+        maps.apply_changed_options(&options("1", "2"));
+        assert!(maps.enabled(), "0x00451807: turned on sets it");
+    }
+
+    /// SetGraphicsDetailLevel 0x00458EB0: a changed level sets the flag for any level but 0 and clears it for 0, whatever
+    /// EnableShadows says, and the maps are given the level; ApplyChangedOptions (0x005E1B7C) runs it after the shadows option's own,
+    /// and not at all for an unchanged level (0x005E1B65).
+    #[test]
+    fn set_graphics_detail_level_0x00458eb0_sets_the_flag_by_the_level_not_the_option() {
+        let mut maps = ShadowMaps::at_start(&options("0", "0"));
+        assert!(!maps.enabled());
+        maps.apply_changed_options(&options("0", "3"));
+        assert!(
+            maps.enabled(),
+            "the level changed to 3: shadows on though the option says off"
+        );
+        assert_eq!(maps.detail(), DETAIL_MOST);
+        maps.apply_changed_options(&options("0", "0"));
+        assert!(!maps.enabled());
+        assert_eq!(maps.detail(), 0);
+        maps.apply_changed_options(&options("1", "0"));
+        assert!(maps.enabled(), "only the option changed: it decides");
+        // Both changed at once: the level's store is the later one.
+        maps.apply_changed_options(&options("0", "2"));
+        assert!(maps.enabled(), "both changed: the level's flag wins");
+    }
+
+    /// ApplyChangedOptions 0x005E1370: an option that did not change leaves the flag where a later SetEnabled put it.
+    #[test]
+    fn client_options_apply_changed_options_0x005e1370_leaves_unchanged_options_alone() {
+        let mut maps = ShadowMaps::at_start(&options("1", "2"));
+        maps.set_enabled(false);
+        maps.apply_changed_options(&options("1", "2"));
+        assert!(!maps.enabled());
+    }
+
     /// `EclipseGame::InitializeGraphics` (0x0040E4F0) clamps the option at +0x4F0 to 0..3 before `SetGraphicsDetailLevel`
     /// gets it (0x0040E5E6 to 0x0040E5F3): below 0 is 0, above 3 is 3, the rest unchanged.
     #[test]

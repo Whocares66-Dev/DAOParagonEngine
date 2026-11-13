@@ -33,49 +33,6 @@ fn renderer_shadow_maps_set_enabled_0x00451800_sets_and_clears_the_flag() {
     assert!(!maps.enabled());
 }
 
-/// CClientOptions::ApplyChangedOptions 0x005E1370: a changed EnableShadows reaches the flag at once (0x005E18CD calls 0x00451800
-/// with the option's byte), where it was read only at the start before.
-#[test]
-fn client_options_apply_changed_options_0x005e1370_flips_the_flag_with_the_shadows_option() {
-    let mut maps = ShadowMaps::at_start(&options("1", "2"));
-    assert!(maps.enabled());
-    maps.apply_changed_options(&options("0", "2"));
-    assert!(!maps.enabled(), "0x00451805: EnableShadows turned off clears the flag");
-    maps.apply_changed_options(&options("1", "2"));
-    assert!(maps.enabled(), "0x00451807: turned on sets it");
-}
-
-/// SetGraphicsDetailLevel 0x00458EB0: a changed level sets the flag for any level but 0 and clears it for 0, whatever
-/// EnableShadows says, and the maps are given the level; ApplyChangedOptions (0x005E1B7C) runs it after the shadows option's own.
-#[test]
-fn set_graphics_detail_level_0x00458eb0_sets_the_flag_by_the_level_not_the_option() {
-    let mut maps = ShadowMaps::at_start(&options("0", "0"));
-    assert!(!maps.enabled());
-    maps.apply_changed_options(&options("0", "3"));
-    assert!(
-        maps.enabled(),
-        "the level changed to 3: shadows on though the option says off"
-    );
-    assert_eq!(maps.detail(), 3);
-    maps.apply_changed_options(&options("0", "0"));
-    assert!(!maps.enabled());
-    assert_eq!(maps.detail(), 0);
-    maps.apply_changed_options(&options("1", "0"));
-    assert!(maps.enabled(), "only the option changed: it decides");
-    // Both changed at once: the level's store is the later one.
-    maps.apply_changed_options(&options("0", "2"));
-    assert!(maps.enabled(), "both changed: the level's flag wins");
-}
-
-/// ApplyChangedOptions 0x005E1370: an option that did not change leaves the flag where a later SetEnabled put it.
-#[test]
-fn client_options_apply_changed_options_0x005e1370_leaves_unchanged_options_alone() {
-    let mut maps = ShadowMaps::at_start(&options("1", "2"));
-    maps.set_enabled(false);
-    maps.apply_changed_options(&options("1", "2"));
-    assert!(!maps.enabled());
-}
-
 fn time() -> LocalTime {
     LocalTime {
         year: 2026,
