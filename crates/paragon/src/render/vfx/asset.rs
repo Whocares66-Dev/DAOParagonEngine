@@ -333,9 +333,13 @@ impl EffectLibrary {
         };
         let model = model.to_ascii_lowercase();
         let mut file = String::new();
+        // Each attempt asks the manager for the blueprint of the name cut before its `.mmh` (0x00579EB0), whose file is
+        // that name's `.mmh`.
         let mut effect = paragon_core::model_node::create_model_node(&model, |name| {
-            file = name.to_owned();
-            install.read(name).and_then(|b| Effect::parse(&b))
+            paragon_core::model_node::create_crust_object_direct(name, |blueprint| {
+                file = format!("{blueprint}{}", paragon_core::model_node::MODEL_EXTENSION);
+                install.read(&file).and_then(|b| Effect::parse(&b))
+            })
         })
         .map_err(|e| format!("{file}: {e}"))?;
         halve_age_map_scales(&mut effect);

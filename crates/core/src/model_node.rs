@@ -18,6 +18,30 @@ pub fn create_model_node<T, E>(name: &str, mut create: impl FnMut(&str) -> Resul
     create(name).or_else(|_| create(&format!("{name}{MODEL_EXTENSION}")))
 }
 
+/// What `CreateCrustObjectDirect` cuts from a crust's name (`g_mmhExtension`, the wide string at 0x00C31DA8, pushed at
+/// 0x00579F3F).
+pub const CRUST_NAME_EXTENSION: &str = ".mmh";
+
+/// `GraphicsStructures::GraphicsStructuresManager::CreateCrustObjectDirect` (0x00579EB0; the manager's slot 0x18, which
+/// `CreateCrustObject` 0x005733C0 calls on the graphics thread and queues to it from any other): the blueprint of `name`
+/// lowercased A to Z (`String::ToLowerAscii`, CALL 0x004C3970 at 0x00579F38) and cut before its first
+/// [`CRUST_NAME_EXTENSION`] (the `find` at 0x00579F4D from 0, the `substr(0, at)` at 0x00579F63 where it is there), so
+/// a name with the extension and one without ask for the same blueprint; `blueprint` is the manager's lookup of that
+/// name (slot 0x94, CALL at 0x00579F99) and, where it has none (the test at 0x00579F9B), its load (slot 0x9C, CALL at
+/// 0x00579FBF), whose nothing is the function's (0x00579FDE).
+///
+/// Left: the test of the crust's target (none, at 0x00579F0B, or its slot 0x6C answering 0, at 0x00579F2B, which
+/// make nothing) is the drawing's crust-hook test (render/vfx/start.rs), and the blueprint's `InstantiateAsCrust`
+/// (0x00567F80, CALL at 0x0057A056) over the target with the remaining arguments is the effect's spawn; the pool id
+/// pushed and popped (0x00579F03, 0x0057A002, 0x0057A083) is the exe's allocator.
+pub fn create_crust_object_direct<T, E>(name: &str, blueprint: impl FnOnce(&str) -> Result<T, E>) -> Result<T, E> {
+    let mut name = name.to_ascii_lowercase();
+    if let Some(at) = name.find(CRUST_NAME_EXTENSION) {
+        name.truncate(at);
+    }
+    blueprint(&name)
+}
+
 /// g_modelLodOrder (0x00B03B98): for each level of detail, the levels tried in order for a model's file (`AnimBase`
 /// 0x00A67C33) and for the level a band draws (0x00A5D5D0).
 pub const MODEL_LOD_ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
@@ -164,6 +188,93 @@ mod tests {
         let made = create_model_node("nothing", maker(&["other.mmh"], &mut asked));
         assert_eq!(made, Err("no nothing.mmh".to_owned()));
         assert_eq!(asked, ["nothing", "nothing.mmh"]);
+    }
+
+    /// Asks `create_crust_object_direct` for `name`, keeping each blueprint name asked for; the blueprints there are
+    /// `there`.
+    fn crust_asked(name: &str, there: &[&str]) -> (Result<String, String>, Vec<String>) {
+        let mut asked = Vec::new();
+        let made = create_crust_object_direct(name, |blueprint| {
+            asked.push(blueprint.to_owned());
+            if there.contains(&blueprint) {
+                Ok(format!("crust of {blueprint}"))
+            } else {
+                Err(format!("no {blueprint}"))
+            }
+        });
+        (made, asked)
+    }
+
+    /// 0x00579F38: the name is lowercased A to Z only; other letters are kept as they are.
+    #[test]
+    fn create_crust_object_direct_0x00579eb0_lowercases_a_to_z_only() {
+        assert_eq!(crust_asked("FXC_Fire", &[]).1, ["fxc_fire"]);
+        assert_eq!(crust_asked("FXC_ÉCLAT", &[]).1, ["fxc_Éclat"]);
+    }
+
+    /// 0x00579F4D..0x00579F72: the name is cut before its first extension, whatever follows it; the cut follows the
+    /// lowering, so an uppercase extension is cut too; a name without one is asked for whole.
+    #[test]
+    fn create_crust_object_direct_0x00579eb0_cuts_before_the_first_extension() {
+        assert_eq!(
+            crust_asked(&format!("fxc_fire{CRUST_NAME_EXTENSION}"), &[]).1,
+            ["fxc_fire"]
+        );
+        assert_eq!(crust_asked("fxc_fire.MMH", &[]).1, ["fxc_fire"]);
+        assert_eq!(crust_asked("a.mmh.b.mmh", &[]).1, ["a"]);
+        assert_eq!(crust_asked("fxc_fire.mmhx", &[]).1, ["fxc_fire"]);
+        assert_eq!(crust_asked("fxc_fire.msh", &[]).1, ["fxc_fire.msh"]);
+        assert_eq!(crust_asked(".mmh", &[]).1, [""]);
+    }
+
+    /// A name with the extension and one without it make the same crust.
+    #[test]
+    fn create_crust_object_direct_0x00579eb0_with_and_without_the_extension_are_one_blueprint() {
+        let bare = crust_asked("fxc_fire", &["fxc_fire"]);
+        let full = crust_asked("fxc_fire.mmh", &["fxc_fire"]);
+        assert_eq!(bare, full);
+        assert_eq!(bare.0, Ok("crust of fxc_fire".to_owned()));
+    }
+
+    /// 0x00579FDE, 0x0057A00A: the blueprint's answer is the function's; no blueprint makes nothing.
+    #[test]
+    fn create_crust_object_direct_0x00579eb0_answers_the_blueprints_answer() {
+        assert_eq!(
+            crust_asked("fxc_fire", &["fxc_fire"]).0,
+            Ok("crust of fxc_fire".to_owned())
+        );
+        assert_eq!(crust_asked("fxc_ice", &["fxc_fire"]).0, Err("no fxc_ice".to_owned()));
+    }
+
+    /// The blueprint is asked for once, by the cut name, found or not.
+    #[test]
+    fn create_crust_object_direct_0x00579eb0_asks_once() {
+        assert_eq!(crust_asked("fxc_ice.mmh", &[]).1, ["fxc_ice"]);
+        assert_eq!(crust_asked("fxc_fire.mmh", &["fxc_fire"]).1, ["fxc_fire"]);
+    }
+
+    /// Through `CreateModelNode` (0x005275C0): its retry with the extension asks the same blueprint again, so a crust
+    /// missing as given is missing with the extension too, and one there is found on the first attempt.
+    #[test]
+    fn create_crust_object_direct_0x00579eb0_under_create_model_node_retries_the_same_blueprint() {
+        let mut asked = Vec::new();
+        let made: Result<String, String> = create_model_node("fxc_ice", |name| {
+            create_crust_object_direct(name, |blueprint| {
+                asked.push(blueprint.to_owned());
+                Err(format!("no {blueprint}"))
+            })
+        });
+        assert_eq!(made, Err("no fxc_ice".to_owned()));
+        assert_eq!(asked, ["fxc_ice", "fxc_ice"]);
+        let mut asked = Vec::new();
+        let made: Result<String, String> = create_model_node("FXC_Fire.mmh", |name| {
+            create_crust_object_direct(name, |blueprint| {
+                asked.push(blueprint.to_owned());
+                Ok(blueprint.to_owned())
+            })
+        });
+        assert_eq!(made, Ok("fxc_fire".to_owned()));
+        assert_eq!(asked, ["fxc_fire"]);
     }
 
     /// The file `model_file_for_level` answers with these `.mmh` files there and nothing on the holder's lists.
