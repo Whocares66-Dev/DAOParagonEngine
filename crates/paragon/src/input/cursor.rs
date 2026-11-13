@@ -653,9 +653,8 @@ mod tests {
         assert_eq!(idle.step(at, 1.0), Some("hidden_cursor"));
     }
 
-    /// A 2 x 2 8-bit cursor: palette black and white, the top-left pixel masked, hotspot (1, 0).
-    #[test]
-    fn an_eight_bit_cursor_reads_its_mask_hotspot_and_rows_bottom_up() {
+    /// A 2 x 2 8-bit cursor file: palette black and white, the top-left pixel masked, hotspot (1, 0).
+    fn two_by_two_cur() -> Vec<u8> {
         let mut b = vec![0u8, 0, 2, 0, 1, 0];
         // The entry: 2 x 2, 0 colours, hotspot 1, 0, size, offset 22.
         b.extend([2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 22, 0, 0, 0]);
@@ -673,13 +672,43 @@ mod tests {
         b.extend([1, 0, 0, 0, 0, 1, 0, 0]);
         // The mask, bottom row first (none), then the top (the first pixel).
         b.extend([0, 0, 0, 0, 0x80, 0, 0, 0]);
-        let (rgba, size, hotspot) = read_cur(&b).unwrap();
+        b
+    }
+
+    /// A 2 x 2 8-bit cursor: palette black and white, the top-left pixel masked, hotspot (1, 0).
+    #[test]
+    fn an_eight_bit_cursor_reads_its_mask_hotspot_and_rows_bottom_up() {
+        let (rgba, size, hotspot) = read_cur(&two_by_two_cur()).unwrap();
         assert_eq!(size, (2, 2));
         assert_eq!(hotspot, (1, 0));
         assert_eq!(&rgba[0..4], &[0, 0, 0, 0]);
         assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
         assert_eq!(&rgba[8..12], &[255, 255, 255, 255]);
         assert_eq!(&rgba[12..16], &[0, 0, 0, 255]);
+    }
+
+    /// `CreateMainWindow` (0x00416760) loads the cursor set (`LoadCursors` 0x004158C0, at 0x004168B5) as the window is
+    /// made, at start-up: before any frame's update, the install's cursors are in the map by their lower-case names, and
+    /// a name whose file is missing is left out.
+    #[test]
+    fn the_cursors_are_loaded_at_start_up() {
+        let game = std::env::temp_dir().join(format!("paragon-cursor-test-{}", std::process::id()));
+        let folder = game.join("packages").join("core").join("data").join("cursors");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("standard.cur"), two_by_two_cur()).unwrap();
+        std::fs::write(folder.join("target_creatureLock.cur"), two_by_two_cur()).unwrap();
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .insert_resource(crate::world::level::GameDir(game.clone()))
+            .add_plugins(CursorPlugin);
+        assert!(app.world().resource::<Cursors>().by_name.is_empty());
+        app.world_mut().run_schedule(Startup);
+        let cursors = app.world().resource::<Cursors>();
+        let _ = std::fs::remove_dir_all(&game);
+        let mut names: Vec<&str> = cursors.by_name.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["standard", "target_creaturelock"]);
+        assert_eq!(cursors.by_name["standard"].hotspot, (1, 0));
     }
 
     /// The install's own, where this machine has it: every name loads, 32 x 32.

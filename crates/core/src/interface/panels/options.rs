@@ -474,6 +474,29 @@ mod tests {
         assert_eq!(o.count("ScreenResList"), Some(n));
     }
 
+    /// `CreateMainWindow` (0x00416760) makes the window's client area the client options' ResolutionWidth (+0x420) by
+    /// ResolutionHeight (+0x430), and records that same size: the file's values, Paragon's own file over the game's, and
+    /// the options' start values where neither file has them.
+    #[test]
+    fn the_main_window_is_made_at_the_options_resolution() {
+        let game = "[VideoOptions]\nResolutionWidth=1600\nResolutionHeight=900\n";
+        assert_eq!(Options::from_texts(Some(game), None).resolution(), (1600, 900));
+        // Width and height are read separately: Paragon's file changing one keeps the game's other.
+        let own = "[VideoOptions]\nResolutionWidth=1280\n";
+        assert_eq!(Options::from_texts(Some(game), Some(own)).resolution(), (1280, 900));
+        let start = |k: &str| DEFAULTS.iter().find(|d| d.1 == k).unwrap().2.parse::<u32>().unwrap();
+        assert_eq!(
+            Options::from_texts(None, None).resolution(),
+            (
+                start("VideoOptions.ResolutionWidth"),
+                start("VideoOptions.ResolutionHeight")
+            )
+        );
+        // The width is not taken for the height, nor the other way round.
+        let tall = "[VideoOptions]\nResolutionWidth=700\nResolutionHeight=1000\n";
+        assert_eq!(Options::from_texts(Some(tall), None).resolution(), (700, 1000));
+    }
+
     #[test]
     fn cancel_puts_back_what_ok_kept() {
         let mut o = options();
