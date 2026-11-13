@@ -128,6 +128,26 @@ pub fn gui_fs_command_stop_movie<'a>(movie: &'a str, args: &'a str) -> &'a str {
     if args.is_empty() { movie } else { args }
 }
 
+/// How many `AdvanceFrame`s a movie is stepped by: its count (`GuiMovie` +0x104) is compared with 2 (`CMP` at 0x0051CCE5)
+/// and the step taken only below it (`JGE` at 0x0051CCEC).
+const GUI_MOVIE_MAX_ADVANCE_FRAMES: i32 = 2;
+
+/// The time an `AdvanceFrame` steps its movie by: `FLDZ` at 0x0051CCFA, passed as the view's `Advance` delta (slot +0x78,
+/// 0x0051CD11, its catch-up count the 0 pushed at 0x0051CD03).
+pub const GUI_FS_COMMAND_ADVANCE_FRAME_DT: f32 = 0.0;
+
+/// `GuiFSCommand::AdvanceFrame` 0x0051CCC0, a movie's (its argument unread): while the movie's count of them (`advanced`,
+/// `GuiMovie` +0x104, 0 as the movie is made, `GuiMovie::GuiMovie` 0x0051A186) is under 2, the movie's view
+/// (`GuiMovie::GetMovieView` 0x00510FA0) is advanced by no time ([`GUI_FS_COMMAND_ADVANCE_FRAME_DT`], slot +0x78) and the
+/// count goes up by one (0x0051CD2F); from the third on, nothing. The time to step the movie by, none for no step.
+pub fn gui_fs_command_advance_frame(advanced: &mut i32) -> Option<f32> {
+    if *advanced >= GUI_MOVIE_MAX_ADVANCE_FRAMES {
+        return None;
+    }
+    *advanced += 1;
+    Some(GUI_FS_COMMAND_ADVANCE_FRAME_DT)
+}
+
 /// `GUI::MovieRecord::Step` 0x0051ADA0: the time a movie is advanced by, the frame's dt times the movie's time scale
 /// (`FLD` of +0x30 at 0x0051AE23, `FMUL` at 0x0051AE26), stored as a float (0x0051AE35).
 pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
@@ -379,5 +399,47 @@ mod tests {
         ] {
             assert_eq!(stop("tooltips", near), None, "{near:?}");
         }
+    }
+
+    /// `AdvanceFrame` 0x0051CCC0 below a count of 2: a step by no time (`FLDZ` 0x0051CCFA), the count up by one
+    /// (0x0051CD2F). The rule reads the movie's count alone: the command's argument is never read.
+    #[test]
+    fn advance_frame_steps_by_no_time_and_counts_below_two() {
+        let mut advanced = 0;
+        assert_eq!(
+            gui_fs_command_advance_frame(&mut advanced),
+            Some(GUI_FS_COMMAND_ADVANCE_FRAME_DT)
+        );
+        assert_eq!(advanced, 1);
+        assert_eq!(gui_fs_command_advance_frame(&mut advanced), Some(0.0));
+        assert_eq!(advanced, 2);
+    }
+
+    /// From the third on, no step and the count left as it is (`JGE` 0x0051CCEC to the epilogue).
+    #[test]
+    fn advance_frame_does_nothing_after_two() {
+        let mut advanced = 0;
+        gui_fs_command_advance_frame(&mut advanced);
+        gui_fs_command_advance_frame(&mut advanced);
+        for _ in 0..3 {
+            assert_eq!(gui_fs_command_advance_frame(&mut advanced), None);
+            assert_eq!(advanced, 2);
+        }
+        let mut past = 7;
+        assert_eq!(gui_fs_command_advance_frame(&mut past), None);
+        assert_eq!(past, 7);
+    }
+
+    /// A movie made again starts at 0 (`GuiMovie::GuiMovie` 0x0051A186): two steps again, whatever the last one had.
+    #[test]
+    fn advance_frame_a_new_movie_steps_twice_again() {
+        let mut old = 0;
+        while gui_fs_command_advance_frame(&mut old).is_some() {}
+        assert_eq!(old, 2);
+        let mut new = 0;
+        let steps = (0..5)
+            .filter(|_| gui_fs_command_advance_frame(&mut new).is_some())
+            .count();
+        assert_eq!(steps, 2);
     }
 }

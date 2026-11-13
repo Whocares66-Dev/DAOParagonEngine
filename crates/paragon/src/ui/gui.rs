@@ -944,6 +944,8 @@ struct Movie {
     minimap_at: f32,
     /// The movie's time scale (`GuiMovie` +0x30), its player's [`Hook`]'s: set by its `SetTimeScale`, its step's dt times it.
     time_scale: Arc<Mutex<f32>>,
+    /// The steps its `AdvanceFrame`s asked for (their times), its player's [`Hook`]'s: taken after its step (`drive`).
+    advances: Arc<Mutex<Vec<f32>>>,
     started: bool,
     /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double click.
     last_press: [Option<(f32, (f64, f64))>; 3],
@@ -1046,6 +1048,7 @@ fn spawn_nodes(
             elapsed: 0.0,
             minimap_at: 0.0,
             time_scale: Arc::new(Mutex::new(paragon_core::GUI_MOVIE_TIME_SCALE)),
+            advances: Arc::default(),
             started: false,
             last_press: [None; 3],
             double: [false; 3],
@@ -2161,6 +2164,10 @@ struct Hook {
     lend: Lend,
     /// The movie's time scale (`GuiMovie` +0x30), shared with its [`Movie`], whose step runs at it.
     time_scale: Arc<Mutex<f32>>,
+    /// How many `AdvanceFrame`s have stepped the movie (`GuiMovie` +0x104, 0 as it is made: a new player, a new hook).
+    advanced: i32,
+    /// The steps its `AdvanceFrame`s asked for, shared with its [`Movie`], which takes them after its step.
+    advances: Arc<Mutex<Vec<f32>>>,
 }
 
 impl Hook {
@@ -2569,10 +2576,18 @@ impl Host for Hook {
                 *self.time_scale.lock().unwrap() = paragon_core::gui_fs_command_set_time_scale(args);
                 None
             }
-            // Nothing the shipped movies need: `AdvanceFrame` 0x0051CCC0 (the inventory's one extra step of a movie the
-            // engine has just made: Ruffle's player is ticked each frame), `Warning` 0x0051B3A0 (the exe's own is empty) and
-            // `MoveToFront` (registered by no one).
-            "MoveToFront" | "AdvanceFrame" | "Warning" => None,
+            // `GuiFSCommand::AdvanceFrame` 0x0051CCC0 (core's `gui_fs_command_advance_frame`): the movie's first two are
+            // each a step of it by no time. The exe advances the view inside the call; Ruffle's player cannot be stepped
+            // from within its own call, so the step waits in `advances` and is taken straight after the movie's step.
+            "AdvanceFrame" => {
+                if let Some(dt) = paragon_core::gui_fs_command_advance_frame(&mut self.advanced) {
+                    self.advances.lock().unwrap().push(dt);
+                }
+                None
+            }
+            // Nothing the shipped movies need: `Warning` 0x0051B3A0 (the exe's own is empty) and `MoveToFront` (registered
+            // by no one).
+            "MoveToFront" | "Warning" => None,
             _ => {
                 self.log(format!("fscommand {name} {args}"));
                 None
@@ -3178,6 +3193,7 @@ fn drive(
             let mut movie_size = view;
             // A new movie's scale is real speed (`GuiMovie::GuiMovie` 0x0051A040).
             let time_scale = Arc::new(Mutex::new(paragon_core::GUI_MOVIE_TIME_SCALE));
+            let advances: Arc<Mutex<Vec<f32>>> = Arc::default();
             let result = (|| {
                 let swf = converted(&index, &file)?;
                 // What a movie loads: other movies (the fonts), and pictures by `img://`.
@@ -3209,6 +3225,8 @@ fn drive(
                 });
                 let hook = Hook {
                     time_scale: time_scale.clone(),
+                    advanced: 0,
+                    advances: advances.clone(),
                     tactics: Default::default(),
                     install: index.clone(),
                     talks: talks.clone(),
@@ -3250,6 +3268,7 @@ fn drive(
                 Ok(gui) => {
                     movie.gui = Some(gui);
                     movie.time_scale = time_scale;
+                    movie.advances = advances;
                     movie.size = view;
                     movie.own = movie_size;
                 }
@@ -3283,6 +3302,11 @@ fn drive(
             // The movie's advance is the dt times its time scale (`MovieRecord::Step`'s `FMUL` of +0x30, 0x0051AE26).
             let scaled = paragon_core::movie_record_step_dt(dt, *movie.time_scale.lock().unwrap());
             gui.tick(f64::from(scaled) * f64::from(paragon_core::MS_PER_SECOND));
+            // The steps its `AdvanceFrame`s asked for (the view's `Advance`, 0x0051CD11), each by its own time.
+            let advances = std::mem::take(&mut *movie.advances.lock().unwrap());
+            for dt in advances {
+                gui.tick(f64::from(dt) * f64::from(paragon_core::MS_PER_SECOND));
+            }
         }
         if !gui.is_ready() {
             continue;
