@@ -367,4 +367,94 @@ mod tests {
         );
         assert!(first.x != 0.0 && first.y != 0.0 && first.z != 0.0 && first.w != 0.0);
     }
+
+    /// `Quaternion::Roll` 0x004EE420: the identity has no roll.
+    #[test]
+    fn the_identity_has_no_roll() {
+        assert_eq!(Quat::IDENTITY.roll(), 0.0);
+    }
+
+    /// 0x004EE420: a turn about +y alone is its own roll, atan2(-X.z, X.x) of the turned +x; a positive roll puts the right
+    /// side (+x) down.
+    #[test]
+    fn a_turn_about_y_alone_is_its_roll_and_positive_puts_the_right_side_down() {
+        for r in [30.0_f32, -30.0, 120.0, -170.0] {
+            let q = Quat::from_rotation_y(degrees_to_radians(r));
+            assert!((q.roll() - r).abs() < 1e-3, "{r}: {}", q.roll());
+        }
+        let right = Quat::from_rotation_y(degrees_to_radians(30.0)).rotate([1.0, 0.0, 0.0]);
+        assert!(right[2] < 0.0, "a roll of +30 takes +x below the ground plane");
+    }
+
+    /// 0x004EE420, 0x004EE45F to 0x004EE48B: the yaw is taken off first, about +z, multiplied on the left, so a yaw added on
+    /// the left leaves the roll as it was.
+    #[test]
+    fn a_yaw_added_on_the_left_leaves_the_roll() {
+        let q = Quat::from_yaw_pitch_roll(0.0, 20.0, 30.0);
+        for a in [45.0_f32, -120.0, 170.0] {
+            let turned = Quat::from_rotation_z(degrees_to_radians(a)) * q;
+            assert!((turned.roll() - q.roll()).abs() < 1e-3, "{a}: {}", turned.roll());
+        }
+        assert!((q.roll() - 30.0).abs() < 1e-3);
+    }
+
+    /// 0x004EE420 step by step: the yaw (0x004EE310) off on the left about +z by its degrees times the double at 0x00AF14C0
+    /// rounded to a float (`FromAxisAngle` 0x004CBC40, `Multiply` 0x004CB640 at 0x004EE48B), then the pitch of that (0x004EE370
+    /// at 0x004EE4D5) off about +x the same way (0x004EE501), then atan2(-X.z, X.x) of `GetXAxis` 0x004CBCE0 in double,
+    /// rounded to a float, times the double at 0x00AF0E50 and rounded again.
+    #[test]
+    fn the_roll_takes_off_the_yaw_then_the_pitch_of_what_is_left_then_reads_x() {
+        let radians = |degrees: f32| (f64::from(degrees) * crate::angle::RADIANS_PER_DEGREE) as f32;
+        let q = Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize();
+        let unyawed = Quat::from_axis_angle([0.0, 0.0, 1.0], radians(-q.yaw())) * q;
+        let level = Quat::from_axis_angle([1.0, 0.0, 0.0], radians(-unyawed.pitch())) * unyawed;
+        let Quat { x, y, z, w } = level;
+        let x_axis = [
+            1.0 - (y * y + z * z) * 2.0,
+            (w * z + y * x) * 2.0,
+            (x * z - y * w) * 2.0,
+        ];
+        let atan = f64::from(-x_axis[2]).atan2(f64::from(x_axis[0])) as f32;
+        assert_eq!(q.roll(), (f64::from(atan) * DEGREES_PER_RADIAN) as f32);
+        assert!(
+            level.yaw().abs() < 1e-3 && level.pitch().abs() < 1e-3,
+            "what is left is only a roll"
+        );
+    }
+
+    /// 0x004EE420 undoes `FromYawPitchRoll` 0x004EE200 (z, then x, then y): for a pitch inside a quarter turn the roll comes back.
+    #[test]
+    fn the_roll_of_yaw_pitch_roll_is_its_roll() {
+        for (yaw, pitch, roll) in [
+            (30.0, 20.0, 10.0),
+            (-150.0, -60.0, 75.0),
+            (90.0, 85.0, -120.0),
+            (10.0, 0.0, 170.0),
+        ] {
+            let q = Quat::from_yaw_pitch_roll(yaw, pitch, roll);
+            assert!((q.roll() - roll).abs() < 1e-2, "{yaw} {pitch} {roll}: {}", q.roll());
+        }
+    }
+
+    /// 0x004EE420: the roll is atan2's range in degrees, a half turn at most either way.
+    #[test]
+    fn the_roll_is_a_half_turn_at_most() {
+        let half = (std::f64::consts::PI as f32 as f64 * DEGREES_PER_RADIAN) as f32;
+        for r in [-180.0_f32, -179.0, 0.0, 179.0, 180.0, 270.0] {
+            for p in [-80.0_f32, 0.0, 45.0] {
+                let roll = Quat::from_yaw_pitch_roll(40.0, p, r).roll();
+                assert!(roll.abs() <= half, "{p} {r}: {roll}");
+            }
+        }
+        assert!((Quat::from_yaw_pitch_roll(0.0, 0.0, 270.0).roll() + 90.0).abs() < 1e-2);
+    }
+
+    /// 0x004EE420 works on its own copy of the quaternion ([EBP+8]): the caller's is not changed.
+    #[test]
+    fn the_roll_leaves_the_quaternion_as_it_was() {
+        let q = Quat::from_xyzw(0.1, 0.2, 0.3, 0.9).normalize();
+        let before = q;
+        let _ = q.roll();
+        assert_eq!(q, before);
+    }
 }

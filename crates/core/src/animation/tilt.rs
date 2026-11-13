@@ -41,20 +41,13 @@ pub fn pitch_of(q: Quat) -> f32 {
     f[2].atan2(f[0].hypot(f[1])).to_degrees()
 }
 
-/// The twist left about +Y after the yaw and pitch are peeled off (0x004EE420), degrees.
-pub fn roll_of(q: Quat) -> f32 {
-    let q1 = Quat::from_rotation_z((-yaw_of(q)).to_radians()) * q;
-    let q2 = Quat::from_rotation_x((-pitch_of(q1)).to_radians()) * q1;
-    let r = q2.rotate([1.0, 0.0, 0.0]);
-    (-r[2]).atan2(r[0]).to_degrees()
-}
-
-/// The (pitch, roll) a ground normal gives a creature heading `yaw` (radians about z, 0 along +y).
+/// The (pitch, roll) a ground normal gives a creature heading `yaw` (radians about z, 0 along +y); the roll is
+/// `Quaternion::Roll` (0x004EE420, [`Quat::roll`]).
 pub fn sample(normal: [f32; 3], yaw: f32) -> (f32, f32) {
     let n = normalize_or_zero(normal);
     let n = if n == [0.0; 3] { [0.0, 0.0, 1.0] } else { n };
     let q = Quat::from_rotation_arc([0.0, 0.0, 1.0], n) * Quat::from_rotation_z(yaw);
-    (pitch_of(q), roll_of(q))
+    (pitch_of(q), q.roll())
 }
 
 /// The slew's weight: 180 degrees a second for a small distance, 720 for a half turn or more.
