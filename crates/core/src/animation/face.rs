@@ -183,37 +183,47 @@ pub fn bone_takes(bone_level: i32, player_level: i32) -> bool {
 pub const BIND_ROOTS: [&str; 3] = ["Neck", "headBase", "mouthBase"];
 
 /// The levels the three bind passes of `Object::SetFacialAnimationPlayer` (0x0054BCC0) give a skeleton's nodes (`BindBone`
-/// 0x0084EA30 binds one node, writing its level at +0x54). `Neck` is found down the whole tree without case
-/// (`FindRootNodeByName` 0x005426E0, `ObjectNode::FindNodeByName` 0x0055E280's `EqualsNoCase`); none fails the bind
-/// (0x0054BD7A): None for the whole. Each pass walks its root's subtree breadth first (a list queue, 0x005671E0), binding
+/// 0x0084EA30 binds one node, writing its level at +0x54). `Neck` is found from the root down, depth first (a node, then
+/// each child's subtree in turn) and without case (`FindRootNodeByName` 0x005426E0, `ObjectNode::FindNodeByName`
+/// 0x0055E280's `EqualsNoCase`); none under a root fails the bind (0x0054BD7A): None for the whole. Each pass walks its root's subtree breadth first (a list queue, 0x005671E0), binding
 /// each node it takes at its level, and looks among the children it meets for the next pass's root, by the exact name
 /// (`std::operator==` 0x004C0DE0): the first met is the next root and is not queued, so neither it nor its subtree takes
 /// this level. Pass 0 starts from `Neck`'s children (`Neck` itself is not bound) and looks for `headBase`; pass 1 starts
 /// from that `headBase` and looks for `mouthBase`; pass 2 binds that `mouthBase` and its subtree. A pass whose root was not
 /// met is skipped, and the passes after it: a `headBase` not under `Neck`, or a `mouthBase` not under `headBase`, binds
 /// nothing. A node under none is not bound (None) and no face moves it. `names` and `parents` (a node's parent's index)
-/// describe the nodes; a node's children are met in index order.
+/// describe the nodes; a node's children are met in index order, and each node with no parent is a root, in index order.
+///
+/// Left: the release of the object's last player (0x0054BCE9) and the player's own root node (0x0054BD27), the exe's
+/// player objects where Paragon has one `FaceRig` a creature; the bool returned (0x0054BE43), `BindBone`'s results ORed,
+/// where Paragon's rig resolves each actor bone's level by its name.
 pub fn bind_levels<S: AsRef<str>>(names: &[S], parents: &[Option<usize>]) -> Option<Vec<Option<i32>>> {
-    let children = |node: usize| (0..parents.len()).filter(move |&c| parents[c] == Some(node));
+    let mut children = vec![Vec::new(); names.len()];
+    for (node, parent) in parents.iter().enumerate() {
+        if let Some(p) = *parent {
+            children[p].push(node);
+        }
+    }
+    // Depth first from each root in turn, a node before its children. Only a tree hangs from a root: a cycle in
+    // `parents` has none and is never entered.
+    let mut stack: Vec<usize> = (0..names.len()).filter(|&n| parents[n].is_none()).rev().collect();
+    let neck = loop {
+        let node = stack.pop()?;
+        if names[node].as_ref().eq_ignore_ascii_case(BIND_ROOTS[0]) {
+            break node;
+        }
+        stack.extend(children[node].iter().rev());
+    };
     let mut levels = vec![None; names.len()];
-    let neck = names
-        .iter()
-        .position(|n| n.as_ref().eq_ignore_ascii_case(BIND_ROOTS[0]))?;
-    let mut queue: std::collections::VecDeque<usize> = children(neck).collect();
+    let mut queue: std::collections::VecDeque<usize> = children[neck].iter().copied().collect();
     let mut level = 0;
     loop {
         // The next pass's root, looked for by name among the children this pass meets (none after mouthBase's pass).
         let wanted = BIND_ROOTS.get(level as usize + 1).copied();
         let mut next = None;
-        // A tree has no more nodes than `names`; a cycle in `parents` stops there.
-        let mut taken = 0;
         while let Some(node) = queue.pop_front() {
-            taken += 1;
-            if taken > names.len() {
-                break;
-            }
             levels[node] = Some(level);
-            for child in children(node) {
+            for &child in &children[node] {
                 if next.is_none() && wanted.is_some_and(|w| names[child].as_ref() == w) {
                     next = Some(child);
                 } else {
@@ -484,6 +494,29 @@ mod tests {
         let names = [neck, "a", head_base, head_base, "y", mouth_base];
         let levels = bind_levels(&names, &[None, Some(0), Some(1), Some(1), Some(3), Some(2)]).expect("neck");
         assert_eq!(levels, [None, Some(0), Some(1), Some(0), Some(0), Some(2)]);
+    }
+
+    /// Neck is found from the root down, depth first and without case (FindNodeByName 0x0055E280: the node, then each
+    /// child's subtree in turn): of two, the one in the first child's subtree, not the root's later child.
+    #[test]
+    fn neck_is_the_first_depth_first() {
+        // 0 root, 1 a, 2 NECK under root, 3 neck under a, 4 x under 2, 5 y under 3.
+        let names = ["root", "a", "NECK", "neck", "x", "y"];
+        let levels = bind_levels(&names, &[None, Some(0), Some(0), Some(1), Some(2), Some(3)]).expect("neck");
+        assert_eq!(levels, [None, None, None, None, None, Some(0)]);
+    }
+
+    /// The mouthBase met under headBase by its exact name (0x0054C01C) and all under it bind at 2; with none there, pass
+    /// 2 does not run and headBase's subtree stays at 1 (0x0054C05D).
+    #[test]
+    fn the_mouth_base_pass_runs_only_for_one_met_under_head_base() {
+        let [neck, head_base, mouth_base] = BIND_ROOTS;
+        // 0 Neck, 1 a, 2 headBase, 3 jaw, 4 mouthBase under jaw, 5 lip, 6 tip.
+        let parents = [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)];
+        let levels = bind_levels(&[neck, "a", head_base, "jaw", mouth_base, "lip", "tip"], &parents).expect("neck");
+        assert_eq!(levels, [None, Some(0), Some(1), Some(1), Some(2), Some(2), Some(2)]);
+        let levels = bind_levels(&[neck, "a", head_base, "jaw", "b", "lip", "tip"], &parents).expect("neck");
+        assert_eq!(levels, [None, Some(0), Some(1), Some(1), Some(1), Some(1), Some(1)]);
     }
 
     /// A face that runs its length starts the fade as a stopped one does, once, and a running one has none.
