@@ -401,23 +401,66 @@ pub(crate) fn birth(
     random: &mut Lcg,
 ) -> Particle {
     if linked {
-        let (position, velocity) =
-            object_node_emitter_birth(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random);
-        // A joint: Life alone (no range, no guard), no initial rotation, no axes set at birth.
-        return Particle {
-            position,
-            velocity,
-            body: velocity,
-            age: 0.0,
-            inv_life: 1.0 / live.life,
-            size: 1.0 + random.signed() * live.scale_range,
-            spin: live.spin + random.signed() * live.spin_range,
-            angle: 0.0,
-            frame: 0.0,
-            axes: (Vec3::ZERO, Vec3::ZERO),
-        };
+        return object_node_emitter_sprite_linked_spawn_particle(
+            emitter,
+            live,
+            at,
+            placed,
+            now,
+            (x_axis, y_axis),
+            aim,
+            inherited,
+            random,
+        );
     }
     object_node_emitter_sprite_spawn_particle(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random)
+}
+
+/// `GraphicsStructures::ObjectNodeEmitterSpriteLinked<GraphicsStructures.SpriteParticle>::SpawnParticle` (0x00584A90): a
+/// ribbon's joint. The UV counter's step (+0x528, modulo UVDistributionSize +0x2B0 when that is not 0, 0x00584AA6-0x00584AC3)
+/// and the ring's full test (256 slots, `NextRingIndex` 0x00584920, the next tail at the head dropping the spawn,
+/// 0x00584AC9) are `step_emitter`'s, in that order. Then:
+/// - its life is Life (+0x344) alone, its inverse unguarded (`FDIVRP` at 0x00584AF2); its age 0;
+/// - two draws of its own stream (0x00C32234), each the float s = rand * the double at 0x00AF7EB8 less 1 (`FLD1` at
+///   0x00584AE7), then `FMUL` and `FADD` on the x87 stack, stored once: the spin, s * spin range (+0x360) + spin (+0x35C)
+///   (0x00584B4D-0x00584B67), then the size, s * ScaleRange (+0x368) + 1 (0x00584B6A-0x00584B80);
+/// - then its place and velocity (`Birth` 0x0053F980) with no direction given (`PUSH 0x0` at 0x00584B12): an owner's shape
+///   gives its point, never its direction, which is the node's z;
+/// - with a physics blueprint (+0x130 bit 1) its actor (`CreatePhysicsActor` 0x00554080), `step_emitter`'s body.
+///
+/// No angle, frame or axes are written: a joint has no InitOrientation. The node matrix's quaternion it makes
+/// (`ToQuaternion` 0x004D33F0 at 0x00584BB8) goes to a local nothing reads.
+#[allow(clippy::too_many_arguments)]
+fn object_node_emitter_sprite_linked_spawn_particle(
+    emitter: &Emitter,
+    live: &Live,
+    at: Vec3,
+    placed: Option<(Vec3, Vec3)>,
+    now: Affine3A,
+    axes: (Vec3, Vec3),
+    aim: Option<Vec3>,
+    inherited: Vec3,
+    random: &mut Lcg,
+) -> Particle {
+    let drawn = |random: &mut Lcg, range: f32, base: f32| {
+        (f64::from(birth_signed(random)) * f64::from(range) + f64::from(base)) as f32
+    };
+    let spin = drawn(random, live.spin_range, live.spin);
+    let size = drawn(random, live.scale_range, 1.0);
+    let at = placed.map_or(at, |(p, _)| p);
+    let (position, velocity) = object_node_emitter_birth(emitter, live, at, None, now, axes, aim, inherited, random);
+    Particle {
+        position,
+        velocity,
+        body: velocity,
+        age: 0.0,
+        inv_life: 1.0 / live.life,
+        size,
+        spin,
+        angle: 0.0,
+        frame: 0.0,
+        axes: (Vec3::ZERO, Vec3::ZERO),
+    }
 }
 
 /// `GraphicsStructures::ObjectNodeEmitterSprite<GraphicsStructures.SpriteParticle>::SpawnParticle` (0x00552AF0): a sprite
@@ -2246,6 +2289,116 @@ mod tests {
             spawn(&emitter, &Live::of(&emitter), &mut random);
             assert_eq!(random.0, stepped.0, "facing {facing}");
         }
+    }
+
+    /// A ribbon's joint (0x00584A90), born at the origin on the identity, `placed` on an owner's shape if any.
+    fn joint(emitter: &Emitter, placed: Option<(Vec3, Vec3)>, random: &mut Lcg) -> Particle {
+        birth(
+            emitter,
+            &Live::of(emitter),
+            Vec3::ZERO,
+            placed,
+            Affine3A::IDENTITY,
+            Vec3::X,
+            Vec3::Y,
+            true,
+            None,
+            Vec3::ZERO,
+            random,
+        )
+    }
+
+    fn joint_emitter() -> Emitter {
+        Emitter {
+            link_particles_together: true,
+            life: 4.0,
+            life_range: 1.0,
+            initial_rotation_speed: 0.5,
+            initial_rotation_speed_range: 0.25,
+            scale_range: 0.5,
+            initial_speed: 1.0,
+            initial_speed_range: 1.0,
+            ..Default::default()
+        }
+    }
+
+    /// A joint's inverse life is 1 / Life alone, unguarded (`FDIVRP` at 0x00584AF2); its age 0 (0x00584B24).
+    #[test]
+    fn a_joints_life_is_life_alone_unguarded() {
+        let mut emitter = joint_emitter();
+        for seed in [1u32, 0x0BAD_F00D] {
+            let p = joint(&emitter, None, &mut Lcg(seed));
+            assert_eq!((p.inv_life, p.age), (0.25, 0.0), "no range");
+        }
+        emitter.life = 0.0;
+        assert_eq!(joint(&emitter, None, &mut Lcg(3)).inv_life, f32::INFINITY);
+        emitter.life = -2.0;
+        assert_eq!(joint(&emitter, None, &mut Lcg(3)).inv_life, -0.5, "no fallback");
+    }
+
+    /// The first draw is the spin: s * spin range + spin, rounded once (0x00584B27-0x00584B67).
+    #[test]
+    fn a_joints_first_draw_is_its_spin() {
+        let seed = 0x1357_9BDF;
+        let mut expect = Lcg(seed);
+        let spin = (s_of(expect.raw()) * f64::from(0.25f32) + f64::from(0.5f32)) as f32;
+        assert_eq!(joint(&joint_emitter(), None, &mut Lcg(seed)).spin, spin);
+    }
+
+    /// The second draw is the size: s * ScaleRange + 1, rounded once (0x00584B6A-0x00584B80).
+    #[test]
+    fn a_joints_second_draw_is_its_size() {
+        let seed = 0x2468_ACE0;
+        let mut expect = Lcg(seed);
+        expect.raw();
+        let size = (s_of(expect.raw()) * f64::from(0.5f32) + 1.0) as f32;
+        assert_eq!(joint(&joint_emitter(), None, &mut Lcg(seed)).size, size);
+    }
+
+    /// Both draws come before Birth (0x00584B83): its speed is the third draw.
+    #[test]
+    fn a_joints_draws_come_before_birth() {
+        let seed = 0x5555_AAAA;
+        let mut expect = Lcg(seed);
+        expect.raw();
+        expect.raw();
+        let speed = (s_of(expect.raw()) * 1.0 + 1.0) as f32;
+        assert_eq!(
+            joint(&joint_emitter(), None, &mut Lcg(seed)).velocity,
+            Vec3::new(0.0, 0.0, speed)
+        );
+    }
+
+    /// Birth is told no direction is given (`PUSH 0x0` at 0x00584B12): a shape's point is taken, its direction never; the
+    /// node's z is.
+    #[test]
+    fn a_joint_on_a_shape_takes_its_point_not_its_direction() {
+        let mut emitter = joint_emitter();
+        emitter.initial_speed_range = 0.0;
+        emitter.initial_speed = 2.0;
+        let at = Vec3::new(3.0, -1.0, 4.0);
+        let p = joint(&emitter, Some((at, Vec3::X)), &mut Lcg(9));
+        assert_eq!(p.position, at);
+        assert_eq!(p.velocity, Vec3::new(0.0, 0.0, 2.0));
+    }
+
+    /// No InitOrientation and no frame draw: no angle, frame or axes, and two draws before Birth's (one, its speed, with no
+    /// spread), whatever the initial rotation and FlipbookRandomStartFrame.
+    #[test]
+    fn a_joint_has_no_angle_frame_or_axes() {
+        let mut emitter = joint_emitter();
+        emitter.initial_rotation = 1.0;
+        emitter.initial_rotation_range = 0.5;
+        emitter.flipbook_random_start_frame = true;
+        let seed = 0x0F0F_0F0F;
+        let mut random = Lcg(seed);
+        let p = joint(&emitter, None, &mut random);
+        assert_eq!((p.angle, p.frame, p.axes), (0.0, 0.0, (Vec3::ZERO, Vec3::ZERO)));
+        let mut stepped = Lcg(seed);
+        for _ in 0..3 {
+            stepped.raw();
+        }
+        assert_eq!(random.0, stepped.0);
     }
 
 }

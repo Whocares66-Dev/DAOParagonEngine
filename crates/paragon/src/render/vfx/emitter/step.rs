@@ -902,4 +902,66 @@ mod tests {
         assert_eq!(random.0, stepped.0);
         assert_eq!(run(MOST_PARTICLES - 1).0, MOST_PARTICLES);
     }
+
+    /// A ribbon's burst of three on `alive` joints, its UV distribution `uv`: the joints after, its UV counter, the stream.
+    fn ribbon_burst(alive: usize, uv: u32) -> (usize, i64, Lcg) {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 3.0,
+            life: 10.0,
+            link_particles_together: true,
+            uv_distribution_size: uv,
+            ..Emitter::default()
+        };
+        let joint = Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age: 0.0,
+            inv_life: 0.1,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::ZERO, Vec3::ZERO),
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        sim.particles = vec![joint; alive];
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        (
+            sim.particles.len(),
+            sim.ribbon.as_ref().map_or(-2, |r| r.uv_count),
+            random,
+        )
+    }
+
+    /// The ring of 256 (`NextRingIndex` 0x00584920): the next tail at the head drops the spawn (0x00584AC9), so 255 joints at
+    /// most, and a dropped spawn draws nothing.
+    #[test]
+    fn a_full_ribbon_ring_drops_the_spawn_and_draws_nothing() {
+        let (count, _, random) = ribbon_burst(MOST_LINKED, 0);
+        assert_eq!(count, MOST_LINKED);
+        let mut stepped = Lcg::default();
+        stepped.raw(); // the burst's count
+        assert_eq!(random.0, stepped.0);
+        assert_eq!(
+            ribbon_burst(MOST_LINKED - 1, 0).0,
+            MOST_LINKED,
+            "one more fits, the rest are dropped"
+        );
+    }
+
+    /// The UV counter steps modulo UVDistributionSize before the full test (0x00584AA6-0x00584AC3): a dropped spawn counts;
+    /// with a size of 0 it is left.
+    #[test]
+    fn the_ribbon_uv_counter_steps_for_a_dropped_spawn() {
+        // Three dropped spawns from -1 (the first spawn is 0): 0, 1, 2.
+        assert_eq!(ribbon_burst(MOST_LINKED, 4).1, 2);
+        // Modulo 2: 0, 1, 0.
+        assert_eq!(ribbon_burst(MOST_LINKED, 2).1, 0);
+        assert_eq!(ribbon_burst(MOST_LINKED, 0).1, -1);
+    }
 }
