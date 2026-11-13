@@ -214,6 +214,37 @@ mod tests {
     }
 
     #[test]
+    fn the_player_position_reads_back_all_four_components_as_set() {
+        let mut s = ShadowDirection::default();
+        let p = [-0.0, 3.25, -7.5, 0.5];
+        s.set_player_position(p);
+        let got = s.player_position();
+        assert_eq!(got.map(f32::to_bits), p.map(f32::to_bits));
+    }
+
+    #[test]
+    fn a_new_scene_has_its_player_at_the_zero_vector() {
+        assert_eq!(ShadowDirection::default().player_position(), [0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn reading_the_player_position_leaves_it_as_it_was() {
+        let mut s = ShadowDirection::default();
+        s.set_player_position([1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(s.player_position(), [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(s.player_position(), [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn preparing_a_frame_does_not_change_the_player_position() {
+        // PrepareFrame uses the player with w 1 for a point light, but the stored position keeps its own w.
+        let mut s = ShadowDirection::default();
+        s.set_player_position([5.0, 0.0, 0.0, 0.0]);
+        s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
+        assert_eq!(s.player_position(), [5.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
     fn a_vector_with_no_length_normalises_to_the_x_axis() {
         assert_eq!(normalized_xyz([0.0, 0.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.0]);
     }
