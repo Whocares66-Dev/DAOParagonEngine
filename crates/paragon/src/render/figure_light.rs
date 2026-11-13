@@ -95,6 +95,11 @@ pub(crate) fn room_passes(
     }
 }
 
+/// `ObjectNodePointLight::Reach` (0x0053C870): a point light's reach, its radius (+0x1B0) as stored.
+pub(crate) fn reach(lamp: &LevelLamp) -> f32 {
+    lamp.radius
+}
+
 /// A lamp's score for a body of that centre and radius (`ObjectNodePointLight::Score`, 0x0053D280; 0 is none): none past
 /// the reach (the lamp's radius plus the body's); Version 0 gives |intensity| * (reach - d), a layout lamp's intensity
 /// being 1; Version 1 gives (reach - d) / reach * |intensity| * brightness (0x0053D390-0x0053D3CA; f is 1 / reach,
@@ -103,7 +108,7 @@ pub(crate) fn room_passes(
 /// is read where the score is);
 /// another Version leaves the stored score alone, which is 0 for a node that has never scored.
 fn score(lamp: &LevelLamp, at: Vec3, size: f32) -> f32 {
-    let reach = lamp.radius + size;
+    let reach = reach(lamp) + size;
     let d = lamp.at.distance(at);
     if d > reach {
         return 0.0;
@@ -398,7 +403,7 @@ fn light_figures(
                 let lamp = lights.fills.get(slot.id)?;
                 Some(crate::render::material::PointLight {
                     position: root.transform_point(lamp.at),
-                    reach: lamp.radius,
+                    reach: reach(lamp), // Fill's CALL 0x0053C870 at 0x0046B5EE
                     // A layout lamp's intensity is 1: the factor is its flicker alone.
                     colour: fill_colour(lamp.colour, factors.get(LampSlot::Fill(slot.id)), slot.weight()),
                 })
@@ -557,6 +562,17 @@ mod tests {
 
     fn cube(n: u128) -> Handle<Image> {
         Handle::from(bevy::asset::uuid::Uuid::from_u128(n))
+    }
+
+    /// `ObjectNodePointLight::Reach` (0x0053C870): a lamp's reach is its radius as stored, and `Fill` puts it in the
+    /// position register's w (0x0046B5F7).
+    #[test]
+    fn reach_0x0053c870_is_the_radius_into_the_register_w() {
+        let l = lamp(0, 7.5, 2.0);
+        assert_eq!(reach(&l), 7.5);
+        let mut params = DaoCharacterParams::default();
+        fill(&mut params, &[light(l.at.x, reach(&l), l.colour)], None, None, &cube(1));
+        assert_eq!(params.light_position_reach[0].w, 7.5);
     }
 
     /// 0x0046B349: the ambient register is the ambient given plus the held ambient lights', and a figure holds none.
