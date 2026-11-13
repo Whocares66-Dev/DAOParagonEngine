@@ -1641,6 +1641,25 @@ mod tests {
         assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
     }
 
+    /// `GUIBookback::GUIBookback` (0x007178B0) registers itself as the token "GUIBookback" (0x007179C8) and names its two
+    /// attributes "ShowContents" (+0xC0, 0x00717A3F) and "ShowBlack" (+0xD0, 0x00717A9E): each name reads its own value,
+    /// 0 or 1, and a name it did not give reads nothing.
+    #[test]
+    fn gui_bookback_0x007178b0_names_show_contents_and_show_black() {
+        let mut tree = Tree::default();
+        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
+        tree.bookback.show_contents = true;
+        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("1"));
+        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
+        tree.bookback.show_contents = false;
+        tree.bookback.show_black = true;
+        assert_eq!(tree.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+        assert_eq!(tree.get("GUIBookback.ShowBlack").as_deref(), Some("1"));
+        assert_eq!(tree.get("GUIBookback.Filename"), None);
+        assert_eq!(tree.get("GUIBookback.BookBack"), None);
+    }
+
     /// `GUIBookback::SetShowContents` (0x00716A20) sets the attribute the movie reads: `GUIBookback.ShowContents` reads 1
     /// after true and 0 after false, and ShowBlack is not moved by it.
     #[test]

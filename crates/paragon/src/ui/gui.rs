@@ -6656,6 +6656,41 @@ mod tests {
         SharedTree(Arc::new(Mutex::new(Tree::default())))
     }
 
+    /// `GUIBookback::GUIBookback` (0x007178B0) registers the texts ShowBookContentsMessage, ShowBookFrontMessage,
+    /// HideBookFrontMessage and HideBookBackMessage (0x00717ACF, 0x00717B03, 0x00717B37, 0x00717B6B): each, by that name,
+    /// reaches its handler and is taken; text it did not register is not.
+    #[test]
+    fn gui_bookback_0x007178b0_registers_the_four_book_messages_by_text() {
+        let world = ScriptWorld::default();
+        let tree = shared_tree();
+        assert!(book_message("ShowBookContentsMessage", &tree, &world));
+        assert!(tree.0.lock().unwrap().bookback.show_contents, "0x00716A40 ran");
+
+        let tree = shared_tree();
+        assert!(book_message("ShowBookFrontMessage", &tree, &world));
+        assert!(tree.0.lock().unwrap().bookback.front_up, "0x007170C0 ran");
+
+        let tree = shared_tree();
+        tree.0.lock().unwrap().bookback.front_up = true;
+        assert!(book_message("HideBookFrontMessage", &tree, &world));
+        assert!(!tree.0.lock().unwrap().bookback.front_up, "0x00717100 ran");
+
+        let tree = shared_tree();
+        tree.0.lock().unwrap().bookback.back_up = true;
+        assert!(book_message("HideBookBackMessage", &tree, &world));
+        assert!(!tree.0.lock().unwrap().bookback.back_up, "0x00717120 ran");
+
+        for other in ["ShowBookBackMessage", "SetShowBlackMessage", "BookBack", ""] {
+            let tree = shared_tree();
+            assert!(!book_message(other, &tree, &world), "{other:?} is not registered");
+            assert_eq!(
+                tree.0.lock().unwrap().bookback,
+                BookBack::default(),
+                "{other:?} changes nothing"
+            );
+        }
+    }
+
     /// `RegisterHandler_ShowBookContentsMessage` (0x007172A0) binds the class `ShowBookContentsMessage` (its name from
     /// `GetName` 0x00716C90) to GUIBookback's `HandleMessage` (0x00716A40, stored at 0x007172BF), which sets ShowContents:
     /// the message under that name shows the book's contents, read back as the `GUIBookback.ShowContents` attribute.

@@ -1639,6 +1639,26 @@ mod tests {
         assert!(!b.back_up);
     }
 
+    /// `GUIBookback::GUIBookback` (0x007178B0) makes ShowContents (+0xC0) and ShowBlack (+0xD0) from a zeroed byte
+    /// (0x00717963, 0x00717977): a new bookback has both false.
+    #[test]
+    fn gui_bookback_0x007178b0_starts_with_both_attributes_false() {
+        let b = BookBack::default();
+        assert!(!b.show_contents, "ShowContents false");
+        assert!(!b.show_black, "ShowBlack false");
+    }
+
+    /// `GUIBookback::GUIBookback` (0x007178B0) makes it a scene through `GUIScene` (0x00A55AC0), which starts it not
+    /// shown: neither the back (0x3B) nor the front (0x3C) is up until a book screen shows them.
+    #[test]
+    fn gui_bookback_0x007178b0_starts_with_neither_scene_up() {
+        let mut b = BookBack::default();
+        assert!(!b.back_up, "scene 0x3B down");
+        assert!(!b.front_up, "scene 0x3C down");
+        b.book_shown();
+        assert!(b.back_up && b.front_up, "a book screen shows both");
+    }
+
     /// `HideBookBackMessage` (0x00717120): `GetShowBookBack` (slot 0x68, 0x00717130) false, so scene 0x3B is hidden (slot
     /// 0x38 with 0x3B, 0x00717147), whether or not it was up, and only it: the contents, ShowBlack and the front stay.
     #[test]
