@@ -374,6 +374,7 @@ pub(crate) fn presimulate_emitter(
     ground: Option<&crate::movement::ground::Ground>,
     scale: f32,
     random: &mut Lcg,
+    eye: &Eye,
 ) {
     // `time > 0.0` is false for a NaN, as the exe's unordered compare skips (JP 0x0054833E).
     if sim.previous.is_some() || time.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
@@ -402,6 +403,7 @@ pub(crate) fn presimulate_emitter(
             scale,
             random,
             chunky.then_some(&mut updated),
+            eye,
         );
     }
 }
@@ -453,6 +455,7 @@ pub(crate) fn update(
     ground: Option<&crate::movement::ground::Ground>,
     scale: f32,
     random: &mut Lcg,
+    eye: &Eye,
 ) {
     let UpdateInput {
         presimulate,
@@ -485,6 +488,7 @@ pub(crate) fn update(
         ground,
         scale,
         random,
+        eye,
     );
     let (previous, previous_frame) = motion_frames(sim.previous, now, frame, teleported);
     step_emitter(
@@ -501,6 +505,7 @@ pub(crate) fn update(
         ground,
         scale,
         random,
+        eye,
     );
     sim.previous = Some((now, frame));
 }
@@ -714,6 +719,7 @@ pub(crate) fn simulate_emitters(
                 ground,
                 radius_scale,
                 &mut random,
+                &eye,
             );
             // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) does not draw either while its
             // object was not seen.
@@ -1503,6 +1509,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
+            &crate::render::vfx::emitter::fill::Eye::default(),
         );
         assert!(sim.armed);
         step_emitter(
@@ -1519,6 +1526,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
+            &crate::render::vfx::emitter::fill::Eye::default(),
         );
         assert!(!sim.armed);
     }
@@ -1556,6 +1564,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
+            &Eye::default(),
         );
         sim
     }
@@ -1615,6 +1624,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
+            &Eye::default(),
         );
         assert!(sim.particles.is_empty());
     }
@@ -1653,6 +1663,7 @@ mod tests {
                 None,
                 1.0,
                 &mut Lcg::default(),
+                &Eye::default(),
             );
             let age = sim.particles[0].age;
             assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
@@ -1702,6 +1713,7 @@ mod tests {
                 None,
                 1.0,
                 &mut Lcg::default(),
+                &Eye::default(),
             );
             let age = sim.particles[0].age;
             assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
@@ -1724,9 +1736,25 @@ mod tests {
             seen: false,
             ..input(0.0, 0.5, at(0.0))
         };
-        update(&mut sim, &emitter, unseen, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            unseen,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert_eq!(sim.particles.len(), 5);
-        update(&mut sim, &emitter, unseen, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            unseen,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert!((sim.particles[0].age - 0.5).abs() < 1e-6);
     }
 
@@ -1742,7 +1770,15 @@ mod tests {
             chunky: true,
             ..input(1.0, 0.0, at(0.0))
         };
-        update(&mut sim, &emitter, frame, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            frame,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert_eq!(sim.particles.len(), 15);
     }
 
@@ -1772,7 +1808,15 @@ mod tests {
             chunky: true,
             ..input(1.0, 0.25, at(0.0))
         };
-        update(&mut sim, &emitter, frame, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            frame,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, 0.75);
     }
@@ -1799,6 +1843,7 @@ mod tests {
                 None,
                 1.0,
                 &mut Lcg::default(),
+                &Eye::default(),
             );
             sim.particles.iter().map(|p| p.age).collect::<Vec<f32>>()
         };
@@ -1854,6 +1899,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
+            &Eye::default(),
         );
         assert!(sim.particles.is_empty());
         assert_eq!(sim.previous.map(|(p, _)| p.translation.x), Some(0.0));
@@ -1864,6 +1910,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
+            &Eye::default(),
         );
         // The first draw of a state of 1 is 41: born 41 / 32767 of the way from 0 to 10.
         assert_eq!(sim.particles.len(), 5);
@@ -1883,7 +1930,15 @@ mod tests {
             teleported: true,
             ..input(0.0, 0.5, at(5.0))
         };
-        update(&mut sim, &emitter, teleport, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            teleport,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert_eq!(sim.previous.map(|(p, _)| p.translation.x), Some(5.0));
     }
 
@@ -1897,17 +1952,41 @@ mod tests {
             presimulate: 1.0,
             ..input(0.0, 0.0, at(0.0))
         };
-        update(&mut sim, &emitter, gated, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            gated,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert!(sim.particles.is_empty());
         let open = UpdateInput {
             presimulate: 1.0,
             ..input(1.0, 0.0, at(0.0))
         };
-        update(&mut sim, &emitter, open, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            open,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert!(sim.particles.is_empty());
         // Not gated, the same emitter is presimulated at its first update.
         let mut sim = EmitterSim::bare(&emitter);
-        update(&mut sim, &emitter, open, None, 1.0, &mut Lcg::default());
+        update(
+            &mut sim,
+            &emitter,
+            open,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            &Eye::default(),
+        );
         assert!(!sim.particles.is_empty());
     }
 
@@ -1937,7 +2016,15 @@ mod tests {
                 seen,
                 ..input(opacity, 0.5, at(0.0))
             };
-            update(&mut sim, &emitter, frame, None, 1.0, &mut Lcg::default());
+            update(
+                &mut sim,
+                &emitter,
+                frame,
+                None,
+                1.0,
+                &mut Lcg::default(),
+                &Eye::default(),
+            );
             (sim.particles[0].age, sim.particles.len())
         };
         assert_eq!(aged(true, false, 1.0), (0.0, 1));

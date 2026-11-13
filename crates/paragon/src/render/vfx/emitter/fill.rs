@@ -64,6 +64,7 @@ impl QuadBudget {
 }
 
 /// The camera in the level's space: its place, forward, up and right.
+#[derive(Default)]
 pub(crate) struct Eye {
     pub(crate) at: Vec3,
     pub(crate) forward: Vec3,
@@ -105,7 +106,7 @@ pub(crate) fn evaluate_age_map(keys: &[daolib_sys::AgeKey], t: f32) -> (Vec4, f3
 /// UpdateOrientation's (0x0057C7B0) with no spin: -D crossed with P - eye, unturned. A newborn's own axes from
 /// InitOrientation (0x0057C641-0x0057C737: facing 3 crossed with the eye's forward, both turned by the angle) are not
 /// kept, so they are not drawn on the frame of its birth.
-fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
+pub(crate) fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
     match emitter.orientation_behavior {
         // Screen-aligned: A = -up, B = right, turned about -forward by the angle.
         0 => {

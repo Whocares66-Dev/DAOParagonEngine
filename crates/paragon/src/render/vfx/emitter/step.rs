@@ -3,13 +3,13 @@
 //! spheres here (0x00554080, 0x00554220).
 
 use crate::render::vfx::emitter::birth::{birth, sample_shape};
-use crate::render::vfx::emitter::fill::evaluate_age_map;
+use crate::render::vfx::emitter::fill::{Eye, axes_of, evaluate_age_map};
 use crate::render::vfx::emitter::splats::{spawn_splat, update_splats};
 use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, life_share};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
-use paragon_core::emitter::{SpawnRates, compute_spawn_count, on_contact, register_physics};
+use paragon_core::emitter::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
 use paragon_core::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
@@ -78,6 +78,7 @@ pub(crate) fn step_emitter(
     ground: Option<&crate::movement::ground::Ground>,
     scale: f32,
     random: &mut Lcg,
+    eye: &Eye,
 ) {
     step_emitter_over(
         sim,
@@ -94,6 +95,7 @@ pub(crate) fn step_emitter(
         scale,
         random,
         None,
+        eye,
     );
 }
 
@@ -119,6 +121,7 @@ pub(crate) fn step_emitter_over(
     scale: f32,
     random: &mut Lcg,
     updated: Option<&mut usize>,
+    eye: &Eye,
 ) {
     if h <= 0.0 {
         return;
@@ -258,15 +261,30 @@ pub(crate) fn step_emitter_over(
                 p.age = -1.0;
             }
         }
+        // The velocity turned now and then by the movement spread, first in UpdateOrientation (0x0057C7B0), for a spread
+        // other than 0 (ApplyMovementSpread 0x0057C340; a mesh particle's, the same motion: MeshParticle::Update 0x005AC5E0,
+        // ApplyMovementSpread 0x005ACB00, UpdateSpinAndMovementSpread 0x005ACCE0). It turns about the particle's axes as
+        // its last orientation left them (before this step's spin): A then B; for a facing along its velocity or the
+        // world's Z, the facing (A x B, the fill's normal) then B; for any other facing, zero axes (0x0057C3C4).
+        if live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0 {
+            let (a, b) = axes_of(emitter, p, eye);
+            let (first, second) = match emitter.orientation_behavior {
+                0..=2 => (a, b),
+                3 | 4 => (a.cross(b).normalize_or(Vec3::Z), b),
+                _ => (Vec3::ZERO, Vec3::ZERO),
+            };
+            p.velocity = Vec3::from(apply_movement_spread(
+                p.velocity.to_array(),
+                first.to_array(),
+                second.to_array(),
+                live.movement_delay,
+                live.movement_spread.to_array(),
+                h,
+                random,
+            ));
+        }
         p.spin += live.spin_acceleration * h;
         p.angle += p.spin * h * std::f32::consts::TAU;
-        // The velocity turned now and then by the movement spread (0x0057C340; a mesh particle's, the same motion:
-        // MeshParticle::Update 0x005AC5E0, ApplyMovementSpread 0x005ACB00, UpdateSpinAndMovementSpread 0x005ACCE0).
-        if live.movement_delay > 0.0 && random.unit() < live.movement_delay * h {
-            let turn = Quat::from_axis_angle(x_axis, random.signed() * live.movement_spread.x)
-                * Quat::from_axis_angle(y_axis, random.signed() * live.movement_spread.y);
-            p.velocity = turn * p.velocity;
-        }
     };
     // The splats age before the particles move (UpdateSplats 0x005411B0, the first call of 0x005523E0 and 0x005528E0): one
     // a particle leaves this step is not aged in it.
@@ -439,14 +457,13 @@ pub(crate) fn step_emitter_over(
 #[cfg(test)]
 mod tests {
     use super::*;
-/// Where a physics particle of radius `radius` touching with its centre at `centre` lands (OnContact 0x00554280): its
-/// touch, the centre less the radius along the touch's `outward` normal, put off along the contact's reversed normal,
-/// the contact's normal taken as pointing into the surface, the touch's own reversed (`Ground::particle_sweep`).
-pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
-    let contact = centre - outward * radius;
-    Vec3::from(on_contact(contact.to_array(), (-outward).to_array()))
-}
-
+    /// Where a physics particle of radius `radius` touching with its centre at `centre` lands (OnContact 0x00554280): its
+    /// touch, the centre less the radius along the touch's `outward` normal, put off along the contact's reversed normal,
+    /// the contact's normal taken as pointing into the surface, the touch's own reversed (`Ground::particle_sweep`).
+    pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
+        let contact = centre - outward * radius;
+        Vec3::from(on_contact(contact.to_array(), (-outward).to_array()))
+    }
 
     /// FillQuadsStandardVertex 0x00551450, SetActorRadius at 0x00551908: the sphere's radius is the larger half-extent
     /// with the object's scale once, though the quad's corners take it twice.
@@ -520,6 +537,14 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
         assert_eq!(actor_radius_scale(false, 5.0), 5.0);
     }
 
+    /// Fixture: a camera at the origin looking along -y, z up.
+    const EYE: Eye = Eye {
+        at: Vec3::ZERO,
+        forward: Vec3::NEG_Y,
+        up: Vec3::Z,
+        right: Vec3::X,
+    };
+
     #[test]
     fn a_ribbons_death_takes_every_older_joint() {
         let emitter = Emitter {
@@ -557,6 +582,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 1);
         assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
@@ -585,6 +611,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             random,
+            &EYE,
         );
     }
 
@@ -718,6 +745,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
         assert!((xs[0] - 1.9).abs() < 1e-4, "{xs:?}");
@@ -765,6 +793,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         assert_eq!(sim.particles[0].age, 0.75);
     }
@@ -795,6 +824,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 2);
         assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
@@ -830,6 +860,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 1);
         assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
@@ -865,6 +896,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
         assert_eq!(xs, [1.0, 2.0, 3.0, 4.0]);
@@ -897,6 +929,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         // The first draw of a state of 1: (1 * 0x343FD + 0x269EC3) >> 16 & 0x7FFF = 41.
         let mut first = Lcg::default();
@@ -953,6 +986,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, [1.0, 0.0]);
@@ -970,6 +1004,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 8);
         assert_eq!(sim.shares, [0.0, 0.0]);
@@ -1000,6 +1035,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 4);
         assert!(sim.particles.iter().all(|p| p.position == Vec3::new(5.0, 5.0, 5.0)));
@@ -1039,6 +1075,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         let v = sim.particles[0].velocity;
         assert!((v - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-5, "{v}");
@@ -1072,6 +1109,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert_eq!(sim.particles.len(), MOST_PARTICLES);
         let mut expected = Lcg::default();
@@ -1106,6 +1144,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             random,
+            &EYE,
         );
     }
 
@@ -1286,6 +1325,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             1.0,
             &mut Lcg::default(),
             Some(&mut updated),
+            &EYE,
         );
         assert_eq!(updated, 1);
         assert_eq!(sim.particles.len(), 2);
@@ -1403,6 +1443,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
                 None,
                 1.0,
                 &mut random,
+                &EYE,
             );
             born.push(sim.particles.len());
         }
@@ -1435,6 +1476,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         step_emitter(
             &mut sim,
@@ -1450,6 +1492,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 3);
         assert!(!sim.armed);
@@ -1482,6 +1525,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         for _ in 0..10 {
             step_emitter(
@@ -1498,6 +1542,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
                 None,
                 1.0,
                 &mut random,
+                &EYE,
             );
         }
         let p = sim.particles[0];
@@ -1549,6 +1594,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
                     None,
                     1.0,
                     &mut random,
+                    &EYE,
                 );
             }
             sim.particles[0].position.z
@@ -1586,6 +1632,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         (sim.particles[0], random.0)
     }
@@ -1653,6 +1700,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         sim.particles.iter().map(|p| p.inv_life).collect()
     }
@@ -1711,6 +1759,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
         );
         sim
     }
@@ -1753,6 +1802,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
                 None,
                 1.0,
                 &mut Lcg::default(),
+                &EYE,
             );
             sim.particles.len()
         };
@@ -1801,6 +1851,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert_eq!(sim.splats.len(), 1);
         step_emitter(
@@ -1817,6 +1868,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         assert!(sim.splats.is_empty());
     }
@@ -1931,6 +1983,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
                 None,
                 1.0,
                 &mut random,
+                &EYE,
             );
             (sim.particles.len(), random)
         };
@@ -1987,6 +2040,7 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
         );
         (
             sim.particles.len(),
@@ -2063,6 +2117,8 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
+            &EYE,
         );
         sim
     }
@@ -2092,9 +2148,39 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
         );
         let a = Affine3A::IDENTITY;
         let mut random = Lcg::default();
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut random,
+            &EYE,
+            &EYE,
+        );
         assert_eq!(sim.splats.len(), 1);
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut random,
+            &EYE,
+            &EYE,
+        );
         assert!(sim.splats.is_empty());
     }
 
@@ -2267,6 +2353,8 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
+            &EYE,
         );
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, -1.0);
@@ -2283,6 +2371,8 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut random,
+            &EYE,
+            &EYE,
         );
         assert!(sim.particles.is_empty());
     }
@@ -2305,7 +2395,9 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
     /// Fixture: one emitting step of `h` from `from` to `to`, with the stream `random`.
     fn emitting_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: Affine3A, to: Affine3A, random: &mut Lcg) {
         let a = Affine3A::IDENTITY;
-        step_emitter(sim, emitter, h, from, to, a, a, None, true, None, 1.0, random);
+        step_emitter(
+            sim, emitter, h, from, to, a, a, None, true, None, 1.0, random, &EYE, &EYE,
+        );
     }
 
     use crate::render::vfx::emitter::WorldShape;
@@ -2376,6 +2468,8 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
             None,
             1.0,
             &mut Lcg::default(),
+            &EYE,
+            &EYE,
         );
         assert!(sim.armed);
         assert_eq!(sim.particles.len(), 1);
@@ -2525,5 +2619,104 @@ pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
         assert_eq!(at, Vec3::from(on_contact([1.75, 0.0, 0.0], [-1.0, 0.0, 0.0])));
         assert!((at.x - 1.76).abs() < 1e-6, "{}", at.x);
         assert_eq!((at.y, at.z), (0.0, 0.0));
+    }
+
+    /// Fixture: a sprite emitter of `orientation_behavior` whose spread turns every step (a delay far past any draw),
+    /// spreads of 90 and 45 degrees.
+    fn spreading(orientation_behavior: u32) -> Emitter {
+        Emitter {
+            orientation_behavior,
+            movement_spread_x: 90.0,
+            movement_spread_y: 45.0,
+            inv_movement_spread_update_delay: 1000.0,
+            ..sprite_emitter()
+        }
+    }
+
+    /// Fixture: one step of `emitter` over `p`, and the velocity the spread gives about `first` then `second` on a fresh
+    /// stream (the step's first draws are the spread's).
+    fn spread_against(emitter: &Emitter, p: Particle, first: Vec3, second: Vec3) -> (Vec3, Vec3) {
+        let sim = sprite_step(emitter, vec![p], STEP);
+        let live = &sim.live;
+        let expected = apply_movement_spread(
+            p.velocity.to_array(),
+            first.to_array(),
+            second.to_array(),
+            live.movement_delay,
+            live.movement_spread.to_array(),
+            STEP,
+            &mut Lcg::default(),
+        );
+        (sim.particles[0].velocity, Vec3::from(expected))
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C3A6-0x0057C3E0): for facings 0, 1 and 2 the velocity turns about the
+    /// particle's A then B; for 3 and 4 about its facing (A x B) then B; for any other about zero axes.
+    #[test]
+    fn apply_movement_spread_turns_about_the_particles_axes_by_its_facing() {
+        let mut flat = sprite(0.01, 0.0, 0.0);
+        flat.velocity = Vec3::new(0.0, 0.0, 1.0);
+        flat.axes = (Vec3::X, Vec3::Y);
+        // Flat to its birth axes: A = X, B = Y.
+        let (got, expected) = spread_against(&spreading(1), flat, Vec3::X, Vec3::Y);
+        assert_eq!(got, expected);
+        // Flat to the world's: the same.
+        let (got, expected) = spread_against(&spreading(2), flat, Vec3::X, Vec3::Y);
+        assert_eq!(got, expected);
+        // Screen-aligned with the camera along -y, z up: A = -up = -Z, B = right = X.
+        let (got, expected) = spread_against(&spreading(0), flat, Vec3::NEG_Z, Vec3::X);
+        assert_eq!(got, expected);
+        // Along its velocity Z, at x = 1 from the eye: A = -Z, B = -Z x X = -Y, facing A x B = -X.
+        let mut along = flat;
+        along.position = Vec3::X;
+        let (got, expected) = spread_against(&spreading(3), along, Vec3::NEG_X, Vec3::NEG_Y);
+        assert_eq!(got, expected);
+        // Along the world's Z: the same here.
+        let (got, expected) = spread_against(&spreading(4), along, Vec3::NEG_X, Vec3::NEG_Y);
+        assert_eq!(got, expected);
+        // Any other facing: zero axes, the velocity scaled by the cosines.
+        let (got, expected) = spread_against(&spreading(7), along, Vec3::ZERO, Vec3::ZERO);
+        assert_eq!(got, expected);
+        assert!(got.length() < 1.0);
+    }
+
+    /// `UpdateOrientation` 0x0057C7B0 calls the spread only for a spread other than 0 (no draw, no turn otherwise), and
+    /// before the spin moves the angle: the axes are those of the angle the step starts with.
+    #[test]
+    fn update_orientation_spreads_only_with_a_spread_and_before_the_spin() {
+        let mut p = sprite(0.01, 0.0, 0.0);
+        p.velocity = Vec3::new(0.0, 0.0, 1.0);
+        p.axes = (Vec3::X, Vec3::Y);
+        let still = Emitter {
+            movement_spread_x: 0.0,
+            movement_spread_y: 0.0,
+            ..spreading(1)
+        };
+        let mut sim = EmitterSim::bare(&still);
+        sim.particles = vec![p];
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &still,
+            STEP,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut random,
+            &EYE,
+            &EYE,
+        );
+        assert_eq!(sim.particles[0].velocity, p.velocity);
+        assert_eq!(random.0, Lcg::default().0, "no draw");
+        // Spinning: the turn is about the axes at the angle before this step's spin.
+        p.spin = 0.25;
+        let (got, expected) = spread_against(&spreading(1), p, Vec3::X, Vec3::Y);
+        assert_eq!(got, expected);
     }
 }

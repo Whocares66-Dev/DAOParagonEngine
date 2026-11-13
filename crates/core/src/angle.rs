@@ -444,6 +444,23 @@ pub fn degrees_to_radians(degrees: f32) -> f32 {
     (f64::from(degrees) * RADIANS_PER_DEGREE) as f32
 }
 
+/// `Vector3::RotateAboutAxis` (0x0053DFA0): `v` times the rotation matrix of `angle` radians about `axis`, the axis as
+/// given, not made unit: `cos I + sin [k]x + (1 - cos) k k^T` with its diagonal as `(k^2 - 1)(1 - cos) + 1`, so a zero
+/// axis scales by the cosine. The cosine, the sine and `1 - cos` are stored as floats (0x0053DFBD-0x0053DFD9), the rest
+/// carried on the x87 to each component's store.
+pub fn rotate_about_axis(v: [f32; 3], axis: [f32; 3], angle: f32) -> [f32; 3] {
+    let (sin, cos) = f64::from(angle).sin_cos();
+    let (s, c) = (f64::from(sin as f32), cos as f32);
+    let t = f64::from((1.0 - f64::from(c)) as f32);
+    let [kx, ky, kz] = axis.map(f64::from);
+    let [vx, vy, vz] = v.map(f64::from);
+    [
+        ((ky * s + kz * t * kx) * vz + (ky * t * kx - s * kz) * vy + ((kx * kx - 1.0) * t + 1.0) * vx) as f32,
+        ((ky * t * kz - kx * s) * vz + ((ky * ky - 1.0) * t + 1.0) * vy + (s * kz + ky * t * kx) * vx) as f32,
+        ((kz * t * kx - ky * s) * vx + (kx * s + ky * t * kz) * vy + ((kz * kz - 1.0) * t + 1.0) * vz) as f32,
+    ]
+}
+
 #[cfg(test)]
 mod exe_vector_tests {
     use super::*;
@@ -642,6 +659,45 @@ mod exe_vector_tests {
     #[test]
     fn project_onto_a_zero_vector_is_nan() {
         assert!(project_onto([1.0, 2.0, 3.0], [0.0; 3]).iter().all(|c| c.is_nan()));
+    }
+
+    /// `Vector3::RotateAboutAxis` 0x0053DFA0: about a unit axis the vector turns by the angle, right-handed, its length
+    /// kept.
+    #[test]
+    fn rotate_about_axis_turns_right_handed_about_a_unit_axis() {
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        assert!(near(
+            rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], quarter),
+            [0.0, 1.0, 0.0]
+        ));
+        assert!(near(
+            rotate_about_axis([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], quarter),
+            [0.0, 0.0, 1.0]
+        ));
+        assert!(near(
+            rotate_about_axis([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], quarter),
+            [1.0, 0.0, 0.0]
+        ));
+        let v = [1.0, 2.0, 3.0];
+        let axis = normalized([1.0, 1.0, 0.0]);
+        let turned = rotate_about_axis(v, axis, 0.7);
+        assert!((squared_length(turned) - squared_length(v)).abs() < 1e-4);
+        // The axis's own part is kept.
+        assert!((dot3(turned, axis) - dot3(v, axis)).abs() < 1e-5);
+    }
+
+    /// `Vector3::RotateAboutAxis` 0x0053DFA0: the axis as given; a zero axis leaves the diagonal `1 - (1 - cos)`, the
+    /// vector scaled by the cosine.
+    #[test]
+    fn rotate_about_a_zero_axis_scales_by_the_cosine() {
+        let angle = 1.0_f32;
+        let t = (1.0 - f64::from(angle.cos())) as f32;
+        let scale = (1.0 - f64::from(t)) as f32;
+        let turned = rotate_about_axis([1.0, 2.0, 3.0], [0.0; 3], angle);
+        for (got, v) in turned.iter().zip([1.0_f32, 2.0, 3.0]) {
+            assert!((got - v * scale).abs() < 1e-6, "{turned:?}");
+        }
     }
 }
 

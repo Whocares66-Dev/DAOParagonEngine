@@ -164,6 +164,36 @@ pub fn register_physics(is_physics_emitter: bool, bounciness: f32, friction: f32
     })
 }
 
+/// `GraphicsStructures::SpriteParticle::ApplyMovementSpread` (0x0057C340): a particle's velocity turned now and then.
+/// Each update draws `unit` (0 to 1); unless the delay times the step (a float) is below it, the velocity is turned
+/// about the particle's `first` axis by `signed * spread[0]`, then about its `second` by `signed * spread[1]`
+/// ([`rotate_about_axis`](crate::angle::rotate_about_axis), the axes as they are), each turn and its draw made only for
+/// a spread other than 0 (NaN included, 0x0057C3E5-0x0057C3ED, 0x0057C45B-0x0057C463). Each angle is the draw times the
+/// spread, rounded to a float (0x0057C42C-0x0057C437).
+pub fn apply_movement_spread(
+    velocity: [f32; 3],
+    first: [f32; 3],
+    second: [f32; 3],
+    delay: f32,
+    spread: [f32; 2],
+    dt: f32,
+    draws: &mut impl SpawnDraws,
+) -> [f32; 3] {
+    let chance = draws.unit();
+    // 0x0057C389-0x0057C39E: the delay's share of the step below the draw leaves the velocity alone.
+    if ((f64::from(delay) * f64::from(dt)) as f32) < chance {
+        return velocity;
+    }
+    let mut v = velocity;
+    for (axis, spread) in [(first, spread[0]), (second, spread[1])] {
+        if spread != 0.0 {
+            let angle = (f64::from(draws.signed_unit()) * f64::from(spread)) as f32;
+            v = crate::angle::rotate_about_axis(v, axis, angle);
+        }
+    }
+    v
+}
+
 /// How far off the contact a landed physics particle is put, along the reversed contact normal (the double at 0x00AE7FF0,
 /// 0x005543E6).
 const CONTACT_OFFSET: f64 = 0.01;
@@ -623,5 +653,158 @@ mod tests {
         assert_eq!(random_unit_float(0), 0.0);
         assert_eq!(random_unit_float(32767), 1.0);
         assert_eq!(random_unit_float(16384), (16384.0_f64 / 32767.0) as f32);
+    }
+
+    const RIGHT_ANGLE: f32 = std::f32::consts::FRAC_PI_2;
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C34C-0x0057C39E): one unit draw; the delay times dt below it leaves the
+    /// velocity alone, with no other draw.
+    #[test]
+    fn apply_movement_spread_below_the_draw_leaves_the_velocity() {
+        let mut draws = Draws {
+            unit: vec![0.5],
+            ..Draws::default()
+        };
+        let v = apply_movement_spread(
+            [1.0, 2.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            1.0,
+            [1.0, 1.0],
+            0.25,
+            &mut draws,
+        );
+        assert_eq!(v, [1.0, 2.0, 3.0]);
+        assert_eq!((draws.unit_made, draws.signed_made), (1, 0));
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C397-0x0057C39E): the delay times dt equal to the draw turns.
+    #[test]
+    fn apply_movement_spread_at_the_draw_turns() {
+        let mut draws = Draws {
+            unit: vec![0.5],
+            signed: vec![1.0, 1.0],
+            ..Draws::default()
+        };
+        let v = apply_movement_spread(
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            1.0,
+            [RIGHT_ANGLE, 0.0],
+            0.5,
+            &mut draws,
+        );
+        assert!(near(v, [0.0, 1.0, 0.0]), "{v:?}");
+        assert_eq!((draws.unit_made, draws.signed_made), (1, 1));
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340: a delay of 0 turns on a draw of exactly 0.
+    #[test]
+    fn apply_movement_spread_with_no_delay_turns_on_a_zero_draw() {
+        let mut draws = Draws {
+            unit: vec![0.0],
+            signed: vec![1.0],
+            ..Draws::default()
+        };
+        let v = apply_movement_spread(
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            0.0,
+            [RIGHT_ANGLE, 0.0],
+            0.1,
+            &mut draws,
+        );
+        assert!(near(v, [0.0, 1.0, 0.0]), "{v:?}");
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340: the first axis's turn, then the second's on its result.
+    #[test]
+    fn apply_movement_spread_turns_about_the_first_axis_then_the_second() {
+        let mut draws = Draws {
+            unit: vec![0.0],
+            signed: vec![1.0, 1.0],
+            ..Draws::default()
+        };
+        // X about Z is Y; Y about X is Z. The other order would give Y.
+        let v = apply_movement_spread(
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            1.0,
+            [RIGHT_ANGLE, RIGHT_ANGLE],
+            1.0,
+            &mut draws,
+        );
+        assert!(near(v, [0.0, 0.0, 1.0]), "{v:?}");
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C3E5-0x0057C3ED, 0x0057C45B-0x0057C463): a spread of 0 neither turns nor
+    /// draws; a NaN spread is not 0 and turns.
+    #[test]
+    fn apply_movement_spread_skips_a_zero_spread_and_turns_a_nan_one() {
+        let mut draws = Draws {
+            unit: vec![0.0],
+            signed: vec![1.0],
+            ..Draws::default()
+        };
+        let v = apply_movement_spread(
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            1.0,
+            [0.0, RIGHT_ANGLE],
+            1.0,
+            &mut draws,
+        );
+        // About Y alone: X goes to -Z.
+        assert!(near(v, [0.0, 0.0, -1.0]), "{v:?}");
+        assert_eq!(draws.signed_made, 1);
+        let mut draws = Draws {
+            unit: vec![0.0],
+            signed: vec![1.0],
+            ..Draws::default()
+        };
+        let v = apply_movement_spread(
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+            1.0,
+            [f32::NAN, 0.0],
+            1.0,
+            &mut draws,
+        );
+        assert!(v.iter().all(|x| x.is_nan()), "{v:?}");
+        assert_eq!(draws.signed_made, 1);
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C415-0x0057C437): the angle is the signed draw times the spread, rounded
+    /// to a float.
+    #[test]
+    fn apply_movement_spread_angle_is_the_draw_times_the_spread_as_a_float() {
+        let mut draws = Draws {
+            unit: vec![0.0],
+            signed: vec![0.5],
+            ..Draws::default()
+        };
+        let v = apply_movement_spread(
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            1.0,
+            [0.3, 0.0],
+            1.0,
+            &mut draws,
+        );
+        let angle = (0.5_f64 * f64::from(0.3_f32)) as f32;
+        assert_eq!(
+            v,
+            crate::angle::rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle)
+        );
     }
 }
