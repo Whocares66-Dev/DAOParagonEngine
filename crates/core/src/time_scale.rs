@@ -7,7 +7,8 @@
 //! - **Setting** (`SetTimeScale` 0x005D81C0): a call that names a creature that doesn't hold the scale is dropped (-1 names
 //!   none and always goes through). Else from = the current value, to = the scale, the duration the ramp, the elapsed time
 //!   0; with no ramp the current value is the scale at once, with one it stays and the frame's advance moves it.
-//!   `ResetTimeScale` (0x005D8E50) is `SetTimeScale(1.0, 0, -1)` (after a GUI call, 0x005198D0, that isn't a scale's).
+//!   `ResetTimeScale` (0x005D8E50) empties the holder list (the vector clear 0x005198D0 on +0x2DC), then is
+//!   `SetTimeScale(1.0, 0, -1)`.
 //! - **The event** (`CCObject::OnAnimEventGameSpeed` 0x00696D20, animation event 33 `GameSpeed`): the event's text read as
 //!   a float, and where it is above 0 a `SetTimeScale(value, 0.1 s, the creature)` (the ramp is the float at 0x00C02088).
 //! - **The frame** (`CClientExoApp::FrameUpdate` 0x005D7560): the fade advances by the frame's seconds (0 where the world
@@ -67,8 +68,10 @@ impl TimeScale {
         }
     }
 
-    /// `ResetTimeScale` (0x005D8E50).
+    /// `CClientExoApp::ResetTimeScale` (0x005D8E50), from the game's load (`GameModeLoading::UpdateGameLoad` 0x006C76F0):
+    /// every hold let go (the vector clear 0x005198D0 on +0x2DC, at 0x005D8E5B), then the scale 1.0 at once.
     pub fn reset_time_scale(&mut self) {
+        self.holders.clear();
         self.set_time_scale(1.0, 0.0, None);
     }
 
@@ -277,6 +280,75 @@ mod tests {
         assert_eq!(s.current(), 1.0);
         s.advance(10.0);
         assert_eq!(s.current(), 1.0);
+    }
+
+    /// 0x005D8E50 empties the holder list (0x005198D0 on +0x2DC, at 0x005D8E5B): every creature that held the scale,
+    /// once or twice, has its calls dropped afterwards.
+    #[test]
+    fn a_reset_lets_go_of_every_hold() {
+        let mut s = TimeScale::default();
+        s.acquire(7);
+        s.acquire(8);
+        s.acquire(7);
+        s.reset_time_scale();
+        s.set_time_scale(0.5, 0.0, Some(7));
+        s.set_time_scale(0.4, 0.0, Some(8));
+        assert_eq!(s.current(), 1.0);
+    }
+
+    /// 0x005D8E72 `SetTimeScale(1.0, 0.0, -1)`: full speed at once, a ramp under way given up, later frames leave it.
+    #[test]
+    fn a_reset_restores_full_speed_at_once_cancelling_a_ramp() {
+        let mut s = TimeScale::default();
+        s.acquire(1);
+        s.set_time_scale(0.5, 0.1, Some(1));
+        s.advance(0.05);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.reset_time_scale();
+        assert_eq!(s.current(), 1.0);
+        s.advance(0.02);
+        assert_eq!(s.current(), 1.0);
+        s.advance(10.0);
+        assert_eq!(s.current(), 1.0);
+    }
+
+    /// The reset names no creature (-1), so 0x005D81C0 never drops it: it goes through with holders, and with none.
+    #[test]
+    fn a_reset_always_goes_through() {
+        let mut s = TimeScale::default();
+        s.acquire(3);
+        s.set_time_scale(0.3, 0.0, Some(3));
+        s.reset_time_scale();
+        assert_eq!(s.current(), 1.0);
+        s.set_time_scale(0.6, 0.0, None);
+        assert_eq!(s.current(), 0.6);
+        s.reset_time_scale();
+        assert_eq!(s.current(), 1.0);
+    }
+
+    /// After the reset a creature that takes hold again (`AcquireTimeScale` 0x00745DF0) sets the scale, and its release
+    /// as the only holder restores 1.0 (0x005D8240).
+    #[test]
+    fn after_a_reset_a_new_hold_sets_the_scale_again() {
+        let mut s = TimeScale::default();
+        s.acquire(7);
+        s.reset_time_scale();
+        s.acquire(7);
+        s.set_time_scale(0.5, 0.0, Some(7));
+        assert_eq!(s.current(), 0.5);
+        s.release(7);
+        assert_eq!(s.current(), 1.0);
+    }
+
+    /// The reset emptied the list, so a release by a former holder finds nothing (0x008663A0) and resets nothing.
+    #[test]
+    fn a_release_after_a_reset_changes_nothing() {
+        let mut s = TimeScale::default();
+        s.acquire(7);
+        s.reset_time_scale();
+        s.set_time_scale(0.4, 0.0, None);
+        s.release(7);
+        assert_eq!(s.current(), 0.4);
     }
 
     /// The ramp eases between the scales and ends on the asked one, never past it.
