@@ -691,4 +691,335 @@ mod tests {
             assert_eq!((first, second), (met, met), "at z {z}: {hits:?}");
         }
     }
+
+    /// GFF4 field flags (DAOLib dao/core/Gff4.h `kList`, `kStruct`) and element types (`Type`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const U8: u32 = 0;
+    const U32: u32 = 4;
+    const F32: u32 = 8;
+    const VECTOR3: u32 = 10;
+    const QUATERNION: u32 = 13;
+    /// A .phy's labels (DAOLib dao/core/Collision.cpp): a shape's MMHShapeType, rotation (x, y, z, w), position,
+    /// MMHShapeCollisionMaskPlaceables and MaskStaticGeometry, its type struct with a box's half-extents and a sphere's or
+    /// capsule's radius and a capsule's height, and a node's children.
+    const SHAPE_TYPE: u32 = 6058;
+    const ROTATION: u32 = 6060;
+    const POSITION: u32 = 6061;
+    const MASK_PLACEABLES: u32 = 6067;
+    const MASK_STATIC: u32 = 6069;
+    const BOX_DIM: u32 = 6071;
+    const RADIUS: u32 = 6072;
+    const HEIGHT: u32 = 6073;
+    const TYPE_STRUCT: u32 = 6998;
+    const CHILDREN: u32 = 6999;
+    /// MMHShapeType's values (DAOLib `collision::Kind`).
+    const SPHERE: u32 = 1;
+    const BOX: u32 = 2;
+    const CAPSULE: u32 = 3;
+    /// The groups bits the two mask flags give a shape (DAOLib `kPlaceables`, `kStaticGeometry`), and one neither gives.
+    const PLACEABLES: u32 = 0x4;
+    const STATIC_GEOMETRY: u32 = 0x20;
+    const CREATURES: u32 = 0x10;
+    /// No turn, and a quarter turn about z (x to y), as quaternions (x, y, z, w).
+    const UNTURNED: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+    const QUARTER_Z: [f32; 4] = [
+        0.0,
+        0.0,
+        std::f32::consts::FRAC_1_SQRT_2,
+        std::f32::consts::FRAC_1_SQRT_2,
+    ];
+
+    /// One shape of a test .phy: its type, its groups bit (PLACEABLES or STATIC_GEOMETRY), its position and rotation in
+    /// the model, a box's half-extents, and a sphere's or capsule's radius and a capsule's height.
+    #[derive(Clone, Copy)]
+    struct Part {
+        kind: u32,
+        bit: u32,
+        position: [f32; 3],
+        rotation: [f32; 4],
+        dims: [f32; 3],
+        radius: f32,
+        height: f32,
+    }
+
+    /// An unturned box of the half-extents `dims` at `position`.
+    fn box_part(bit: u32, position: [f32; 3], dims: [f32; 3]) -> Part {
+        Part {
+            kind: BOX,
+            bit,
+            position,
+            rotation: UNTURNED,
+            dims,
+            radius: 0.0,
+            height: 0.0,
+        }
+    }
+
+    /// A sphere (`height` unused) or capsule of the placeables' bit at `position`.
+    fn round_part(kind: u32, position: [f32; 3], radius: f32, height: f32) -> Part {
+        Part {
+            kind,
+            bit: PLACEABLES,
+            position,
+            rotation: UNTURNED,
+            dims: [0.0; 3],
+            radius,
+            height,
+        }
+    }
+
+    /// A model's .phy as the game lays a GFF4 file out: the header, the templates (label, field count, fields' offset,
+    /// size), their fields (id, type | flags << 16, offset), then the data: the top node, whose children list holds
+    /// `parts` in order, each a `shap` with its type struct in place.
+    fn phy(parts: &[Part]) -> Vec<u8> {
+        type Field = (u32, u32, u32);
+        let node: &[Field] = &[(CHILDREN, 1 | ((LIST | STRUCT) << 16), 0)];
+        let shap: &[Field] = &[
+            (SHAPE_TYPE, U32, 0),
+            (MASK_PLACEABLES, U8, 4),
+            (MASK_STATIC, U8, 5),
+            (POSITION, VECTOR3, 8),
+            (ROTATION, QUATERNION, 20),
+            (TYPE_STRUCT, 2 | (STRUCT << 16), 36),
+        ];
+        let size: &[Field] = &[(BOX_DIM, VECTOR3, 0), (RADIUS, F32, 12), (HEIGHT, F32, 16)];
+        let templates: [(&[u8; 4], u32, &[Field]); 3] = [(b"node", 4, node), (b"shap", 56, shap), (b"boxs", 20, size)];
+
+        let mut b = b"GFF V4.0PC  PHY V1.0".to_vec();
+        b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, size, list) in templates {
+            b.extend_from_slice(label);
+            b.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            b.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            b.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        b.extend_from_slice(&fields);
+        let data_at = b.len() as u32;
+        b[24..28].copy_from_slice(&data_at.to_le_bytes());
+
+        // The top node: its children list's offset in the data, then the list: its count and the shapes in place.
+        b.extend_from_slice(&4u32.to_le_bytes());
+        b.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+        for p in parts {
+            b.extend_from_slice(&p.kind.to_le_bytes());
+            b.extend_from_slice(&[u8::from(p.bit == PLACEABLES), u8::from(p.bit == STATIC_GEOMETRY), 0, 0]);
+            let floats = p
+                .position
+                .iter()
+                .chain(&p.rotation)
+                .chain(&p.dims)
+                .chain([&p.radius, &p.height]);
+            for f in floats {
+                b.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        b
+    }
+
+    /// `parts` added to `scene` as one placeable at `at` turned by `turn` (x, y, z, w); its id.
+    fn placeable(scene: &mut Collision, parts: &[Part], at: [f32; 3], turn: [f32; 4]) -> u32 {
+        scene
+            .add_prop(&phy(parts), &[], at, turn)
+            .expect("the placeable's shapes")
+    }
+
+    /// The trigger twins of `prop` (its shapes' numbers) that a small probe centred on `at` overlaps, the twins made
+    /// with `margin` and asked under the groups bit `bit`.
+    fn twins_at(scene: &Collision, prop: u32, at: [f32; 3], margin: f32, bit: u32) -> Vec<u32> {
+        scene.prop_trigger_overlaps(prop, at, 0.01, 0.02, 0.0, margin, bit)
+    }
+
+    /// `PhysicsActor::CreateTriggerShapes` 0x00820120 with `MakeTriggerBoxShapeDesc` 0x0081C9B0 (0x0081CAE8-0x0081CB07):
+    /// a box's twin is the box with the margin passed in added to each of its three half-extents, and no more.
+    #[test]
+    fn create_trigger_shapes_grows_each_half_extent_of_a_box_by_the_margin() {
+        let mut scene = Collision::new();
+        let half = [1.0, 2.0, 3.0];
+        let prop = placeable(&mut scene, &[box_part(PLACEABLES, [0.0; 3], half)], [0.0; 3], UNTURNED);
+        for axis in 0..3 {
+            let past = |by: f32| {
+                let mut at = [0.0; 3];
+                at[axis] = half[axis] + by;
+                at
+            };
+            assert_eq!(
+                twins_at(&scene, prop, past(0.1), 0.2, PLACEABLES),
+                vec![0],
+                "axis {axis}: within 0.2"
+            );
+            assert!(
+                twins_at(&scene, prop, past(0.3), 0.2, PLACEABLES).is_empty(),
+                "axis {axis}: past 0.2"
+            );
+            assert_eq!(
+                twins_at(&scene, prop, past(0.3), 0.5, PLACEABLES),
+                vec![0],
+                "axis {axis}: within 0.5"
+            );
+            assert!(
+                twins_at(&scene, prop, past(0.6), 0.5, PLACEABLES).is_empty(),
+                "axis {axis}: past 0.5"
+            );
+        }
+        // The far side of each axis is grown as the near side is.
+        assert_eq!(twins_at(&scene, prop, [-1.1, 0.0, 0.0], 0.2, PLACEABLES), vec![0]);
+        assert!(twins_at(&scene, prop, [-1.3, 0.0, 0.0], 0.2, PLACEABLES).is_empty());
+    }
+
+    /// 0x008201F7: `MakeTriggerBoxShapeDesc` gives no descriptor for a shape that is not a box (0x0081C9D4), so a sphere
+    /// and a capsule get no twin, and the box after them still gets its own.
+    #[test]
+    fn create_trigger_shapes_makes_no_twin_of_a_sphere_or_a_capsule() {
+        let mut scene = Collision::new();
+        let prop = placeable(
+            &mut scene,
+            &[
+                round_part(SPHERE, [0.0; 3], 1.0, 0.0),
+                round_part(CAPSULE, [5.0, 0.0, 0.0], 1.0, 2.0),
+                box_part(PLACEABLES, [10.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            ],
+            [0.0; 3],
+            UNTURNED,
+        );
+        assert!(
+            twins_at(&scene, prop, [0.0; 3], 0.2, PLACEABLES).is_empty(),
+            "inside the sphere"
+        );
+        assert!(
+            twins_at(&scene, prop, [5.0, 0.0, 2.0], 0.2, PLACEABLES).is_empty(),
+            "inside the capsule"
+        );
+        assert!(
+            twins_at(&scene, prop, [5.0, 0.0, 0.0], 0.2, PLACEABLES).is_empty(),
+            "at the capsule's position"
+        );
+        assert_eq!(
+            twins_at(&scene, prop, [10.0, 0.0, 0.0], 0.2, PLACEABLES),
+            vec![2],
+            "the box after them"
+        );
+    }
+
+    /// `MakeTriggerBoxShapeDesc` copies the box's local pose (slot +0x28, 0x0081CB11-0x0081CB30) and the twin is made
+    /// in the box's own actor (0x00820263-0x0082026D): it is where the box is and turned as the box is, under the
+    /// placeable's place and turn.
+    #[test]
+    fn create_trigger_shapes_puts_the_twin_at_its_boxs_pose_in_the_boxs_actor() {
+        let mut scene = Collision::new();
+        let mut long = box_part(PLACEABLES, [5.0, 0.0, 0.0], [2.0, 0.5, 0.5]);
+        long.rotation = QUARTER_Z;
+        let prop = placeable(&mut scene, &[long], [100.0, 0.0, 0.0], UNTURNED);
+        assert_eq!(
+            twins_at(&scene, prop, [105.0, 2.1, 0.0], 0.2, PLACEABLES),
+            vec![0],
+            "turned, its long side and the margin lie along y"
+        );
+        assert_eq!(twins_at(&scene, prop, [105.0, -2.1, 0.0], 0.2, PLACEABLES), vec![0]);
+        assert!(
+            twins_at(&scene, prop, [106.0, 0.0, 0.0], 0.2, PLACEABLES).is_empty(),
+            "and its short side along x"
+        );
+        assert!(
+            twins_at(&scene, prop, [5.0, 0.0, 0.0], 0.2, PLACEABLES).is_empty(),
+            "not where the model alone would put it"
+        );
+
+        let mut scene = Collision::new();
+        let prop = placeable(
+            &mut scene,
+            &[box_part(PLACEABLES, [5.0, 0.0, 0.0], [0.5, 0.5, 0.5])],
+            [0.0, 0.0, 3.0],
+            QUARTER_Z,
+        );
+        assert_eq!(
+            twins_at(&scene, prop, [0.0, 5.0, 3.0], 0.2, PLACEABLES),
+            vec![0],
+            "the placeable's turn and place carry the twin"
+        );
+        assert!(twins_at(&scene, prop, [5.0, 0.0, 3.0], 0.2, PLACEABLES).is_empty());
+        assert!(twins_at(&scene, prop, [0.0, 5.0, 0.0], 0.2, PLACEABLES).is_empty());
+    }
+
+    /// 0x0082023F-0x00820259: the twin's groups mask is its box's own (slot +0x90), so it counts for a bit only where its
+    /// box has that bit.
+    #[test]
+    fn create_trigger_shapes_gives_the_twin_its_boxs_groups_mask() {
+        let mut scene = Collision::new();
+        let prop = placeable(
+            &mut scene,
+            &[
+                box_part(PLACEABLES, [0.0; 3], [1.0, 1.0, 1.0]),
+                box_part(STATIC_GEOMETRY, [0.0; 3], [1.0, 1.0, 1.0]),
+            ],
+            [0.0; 3],
+            UNTURNED,
+        );
+        assert_eq!(twins_at(&scene, prop, [0.0; 3], 0.2, PLACEABLES), vec![0]);
+        assert_eq!(twins_at(&scene, prop, [0.0; 3], 0.2, STATIC_GEOMETRY), vec![1]);
+        assert!(twins_at(&scene, prop, [0.0; 3], 0.2, CREATURES).is_empty());
+    }
+
+    /// The loop 0x008201C3-0x008202CC runs over every shape of the actor (+0x50): each box has a twin of its own, so a
+    /// probe inside two grown boxes overlaps both.
+    #[test]
+    fn create_trigger_shapes_makes_a_twin_for_every_box() {
+        let mut scene = Collision::new();
+        let prop = placeable(
+            &mut scene,
+            &[
+                box_part(PLACEABLES, [0.0; 3], [1.0, 1.0, 1.0]),
+                box_part(PLACEABLES, [1.5, 0.0, 0.0], [1.0, 1.0, 1.0]),
+                box_part(PLACEABLES, [10.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+            ],
+            [0.0; 3],
+            UNTURNED,
+        );
+        assert_eq!(twins_at(&scene, prop, [0.75, 0.0, 0.0], 0.2, PLACEABLES), vec![0, 1]);
+        assert_eq!(twins_at(&scene, prop, [-0.9, 0.0, 0.0], 0.2, PLACEABLES), vec![0]);
+        assert_eq!(twins_at(&scene, prop, [10.0, 0.0, 0.0], 0.2, PLACEABLES), vec![2]);
+    }
+
+    /// 0x00820150-0x00820193: the twins of an earlier call are released and the list emptied before the new ones are
+    /// made, so a box has one twin however often they are made: asked again, with the same margin or another, a probe in
+    /// the box overlaps it once.
+    #[test]
+    fn create_trigger_shapes_leaves_one_twin_a_box_when_made_again() {
+        let mut scene = Collision::new();
+        let prop = placeable(
+            &mut scene,
+            &[box_part(PLACEABLES, [0.0; 3], [1.0, 1.0, 1.0])],
+            [0.0; 3],
+            UNTURNED,
+        );
+        assert_eq!(twins_at(&scene, prop, [0.0; 3], 0.2, PLACEABLES), vec![0]);
+        assert_eq!(twins_at(&scene, prop, [0.0; 3], 0.2, PLACEABLES), vec![0]);
+        assert_eq!(twins_at(&scene, prop, [0.0; 3], 0.5, PLACEABLES), vec![0]);
+        // The twins of the earlier, wider margin are gone: 0.3 past the box is outside again.
+        assert!(twins_at(&scene, prop, [1.3, 0.0, 0.0], 0.2, PLACEABLES).is_empty());
+    }
+
+    /// 0x00820289-0x00820290: the twin's owner is its box's (`GetShapeOwner` 0x0081C7B0 into `SetShapeOwner`
+    /// 0x0081C880), so a trigger is reported for the placeable the box belongs to and for no other.
+    #[test]
+    fn create_trigger_shapes_gives_the_twin_its_boxs_owner() {
+        let mut scene = Collision::new();
+        let cube = [box_part(PLACEABLES, [0.0; 3], [1.0, 1.0, 1.0])];
+        let first = placeable(&mut scene, &cube, [0.0; 3], UNTURNED);
+        let second = placeable(&mut scene, &cube, [10.0, 0.0, 0.0], UNTURNED);
+        assert_ne!(first, second);
+        assert_eq!(twins_at(&scene, first, [0.0; 3], 0.2, PLACEABLES), vec![0]);
+        assert!(twins_at(&scene, second, [0.0; 3], 0.2, PLACEABLES).is_empty());
+        assert_eq!(twins_at(&scene, second, [10.0, 0.0, 0.0], 0.2, PLACEABLES), vec![0]);
+        assert!(twins_at(&scene, first, [10.0, 0.0, 0.0], 0.2, PLACEABLES).is_empty());
+    }
 }
