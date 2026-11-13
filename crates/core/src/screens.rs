@@ -213,16 +213,21 @@ pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
 }
 
 /// A script box's button (the popup layer's ScriptDialogResultMessage handler, 0x007098C0): EVENT_TYPE_POPUP_RESULT for the
-/// module, delivered at once by the host (`event_now`), not queued.
-pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &str) -> EventData {
+/// module, delivered at once by the host (`event_now`), not queued. None without a module (`GetModule` 0x005D4FC0 null, the
+/// JZ at 0x007098F8): the handler then does nothing at all, neither the event nor the box's closing (`DialogBoxClosedMessage`,
+/// sent only after the delivery, 0x007099CA).
+pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &str) -> Option<EventData> {
     let module = world.module();
+    if module == OBJECT_INVALID || world.get(module).is_none() {
+        return None;
+    }
     let mut e = EventData::new(POPUP_RESULT);
     e.creator = crate::party::controlled(world);
     e.target = module;
     e.objects = vec![owner];
     e.ints = vec![row, button];
     e.strings = vec![input.to_owned()];
-    e
+    Some(e)
 }
 
 /// What entering `mode` does to the save proxy's saving flag (`SaveLoadProxy` +0x58), read from each mode's constructor, which
@@ -561,7 +566,7 @@ mod tests {
     fn a_popup_answer_is_an_event_for_the_module_from_the_controlled_creature() {
         let (w, hero, _) = scene();
         let owner = w.module();
-        let e = popup_result(&w, owner, 1, 2, "Barkspawn");
+        let e = popup_result(&w, owner, 1, 2, "Barkspawn").expect("a module");
         assert_eq!((e.kind, e.target, e.creator), (POPUP_RESULT, w.module(), hero));
         assert_eq!(
             (e.objects, e.ints, e.strings),

@@ -175,26 +175,53 @@ pub(crate) fn message(
     let Some(n) = script_dialog_result(message) else {
         return false;
     };
-    let input = {
-        let mut t = tree.0.lock().unwrap();
-        // The handler (0x007098C0) sends DialogBoxClosedMessage.
-        t.handle_message_dialog_box_closed_message();
-        t.written.get("GUIPopupLayer.InputText").cloned().unwrap_or_default()
-    };
     let (Some(&kind), Some(&button)) = (n.first(), n.get(1)) else {
         warn!("gui: popup result without its row and button: {message}");
+        tree.0.lock().unwrap().handle_message_dialog_box_closed_message();
         return true;
     };
-    let owner = n
-        .get(2)
-        .and_then(|o| u32::try_from(*o).ok())
+    handle_message_script_dialog_result_message(tree, world, kind, button, n.get(2).copied(), |world, module, e| {
+        if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), module, e) {
+            warn!("gui: popup result: {err}");
+        }
+    });
+    // The popup layer's message is taken whatever the handler answers: no other handler has it.
+    true
+}
+
+/// `GUI::GUIPopupLayer::HandleMessage_ScriptDialogResultMessage` (0x007098C0): EVENT_TYPE_POPUP_RESULT made from the message
+/// and the layer's input text (+0x108, `GUIPopupLayer.InputText`) and run on the module at once (`AIMaster::DeliverNow`
+/// 0x0064AD80 at 0x00709996), then the box closed (`DialogBoxClosedMessage` to the GUI system, 0x007099CA). Without a module
+/// (0x007098F8) nothing: no event, the box left up. `deliver_now` runs the event on the module inside the call (the host's
+/// `event_now` with the install's scripts and data). The handler's answer: true with a module (0x007099E3), false without
+/// (0x007099E7).
+pub(crate) fn handle_message_script_dialog_result_message(
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    kind: i64,
+    button: i64,
+    owner: Option<i64>,
+    deliver_now: impl FnOnce(&mut ScriptWorld, u32, paragon_core::EventData),
+) -> bool {
+    let input = tree
+        .0
+        .lock()
+        .unwrap()
+        .written
+        .get("GUIPopupLayer.InputText")
+        .cloned()
+        .unwrap_or_default();
+    let owner = owner
+        .and_then(|o| u32::try_from(o).ok())
         .unwrap_or(paragon_core::OBJECT_INVALID);
     info!("gui: popup row {kind}: button {button} (owner {owner})");
-    let e = paragon_core::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input);
+    let Some(e) = paragon_core::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input) else {
+        warn!("gui: popup result with no module: nothing done");
+        return false;
+    };
     let module = world.0.module();
-    if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), module, e) {
-        warn!("gui: popup result: {err}");
-    }
+    deliver_now(world, module, e);
+    tree.0.lock().unwrap().handle_message_dialog_box_closed_message();
     true
 }
 
@@ -219,5 +246,142 @@ mod tests {
         assert_eq!(script_dialog_result(&text), Some(vec![1, 2, -1]));
         assert_eq!(script_dialog_result("GUIPopupLayer.Other 1 2 -1"), None);
         assert_eq!(script_dialog_result("PopupLayer.ShowDialogBoxFromGame"), None);
+    }
+
+    use paragon_core::screens::POPUP_RESULT;
+
+    /// A box up with `input` typed in it, over a world whose controlled creature is `a` (not the hero).
+    fn boxed(input: &str) -> (SharedTree, ScriptWorld, u32) {
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.popup = true;
+            t.popup_gui = true;
+            t.written.insert("GUIPopupLayer.InputText".into(), input.into());
+        }
+        let mut w = paragon_core::World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(paragon_core::ObjectType::Creature, "a", "", here, [0.0; 3]);
+        assert!(paragon_core::set_selection(&mut w, a, false));
+        (tree, ScriptWorld(w), a)
+    }
+
+    /// What the delivery was given: the receiver, the event, and whether the box was still up then.
+    type Delivered = Vec<(u32, paragon_core::EventData, bool)>;
+
+    fn press(tree: &SharedTree, world: &mut ScriptWorld, kind: i64, button: i64, owner: Option<i64>) -> Delivered {
+        let mut delivered = Vec::new();
+        handle_message_script_dialog_result_message(tree, world, kind, button, owner, |_, to, e| {
+            let up = tree.0.lock().unwrap().popup;
+            delivered.push((to, e, up));
+        });
+        delivered
+    }
+
+    /// 0x00709950 and 0x00709994: EVENT_TYPE_POPUP_RESULT (76) to the module.
+    #[test]
+    fn a_button_raises_popup_result_to_the_module() {
+        let (tree, mut world, _) = boxed("");
+        let module = world.0.module();
+        let d = press(&tree, &mut world, 1, 1, Some(-1));
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].0, d[0].1.kind, d[0].1.target), (module, POPUP_RESULT, module));
+    }
+
+    /// 0x0070990E..0x00709934: the creator is the controlled creature (CCPlayer+0x5C), not the hero.
+    #[test]
+    fn the_popup_results_creator_is_the_controlled_creature_not_the_hero() {
+        let (tree, mut world, a) = boxed("");
+        assert_ne!(a, world.0.hero());
+        let d = press(&tree, &mut world, 1, 2, None);
+        assert_eq!(d[0].1.creator, a);
+    }
+
+    /// 0x0070994B, 0x0070995F, 0x0070996C, 0x00709981: object 0 the owner, int 0 the row, int 1 the button, string 0 the
+    /// layer's input text; an owner of -1 is OBJECT_INVALID.
+    #[test]
+    fn the_popup_result_carries_owner_row_button_and_input() {
+        let (tree, mut world, a) = boxed("Barkspawn");
+        let d = press(&tree, &mut world, 3, 2, Some(a as i64));
+        let e = &d[0].1;
+        assert_eq!(
+            (e.objects.clone(), e.ints.clone(), e.strings.clone()),
+            (vec![a], vec![3, 2], vec!["Barkspawn".to_owned()])
+        );
+        let d = press(&tree, &mut world, 1, 1, Some(-1));
+        assert_eq!(d[0].1.objects, vec![paragon_core::OBJECT_INVALID]);
+    }
+
+    /// 0x00709996: the event is delivered inside the handler (DeliverNow), once.
+    #[test]
+    fn the_popup_result_is_delivered_within_the_handler() {
+        let (tree, mut world, _) = boxed("");
+        let queued = world.0.queue_len();
+        let d = press(&tree, &mut world, 1, 1, None);
+        assert_eq!(d.len(), 1, "delivered before the handler returns");
+        assert_eq!(world.0.queue_len(), queued, "nothing queued");
+    }
+
+    /// 0x007099CA after 0x00709996: the box is still up while the module's script runs, and closed after.
+    #[test]
+    fn the_box_closes_after_the_module_is_told() {
+        let (tree, mut world, _) = boxed("");
+        let d = press(&tree, &mut world, 1, 1, None);
+        assert!(d[0].2, "up during the delivery");
+        let t = tree.0.lock().unwrap();
+        assert!(!t.popup && !t.popup_gui);
+    }
+
+    /// 0x00709977: the input text is the layer's at the press, read before the delivery.
+    #[test]
+    fn the_input_text_is_read_before_the_delivery() {
+        let (tree, mut world, _) = boxed("first");
+        let mut seen = None;
+        handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |_, _, e| {
+            tree.0
+                .lock()
+                .unwrap()
+                .written
+                .insert("GUIPopupLayer.InputText".into(), "second".into());
+            seen = e.strings.first().cloned();
+        });
+        assert_eq!(seen.as_deref(), Some("first"));
+    }
+
+    /// 0x007098F8: without a module nothing is done, no event and the box left up.
+    #[test]
+    fn without_a_module_nothing_is_raised_and_the_box_stays_up() {
+        let (tree, mut world, _) = boxed("");
+        let module = world.0.module();
+        world.0.destroy(module);
+        let d = press(&tree, &mut world, 1, 1, None);
+        assert!(d.is_empty());
+        let t = tree.0.lock().unwrap();
+        assert!(t.popup && t.popup_gui);
+    }
+
+    /// 0x007099E3 and 0x007099E7: true with a module, false (BL, cleared at 0x007098ED) without.
+    #[test]
+    fn the_handler_answers_true_with_a_module_and_false_without() {
+        let (tree, mut world, _) = boxed("");
+        assert!(handle_message_script_dialog_result_message(
+            &tree,
+            &mut world,
+            1,
+            1,
+            None,
+            |_, _, _| {}
+        ));
+        let module = world.0.module();
+        world.0.destroy(module);
+        assert!(!handle_message_script_dialog_result_message(
+            &tree,
+            &mut world,
+            1,
+            1,
+            None,
+            |_, _, _| {}
+        ));
     }
 }
