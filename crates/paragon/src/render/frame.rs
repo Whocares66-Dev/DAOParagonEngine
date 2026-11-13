@@ -2189,6 +2189,47 @@ mod tests {
         );
     }
 
+    /// An effect whose targets are given by `targets`, the lines of its resources.
+    fn sized(targets: &str) -> Arc<Program> {
+        program(&format!(
+            r#"<Effect id="da_sized" layer="1" minlod="0">
+        <resources>
+            {targets}
+        </resources>
+        <implementation>
+            <stage id="default" event="EndFrame">
+            </stage>
+        </implementation>
+    </Effect>"#
+        ))
+    }
+
+    /// ReadBackBufferSize 0x0045D9D0: a target with no width or height is the back buffer's size in that dimension
+    /// (0x0045DA03-0x0045DA0C); a size given is its own.
+    #[test]
+    fn a_target_with_no_size_is_the_back_buffers() {
+        let program = sized(
+            r#"<target id="Bare" format="A8R8G8B8"/>
+            <target id="Wide" width="64" format="A8R8G8B8"/>
+            <target id="Tall" height="32" format="A8R8G8B8"/>"#,
+        );
+        let sizes: Vec<(u32, u32)> = program
+            .targets
+            .iter()
+            .map(|t| (parse_size(&t.width, 800, 600), parse_size(&t.height, 800, 600)))
+            .collect();
+        assert_eq!(sizes, [(800, 600), (64, 600), (800, 32)]);
+    }
+
+    /// 0x0045D9F2-0x0045D9FA: the back buffer's width and height are what `backbuffer_width` and `backbuffer_height`
+    /// resolve to in a size (ParseSize 0x0045DA20 matches them in any case).
+    #[test]
+    fn the_back_buffer_words_are_its_width_and_height() {
+        assert_eq!(parse_size("backbuffer_width", 800, 600), 800);
+        assert_eq!(parse_size("backbuffer_height", 800, 600), 600);
+        assert_eq!(parse_size("BackBuffer_Height", 800, 600), 600);
+    }
+
     /// ApplicationTime holds while paused, an effect's own time doesn't (0x0052AE80 against 0x0045EEE0).
     #[test]
     fn the_two_clocks() {
