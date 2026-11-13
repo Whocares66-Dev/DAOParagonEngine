@@ -6714,6 +6714,32 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
         assert_eq!(entries(&config, "skins", 0), ["s"]);
     }
+
+    /// `EndElementCallback` (0x007FFA60) hands every closing tag to `HandleEndElement` (0x007FF990), whatever it closes: a
+    /// `resource` (self-closed or not), an unknown element two deep, a race, a list. Each pops one element, so the
+    /// resources after each are read against the same race, the next race under the same list, and the list after
+    /// it under the root.
+    #[test]
+    fn every_closing_tag_pops_one_element_whatever_it_closes() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <hairs>
+                    <dwarf_male>
+                        <resource name="a"></resource>
+                        <resource name="b"/>
+                        <unknown><deeper><deepest/></deeper></unknown>
+                        <resource name="c"/>
+                    </dwarf_male>
+                    <dwarf_female><resource name="d"/></dwarf_female>
+                </hairs>
+                <tattoos><resource name="t"/></tattoos>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "hairs", 2), ["a", "b", "c"]);
+        assert_eq!(entries(&config, "hairs", 3), ["d"]);
+        assert_eq!(entries(&config, "tattoos", 0), ["t"]);
+    }
 }
 
 #[cfg(test)]
