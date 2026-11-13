@@ -666,6 +666,17 @@ fn togglegamepause_0x0066a7a0_no_int_on_top_toggles_and_pops_nothing() {
     assert!(!world.paused());
 }
 
+/// An empty stack fails StackPopInteger as well (JNZ at 0x0066A7B2 not taken): the pause is toggled, both ways, and the
+/// script goes on.
+#[test]
+fn togglegamepause_0x0066a7a0_an_empty_stack_toggles() {
+    let mut world = World::default();
+    assert_eq!(toggle_game_pause(&mut world, vec![]).unwrap(), []);
+    assert!(world.paused());
+    assert_eq!(toggle_game_pause(&mut world, vec![]).unwrap(), []);
+    assert!(!world.paused());
+}
+
 /// byPlayer is 0 on every path (0x0066A7BB, 0x0066A7E5), so a training mode refuses the unpause (SetPaused 0x005D6780):
 /// neither an int 0 nor a toggle of a paused game unpauses it, and the command answers 0 all the same. A pause goes through.
 #[test]

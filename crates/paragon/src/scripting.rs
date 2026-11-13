@@ -846,7 +846,18 @@ pub(crate) fn run_scripts(
     };
     let data = InstallData::new(&install.0, talks.as_deref());
     // AIMaster::Update's drain (0x0064AE30): within its time budget, the rest left for the next frame.
+    let was_paused = world.0.paused();
     let done = paragon_core::dispatch_budgeted(&mut world.0, &mut scripts, Some(&data));
+    // A pause an event's script set or lifted (`CClientExoApp::SetPaused` 0x005D6740 from ToggleGamePause 0x0066A7A0 or
+    // ShowStartMenu's unpause) is the clock's: the exe keeps one flag and stops or restarts the world clocks with it
+    // (0x005D67D7), so the next frame's reading of the clock above must not put the old pause back.
+    if world.0.paused() != was_paused {
+        if world.0.paused() {
+            clock.pause();
+        } else {
+            clock.unpause();
+        }
+    }
     for line in &done.log {
         info!("script: {line}");
     }
