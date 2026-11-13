@@ -672,6 +672,36 @@ mod tests {
         )
     }
 
+    /// `Clock::Microseconds` (0x004BFFF0, `EngineServices::GetMicroseconds` 0x004BFF40): the counter times 1,000,000 over its
+    /// frequency, so two reads a known wait apart differ by that wait in microseconds, not in milliseconds or counter ticks.
+    #[test]
+    fn clock_microseconds_0x004bfff0_reads_the_real_clock_in_microseconds() {
+        /// Fixture: the wait between the two reads, in milliseconds.
+        const WAIT_MS: u64 = 30;
+        let s = SliceState::default();
+        let before = s.now_us();
+        std::thread::sleep(std::time::Duration::from_millis(WAIT_MS));
+        let elapsed = s.now_us() - before;
+        assert!(elapsed >= WAIT_MS as i64 * 1_000, "{elapsed} us for {WAIT_MS} ms");
+        assert!(
+            elapsed < WAIT_MS as i64 * 1_000_000,
+            "{elapsed} us for {WAIT_MS} ms: not microseconds"
+        );
+    }
+
+    /// `Clock::Microseconds` (0x004BFFF0) is monotonic: a later read is never smaller, so `World_Update`'s (0x0064B010)
+    /// `now - t0` against a level's budget is never negative.
+    #[test]
+    fn clock_microseconds_0x004bfff0_never_goes_back() {
+        let s = SliceState::default();
+        let mut last = s.now_us();
+        for _ in 0..10_000 {
+            let now = s.now_us();
+            assert!(now >= last, "{now} after {last}");
+            last = now;
+        }
+    }
+
     /// Fixture: a cursor left past the end of a list that shrank.
     const STALE_CURSOR: usize = 4;
     /// Fixture: the creature ids of a level's list.
