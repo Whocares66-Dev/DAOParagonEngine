@@ -6741,6 +6741,59 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "tattoos", 0), ["t"]);
     }
 
+    /// `LookupKeyword` (0x007FFD70) finds a resource's `name` among its attributes in any case (`String::EqualsNoCase`
+    /// 0x00851E00): `NAME` and `Name` give the entry as `name` does.
+    #[test]
+    fn a_resources_name_is_found_in_any_case() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <skins>
+                    <resource name="a"/>
+                    <resource NAME="b"/>
+                    <resource Name="c"/>
+                </skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "skins", 0), ["a", "b", "c"]);
+    }
+
+    /// `LookupKeyword` (0x007FFD70) answers at the first attribute whose name matches (0x007FFEBF): of `name` and `NAME`
+    /// on one resource, the one written first gives the entry.
+    #[test]
+    fn the_first_attribute_of_the_name_gives_the_entry() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <skins>
+                    <resource name="a" NAME="b"/>
+                    <resource NAME="c" name="d"/>
+                </skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "skins", 0), ["a", "c"]);
+    }
+
+    /// With no attribute of the key's name `LookupKeyword` (0x007FFD70) answers 0 (0x007FFED6), and `HandleElement`
+    /// (0x00800B20) then adds nothing: a resource without a `name`, in any case, is no entry of its list.
+    #[test]
+    fn a_resource_without_a_name_adds_no_entry() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <heads>
+                    <human_male>
+                        <resource name="a"/>
+                        <resource label="x"/>
+                        <resource/>
+                        <resource name="b"/>
+                    </human_male>
+                </heads>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
+    }
+
     /// `~CharGenMorphConfig` (0x007FFC10) releases every list the config holds: the lists for all and each race's and
     /// gender's heads, hairs and beards. A config read after one is gone holds its own file's entries alone, none of
     /// the earlier one's, in any list for any race and gender.
