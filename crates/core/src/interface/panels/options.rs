@@ -164,11 +164,85 @@ pub fn parse(text: &str) -> Values {
     out
 }
 
+/// The size ReadIniString (0x004E1BF0) gives `GetPrivateProfileStringW` for its buffer (PUSH 0x200 at 0x004E1C4D), in
+/// UTF-16 units, the terminator included.
+const PROFILE_BUFFER: usize = 0x200;
+
+/// The lengths ReadIniString (0x004E1BF0) takes for a failed read, whatever the value: `GetPrivateProfileStringW`'s count
+/// compared with 0xFF (0x004E1C66) and 0xFE (0x004E1C6E).
+const NOT_READ_LENGTHS: [usize; 2] = [0xFF, 0xFE];
+
+/// The value ReadIniString (0x004E1BF0) turns into the empty string (the string at 0x00BF4890, compared at 0x004E1C8B).
+const UNASSIGNED: &str = "(UNASSIGNED)";
+
+/// What `GetPrivateProfileStringW` hands back for a value (ReadIniString 0x004E1BF0 gives it a 0x200-unit buffer): a
+/// value wholly inside one pair of single or double quotes loses them, and at most one unit fewer than the buffer is kept.
+pub fn profile_value(raw: &str) -> String {
+    let mut chars: Vec<char> = raw.chars().collect();
+    if let [open @ ('"' | '\''), inner @ .., close] = chars.as_slice()
+        && open == close
+    {
+        chars = inner.to_vec();
+    }
+    let mut units = 0;
+    chars
+        .into_iter()
+        .take_while(|c| {
+            units += c.len_utf16();
+            units < PROFILE_BUFFER
+        })
+        .collect()
+}
+
+/// `ReadIniString` (0x004E1BF0): an ini value as an option reads it, none where the read fails. `GetPrivateProfileStringW`'s
+/// value ([`profile_value`]) fails where its count is 0 (an empty value, as a missing one: the `SBB` at 0x004E1CA4), 0xFF
+/// or 0xFE; `(UNASSIGNED)` is read as the empty string (0x004E1C94), and is read.
+pub fn read_ini_string(raw: &str) -> Option<String> {
+    let value = profile_value(raw);
+    let units = value.encode_utf16().count();
+    if units == 0 || NOT_READ_LENGTHS.contains(&units) {
+        return None;
+    }
+    Some(if value == UNASSIGNED { String::new() } else { value })
+}
+
+/// `CClientOptions::LoadGroupFromIni` (0x005DE2B0), for each group in turn as `LoadFromDragonAgeIni` (0x005E6600) asks: each
+/// option's `[Section] Key` of DragonAge.ini read by [`read_ini_string`], the first of a key in the file
+/// (`GetPrivateProfileStringW`'s, section and key compared without case) under the option's own name. An option whose read
+/// fails keeps its start value (the exe writes that value back into the file, 0x005DE50F; Paragon never writes the game's
+/// file, so it is left out here).
+pub fn load_group_from_ini(text: &str) -> Values {
+    let names = || DEFAULTS.iter().map(|d| d.1).chain(KEPT_EXTRA.iter().copied());
+    let mut out = Values::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.trim().to_owned();
+        } else if let Some((k, v)) = line.split_once('=')
+            && !section.is_empty()
+        {
+            let key = format!("{section}.{}", k.trim());
+            if !seen.insert(key.to_lowercase()) {
+                continue;
+            }
+            if let Some(value) = read_ini_string(v.trim()) {
+                let name = names()
+                    .find(|n| n.eq_ignore_ascii_case(&key))
+                    .map_or(key, str::to_owned);
+                out.insert(name, value);
+            }
+        }
+    }
+    out
+}
+
 impl Options {
     /// The game's file and Paragon's kept changes over it, as the two files' texts (none for a file that is not there): the
-    /// groups the exe reads one by one in `LoadGroupFromIni` (0x005DE2B0), held here as the file's keys.
+    /// groups the exe reads one by one in `LoadGroupFromIni` (0x005DE2B0, [`load_group_from_ini`]).
     pub fn from_texts(game: Option<&str>, own: Option<&str>) -> Self {
-        let game = game.map(parse).unwrap_or_default();
+        let game = game.map(load_group_from_ini).unwrap_or_default();
         let mut values = game.clone();
         if let Some(own) = own {
             values.extend(parse(own));
@@ -497,6 +571,106 @@ mod tests {
         assert_eq!(Options::from_texts(Some(tall), None).resolution(), (700, 1000));
     }
 
+    /// The start value of an option, from the options' table.
+    fn start(option: &str) -> &'static str {
+        DEFAULTS.iter().find(|d| d.1 == option).unwrap().2
+    }
+
+    fn game(text: &str) -> Options {
+        Options::from_texts(Some(text), None)
+    }
+
+    /// `LoadGroupFromIni` (0x005DE2B0): an option whose key is in its section takes the file's value (slot 0x28, 0x005DE498).
+    #[test]
+    fn an_options_key_in_the_file_sets_it() {
+        let o = game("[GameOptions]\nDifficultyLevel=3\n[VideoOptions]\nResolutionWidth=1600\nResolutionHeight=900\n");
+        assert_eq!(o.difficulty(), 3);
+        assert_eq!(o.resolution(), (1600, 900));
+        assert_eq!(o.get(&["GameOptions", "DifficultyLevel"]).as_deref(), Some("3"));
+    }
+
+    /// A missing key or an empty value is a failed read (ReadIniString's count of 0, 0x004E1CA2): the option keeps its start
+    /// value, not an empty one.
+    #[test]
+    fn a_missing_or_empty_value_keeps_the_start_value() {
+        let o = game("[GameOptions]\nDifficultyLevel=\n[VideoOptions]\nResolutionWidth=  \n");
+        assert_eq!(
+            o.get(&["GameOptions", "DifficultyLevel"]).as_deref(),
+            Some(start("GameOptions.DifficultyLevel"))
+        );
+        assert_eq!(
+            o.get(&["VideoOptions", "ResolutionWidth"]).as_deref(),
+            Some(start("VideoOptions.ResolutionWidth"))
+        );
+        assert_eq!(
+            o.get(&["VideoOptions", "ResolutionHeight"]).as_deref(),
+            Some(start("VideoOptions.ResolutionHeight"))
+        );
+    }
+
+    /// A value exactly 0xFF or 0xFE units long is a failed read whatever it is (0x004E1C66, 0x004E1C6E); one unit fewer or
+    /// more is read.
+    #[test]
+    fn a_value_0xff_or_0xfe_units_long_is_not_read() {
+        let gore = start("GameOptions.ShowGore");
+        for n in NOT_READ_LENGTHS {
+            let o = game(&format!("[GameOptions]\nShowGore={}\n", "7".repeat(n)));
+            assert_eq!(o.get(&["GameOptions", "ShowGore"]).as_deref(), Some(gore), "{n}");
+        }
+        for n in [0xFD, 0x100] {
+            let v = "7".repeat(n);
+            let o = game(&format!("[GameOptions]\nShowGore={v}\n"));
+            assert_eq!(o.get(&["GameOptions", "ShowGore"]), Some(v), "{n}");
+        }
+    }
+
+    /// `(UNASSIGNED)` is read as the empty string (0x004E1C94), and is read: the option is set to it, not left at its start.
+    #[test]
+    fn unassigned_is_read_as_the_empty_string() {
+        let o = game(&format!(
+            "[GameOptions]\nDifficultyLevel={UNASSIGNED}\n[Movies]\n0={UNASSIGNED}\n"
+        ));
+        assert_eq!(o.get(&["GameOptions", "DifficultyLevel"]).as_deref(), Some(""));
+        assert_eq!(o.get(&["Movies", "0"]).as_deref(), Some(""));
+        // Only the whole value: one with more in it is kept as it is.
+        let o = game(&format!("[Movies]\n0={UNASSIGNED}x\n"));
+        assert_eq!(o.get(&["Movies", "0"]), Some(format!("{UNASSIGNED}x")));
+    }
+
+    /// The value is `GetPrivateProfileStringW`'s (0x004E1C5E, a 0x200-unit buffer): quotes around it go, and one unit
+    /// fewer than the buffer is kept.
+    #[test]
+    fn a_value_loses_its_quotes_and_is_cut_to_the_buffer() {
+        let o = game("[GameOptions]\nDifficultyLevel=\"3\"\nShowGore='0'\n");
+        assert_eq!(o.difficulty(), 3);
+        assert_eq!(o.get(&["GameOptions", "ShowGore"]).as_deref(), Some("0"));
+        let o = game(&format!("[Movies]\n0={}\n", "y".repeat(PROFILE_BUFFER + 10)));
+        assert_eq!(o.get(&["Movies", "0"]).map(|v| v.len()), Some(PROFILE_BUFFER - 1));
+        // Quotes that hold nothing leave an empty value: a failed read.
+        let o = game("[GameOptions]\nDifficultyLevel=\"\"\n");
+        assert_eq!(
+            o.get(&["GameOptions", "DifficultyLevel"]).as_deref(),
+            Some(start("GameOptions.DifficultyLevel"))
+        );
+    }
+
+    /// Section and key are matched without case, under the option's own name, and the first copy of a key is the one read,
+    /// an empty first copy too (`GetPrivateProfileStringW`'s lookup, 0x004E1C5E).
+    #[test]
+    fn keys_match_without_case_and_the_first_copy_is_read() {
+        let o = game("[videooptions]\nresolutionwidth=1600\nRESOLUTIONHEIGHT=900\nResolutionHeight=600\n");
+        assert_eq!(o.resolution(), (1600, 900));
+        assert_eq!(o.get(&["VideoOptions", "ResolutionWidth"]).as_deref(), Some("1600"));
+        let o = game("[GameOptions]\nDifficultyLevel=\nDifficultyLevel=3\n");
+        assert_eq!(
+            o.get(&["GameOptions", "DifficultyLevel"]).as_deref(),
+            Some(start("GameOptions.DifficultyLevel"))
+        );
+        // What the file gives is the game's: an option the player leaves alone is not written into Paragon's file.
+        let mut o = game("[gameoptions]\ndifficultylevel=3\n");
+        assert!(!o.commit().contains("DifficultyLevel"));
+    }
+
     #[test]
     fn cancel_puts_back_what_ok_kept() {
         let mut o = options();
@@ -507,6 +681,19 @@ mod tests {
         o.set("GameOptions.DifficultyLevel", "0");
         o.restore(0);
         assert_eq!(o.difficulty(), 1);
+    }
+}
+
+#[cfg(test)]
+mod profile_value_tests {
+    use super::profile_value;
+
+    /// The value the script sees is what the Win32 call returns for the file's text: quotes stripped, 511 characters at most.
+    #[test]
+    fn a_quoted_value_loses_its_quotes_and_a_long_one_is_cut() {
+        assert_eq!(profile_value("\"a b\""), "a b");
+        assert_eq!(profile_value("'x"), "'x");
+        assert_eq!(profile_value(&"y".repeat(600)).len(), 511);
     }
 }
 

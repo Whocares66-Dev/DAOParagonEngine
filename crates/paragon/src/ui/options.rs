@@ -24,7 +24,7 @@ use bevy::prelude::*;
 use std::path::PathBuf;
 
 pub use paragon_core::panels::options::Options;
-use paragon_core::panels::options::parse;
+use paragon_core::panels::options::{parse, profile_value};
 
 /// The folders the player's `Dragon Age` documents may be in.
 fn documents() -> Vec<PathBuf> {
@@ -79,42 +79,6 @@ pub fn game_ini_value(section: &str, key: &str) -> Option<String> {
         .into_iter()
         .find(|(k, _)| k.to_lowercase() == wanted)
         .map(|(_, v)| profile_value(&v))
-}
-
-/// The size ReadIniString (0x004E1BF0) gives `GetPrivateProfileStringW` for its buffer (PUSH 0x200 at 0x004E1C4D), in
-/// UTF-16 units, the terminator included.
-const PROFILE_BUFFER: usize = 0x200;
-
-/// What `GetPrivateProfileStringW` hands back for a value (ReadIniString 0x004E1BF0 gives it a 0x200-unit buffer): a
-/// value wholly inside one pair of single or double quotes loses them, and at most one unit fewer than the buffer is kept.
-fn profile_value(raw: &str) -> String {
-    let mut chars: Vec<char> = raw.chars().collect();
-    if let [open @ ('"' | '\''), inner @ .., close] = chars.as_slice()
-        && open == close
-    {
-        chars = inner.to_vec();
-    }
-    let mut units = 0;
-    chars
-        .into_iter()
-        .take_while(|c| {
-            units += c.len_utf16();
-            units < PROFILE_BUFFER
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod profile_value_tests {
-    use super::profile_value;
-
-    /// The value the script sees is what the Win32 call returns for the file's text: quotes stripped, 511 characters at most.
-    #[test]
-    fn a_quoted_value_loses_its_quotes_and_a_long_one_is_cut() {
-        assert_eq!(profile_value("\"a b\""), "a b");
-        assert_eq!(profile_value("'x"), "'x");
-        assert_eq!(profile_value(&"y".repeat(600)).len(), 511);
-    }
 }
 
 /// The game's file with Paragon's kept changes over it.
