@@ -460,11 +460,15 @@ pub fn set_is_body_bag(world: &mut crate::world::World, o: u32, flag: i32) {
 
 /// `CCPlaceable::GetModelTopHeight` (0x0074CC80, stored at +0x6C8 as the model loads): how far above its place a placeable's model
 /// reaches. The `placeable_types` float (hash 0x0DD1F4C1) if the host has the model and the row gives a non-zero one; else the
-/// highest z of the model's bounding box corners minus the placeable's z; 0 with no model or no box.
-pub fn model_top_height(table: Option<f32>, bounds_top: Option<f32>, z: f32) -> f32 {
-    match (table, bounds_top) {
+/// highest z of the model's bounding box corners minus the placeable's z (+0x128); 0 with no model or no box.
+///
+/// `corner_z` is the z of each of the eight corners `GetWorldBoundingBoxCorners` (0x00543010) gives, in its order. The
+/// highest starts at the first corner and a later one replaces it only where it is greater (0x0074CD59-0x0074CE07), so a
+/// first corner that is not a number stays.
+pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) -> f32 {
+    match (table, corner_z) {
         (Some(t), _) if t != 0.0 => t,
-        (_, Some(top)) => top - z,
+        (_, Some(zs)) => zs[1..].iter().fold(zs[0], |top, &c| if top < c { c } else { top }) - z,
         _ => 0.0,
     }
 }
@@ -651,11 +655,97 @@ mod rules {
         assert!(!patch_covers(&corners, 1.0, east, [10.0, 10.0], [11.2, 10.0]));
     }
 
-    /// The type's own top height wins when it gives one; else the model's box top above the placeable (0x0074CC80).
+    /// The `placeable_types` (table 93) `Height` of row 4 only.
+    struct TopHeight(f32);
+    impl crate::world::game::Data for TopHeight {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == 93 && column == "Height" && row == 4).then_some(self.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// With no model the top height is 0, whatever the type's row gives (0x0074CCA1).
     #[test]
-    fn a_models_top_height_is_the_types_or_its_boxs_above_the_place() {
-        assert_eq!(model_top_height(Some(2.5), Some(9.0), 1.0), 2.5);
-        assert_eq!(model_top_height(Some(0.0), Some(9.0), 1.0), 8.0);
+    fn a_placeable_with_no_model_has_no_top_height() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        w.get_mut(p).unwrap().appearance = 4;
+        assert_eq!(super::super::get_height(&w, Some(&TopHeight(2.5)), p, false), 0.0);
+    }
+
+    /// The type's non-zero height is the answer as it stands, not less the placeable's z; a NaN is not 0 and is
+    /// answered too (0x0074CCD1-0x0074CCE0).
+    #[test]
+    fn a_types_non_zero_height_is_the_top_height_as_it_stands() {
+        assert_eq!(model_top_height(Some(2.5), Some([9.0; 8]), 1.0), 2.5);
+        assert_eq!(model_top_height(Some(-1.5), None, 3.0), -1.5);
+        assert!(model_top_height(Some(f32::NAN), Some([9.0; 8]), 1.0).is_nan());
+    }
+
+    /// The placeable's type row is read by its appearance from `placeable_types`' `Height`, and is answered with the
+    /// model, not less the placeable's z (0x0074CCC6).
+    #[test]
+    fn a_modelled_placeables_height_is_its_types_row() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0, 0.0, 5.0]);
+        w.get_mut(p).unwrap().appearance = 4;
+        assert_eq!(super::super::get_height(&w, Some(&TopHeight(2.5)), p, true), 2.5);
+        w.get_mut(p).unwrap().appearance = 5;
+        assert_eq!(
+            super::super::get_height(&w, Some(&TopHeight(2.5)), p, true),
+            0.0,
+            "a row with none, and no box"
+        );
+    }
+
+    /// A type giving no height, or 0 or -0, leaves the top to the model's box (0x0074CCCF, 0x0074CCE6).
+    #[test]
+    fn a_type_with_no_or_zero_height_leaves_the_top_to_the_box() {
+        assert_eq!(model_top_height(None, Some([9.0; 8]), 1.0), 8.0);
+        assert_eq!(model_top_height(Some(0.0), Some([9.0; 8]), 1.0), 8.0);
+        assert_eq!(model_top_height(Some(-0.0), Some([9.0; 8]), 1.0), 8.0);
+    }
+
+    /// With no type height and no box the top height is 0 (0x0074CE3F).
+    #[test]
+    fn with_no_type_height_and_no_box_the_top_height_is_0() {
         assert_eq!(model_top_height(None, None, 1.0), 0.0);
+        assert_eq!(model_top_height(Some(0.0), None, 1.0), 0.0);
+    }
+
+    /// The box's top is its highest corner, wherever it comes in the eight; a later corner replaces the running top only
+    /// when greater, so a NaN first corner stays (0x0074CD59-0x0074CE07).
+    #[test]
+    fn the_boxs_top_is_its_highest_corner() {
+        assert_eq!(
+            model_top_height(None, Some([1.0, 2.0, 7.0, 3.0, 0.0, 4.0, 5.0, 6.0]), 0.0),
+            7.0
+        );
+        assert_eq!(
+            model_top_height(None, Some([9.0, 2.0, 1.0, 3.0, 0.0, 4.0, 5.0, 6.0]), 0.0),
+            9.0
+        );
+        assert_eq!(
+            model_top_height(None, Some([1.0, 2.0, 1.0, 3.0, 0.0, 4.0, 5.0, 8.0]), 0.0),
+            8.0
+        );
+        assert_eq!(
+            model_top_height(None, Some([1.0, f32::NAN, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]), 0.0),
+            2.0
+        );
+        assert!(model_top_height(None, Some([f32::NAN, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]), 0.0).is_nan());
+    }
+
+    /// The box's top is measured above the placeable's own z (+0x128, 0x0074CE11).
+    #[test]
+    fn the_boxs_top_is_measured_above_the_placeables_z() {
+        assert_eq!(model_top_height(None, Some([4.0; 8]), 1.5), 2.5);
+        assert_eq!(model_top_height(None, Some([1.0; 8]), 3.0), -2.0);
     }
 }
