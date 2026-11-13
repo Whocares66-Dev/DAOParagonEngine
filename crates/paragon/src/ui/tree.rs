@@ -592,6 +592,14 @@ impl Tree {
             // makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank reaches the movie as the
             // empty string, player.rs, #162).
             "GUI.TooltipText" => return Some(String::new()),
+            // `GUI::GUISystem::GUISystem` 0x00524240 files six of its attributes in the same GUI node by name (slots 0xC
+            // and 0x14 of the node at +0x1C, 0x0052442E to 0x0052461D), each as it makes it: the two debug switches clear
+            // (+0x124 at 0x005243A2, +0xE0 at 0x00524358), the test string "Default" (+0x84, the wide string at
+            // 0x00AE75C0, 0x005242CB), the two test numbers 0 (+0xAC at 0x00524316, +0xBC at 0x0052432A) and the test
+            // switch clear (+0xCC at 0x0052433E). A movie's write to one is answered above.
+            "GUI.DebugDirtyTokenObservers" | "GUI.DebugMoviesUnderMouse" | "GUI.TestBool" => return Some("0".into()),
+            "GUI.TestString" => return Some("Default".into()),
+            "GUI.TestInt" | "GUI.TestInt2" => return Some("0".into()),
             // No training step runs (issue #122): unanswered, `undefined` read as a step and the training box was shown
             // empty, its divider a gold line across the frame (popuplayer's UpdateTrainingText). The rest of `Tutorials` is
             // the engine's tutorial control (gui_tutorials.rs, #162).
@@ -1916,6 +1924,46 @@ mod tests {
         for s in CYCLE {
             assert_eq!(Screen::named(s.name()), Some(s));
         }
+    }
+
+    /// `GUISystem::GUISystem` 0x00524240 files `TestString` in the GUI node (0x005244B1-0x00524500), made from "Default"
+    /// (0x00AE75C0, 0x005242CB); a write to it is what is read after.
+    #[test]
+    fn gui_system_0x00524240_test_string_is_default() {
+        let mut t = tree();
+        assert_eq!(t.get("GUI.TestString").as_deref(), Some("Default"));
+        t.written.insert("GUI.TestString".into(), "Other".into());
+        assert_eq!(t.get("GUI.TestString").as_deref(), Some("Other"));
+    }
+
+    /// `GUISystem::GUISystem` 0x00524240 files `TestInt` (+0xAC) and `TestInt2` (+0xBC), both made from 0 (0x00524316,
+    /// 0x0052432A); a write to one is what is read after, the other as it was.
+    #[test]
+    fn gui_system_0x00524240_test_ints_are_zero() {
+        let mut t = tree();
+        assert_eq!(t.get("GUI.TestInt").as_deref(), Some("0"));
+        assert_eq!(t.get("GUI.TestInt2").as_deref(), Some("0"));
+        t.written.insert("GUI.TestInt".into(), "7".into());
+        assert_eq!(t.get("GUI.TestInt").as_deref(), Some("7"));
+        assert_eq!(t.get("GUI.TestInt2").as_deref(), Some("0"));
+    }
+
+    /// `GUISystem::GUISystem` 0x00524240 files `DebugDirtyTokenObservers` (+0x124), `DebugMoviesUnderMouse` (+0xE0) and
+    /// `TestBool` (+0xCC), each made from a clear byte (0x005243A2, 0x00524358, 0x0052433E); a write to one is what is
+    /// read after.
+    #[test]
+    fn gui_system_0x00524240_switches_are_clear() {
+        let mut t = tree();
+        for path in [
+            "GUI.DebugDirtyTokenObservers",
+            "GUI.DebugMoviesUnderMouse",
+            "GUI.TestBool",
+        ] {
+            assert_eq!(t.get(path).as_deref(), Some("0"), "{path}");
+        }
+        t.written.insert("GUI.TestBool".into(), "1".into());
+        assert_eq!(t.get("GUI.TestBool").as_deref(), Some("1"));
+        assert_eq!(t.get("GUI.DebugMoviesUnderMouse").as_deref(), Some("0"));
     }
 
     fn tree() -> Tree {
