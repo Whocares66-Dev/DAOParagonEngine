@@ -77,10 +77,34 @@ pub fn autosave_slot_of<T: Ord>(time: impl Fn(u32) -> Option<T>) -> u32 {
     oldest.map_or(1, |(_, n)| n)
 }
 
-/// The engine's folder name for a character: `Hero` where nothing of the name is left (`SaveGame::MakeNewHeroFolderName`
-/// 0x00645B15; [`crate::ec_string::remove_invalid_characters`]).
+/// The folder name `SaveGame::MakeNewHeroFolderName` gives a character none of whose name is left (the wide string at
+/// 0x00B04D58, pushed at 0x00645B20).
+pub const HERO_FOLDER_FALLBACK: &str = "Hero";
+
+/// The file stem `SaveGame::Write` gives a save none of whose name is left (the wide string at 0x00B06ADC, assigned at
+/// 0x00646386).
+pub const SAVE_FILE_FALLBACK: &str = "savegame";
+
+/// The engine's folder name for a character: the name through `RemoveInvalidCharacters(false, false, false)`, `Hero`
+/// where nothing of it is left (`SaveGame::MakeNewHeroFolderName` 0x00645B15, the length's test at 0x00645B1A).
 pub fn hero_folder(name: &str) -> String {
-    crate::ec_string::remove_invalid_characters(name, "Hero")
+    let kept = crate::ec_string::remove_invalid_characters(name, false, false, false);
+    if kept.is_empty() {
+        HERO_FOLDER_FALLBACK.to_owned()
+    } else {
+        kept
+    }
+}
+
+/// The stem of a save's file: the save's name through `RemoveInvalidCharacters(false, false, false)`, `savegame` where
+/// nothing of it is left (`SaveGame::Write` 0x00646377, the length's test at 0x0064637C).
+pub fn save_file_stem(name: &str) -> String {
+    let kept = crate::ec_string::remove_invalid_characters(name, false, false, false);
+    if kept.is_empty() {
+        SAVE_FILE_FALLBACK.to_owned()
+    } else {
+        kept
+    }
 }
 
 /// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>` is
@@ -324,6 +348,18 @@ pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `SaveGame::MakeNewHeroFolderName` (0x00645B1A) and `SaveGame::Write` (0x0064637C) test the cleaned name's length:
+    /// an empty one is replaced by `Hero` (0x00B04D58) or `savegame` (0x00B06ADC); anything left is used as it is.
+    #[test]
+    fn empty_cleaned_names_take_the_callers_fallbacks() {
+        assert_eq!(hero_folder("!! ?"), HERO_FOLDER_FALLBACK);
+        assert_eq!(hero_folder(""), HERO_FOLDER_FALLBACK);
+        assert_eq!(save_file_stem(".."), SAVE_FILE_FALLBACK);
+        assert_eq!(save_file_stem(""), SAVE_FILE_FALLBACK);
+        assert_eq!(hero_folder("Ana Maria"), "AnaMaria");
+        assert_eq!(save_file_stem("Lyna's save #3!"), "Lynassave3");
+    }
 
     /// A character's autosaves fill slots 1 to 4, then the oldest is taken (players.md "The slot and the gates").
     #[test]

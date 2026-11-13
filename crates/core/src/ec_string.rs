@@ -26,14 +26,54 @@ pub fn trim<'a>(text: &'a str, chars: &[char]) -> Option<&'a str> {
     Some(&text[first..end])
 }
 
-/// `ECString::RemoveInvalidCharacters` (0x004C3CF0) with the engine's two
-/// case-keeping calls (false, false, false): each character kept only if it is in `A-Za-z0-9` (set 0x00AF0300), so a
-/// space, a mark and anything not ASCII is dropped and the case stays. The engine names a save's file with it, `savegame`
-/// where nothing is left (`SaveGame::Write` 0x00646377), and a hero's folder, `Hero` (`SaveGame::MakeNewHeroFolderName`
-/// 0x00645B15).
-pub fn remove_invalid_characters(text: &str, fallback: &str) -> String {
-    let kept: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
-    if kept.is_empty() { fallback.to_owned() } else { kept }
+/// The set `ECString::RemoveInvalidCharacters` (0x004C3CF0) keeps where it keeps the case: `A-Za-z0-9` (the wide string
+/// at 0x00AF0300).
+pub const CASED_CHARACTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/// The set `ECString::RemoveInvalidCharacters` (0x004C3CF0) keeps where it lowercases: `a-z0-9'_-`, the wide string the
+/// function copies into its own set when `lowercase` is set (the decompile's literal; [I: its address is not in the
+/// packet's disassembly, which ends at 0x004C3D2E]).
+pub const LOWERCASE_CHARACTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789'_-";
+
+/// What `addAtDot` adds to the set of `ECString::RemoveInvalidCharacters` (0x004C3CF0): `@` and `.`, the dword 0x002E0040
+/// the function stores at the set's end.
+pub const AT_DOT_CHARACTERS: &str = "@.";
+
+/// What `addPunctuation` adds to the set of `ECString::RemoveInvalidCharacters` (0x004C3CF0): `.`, `'`, `,`, `_`, `-` and a
+/// space, the dwords 0x0027002E, 0x005F002C and 0x0020002D the function stores at the set's end.
+pub const PUNCTUATION_CHARACTERS: &str = ".',_- ";
+
+/// `ECBase::ECString::RemoveInvalidCharacters` (0x004C3CF0): the text with every character not in the set dropped. The
+/// set is [`LOWERCASE_CHARACTERS`] where `lowercase` is set, else [`CASED_CHARACTERS`], with [`AT_DOT_CHARACTERS`] after
+/// it for `add_at_dot` and [`PUNCTUATION_CHARACTERS`] after that for `add_punctuation`. With `lowercase`, each `A` to `Z`
+/// (above 0x40 and below 0x5B) is first made its lowercase letter (+0x20); no other character's case is touched, so an
+/// uppercase letter not ASCII is dropped. The rest keep their order.
+///
+/// The exe asks `wcschr(set, c)` of each character, and `wcschr` finds the set's terminator for a NUL: a NUL in the text
+/// is kept. The exe goes over UTF-16 units; no set holds a surrogate, so a character beyond the BMP is dropped whole as
+/// here. The bool it answers is no caller's: each one reads the edited text only (`ModuleInfo::LoadFromCif` 0x005D78BA,
+/// `SaveGame::Write` 0x00646377, `SaveGame::MakeNewHeroFolderName` 0x00645B15).
+pub fn remove_invalid_characters(text: &str, lowercase: bool, add_at_dot: bool, add_punctuation: bool) -> String {
+    let base = if lowercase {
+        LOWERCASE_CHARACTERS
+    } else {
+        CASED_CHARACTERS
+    };
+    text.chars()
+        .map(|c| {
+            if lowercase && c.is_ascii_uppercase() {
+                c.to_ascii_lowercase()
+            } else {
+                c
+            }
+        })
+        .filter(|&c| {
+            c == '\0'
+                || base.contains(c)
+                || (add_at_dot && AT_DOT_CHARACTERS.contains(c))
+                || (add_punctuation && PUNCTUATION_CHARACTERS.contains(c))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -95,11 +135,114 @@ mod tests {
         assert_eq!(trim("", &[]), None);
     }
 
+    /// 0x004C3CF0 with (false, false, false): the set is `A-Za-z0-9` (0x00AF0300); a space, a mark and a letter not ASCII
+    /// are dropped.
     #[test]
-    fn names_keep_only_ascii_letters_and_digits() {
-        assert_eq!(remove_invalid_characters("Blank two", "savegame"), "Blanktwo");
-        assert_eq!(remove_invalid_characters("Lyna's save #3!", "savegame"), "Lynassave3");
-        assert_eq!(remove_invalid_characters("..", "savegame"), "savegame");
-        assert_eq!(remove_invalid_characters("", "Hero"), "Hero");
+    fn cased_set_keeps_only_ascii_letters_and_digits() {
+        assert_eq!(remove_invalid_characters("Blank two", false, false, false), "Blanktwo");
+        assert_eq!(
+            remove_invalid_characters("Lyna's save #3!", false, false, false),
+            "Lynassave3"
+        );
+        assert_eq!(remove_invalid_characters("Zoë_-@.,é", false, false, false), "Zo");
+        assert_eq!(
+            remove_invalid_characters(CASED_CHARACTERS, false, false, false),
+            CASED_CHARACTERS
+        );
+    }
+
+    /// 0x004C3CF0: each removal shifts the rest down one place, so what is kept keeps its order and, without `lowercase`,
+    /// its case.
+    #[test]
+    fn kept_characters_keep_their_order_and_case() {
+        assert_eq!(remove_invalid_characters("a!B?c D", false, false, false), "aBcD");
+        assert_eq!(remove_invalid_characters("!!x!!", false, false, false), "x");
+    }
+
+    /// 0x004C3CF0 with `lowercase`: each `A` to `Z` (above 0x40, below 0x5B) gets +0x20 before the set is asked.
+    #[test]
+    fn lowercase_lowers_ascii_capitals() {
+        assert_eq!(remove_invalid_characters("ABCXYZ", true, false, false), "abcxyz");
+        assert_eq!(remove_invalid_characters("MiXeD9", true, false, false), "mixed9");
+        // '@' (0x40) and '[' (0x5B) lie just outside the range and are not shifted to '`' and '{'.
+        assert_eq!(remove_invalid_characters("@[", true, false, false), "");
+    }
+
+    /// 0x004C3CF0 with `lowercase`: the set is `a-z0-9'_-`, so the apostrophe, underscore and hyphen are kept, which the
+    /// cased set drops.
+    #[test]
+    fn lowercase_set_keeps_apostrophe_underscore_and_hyphen() {
+        assert_eq!(
+            remove_invalid_characters("O'Neil_x-1 .,", true, false, false),
+            "o'neil_x-1"
+        );
+        assert_eq!(remove_invalid_characters("'_-", false, false, false), "");
+        assert_eq!(
+            remove_invalid_characters(LOWERCASE_CHARACTERS, true, false, false),
+            LOWERCASE_CHARACTERS
+        );
+    }
+
+    /// 0x004C3CF0 with `lowercase`: only ASCII capitals are lowered; `É` stays as it is, is in no set, and is dropped.
+    #[test]
+    fn lowercase_drops_capitals_not_ascii() {
+        assert_eq!(remove_invalid_characters("ÉlanÄ", true, false, false), "lan");
+    }
+
+    /// 0x004C3CF0 with `addAtDot`: `@` and `.` (0x002E0040) join the set, with either base set.
+    #[test]
+    fn add_at_dot_keeps_at_and_dot() {
+        assert_eq!(
+            remove_invalid_characters("me@x.org, ok", false, true, false),
+            "me@x.orgok"
+        );
+        assert_eq!(remove_invalid_characters("Me@X.cif", true, true, false), "me@x.cif");
+        assert_eq!(
+            remove_invalid_characters(AT_DOT_CHARACTERS, false, true, false),
+            AT_DOT_CHARACTERS
+        );
+    }
+
+    /// 0x004C3CF0 with `addPunctuation`: `.`, `'`, `,`, `_`, `-` and a space (0x0027002E, 0x005F002C, 0x0020002D) join
+    /// the set; `@` does not.
+    #[test]
+    fn add_punctuation_keeps_its_marks_and_the_space() {
+        assert_eq!(
+            remove_invalid_characters("A b, c'd_e-f.g@!", false, false, true),
+            "A b, c'd_e-f.g"
+        );
+        assert_eq!(
+            remove_invalid_characters(PUNCTUATION_CHARACTERS, false, false, true),
+            PUNCTUATION_CHARACTERS
+        );
+    }
+
+    /// 0x004C3CF0: the additions stack, the base set then `@.` then the punctuation.
+    #[test]
+    fn both_additions_stack() {
+        assert_eq!(remove_invalid_characters("A@b. c,d!#", false, true, true), "A@b. c,d");
+        assert_eq!(remove_invalid_characters("A@B. C!", true, true, true), "a@b. c");
+    }
+
+    /// 0x004C3CF0 asks `wcschr(set, c)`, which finds the set's terminator for a NUL: a NUL in the text is kept.
+    #[test]
+    fn a_nul_is_kept() {
+        assert_eq!(remove_invalid_characters("a\0b!", false, false, false), "a\0b");
+        assert_eq!(remove_invalid_characters("\0", true, false, false), "\0");
+    }
+
+    /// 0x004C3CF0 puts nothing in place of what it drops: a text with nothing valid comes back empty, as does the empty
+    /// text (the early return at 0x004C3D15).
+    #[test]
+    fn nothing_valid_leaves_the_text_empty() {
+        assert_eq!(remove_invalid_characters("..!? ", false, false, false), "");
+        assert_eq!(remove_invalid_characters("", false, false, false), "");
+        assert_eq!(remove_invalid_characters("", true, true, true), "");
+    }
+
+    /// 0x004C3CF0 goes over UTF-16 units, and no set holds a surrogate: a character beyond the BMP is dropped whole.
+    #[test]
+    fn characters_beyond_the_bmp_are_dropped_whole() {
+        assert_eq!(remove_invalid_characters("a😀b", false, false, true), "ab");
     }
 }

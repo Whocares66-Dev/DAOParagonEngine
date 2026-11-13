@@ -193,7 +193,7 @@ pub fn write_slot(
                 .into_iter()
                 .next()
                 .ok_or("no characters folder to save into")?;
-            let character = remove_invalid_characters(&meta.character, "Hero");
+            let character = hero_folder(&meta.character);
             (characters.join(&character).join("Saves"), character)
         }
     };
@@ -259,7 +259,7 @@ pub fn write_slot(
     // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name.
     let file: std::ffi::OsString = match (&base_das, target.characters) {
         (Some(das), None) => das.file_name().ok_or("the base save has no file name")?.to_owned(),
-        _ => format!("{}.das", remove_invalid_characters(name, "savegame")).into(),
+        _ => format!("{}.das", save_file_stem(name)).into(),
     };
     let staged = (|| -> Result<(), String> {
         write_synced(&staging.join(&file), &written.bytes)?;
@@ -337,8 +337,7 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub use paragon_core::ec_string::remove_invalid_characters;
-pub use paragon_core::panels::saves::{hero_folder, slot_folder_of};
+pub use paragon_core::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 
 /// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
 /// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`
