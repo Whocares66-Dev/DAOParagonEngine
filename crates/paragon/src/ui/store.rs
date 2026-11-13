@@ -129,8 +129,7 @@ pub(crate) fn message(
         // GUIStore's `SetBackpackSortMessage` handler (0x00729A70): the party's sort (`CCParty::SetBackpackSort` 0x00630380).
         "GUIStore.SetBackpackSort" | "GUIStore.SetSort" => {
             let sort = n.first().copied().unwrap_or(0) as i32;
-            world.0.party_state.backpack_sort = sort;
-            tree.0.lock().unwrap().sort = sort;
+            return handle_message_set_backpack_sort_message(&mut tree.0.lock().unwrap(), &mut world.0, sort);
         }
         // The item split's box (the store's how-many, a stack's split): written under GUIPopupLayer by the movie that asked.
         "GUI.ShowItemSplitDialog" => {
@@ -147,6 +146,19 @@ pub(crate) fn message(
 /// 0x00729A63).
 pub(crate) fn handle_message_set_item_list_filter_message(t: &mut crate::ui::tree::Tree, key: i32) -> bool {
     t.category = key;
+    true
+}
+
+/// `GUI::GUIStore::HandleMessage_SetBackpackSortMessage` 0x00729A70: the message's sort (+4) is the party's backpack sort
+/// (`CCParty::SetBackpackSort` 0x00630380), and the backpack's view is rebuilt in it (`Refresh` 0x007FB570; the tree's
+/// sort is what the list is built by). The store's own view is not touched. Always handled (AL = 1 at 0x00729AB9).
+pub(crate) fn handle_message_set_backpack_sort_message(
+    t: &mut crate::ui::tree::Tree,
+    world: &mut paragon_core::World,
+    sort: i32,
+) -> bool {
+    world.party_state.backpack_sort = sort;
+    t.sort = sort;
     true
 }
 
@@ -242,6 +254,73 @@ mod tests {
         handle_message_set_item_list_filter_message(&mut t, 2);
         assert_eq!(t.category, 2);
         assert_eq!(listed(&t), [2]);
+    }
+
+    /// Three items named "b", "c", "a" (ids 1, 2, 3), in the location's order.
+    fn named() -> Vec<crate::ui::tree::ItemView> {
+        let with = |id, name: &str| crate::ui::tree::ItemView {
+            id,
+            name: name.into(),
+            ..Default::default()
+        };
+        vec![with(1, "b"), with(2, "c"), with(3, "a")]
+    }
+
+    /// The backpack's list as the screen builds it, by the tree's sort.
+    fn backpack(t: &crate::ui::tree::Tree) -> Vec<u32> {
+        refresh(named(), ItemFilter::All, &[], t.sort, false)
+            .iter()
+            .map(|i| i.id)
+            .collect()
+    }
+
+    /// 0x00729AB9: AL = 1 on every path; the message is handled.
+    #[test]
+    fn set_backpack_sort_is_always_handled() {
+        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        assert!(handle_message_set_backpack_sort_message(&mut t, &mut w, 1));
+        assert!(handle_message_set_backpack_sort_message(&mut t, &mut w, 0));
+    }
+
+    /// 0x00729A95..0x00729A9B: the value is the party's backpack sort (`CCParty::SetBackpackSort` 0x00630380).
+    #[test]
+    fn set_backpack_sort_sets_the_partys_backpack_sort() {
+        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        assert_eq!(w.party_state.backpack_sort, 0);
+        handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
+        assert_eq!(w.party_state.backpack_sort, 1);
+    }
+
+    /// 0x00729AAB: the backpack view is rebuilt in the sort just set (1, by name).
+    #[test]
+    fn set_backpack_sort_rebuilds_the_backpack_in_the_new_sort() {
+        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
+        assert_eq!(t.sort, 1);
+        assert_eq!(backpack(&t), [3, 1, 2]);
+    }
+
+    /// Only the backpack view (+0xC0) is told: the store's view (+0xD0) and its list are left as they were.
+    #[test]
+    fn set_backpack_sort_leaves_the_stores_list_alone() {
+        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        t.store = Some(crate::ui::tree::StoreView {
+            id: 9,
+            items: named(),
+            ..Default::default()
+        });
+        handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
+        let ids: Vec<u32> = t.store.as_ref().unwrap().items.iter().map(|i| i.id).collect();
+        assert_eq!(ids, [1, 2, 3]);
+    }
+
+    /// The sort is set, not combined: the last one given is the party's and the list's.
+    #[test]
+    fn set_backpack_sort_replaces_the_earlier_sort() {
+        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
+        handle_message_set_backpack_sort_message(&mut t, &mut w, 2);
+        assert_eq!((w.party_state.backpack_sort, t.sort), (2, 2));
     }
 
     /// The item split's invokes queued on the tree.
