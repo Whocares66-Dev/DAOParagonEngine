@@ -353,6 +353,66 @@ mod tests {
         assert_eq!(modes.named("popupcontext"), Some(c));
     }
 
+    /// A context that allows its own text alone, so the text says whether it is on.
+    fn context(modes: &mut InputModes, name: &str, text: &str) -> GroupId {
+        let g = modes.create(name);
+        modes.allow_text(g, text);
+        g
+    }
+
+    /// `VectorIndexOf` (0x0051F550) finds a name's first place from the bottom (0x004C53C0): `PopContext` cuts there, so a
+    /// context pushed twice is popped with all above its lower copy, and the slot is emptied.
+    #[test]
+    fn pop_context_cuts_at_the_lowest_copy_of_the_name() {
+        let mut modes = InputModes::default();
+        let a = context(&mut modes, "AContext", "AMessage");
+        let b = context(&mut modes, "BContext", "BMessage");
+        modes.push_context(a);
+        modes.push_context(b);
+        modes.push_context(a);
+        modes.pop_context(a);
+        assert!(!modes.allows_text("AMessage"));
+        assert!(!modes.allows_text("BMessage"));
+        // The stack is empty: a push of b alone puts it, and its pop empties the slot.
+        modes.push_context(b);
+        assert!(modes.allows_text("BMessage"));
+        modes.pop_context(b);
+        assert!(!modes.allows_text("BMessage"));
+    }
+
+    /// A name not on the stack, the stack empty included, is not found (-1, 0x0051F5A7): `PopContext` changes nothing,
+    /// not even a slot holding that group.
+    #[test]
+    fn pop_context_of_a_name_not_on_the_stack_changes_nothing() {
+        let mut modes = InputModes::default();
+        let a = context(&mut modes, "AContext", "AMessage");
+        let b = context(&mut modes, "BContext", "BMessage");
+        modes.activate(Slot::Interface, a);
+        modes.pop_context(a);
+        assert!(modes.allows_text("AMessage"));
+        modes.push_context(b);
+        modes.pop_context(a);
+        assert!(modes.allows_text("BMessage"));
+        modes.push_context(b);
+        assert!(modes.allows_text("BMessage"));
+    }
+
+    /// The name must be equal whole (`std::operator==` in 0x004C53C0): one that is a prefix of the context's is another
+    /// group, not found on the stack.
+    #[test]
+    fn pop_context_finds_only_the_whole_name() {
+        let mut modes = InputModes::default();
+        let long = context(&mut modes, "PopupContext", "PopupMessage");
+        let short = modes.create("Popup");
+        assert_ne!(short, long);
+        assert_eq!(modes.named("popupcontext"), None);
+        modes.push_context(long);
+        modes.pop_context(short);
+        assert!(modes.allows_text("PopupMessage"));
+        modes.pop_context(long);
+        assert!(!modes.allows_text("PopupMessage"));
+    }
+
     /// `BlockGameMessagesByDefault` (0x0051C390) sets the group's byte +0 (0x0051C3E9): with the group on, a text it neither
     /// allows nor bars is barred, even one another group on allows (`BarsText` 0x0088F220; the walk 0x0088F430).
     #[test]
