@@ -598,6 +598,19 @@ mod tests {
         assert!(!SYSTEM_MESSAGES.iter().any(|m| m.name == class.name));
     }
 
+    /// `StartDraggingMessage::GetType` 0x0060A0A0: the message is its own class, a kind of `Message`, whatever name of it a
+    /// movie sends, and not its neighbour `StopDraggingMessage`.
+    #[test]
+    fn start_dragging_message_get_type() {
+        let class = find("GUI.StartDragging").unwrap();
+        assert_eq!(class.name, "StartDraggingMessage");
+        assert_eq!(class.fields, Some(&[Field::Float, Field::Float][..]));
+        assert!(std::ptr::eq(class, find("StartDraggingMessage").unwrap()));
+        assert!(std::ptr::eq(class, find("GUI.StartDraggingMessage").unwrap()));
+        assert!(!std::ptr::eq(class, find("GUI.StopDragging").unwrap()));
+        assert!(GUI_MESSAGES.iter().any(|m| std::ptr::eq(m, class)));
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
