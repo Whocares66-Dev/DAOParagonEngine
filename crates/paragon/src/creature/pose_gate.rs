@@ -133,4 +133,196 @@ mod tests {
         assert_eq!(step(7, true, true), (0, Some(false)));
         assert_eq!(step(0, true, false), (0, None));
     }
+
+    use bevy::animation::{AnimationClip, AnimationPlugin, AnimationTargetId};
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
+
+    /// The frame's dt the tests' app advances by.
+    const DT: f32 = 0.1;
+
+    /// Marks the creature whose clip's event was reached.
+    #[derive(Component)]
+    struct Fired(u32);
+
+    /// An app with Bevy's clip player and the gate, its frames `DT` long.
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin, PoseGatePlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(DT)));
+        app
+    }
+
+    /// A clip ten seconds long, with an event at `at` seconds that counts on the entity it is reached on.
+    fn clip(app: &mut App, at: f32) -> Handle<AnimationClip> {
+        let mut clip = AnimationClip::default();
+        clip.add_event_fn(at, |commands, entity, _time, _weight| {
+            commands.queue(move |world: &mut World| {
+                let n = world.get::<Fired>(entity).map_or(0, |f| f.0);
+                world.entity_mut(entity).insert(Fired(n + 1));
+            });
+        });
+        clip.set_duration(10.0);
+        app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip)
+    }
+
+    /// A creature playing `clips` (one tree each, in order), with a figure of one bone posed by it and one mesh never seen.
+    /// Gives the creature, the clips' nodes and the bone.
+    fn creature(
+        app: &mut App,
+        clips: &[Handle<AnimationClip>],
+        player: bool,
+    ) -> (Entity, Vec<AnimationNodeIndex>, Entity) {
+        let mut graph = AnimationGraph::new();
+        let nodes: Vec<_> = clips
+            .iter()
+            .map(|c| graph.add_clip(c.clone(), 1.0, graph.root))
+            .collect();
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
+        let creature = if player {
+            let mut p = AnimationPlayer::default();
+            for &n in &nodes {
+                p.play(n);
+            }
+            app.world_mut()
+                .spawn((p, AnimationGraphHandle(graph), ClipSet::new()))
+                .id()
+        } else {
+            app.world_mut().spawn(AnimationGraphHandle(graph)).id()
+        };
+        let figure = app.world_mut().spawn((FigureOf(creature), Transform::default())).id();
+        let bone = app
+            .world_mut()
+            .spawn((
+                AnimationTargetId::from_name(&Name::new("bone")),
+                AnimatedBy(creature),
+                Transform::default(),
+                ChildOf(figure),
+            ))
+            .id();
+        app.world_mut().spawn((
+            Mesh3d::default(),
+            ViewVisibility::HIDDEN,
+            Transform::default(),
+            ChildOf(figure),
+        ));
+        (creature, nodes, bone)
+    }
+
+    fn seek(app: &App, creature: Entity, node: AnimationNodeIndex) -> f32 {
+        app.world()
+            .get::<AnimationPlayer>(creature)
+            .unwrap()
+            .animation(node)
+            .unwrap()
+            .seek_time()
+    }
+
+    /// `UpdateControllers` (0x00547580) advances each of the Object's trees by dt every frame (`ModelAnimationTree::Advance`
+    /// 0x00814260, slot 0x24): a figure unseen long enough to be held unposed still has its clip's clock go on, a dt a frame.
+    #[test]
+    fn an_unseen_figure_s_trees_still_advance_by_dt_each_frame() {
+        let mut app = app();
+        let c = clip(&mut app, 9.0);
+        let (creature, nodes, bone) = creature(&mut app, &[c], true);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert!(
+            app.world().get::<AnimatedBy>(bone).is_none(),
+            "the unseen figure is held"
+        );
+        let before = seek(&app, creature, nodes[0]);
+        for _ in 0..3 {
+            app.update();
+        }
+        let after = seek(&app, creature, nodes[0]);
+        assert!((after - before - 3.0 * DT).abs() < 1e-4, "{before} -> {after}");
+        assert!(
+            !app.world()
+                .get::<AnimationPlayer>(creature)
+                .unwrap()
+                .animation(nodes[0])
+                .unwrap()
+                .is_paused()
+        );
+    }
+
+    /// The trees fire their clip events as they advance when the Object's byte +0x2A0 is set (0x005475C4), as it is from
+    /// construction (0x0054FD04): an event reached while the figure is held unposed still fires, once.
+    #[test]
+    fn a_clip_event_reached_while_unseen_fires_once() {
+        let mut app = app();
+        let c = clip(&mut app, 0.75);
+        let (creature, _, bone) = creature(&mut app, &[c], true);
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(
+            app.world().get::<AnimatedBy>(bone).is_none(),
+            "the unseen figure is held"
+        );
+        assert!(app.world().get::<Fired>(creature).is_none(), "not reached yet");
+        for _ in 0..8 {
+            app.update();
+        }
+        assert_eq!(app.world().get::<Fired>(creature).map(|f| f.0), Some(1));
+        assert!(
+            app.world().get::<AnimatedBy>(bone).is_none(),
+            "still held when it fired"
+        );
+    }
+
+    /// Every tree of the list is advanced by the same dt in the same frame (the loop over +0x180, 0x00547586 to 0x005475DC),
+    /// the first and the last alike, unseen or not.
+    #[test]
+    fn every_tree_of_the_list_advances_by_the_same_dt() {
+        let mut app = app();
+        let a = clip(&mut app, 9.0);
+        let b = clip(&mut app, 9.0);
+        let (creature, nodes, _) = creature(&mut app, &[a, b], true);
+        for _ in 0..4 {
+            app.update();
+        }
+        let before: Vec<f32> = nodes.iter().map(|&n| seek(&app, creature, n)).collect();
+        app.update();
+        for (&n, b) in nodes.iter().zip(before) {
+            let after = seek(&app, creature, n);
+            assert!((after - b - DT).abs() < 1e-4, "{b} -> {after}");
+        }
+    }
+
+    /// What the controllers move goes on (the loop over +0x1B0, slot 4, 0x00547629): holding a figure unposed takes the
+    /// pose of its own bones alone, and leaves anything posed by another player as it was.
+    #[test]
+    fn holding_a_figure_leaves_what_another_player_moves() {
+        let mut app = app();
+        let c = clip(&mut app, 9.0);
+        let (_, _, bone) = creature(&mut app, &[c.clone()], true);
+        let (other, _, _) = creature(&mut app, &[c], true);
+        let figure = app.world().get::<ChildOf>(bone).unwrap().parent();
+        let moved = app
+            .world_mut()
+            .spawn((AnimatedBy(other), Transform::default(), ChildOf(figure)))
+            .id();
+        for _ in 0..4 {
+            app.update();
+        }
+        assert!(app.world().get::<AnimatedBy>(bone).is_none());
+        assert_eq!(app.world().get::<AnimatedBy>(moved).map(|b| b.0), Some(other));
+    }
+
+    /// An Object with no trees (a null +0x180, the JZ at 0x0054758E) advances nothing: a creature with no clip player has
+    /// its figure left as it is.
+    #[test]
+    fn a_creature_with_no_player_has_nothing_done() {
+        let mut app = app();
+        let c = clip(&mut app, 9.0);
+        let (creature, _, bone) = creature(&mut app, &[c], false);
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(app.world().get::<AnimatedBy>(bone).map(|b| b.0), Some(creature));
+        assert!(app.world().get::<Fired>(creature).is_none());
+    }
 }
