@@ -3981,6 +3981,94 @@ pub(crate) mod tests {
         );
     }
 
+    /// `MovementPath::Step` (0x00A62640) stores the far-goal byte afresh before each driver call (0x00A6265D-0x00A62666):
+    /// a done path its walker has not walked is not settled while the byte is clear, and the first call that finds it set
+    /// answers the path done.
+    #[test]
+    fn movement_path_step_takes_the_far_goal_byte_afresh_on_each_call() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).truncate(), g.centre(1, 8 * 8 - 3).truncate());
+        let far = std::cell::Cell::new(false);
+        let mut search = None;
+        let mut rng = Randoms::default();
+        let mut call = || {
+            g.request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| far.get(),
+                None,
+                None,
+                &mut rng,
+            )
+            .answer
+        };
+        // The walker stays at its start: with the byte clear the path is never settled, however long the search runs.
+        for n in 0..300 {
+            let answer = call();
+            assert!(
+                matches!(answer, Answer::Searching | Answer::Path { done: false, .. }),
+                "call {n} with the byte clear: {answer:?}"
+            );
+        }
+        far.set(true);
+        let answer = call();
+        assert!(
+            matches!(answer, Answer::Path { done: true, .. }),
+            "the byte set on this call settles it: {answer:?}"
+        );
+    }
+
+    /// `MovementPath::Step` (0x00A62640) sets the wide flag (+0x8D) only where the stamp radius is strictly over the cell
+    /// (0x00A626A3 FCOMP; `TEST AH,5; JP` skips on cell >= radius): a radius equal to the cell is not wide.
+    #[test]
+    fn movement_path_step_makes_a_mover_wide_only_past_the_cell() {
+        let m = Mover {
+            size: 1.0,
+            class: 0,
+            budget: None,
+        };
+        let radius = stamps::RADIUS_FACTOR * m.size;
+        assert!(!m.is_wide(radius), "equal is not wide");
+        assert!(!m.is_wide(radius + 0.01));
+        assert!(m.is_wide(radius - 0.01));
+    }
+
+    /// `MovementPath::Step` (0x00A62640) answers World::Step's answer as it is (0x00A626D7 to RET): the setup's 4s are
+    /// RequestPath's 4s, and a slice's path is the search's points as the slice left them.
+    #[test]
+    fn movement_path_step_answers_the_drivers_slice_unchanged() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).truncate(), g.centre(1, 8 * 8 - 3).truncate());
+        let mut search = None;
+        let mut rng = Randoms::default();
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            let answer = g
+                .request(
+                    &mut search,
+                    a,
+                    b,
+                    Mover::default(),
+                    Some(0),
+                    &|_| false,
+                    None,
+                    None,
+                    &mut rng,
+                )
+                .answer;
+            answers.push(answer);
+        }
+        assert_eq!((&answers[0], &answers[1]), (&Answer::Searching, &Answer::Searching));
+        let Answer::Path { points, done: false } = &answers[2] else {
+            panic!("the first leg's slice: {:?}", answers[2]);
+        };
+        let kept = &search.as_ref().expect("the search").driver.smoother.points;
+        assert_eq!(points, kept, "the slice's points, as the search keeps them");
+    }
+
     #[test]
     fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
         let (start, goal) = ((1, 1), (1, 8 * 8 - 3));
