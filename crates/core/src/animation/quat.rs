@@ -35,6 +35,29 @@ pub fn normalize_or_zero(a: Vec3) -> Vec3 {
     }
 }
 
+/// The squared length a vector must pass to be normalised, else it is the X axis: the float at 0x00AF264C (1e-6).
+pub const NORMALIZE_MIN_LENGTH_SQUARED: f32 = 1e-6;
+
+/// `Vector3::NormalizedOrXAxis` (0x004EDE50): the vector made unit, (1, 0, 0) for one whose squared length is not past
+/// [`NORMALIZE_MIN_LENGTH_SQUARED`], a length of 0.001 and under. The compare is 0x004EDE8E (FCOM against 0x00AF264C, the
+/// jump taken only on greater); the callers are `Quaternion::FromTo` 0x004EDF80 and `UpdateTrail` 0x005B0F60.
+pub fn normalized_or_x_axis(v: Vec3) -> Vec3 {
+    let squared = dot(v, v);
+    if squared > NORMALIZE_MIN_LENGTH_SQUARED {
+        let k = 1.0 / squared.sqrt();
+        [v[0] * k, v[1] * k, v[2] * k]
+    } else {
+        [1.0, 0.0, 0.0]
+    }
+}
+
+/// How near -1 the dot of `FromTo`'s two unit vectors must be for them to count as opposite: the double at 0x00AE09B0,
+/// added and taken off the dot (0x004EE06F, 0x004EE088).
+pub const FROM_TO_OPPOSITE_TOLERANCE: f64 = 1e-6;
+
+/// The dot `FromTo` measures the opposite case against: the double at 0x00AF0E48.
+pub const FROM_TO_OPPOSITE_DOT: f64 = -1.0;
+
 impl Quat {
     pub const IDENTITY: Self = Self {
         x: 0.0,
@@ -140,6 +163,38 @@ impl Quat {
             let c = cross(from, to);
             Self::from_xyzw(c[0], c[1], c[2], 1.0 + d).normalize()
         }
+    }
+
+    /// `Quaternion::FromTo` (0x004EDF80): the turn taking `from` onto `to`, each made unit by [`normalized_or_x_axis`]
+    /// first (0x004EE000, 0x004EE015). The dot of the two is summed on the x87 stack and stored as a float (0x004EE061);
+    /// within [`FROM_TO_OPPOSITE_TOLERANCE`] of -1 either way (0x004EE071, 0x004EE08A; a NaN is not) the two are opposite
+    /// and the turn is a half turn about +z where `from` as it was passed is exactly (0, 1, 0) (`Vector3::Equals`
+    /// 0x004D4EB0 against `UnitY`, 0x004EE0CF), about +y for any other. Else, with f = 2(dot + 1) stored as a float, it is
+    /// (from x to) / sqrt(f) and w = sqrt(f) / 2 (0x004EE105-0x004EE1F6). The exe takes 1 / sqrt(f) by `RSQRTSS` with a Newton
+    /// step and its reciprocal by `RCPSS` with another, the processor's estimates; the exact values are used here.
+    pub fn from_to(from: Vec3, to: Vec3) -> Self {
+        let (f, t) = (normalized_or_x_axis(from), normalized_or_x_axis(to));
+        let wide = |a: Vec3| a.map(f64::from);
+        let ([fx, fy, fz], [tx, ty, tz]) = (wide(f), wide(t));
+        let d = f64::from(((ty * fy + tx * fx) + tz * fz) as f32);
+        let opposite = !(d + FROM_TO_OPPOSITE_TOLERANCE < FROM_TO_OPPOSITE_DOT)
+            && d - FROM_TO_OPPOSITE_TOLERANCE <= FROM_TO_OPPOSITE_DOT;
+        if opposite {
+            return if from == [0.0, 1.0, 0.0] {
+                Self::from_xyzw(0.0, 0.0, 1.0, 0.0)
+            } else {
+                Self::from_xyzw(0.0, 1.0, 0.0, 0.0)
+            };
+        }
+        let twice = ((d + 1.0) + (d + 1.0)) as f32;
+        let inverse = (1.0 / f64::from(twice).sqrt()) as f32;
+        let cross = [
+            (fy * tz - ty * fz) as f32,
+            (fz * tx - fx * tz) as f32,
+            (ty * fx - fy * tx) as f32,
+        ];
+        let w = (1.0 / f64::from(inverse)) as f32 * 0.5;
+        Self::from_xyzw(cross[0] * inverse, cross[1] * inverse, cross[2] * inverse, w)
     }
 
     pub fn dot(self, o: Self) -> f32 {

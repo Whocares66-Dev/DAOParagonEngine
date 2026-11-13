@@ -50,6 +50,7 @@ pub mod light_camera;
 pub mod light_group;
 pub mod material_instance;
 pub mod model_node;
+pub mod mesh_particle;
 pub mod move_marker;
 pub mod movement;
 pub mod msvc_sort;

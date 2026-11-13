@@ -168,18 +168,9 @@ impl WeaponTrail {
     }
 }
 
-/// The squared length a vector must pass to be normalised, else it is the X axis: the float at 0x00AF264C (1e-6).
-const NORMALIZE_MIN_LENGTH_SQUARED: f32 = 1e-6;
-
-/// `Vector3::NormalizedOrXAxis` (0x004EDE50): the vector made unit, (1, 0, 0) for one whose squared length is not past
-/// `NORMALIZE_MIN_LENGTH_SQUARED`, a length of 0.001 and under. The compare is 0x004EDE8E (FCOM against 0x00AF264C, the
-/// jump taken only on greater); the callers are `Quaternion::FromTo` 0x004EDF80 and `UpdateTrail` 0x005B0F60.
+/// `Vector3::NormalizedOrXAxis` (0x004EDE50), [`paragon_core::animation::quat::normalized_or_x_axis`] on Bevy's vector.
 fn normalized_or_x_axis(v: Vec3) -> Vec3 {
-    if v.length_squared() > NORMALIZE_MIN_LENGTH_SQUARED {
-        v.normalize()
-    } else {
-        Vec3::X
-    }
+    Vec3::from_array(paragon_core::animation::quat::normalized_or_x_axis(v.to_array()))
 }
 
 /// A weapon trail's ribbon, drawn under the level's root in its space: the trail it is of.

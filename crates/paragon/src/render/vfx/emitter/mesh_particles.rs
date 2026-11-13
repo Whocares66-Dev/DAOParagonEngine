@@ -8,10 +8,11 @@ use crate::render::vfx::playing::PartOf;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
+use paragon_core::mesh_particle::get_orientation;
 
 /// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
-/// re-posed for each, at its place, the model's UpAxis turned onto its velocity, or (0, 0, 1) with none, then rolled about
-/// its RollAxis by its angle (`GetOrientation` 0x005ACA20; OrientationBehavior unused). One uniform scale, the age map's
+/// re-posed for each, at its place, turned as [`get_orientation`] gives (`GetOrientation` 0x005ACA20, the call at
+/// 0x005838BC with the emitter's +0x280; OrientationBehavior unused). One uniform scale, the age map's
 /// ScaleX by its multiplier and the particle's size, no owner's scale. Its colour the age map's by the multiplier, its
 /// alpha by the emitter's opacity (written to the submission's +0xD0; that it is the shader's `aur_vExternalColor` is
 /// inferred, DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:
@@ -30,7 +31,7 @@ pub(crate) fn draw_mesh_particles(
     effect: Entity,
     materials: &mut Assets<DaoVfxMesh>,
 ) {
-    let up = Vec3::from_array(emitter.mesh_up_axis).normalize_or(Vec3::Z);
+    let up = emitter.mesh_up_axis;
     let live = &sim.live;
     let shown = if opacity > 0.0 { sim.particles.len() } else { 0 };
     while sim.chunky.len() < shown {
@@ -70,9 +71,8 @@ pub(crate) fn draw_mesh_particles(
         if let Some(mut m) = materials.get_mut(material) {
             m.params.external_colour = colour;
         }
-        let direction = p.velocity.normalize_or(Vec3::Z);
-        let turn =
-            Quat::from_axis_angle(p.axes.0.normalize_or(Vec3::Z), p.angle) * Quat::from_rotation_arc(up, direction);
+        let [x, y, z, w] = get_orientation(p.velocity.to_array(), up, p.axes.0.to_array(), p.angle).to_array();
+        let turn = Quat::from_xyzw(x, y, z, w);
         commands.entity(*slot).try_insert((
             Visibility::Inherited,
             Transform {
