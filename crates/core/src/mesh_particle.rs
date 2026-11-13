@@ -82,6 +82,40 @@ pub fn mesh_particle_apply_movement_spread(
     }
 }
 
+/// The float at 0x00BF9380 (`s_twoPi`, `FMUL` at 0x005ACD38) turning a mesh particle's spin, revolutions a second, into
+/// radians.
+pub const MESH_PARTICLE_TWO_PI: f32 = std::f32::consts::TAU;
+
+/// `GraphicsStructures::MeshParticle::UpdateSpinAndMovementSpread` (0x005ACCE0), from
+/// `ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80 after `MeshParticle::Update`:
+/// - with a spread in x or y (params +0x44, +0x48) not exactly 0 (a NaN is not, `TEST AH, 0x44` at 0x005ACCF4-0x005ACD06),
+///   [`mesh_particle_apply_movement_spread`] (0x005ACD14). The particle's byte +0x54, which skips it (0x005ACCE9), is
+///   zeroed by the particle's constructor (0x005AC5D0) and written by no spawn (0x00583DC0), and is not kept;
+/// - the spin (+0x2C) gains the spin's acceleration (params +0x34) times `dt` when that is not exactly 0, the product
+///   and sum on the x87 and stored once (0x005ACD1F-0x005ACD31);
+/// - the angle (+0x50) gains `dt` x the stored spin x [`MESH_PARTICLE_TWO_PI`], on the x87 and stored once
+///   (0x005ACD34-0x005ACD41).
+#[allow(clippy::too_many_arguments)]
+pub fn mesh_particle_update_spin_and_movement_spread(
+    velocity: &mut [f32; 3],
+    spin: &mut f32,
+    angle: &mut f32,
+    forward: [f32; 3],
+    spread: [f32; 2],
+    delay: f32,
+    spin_acceleration: f32,
+    dt: f32,
+    draw: &mut impl FnMut() -> u32,
+) {
+    if spread[0] != 0.0 || spread[1] != 0.0 {
+        mesh_particle_apply_movement_spread(velocity, forward, spread, delay, dt, draw);
+    }
+    if spin_acceleration != 0.0 {
+        *spin = (f64::from(spin_acceleration) * f64::from(dt) + f64::from(*spin)) as f32;
+    }
+    *angle = (f64::from(dt) * f64::from(*spin) * f64::from(MESH_PARTICLE_TWO_PI) + f64::from(*angle)) as f32;
+}
+
 /// The float 1e-6 at 0x00AFDD34: the distance to the target from which the pull runs along it (0x005AC86C).
 pub const MESH_PARTICLE_NEAR: f32 = 1e-6;
 
@@ -449,6 +483,119 @@ mod tests {
         let (nan, used) = spread_with(v, forward, [f32::NAN, 0.0], 1.0, 1.0, &[0, 100]);
         assert_eq!(used, 2);
         assert!(nan.iter().any(|c| c.is_nan()));
+    }
+
+    /// One `UpdateSpinAndMovementSpread` of a particle moving at `velocity` with `spin` and `angle`, under the camera's
+    /// forward +z, the draws given in turn: the velocity, spin and angle after, and how many were drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn spin_step(
+        velocity: [f32; 3],
+        spin: f32,
+        angle: f32,
+        spread: [f32; 2],
+        delay: f32,
+        spin_acceleration: f32,
+        dt: f32,
+        draws: &[u32],
+    ) -> ([f32; 3], f32, f32, usize) {
+        let (mut v, mut s, mut a) = (velocity, spin, angle);
+        let mut used = 0;
+        mesh_particle_update_spin_and_movement_spread(
+            &mut v,
+            &mut s,
+            &mut a,
+            [0.0, 0.0, 1.0],
+            spread,
+            delay,
+            spin_acceleration,
+            dt,
+            &mut || {
+                used += 1;
+                draws[used - 1]
+            },
+        );
+        (v, s, a, used)
+    }
+
+    /// 0x005ACCF4-0x005ACD06: with the spread exactly 0 in both x and y ApplyMovementSpread is not called: nothing is drawn,
+    /// not even its chance draw, and the velocity is left, however sure the delay makes the spread.
+    #[test]
+    fn a_zero_spread_in_x_and_y_calls_no_spread_and_draws_nothing() {
+        let (v, _, _, used) = spin_step([1.0, 2.0, 3.0], 0.0, 0.0, [0.0, 0.0], 1000.0, 0.0, 0.5, &[]);
+        assert_eq!(used, 0);
+        assert_eq!(v, [1.0, 2.0, 3.0]);
+    }
+
+    /// 0x005ACD08-0x005ACD14: a spread in x or in y, a NaN one too, calls ApplyMovementSpread with the velocity, forward,
+    /// spreads, delay and dt; its velocity is the particle's, its chance draw over the delay included.
+    #[test]
+    fn a_spread_in_x_or_y_calls_the_spread_with_the_particles_values() {
+        let v = [1.0, 0.0, 0.0];
+        let draws = [0, 5000, 25000];
+        for spread in [[0.5, 0.0], [0.0, 0.75], [0.5, 0.75], [f32::NAN, 0.0], [0.0, f32::NAN]] {
+            let (got, _, _, used) = spin_step(v, 0.0, 0.0, spread, 1.0, 0.0, 0.5, &draws);
+            let (want, want_used) = spread_with(v, [0.0, 0.0, 1.0], spread, 1.0, 0.5, &draws);
+            assert_eq!(used, want_used, "{spread:?}");
+            assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits), "{spread:?}");
+            assert!(used >= 1);
+        }
+        // The chance draw over delay x dt: the one draw made, the velocity left.
+        let over = (0.6 / MESH_PARTICLE_UNIT_SCALE) as u32;
+        assert_eq!(
+            spin_step(v, 0.0, 0.0, [0.5, 0.0], 1.0, 0.0, 0.5, &[over]),
+            (v, 0.0, 0.0, 1)
+        );
+    }
+
+    /// 0x005ACD14 before 0x005ACD1F: the spread turns the velocity as it would alone, whatever the spin and its
+    /// acceleration; the spin's step changes no velocity.
+    #[test]
+    fn the_spread_runs_first_and_the_spin_never_moves_the_velocity() {
+        let v = [1.0, 0.0, 0.0];
+        let draws = [0, 9000];
+        let (want, _) = spread_with(v, [0.0, 0.0, 1.0], [0.25, 0.0], 1.0, 0.5, &draws);
+        let (still, ..) = spin_step(v, 0.0, 0.0, [0.25, 0.0], 1.0, 0.0, 0.5, &draws);
+        let (spun, ..) = spin_step(v, 3.0, 1.0, [0.25, 0.0], 1.0, 4.0, 0.5, &draws);
+        assert_eq!(still, want);
+        assert_eq!(spun, want);
+        let (unspread, ..) = spin_step(v, 3.0, 1.0, [0.0, 0.0], 1.0, 4.0, 0.5, &[]);
+        assert_eq!(unspread, v);
+    }
+
+    /// 0x005ACD1F-0x005ACD31: an acceleration not exactly 0 (a NaN too) makes the spin acceleration x dt + spin; one of 0
+    /// leaves it as it was, bit for bit (-0 stays -0).
+    #[test]
+    fn the_spin_gains_its_acceleration_times_dt_unless_that_is_0() {
+        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], 0.5, 0.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
+        assert_eq!(spin, 1.0);
+        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], 0.5, 0.0, [0.0, 0.0], 0.0, -4.0, 0.25, &[]);
+        assert_eq!(spin, -0.5);
+        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], -0.0, 0.0, [0.0, 0.0], 0.0, 0.0, 0.25, &[]);
+        assert_eq!(spin.to_bits(), (-0.0f32).to_bits());
+        let (_, spin, ..) = spin_step([1.0, 0.0, 0.0], 0.5, 0.0, [0.0, 0.0], 0.0, f32::NAN, 0.25, &[]);
+        assert!(spin.is_nan());
+    }
+
+    /// 0x005ACD34-0x005ACD41: the angle gains dt x the spin after its acceleration x [`MESH_PARTICLE_TWO_PI`].
+    #[test]
+    fn the_angle_gains_dt_times_the_new_spin_times_two_pi() {
+        let (_, spin, angle, _) = spin_step([1.0, 0.0, 0.0], 0.5, 1.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
+        assert_eq!(spin, 1.0);
+        let want = (0.25 * 1.0 * f64::from(MESH_PARTICLE_TWO_PI) + 1.0) as f32;
+        assert_eq!(angle, want);
+        // With the spin before its acceleration it would be a half of that turn.
+        let old = (0.25 * 0.5 * f64::from(MESH_PARTICLE_TWO_PI) + 1.0) as f32;
+        assert_ne!(angle, old);
+        let (_, _, angle, _) = spin_step([1.0, 0.0, 0.0], -2.0, 0.5, [0.0, 0.0], 0.0, 0.0, 0.5, &[]);
+        assert_eq!(angle, (0.5 * -2.0 * f64::from(MESH_PARTICLE_TWO_PI) + 0.5) as f32);
+        assert_eq!(MESH_PARTICLE_TWO_PI, std::f32::consts::TAU);
+    }
+
+    /// 0x005ACD1F-0x005ACD41: no spin and no acceleration leave both the spin and the angle.
+    #[test]
+    fn no_spin_and_no_acceleration_leave_the_spin_and_the_angle() {
+        let (v, spin, angle, used) = spin_step([1.0, 0.0, 0.0], 0.0, 0.75, [0.0, 0.0], 1.0, 0.0, 0.5, &[]);
+        assert_eq!((v, spin, angle, used), ([1.0, 0.0, 0.0], 0.0, 0.75, 0));
     }
 
     /// A target at `position`, its pull `attraction` within `radius`, killing on a hit or not.

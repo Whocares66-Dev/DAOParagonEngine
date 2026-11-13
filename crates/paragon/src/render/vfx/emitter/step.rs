@@ -10,7 +10,9 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
 use paragon_core::emitter::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
-use paragon_core::mesh_particle::{MeshParticleTarget, mesh_particle_apply_movement_spread, mesh_particle_update};
+use paragon_core::mesh_particle::{
+    MeshParticleTarget, mesh_particle_update, mesh_particle_update_spin_and_movement_spread,
+};
 use paragon_core::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
 use paragon_core::particle_pull::target_pull_direction;
 
@@ -206,8 +208,19 @@ pub(crate) fn step_emitter_over(
                 &mut p.axes,
             );
         } else {
-            p.spin += spin_acceleration * h;
-            p.angle += p.spin * h * std::f32::consts::TAU;
+            // A physics particle's: its spin without a spread (UpdateSpinAndMovementSpread 0x005ACCE0).
+            let mut velocity = p.velocity.to_array();
+            mesh_particle_update_spin_and_movement_spread(
+                &mut velocity,
+                &mut p.spin,
+                &mut p.angle,
+                eye.forward,
+                [0.0, 0.0],
+                0.0,
+                spin_acceleration,
+                h,
+                &mut || 0,
+            );
         }
     };
     let mut moving = |p: &mut Particle, random: &mut Lcg| {
@@ -326,21 +339,25 @@ pub(crate) fn step_emitter_over(
         // 0x0057C7CC-0x0057C7E8), about the particle's axes as its last orientation left them (+0x40, +0x50, +0x60):
         // A then B; for a facing along its velocity or the world's Z, its normal then B; for any other, zero axes
         // (0x0057C3C4).
+        // A mesh particle's spin and angle step after it, in the same call.
         let spreads = live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0;
         if !sprite {
-            if spreads {
-                let mut velocity = p.velocity.to_array();
-                mesh_particle_apply_movement_spread(
-                    &mut velocity,
-                    eye.forward,
-                    live.movement_spread.to_array(),
-                    live.movement_delay,
-                    h,
-                    &mut || random.raw(),
-                );
-                p.velocity = Vec3::from_array(velocity);
-            }
-        } else if spreads {
+            let mut velocity = p.velocity.to_array();
+            mesh_particle_update_spin_and_movement_spread(
+                &mut velocity,
+                &mut p.spin,
+                &mut p.angle,
+                eye.forward,
+                live.movement_spread.to_array(),
+                live.movement_delay,
+                spin_acceleration,
+                h,
+                &mut || random.raw(),
+            );
+            p.velocity = Vec3::from_array(velocity);
+            return;
+        }
+        if spreads {
             let Axes { a, b, normal } = p.axes;
             let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {
                 Some(SpreadAxis::A) => (a, b),
