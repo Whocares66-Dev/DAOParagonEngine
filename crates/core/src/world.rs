@@ -4837,6 +4837,65 @@ mod tests {
         assert!(!w.hostile(1, 2));
     }
 
+    /// A world at `now` 100 s with its timer set to day 450,300 and 1,000,000 ms.
+    fn timed_world() -> World {
+        let mut w = World {
+            now: 100.0,
+            ..World::default()
+        };
+        w.set_clocks(450_300, 1_000_000, 0.0);
+        w
+    }
+
+    /// Freezing a running timer keeps the world time it reads then (`WorldTime` 0x00A35AF0, kept at +0x38/+0x3C).
+    #[test]
+    fn freeze_0x00a35de0_keeps_the_world_time_it_reads() {
+        let mut w = timed_world();
+        w.tick(102.5);
+        assert_eq!(w.world_timer(), (450_300, 1_002_500));
+        w.set_held(true);
+        assert_eq!(w.world_timer(), (450_300, 1_002_500));
+    }
+
+    /// A frozen timer answers the kept reading however long the clock goes on (0x00A35AFB).
+    #[test]
+    fn freeze_0x00a35de0_leaves_the_timer_standing() {
+        let mut w = timed_world();
+        w.set_held(true);
+        for host in [130.0, 160.0, 190.0, 220.0, 10_000.0] {
+            w.tick(host);
+            assert_eq!(w.world_timer(), (450_300, 1_000_000), "{host}");
+        }
+    }
+
+    /// A second freeze does nothing (0x00A35DE6): the first freeze's reading is kept, and one let-go thaws it.
+    #[test]
+    fn freeze_0x00a35de0_does_nothing_when_frozen_already() {
+        let mut w = timed_world();
+        w.set_held(true);
+        w.tick(140.0);
+        w.set_held(true);
+        assert_eq!(w.world_timer(), (450_300, 1_000_000));
+        w.set_held(false);
+        assert_eq!(w.world_timer(), (450_300, 1_000_000));
+        w.tick(141.0);
+        assert_eq!(w.world_timer(), (450_300, 1_001_000), "thawed by one let-go");
+    }
+
+    /// `Unfreeze` (0x00A35E20) sets the timer to the reading the freeze kept: the time held does not count, and the timer goes
+    /// on from there.
+    #[test]
+    fn freeze_0x00a35de0_keeps_what_unfreeze_lets_go_at() {
+        let mut w = timed_world();
+        w.tick(101.0);
+        w.set_held(true);
+        w.tick(601.0);
+        w.set_held(false);
+        assert_eq!(w.world_timer(), (450_300, 1_001_000));
+        w.tick(604.0);
+        assert_eq!(w.world_timer(), (450_300, 1_004_000));
+    }
+
     /// A negative count gives none (0x00A35CFF), before any day is taken off; -0.0 is not negative and gives 0 as well.
     #[test]
     fn seconds_to_day_milliseconds_0x00a35cf0_gives_none_for_a_negative_count() {
