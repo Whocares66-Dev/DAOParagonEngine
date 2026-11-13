@@ -122,7 +122,8 @@ pub fn target(
 pub fn clamp_to_limit(angle: f32, limit: f32) -> f32 {
     let low = -limit;
     let v = if low < angle { angle } else { low };
-    if !(v < limit) {
+    // Not below the limit, or unordered with it (a NaN limit): the limit (0x006A792A's JP).
+    if v.partial_cmp(&limit) != Some(std::cmp::Ordering::Less) {
         limit
     } else if low < angle {
         angle
