@@ -496,4 +496,29 @@ mod tests {
         assert_eq!(subset_of(Some(&HeldSubset(SET as i32)), || Some(UNDER)), Some(SET));
         assert_eq!(subset_of(Some(&HeldSubset(-1)), || Some(UNDER)), None);
     }
+
+    /// `LightState::Reset` (0x0046A4E0): a new figure's state holds no lights (its registers zeroed, 0x0046A50C).
+    #[test]
+    fn reset_0x0046a4e0_holds_no_lights() {
+        assert!(FigureLit::default().statics.slots().is_empty());
+    }
+
+    /// `LightState::Reset` (0x0046A4E0) sets the static count to three (+0x1F4, 0x0046A4F9): of five scoring lamps, a new
+    /// state holds the best three.
+    #[test]
+    fn reset_0x0046a4e0_takes_three_static_lights_at_most() {
+        let mut lit = FigureLit::default();
+        let candidates: Vec<Candidate> = (0..5)
+            .map(|id| Candidate {
+                id,
+                version: 0,
+                score: 10.0 - id as f32,
+                marked: false,
+            })
+            .collect();
+        lit.statics.choose_for(&candidates, true, 0.0);
+        let held: Vec<usize> = lit.statics.slots().iter().map(|slot| slot.id).collect();
+        assert_eq!(held.len(), STATIC_LIGHTS);
+        assert_eq!(held, [0, 1, 2]);
+    }
 }
