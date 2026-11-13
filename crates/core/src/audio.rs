@@ -230,14 +230,16 @@ pub struct MusicVolumeTrigger {
 }
 
 impl MusicVolumeTrigger {
-    /// A trigger as its `.are` gives it: the delays are milliseconds there and seconds once loaded (x 0.001, 0x00AE7118,
-    /// 0x00799AD0).
+    /// A trigger as its `.are` gives it (`CCTriggerAudioMusicVolume::ReadFields` 0x00799AD0): the delays are milliseconds
+    /// there and seconds once loaded, the integer times the double 0.001 ([`SECONDS_PER_MS`](crate::ai_slice::SECONDS_PER_MS),
+    /// 0x00AE7118) rounded to a float (`FILD`, `FMUL double`, `FSTP float` at 0x00799B29 and 0x00799B56).
     pub fn from_file(enter_state: i32, exit_state: i32, enter_delay_ms: i32, exit_delay_ms: i32) -> Self {
+        let seconds = |ms: i32| (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS) as f32;
         Self {
             enter_state,
             exit_state,
-            enter_delay_s: enter_delay_ms as f32 * 0.001,
-            exit_delay_s: exit_delay_ms as f32 * 0.001,
+            enter_delay_s: seconds(enter_delay_ms),
+            exit_delay_s: seconds(exit_delay_ms),
             inside: false,
         }
     }
@@ -1084,6 +1086,46 @@ mod tests {
         assert!(!t.inside);
         assert_eq!(t.set_state(4), None);
         assert_eq!(t.enter_state, 4);
+    }
+
+    // 0x00799B00 and 0x00799B1A: EnterState and ExitState are stored as read, negatives too.
+    #[test]
+    fn a_music_trigger_read_keeps_its_states_as_they_are() {
+        let t = MusicVolumeTrigger::from_file(-2, 7, 0, 0);
+        assert_eq!((t.enter_state, t.exit_state), (-2, 7));
+    }
+
+    // 0x00799B29 and 0x00799B56: each delay is its milliseconds times the double 0.001 (0x00AE7118), rounded once to
+    // a float.
+    #[test]
+    fn a_music_trigger_reads_its_delays_as_milliseconds_times_the_double_thousandth() {
+        let seconds = |ms: i32| (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS) as f32;
+        for ms in [0, 1, 3, 500, 1234, 16_777_217, i32::MAX, -250] {
+            let t = MusicVolumeTrigger::from_file(0, 0, ms, ms);
+            assert_eq!(t.enter_delay_s, seconds(ms), "{ms}");
+            assert_eq!(t.exit_delay_s, seconds(ms), "{ms}");
+        }
+        let t = MusicVolumeTrigger::from_file(0, 0, 500, 0);
+        assert_eq!((t.enter_delay_s, t.exit_delay_s), (0.5, 0.0));
+    }
+
+    // 0x00799B42 and 0x00799B60: each delay comes from its own field and touches nothing else.
+    #[test]
+    fn a_music_triggers_delays_are_read_each_from_its_own_field() {
+        let t = MusicVolumeTrigger::from_file(3, 1, 500, 2000);
+        assert_eq!(t.enter_delay_s, 0.5);
+        assert_eq!(t.exit_delay_s, 2.0);
+        assert_eq!((t.enter_state, t.exit_state), (3, 1));
+    }
+
+    // 0x00799AD0 does not write +0x520: a trigger just read is not held, so setting its state asks nothing and the
+    // first controlled enter asks the enter state after the enter delay.
+    #[test]
+    fn a_music_trigger_just_read_is_not_held() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 0);
+        assert!(!t.inside);
+        assert_eq!(t.set_state(4), None);
+        assert_eq!(t.enter(true), Some(MusicStateOrder { state: 4, delay_s: 0.5 }));
     }
 
     // 0x00799350: the state is stored (+0x510) whether or not the trigger is held.
