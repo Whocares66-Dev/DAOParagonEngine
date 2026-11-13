@@ -155,11 +155,13 @@ impl GustTrain {
         }
     }
 
-    /// `SampleWorldWind` (0x005865F0): the base direction is the level's plus the gust offset, normalised, and the base
-    /// strength the level's times the block's.
-    fn sample_world_wind(&mut self) {
+    /// `SampleWorldWind` (0x005865F0): the base direction is the gust offset (+0x70) plus the level's, normalised by
+    /// `Vector3::Normalized` (0x00451A30, called at 0x00586727: (1, 0, 0) for a squared length of 1e-6 or less), and
+    /// set as the three direction channels' targets (+0x90, +0xA0, +0xB0); the base strength (+0x60) is the level's
+    /// (+0x58) times the block's (+0x18).
+    pub fn sample_world_wind(&mut self) {
         let world = Vec3::from_array(self.block.world_direction);
-        self.direction = (world + self.offset).normalize_or_zero();
+        self.direction = Vec3::from_array(paragon_core::angle::normalized((self.offset + world).to_array()));
         self.base_strength = self.block.world_strength * self.block.strength;
         for (channel, value) in self.axes.iter_mut().zip(self.direction.to_array()) {
             channel.set(value);
@@ -564,6 +566,89 @@ mod tests {
         train.update(0.016, &mut random);
         assert!((train.sample_in - SAMPLE_INTERVAL).abs() < 1.0);
         assert!((train.direction - Vec3::new(-0.877, -0.481, 0.0).normalize()).length() < 1e-5);
+    }
+
+    /// 0x00586712-0x0058672F: the base direction is the gust offset plus the world's direction, normalised.
+    #[test]
+    fn the_base_direction_is_the_offset_plus_the_worlds_normalised() {
+        let mut train = GustTrain::new(block());
+        train.offset = Vec3::new(0.0, 0.0, 2.0);
+        train.sample_world_wind();
+        let sum = Vec3::new(-0.877, -0.481, 2.0);
+        let k = 1.0 / sum.length_squared().sqrt();
+        assert!((train.direction - sum * k).length() < 1e-6, "{}", train.direction);
+    }
+
+    /// `Vector3::Normalized` (0x00451A30): a sum of squared length 1e-6 or less is (1, 0, 0), not zero.
+    #[test]
+    fn a_vanishing_wind_points_along_x() {
+        for way in [[0.0, 0.0, 0.0], [0.0, 0.0, 5e-4]] {
+            let mut train = GustTrain::new(ClothWindBlock {
+                world_direction: way,
+                ..block()
+            });
+            train.direction = Vec3::new(0.0, 1.0, 0.0);
+            train.sample_world_wind();
+            assert_eq!(train.direction, Vec3::X, "{way:?}");
+            assert_eq!(
+                [train.axes[0].target, train.axes[1].target, train.axes[2].target],
+                [1.0, 0.0, 0.0]
+            );
+        }
+    }
+
+    /// 0x00586732-0x00586749: the direction's x, y and z become the three channels' targets; their currents stay.
+    #[test]
+    fn the_direction_becomes_the_channels_targets_only() {
+        let mut train = GustTrain::new(ClothWindBlock {
+            world_direction: [0.0, 3.0, 4.0],
+            ..block()
+        });
+        for (i, channel) in train.axes.iter_mut().enumerate() {
+            channel.current = i as f32 + 0.5;
+        }
+        train.sample_world_wind();
+        let targets: Vec<f32> = train.axes.iter().map(|c| c.target).collect();
+        let currents: Vec<f32> = train.axes.iter().map(|c| c.current).collect();
+        assert!((targets[0]).abs() < 1e-6 && (targets[1] - 0.6).abs() < 1e-6 && (targets[2] - 0.8).abs() < 1e-6);
+        assert_eq!(currents, vec![0.5, 1.5, 2.5]);
+    }
+
+    /// 0x00586701, 0x00586755-0x0058675B: the base strength is the world's strength times the block's.
+    #[test]
+    fn the_base_strength_is_the_worlds_times_the_blocks() {
+        let mut train = GustTrain::new(ClothWindBlock {
+            strength: 2.0,
+            world_strength: 3.0,
+            ..block()
+        });
+        train.sample_world_wind();
+        assert_eq!(train.base_strength, 6.0);
+    }
+
+    /// 0x0058661E: with no world wind the function returns at once; a cloth with no wind file gets no wind and nothing
+    /// blows on it.
+    #[test]
+    fn with_no_world_wind_nothing_is_sampled() {
+        let mut app = world_with(None);
+        let cloth = spawn_cloth(&mut app);
+        app.update();
+        assert_eq!(taken(&app, cloth), None);
+    }
+
+    /// `ClothWind::Update` (0x00586850) samples before it starts the first gust: the gust turns the sampled direction.
+    #[test]
+    fn the_first_gust_turns_the_sampled_direction() {
+        let mut train = GustTrain::new(ClothWindBlock {
+            world_direction: [0.0, 1.0, 0.0],
+            ..block()
+        });
+        let mut random = ClothRandom::default();
+        train.update(0.016, &mut random);
+        assert_eq!(train.direction, Vec3::Y);
+        let turned = (Vec3::Y + train.offset * block().gust_direction_change).normalize();
+        let targets = Vec3::new(train.axes[0].target, train.axes[1].target, train.axes[2].target);
+        assert!((targets - turned).length() < 1e-5, "{targets}");
     }
 
     fn banner() -> (Vec<Vec3>, Vec<u32>) {
