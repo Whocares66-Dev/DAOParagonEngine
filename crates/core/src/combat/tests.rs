@@ -1313,6 +1313,94 @@ fn tactics_counted_from_one_presets_loaded() {
     assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(p)]), [I(0)]);
 }
 
+/// A pool creature with `n` tactics, each row SetTacticEntry'd with condition 3 (the scripts count from 1, EntryOf
+/// 0x007ADCF0 hands GetEntryAt 0x007ADA40 the index less 1).
+fn tactics_rows(n: i32) -> (World, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(n), I(0)]);
+    for i in 1..=n {
+        call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(i), I(1), I(2), I(3), I(4), I(5)]);
+    }
+    (w, c)
+}
+
+/// Whether the script's index reaches an entry: GetTacticConditionObject answers a row's ConditionID (0 as built,
+/// 0x007AD310) and OBJECT_INVALID where EntryOf finds none.
+fn has_entry(w: &mut World, c: u32, i: i32) -> bool {
+    match call(w, c, GET_TACTIC_CONDITION_OBJECT, &[O(c), I(i)])[..] {
+        [O(OBJECT_INVALID)] => false,
+        [O(0)] => true,
+        ref v => panic!("index {i}: {v:?}"),
+    }
+}
+
+/// GetEntryAt (0x007ADA40): an index below the count gives that row (0x007ADA82): every one of 1..=count through
+/// EntryOf, each its own row.
+#[test]
+fn get_entry_at_gives_the_row_below_the_count() {
+    let (mut w, c) = tactics_rows(3);
+    for i in 1..=3 {
+        assert!(has_entry(&mut w, c, i), "index {i}");
+        assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(i)]), [I(3)]);
+    }
+    // Each index its own row: the second changed alone.
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(1), I(2), I(7), I(4), I(5)]);
+    let conditions: Vec<_> = (1..=3)
+        .map(|i| call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(i)]))
+        .collect();
+    assert_eq!(conditions, [[I(3)], [I(7)], [I(3)]]);
+}
+
+/// GetEntryAt: an index at or past the count gives none (JNC at 0x007ADA64): no entry read, none written.
+#[test]
+fn get_entry_at_past_the_count_has_none() {
+    let (mut w, c) = tactics_rows(2);
+    for i in [3, 4, i32::MAX] {
+        assert!(!has_entry(&mut w, c, i), "index {i}");
+        call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(i), I(1), I(2), I(7), I(4), I(5)]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(i)]), [I(0)]);
+    }
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
+    let conditions: Vec<_> = (1..=2)
+        .map(|i| call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(i)]))
+        .collect();
+    assert_eq!(conditions, [[I(3)], [I(3)]]);
+}
+
+/// GetEntryAt's compare is unsigned (JNC at 0x007ADA64): EntryOf's index 0 or below wraps past the end, no entry, and
+/// no row is written in its place.
+#[test]
+fn get_entry_at_is_unsigned_so_index_zero_and_below_have_none() {
+    let (mut w, c) = tactics_rows(2);
+    for i in [0, -1, i32::MIN] {
+        assert!(!has_entry(&mut w, c, i), "index {i}");
+        call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(i), I(1), I(2), I(7), I(4), I(5)]);
+        assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(i)]), [I(0)]);
+    }
+    let conditions: Vec<_> = (1..=2)
+        .map(|i| call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(i)]))
+        .collect();
+    assert_eq!(conditions, [[I(3)], [I(3)]]);
+}
+
+/// GetEntryAt: an empty list (no buffer, JZ at 0x007ADA53) gives none for any index.
+#[test]
+fn get_entry_at_of_an_empty_list_has_none() {
+    let (mut w, c) = tactics_rows(0);
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(0)]);
+    for i in [0, 1, 2] {
+        assert!(!has_entry(&mut w, c, i), "index {i}");
+    }
+    // Emptied after it had rows: none again.
+    let (mut w, c) = tactics_rows(2);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(0), I(0)]);
+    assert!(!has_entry(&mut w, c, 1));
+    call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(1), I(1), I(2), I(7), I(4), I(5)]);
+    assert_eq!(call(&mut w, c, GET_TACTIC_CONDITION, &[O(c), I(1)]), [I(0)]);
+}
+
 #[test]
 fn rank_strength_permanent_death_and_the_cast_record() {
     let mut w = World::default();
