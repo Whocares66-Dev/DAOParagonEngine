@@ -1177,8 +1177,6 @@ mod tests {
         assert_eq!(look.tint, Some(Vec3::from_array(FIXTURE_TINT).extend(1.0)));
     }
 
-    /// A crust hook's subtree is made once per hook of its id on the owner (0x005B3080), none where it has none; other
-    /// nodes, and any node of an effect that is no crust, once.
     /// `ResumeEffects` (0x006978F0): an object made active or placed makes the pictures of the effects it holds that show one,
     /// and none of a stopped one.
     #[test]
@@ -1366,6 +1364,8 @@ mod tests {
         assert!(bound(false, &items, HELD, vec![shape(OTHER_BONE, true)]).is_empty());
     }
 
+    /// A crust hook's subtree is made once per hook of its id on the owner (0x005B3080), none where it has none; other
+    /// nodes, and any node of an effect that is no crust, once.
     #[test]
     fn a_crust_subtree_copies_once_per_owner_hook() {
         // 0 a plain node, 1 a hook of id 4 with 2 under it, 3 a hook of id 9.
@@ -1378,5 +1378,121 @@ mod tests {
         let hooks = |id: u8| if id == 4 { 3 } else { 0 };
         assert_eq!(copy_counts(&items, true, hooks), [1, 3, 3, 0]);
         assert_eq!(copy_counts(&items, false, hooks), [1, 1, 1, 1]);
+    }
+
+    /// Fixture: the crust hook id the effects' hook nodes carry.
+    const HOOK: u8 = 4;
+    /// Fixture: another crust hook id, of an owner hook no node of the effects carries.
+    const OTHER_HOOK: u8 = 9;
+
+    /// An effect of `items` (a crust row's or not) spawned on an owner with hooks of `hook_ids`, in order; the commands
+    /// applied. Answers the world, the effect, the owner and the owner's hooks' entities.
+    fn attach(items: Vec<EffectItem>, crust: bool, hook_ids: &[u8]) -> (World, VisualEffect, Entity, Vec<Entity>) {
+        let mut effect = daolib_sys::Effect::default();
+        effect.items = items;
+        let mut row = daolib_sys::EffectRow::default();
+        row.crust = crust;
+        let asset = Arc::new(EffectAsset {
+            row,
+            priority: 0,
+            tint: None,
+            effect,
+            phases: Default::default(),
+            materials: Vec::new(),
+            splat_materials: Vec::new(),
+            meshes: Vec::new(),
+        });
+        let mut ecs = World::new();
+        let owner = ecs.spawn_empty().id();
+        let hooks: Vec<Entity> = hook_ids.iter().map(|_| ecs.spawn(ChildOf(owner)).id()).collect();
+        let owner_hooks: Vec<(u8, Entity)> = hook_ids.iter().copied().zip(hooks.iter().copied()).collect();
+        let level_root = ecs.spawn_empty().id();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let made = {
+            let mut commands = Commands::new(&mut queue, &ecs);
+            spawn_effect(
+                &mut commands,
+                &mut meshes,
+                asset,
+                owner,
+                &owner_hooks,
+                level_root,
+                None,
+                1.0,
+            )
+        };
+        queue.apply(&mut ecs);
+        (ecs, made, owner, hooks)
+    }
+
+    fn parent(ecs: &World, e: Entity) -> Entity {
+        ecs.get::<ChildOf>(e).expect("a parent").parent()
+    }
+
+    /// 0x00543BD0 attaches the effect's whole at the owner's "GOB" node (0x00543C2C-0x00543C92), with crust hooks
+    /// or without: its root is the owner's child.
+    #[test]
+    fn attach_effect_object_hangs_the_whole_at_the_owners_gob() {
+        for crust in [false, true] {
+            let (ecs, made, owner, _) = attach(vec![item(None, None), item(Some(0), Some(HOOK))], crust, &[HOOK]);
+            assert_eq!(made.owner, owner);
+            assert_eq!(parent(&ecs, made.root), owner);
+            assert_eq!(parent(&ecs, made.nodes[0]), made.root);
+        }
+    }
+
+    /// Both maps held (0x00543BF8, 0x00543C10): `CrustHookMap::AttachObject` (0x00562FE0) puts the effect's copy i of a
+    /// hook node under the owner's hook i of its id, skipping the owner's hooks of other ids; a node under the hook
+    /// node goes with its copy.
+    #[test]
+    fn attach_effect_object_pairs_crust_copies_with_the_owners_hooks_by_id_and_index() {
+        let items = vec![item(None, None), item(Some(0), Some(HOOK)), item(Some(1), None)];
+        let (ecs, made, _, hooks) = attach(items, true, &[HOOK, OTHER_HOOK, HOOK]);
+        let first = node_of(&made.nodes, &made.extra_nodes, 1, 0).unwrap();
+        let second = node_of(&made.nodes, &made.extra_nodes, 1, 1).unwrap();
+        assert_eq!(parent(&ecs, first), hooks[0]);
+        assert_eq!(parent(&ecs, second), hooks[2]);
+        assert_eq!(
+            parent(&ecs, node_of(&made.nodes, &made.extra_nodes, 2, 0).unwrap()),
+            first
+        );
+        assert_eq!(
+            parent(&ecs, node_of(&made.nodes, &made.extra_nodes, 2, 1).unwrap()),
+            second
+        );
+        assert_eq!(made.extra_nodes.len(), 2);
+    }
+
+    /// An effect that is no crust holds no hook map (0x00543C18 skips the attach): its hook node stays under its own
+    /// root with its own transform, whatever hooks the owner holds.
+    #[test]
+    fn attach_effect_object_leaves_a_non_crust_effects_hook_nodes_on_its_root() {
+        let mut hooked = item(Some(0), Some(HOOK));
+        hooked.translation = [1.0, 2.0, 3.0];
+        let (ecs, made, _, hooks) = attach(vec![item(None, None), hooked], false, &[HOOK]);
+        assert_eq!(parent(&ecs, made.nodes[1]), made.nodes[0]);
+        assert!(!hooks.contains(&parent(&ecs, made.nodes[1])));
+        assert_eq!(
+            ecs.get::<Transform>(made.nodes[1]).unwrap().translation,
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        assert!(made.extra_nodes.is_empty());
+    }
+
+    /// An owner with no hook of the node's id pairs nothing with it (0x00562FE0 has no node of the id to pair): the
+    /// hook node is kept bare on the effect's root with its own transform.
+    #[test]
+    fn attach_effect_object_pairs_nothing_where_the_owner_has_no_hook_of_the_id() {
+        let mut hooked = item(None, Some(HOOK));
+        hooked.translation = [1.0, 2.0, 3.0];
+        let (ecs, made, _, hooks) = attach(vec![hooked], true, &[OTHER_HOOK]);
+        assert_eq!(parent(&ecs, made.nodes[0]), made.root);
+        assert_ne!(parent(&ecs, made.nodes[0]), hooks[0]);
+        assert_eq!(
+            ecs.get::<Transform>(made.nodes[0]).unwrap().translation,
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        assert!(made.extra_nodes.is_empty());
     }
 }
