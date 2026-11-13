@@ -3946,6 +3946,41 @@ pub(crate) mod tests {
         );
     }
 
+    /// `IsSmoothingDone` (0x00A4C4A0) answers false for a path not yet done (the search's byte +1 clear, 0x00A4C4A6 JZ
+    /// 0x00A4C50A) before it reads the far-goal byte: a long walk with the byte set every call still answers its first
+    /// stretches as not done.
+    #[test]
+    fn a_path_not_yet_done_is_not_settled_by_the_far_goal_byte() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).truncate(), g.centre(1, 8 * 8 - 3).truncate());
+        let mut search = None;
+        let mut call = || {
+            g.request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| true,
+                None,
+                None,
+                &mut Randoms::default(),
+            )
+            .answer
+        };
+        let (first, second, third) = (call(), call(), call());
+        assert_eq!((first, second), (Answer::Searching, Answer::Searching));
+        assert!(
+            matches!(third, Answer::Path { done: false, .. }),
+            "the first leg's stretch is not done: {third:?}"
+        );
+        let fourth = call();
+        assert!(
+            matches!(fourth, Answer::Path { done: false, .. }),
+            "nor the next: {fourth:?}"
+        );
+    }
+
     #[test]
     fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
         let (start, goal) = ((1, 1), (1, 8 * 8 - 3));

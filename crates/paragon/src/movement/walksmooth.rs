@@ -751,4 +751,56 @@ mod tests {
         assert!(s.points.len() < list.len(), "{:?}", s.points);
         assert_eq!(s.points[s.points.len() - 2], Vec3::new(39.25, 12.0, 0.0));
     }
+
+    /// A smoother over five points, its window's start W.30 and corner pass's W.3C as given.
+    fn window(tail: i64, settled: i64) -> Smoother {
+        let mut s = Smoother::new(Mover::default(), true);
+        s.points = pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0), (4.0, 1.0), (5.0, 1.0)]);
+        s.tail = tail;
+        s.settled = settled;
+        s
+    }
+
+    /// `IsSmoothingDone` (0x00A4C4A0): the far-goal byte (+0x8C) set answers true at once (0x00A4C4B9 JNZ 0x00A4C503),
+    /// whatever W.30 and W.3C are.
+    #[test]
+    fn is_smoothing_done_answers_true_for_the_far_goal_byte_whatever_the_window() {
+        assert!(window(0, 0).is_smoothing_done(true));
+        assert!(window(4, 0).is_smoothing_done(true));
+        assert!(window(0, 4).is_smoothing_done(true));
+        assert!(!window(0, 0).is_smoothing_done(false));
+    }
+
+    /// `IsSmoothingDone` (0x00A4C4A0): with the byte clear, W.30 and W.3C both at or past the last point (n - 1) settle
+    /// the path (0x00A4C4DA, 0x00A4C4FE: `CMP [W], n - 1; JL` false).
+    #[test]
+    fn is_smoothing_done_answers_true_when_both_the_window_and_the_corner_pass_are_at_the_last_point() {
+        assert!(window(4, 4).is_smoothing_done(false));
+        assert!(window(5, 6).is_smoothing_done(false));
+    }
+
+    /// `IsSmoothingDone` (0x00A4C4A0): W.30 short of the last point is not settled, W.3C at it notwithstanding
+    /// (0x00A4C4DD JL 0x00A4C50A).
+    #[test]
+    fn is_smoothing_done_answers_false_while_the_window_start_is_short_of_the_last_point() {
+        assert!(!window(3, 4).is_smoothing_done(false));
+        assert!(!window(0, 4).is_smoothing_done(false));
+    }
+
+    /// `IsSmoothingDone` (0x00A4C4A0): W.3C short of the last point is not settled, W.30 at it notwithstanding
+    /// (0x00A4C501 JL 0x00A4C50A).
+    #[test]
+    fn is_smoothing_done_answers_false_while_the_corner_pass_is_short_of_the_last_point() {
+        assert!(!window(4, 3).is_smoothing_done(false));
+        assert!(!window(4, 0).is_smoothing_done(false));
+    }
+
+    /// `IsSmoothingDone` (0x00A4C4A0): an empty point vector (begin null, 0x00A4C4C0 JZ with EAX 0) has the last index -1
+    /// under a signed compare, so W.30 and W.3C at 0 settle it.
+    #[test]
+    fn is_smoothing_done_takes_an_empty_paths_last_index_as_minus_one() {
+        let s = Smoother::new(Mover::default(), true);
+        assert!(s.points.is_empty());
+        assert!(s.is_smoothing_done(false));
+    }
 }
