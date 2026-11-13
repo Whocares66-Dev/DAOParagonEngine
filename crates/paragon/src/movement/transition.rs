@@ -453,6 +453,69 @@ mod tests {
         assert_eq!(row_named(&install, "shuffle"), 97);
     }
 
+    /// `StopClipTravelLeft` (0x00A636B0) for a creature, the clip it reads: the one `GetTransitionClipId(0)` names, from its
+    /// start (0x00A636E5); with none named, the held clip at its own time only while stopping (state 3, 0x00A636FD-0x00A6370C),
+    /// else 0 (0x00A63704); a named id with no clip is 0 (0x00A63714).
+    #[test]
+    fn stop_clip_travel_left_reads_the_named_clip_from_its_start_or_the_held_one_while_stopping() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        // Appearance 1, the human male.
+        let tree = ClipTree {
+            appearance: 1,
+            gender: 1,
+        };
+        let player = AnimationPlayer::default();
+        // A run stop named (row 74): its whole travel, 0.0958 m.
+        let walker = Walker {
+            speed: 3.0,
+            stop_row: 74,
+            ..Default::default()
+        };
+        let named = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
+        assert!((named - 0.0958).abs() < 0.005, "{named}");
+        // None named, not stopping: 0.
+        let node = AnimationNodeIndex::new(1);
+        let held = Held {
+            kind: Kind::Start,
+            row: 84,
+            node,
+        };
+        let walker = Walker {
+            speed: 3.0,
+            held: Some(held),
+            ..Default::default()
+        };
+        assert_eq!(
+            stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player)),
+            0.0
+        );
+        // None named, stopping: the held clip (pauserunf, 0.372 m) at its own time, less than the whole further on.
+        let walker = Walker {
+            speed: 3.0,
+            held: Some(held),
+            motion: Motion::Stopping,
+            ..Default::default()
+        };
+        let at_start = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
+        assert!((at_start - 0.372).abs() < 0.01, "{at_start}");
+        let mut playing = AnimationPlayer::default();
+        playing.play(node).seek_to(0.2);
+        let further = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&playing));
+        assert!(further < at_start && further >= 0.0, "{further} against {at_start}");
+        // A named id with no clip: 0.
+        let walker = Walker {
+            speed: 3.0,
+            stop_row: 99_999,
+            ..Default::default()
+        };
+        assert_eq!(
+            stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player)),
+            0.0
+        );
+    }
+
     #[test]
     fn the_fast_turn_never_overshoots() {
         let dt = 1.0 / 60.0;

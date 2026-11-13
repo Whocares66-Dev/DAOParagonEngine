@@ -728,9 +728,10 @@ pub fn get_transition_clip_id(
 /// (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above 0 (a
 /// stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the clip has no
 /// gob track. The caller picks the clip and the playhead; the controller's approach tests (ApproachGoalMoved 0x007A50F0,
-/// FollowPath 0x00A64350 through [`crate::movement`]'s stop band) take this in place of 0.
+/// FollowPath 0x00A64350 through [`crate::movement`]'s stop band) take this in place of 0. The speed test is `0 < speed`
+/// (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a NaN speed is 0 too.
 pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<([f32; 3], Option<[f32; 3]>)>) -> f32 {
-    if !has_anim || speed <= 0.0 {
+    if !has_anim || speed.is_nan() || speed <= 0.0 {
         return 0.0;
     }
     let Some((end, Some(at))) = clip else {
@@ -1244,6 +1245,53 @@ mod tests {
         assert_eq!(stop_clip_travel_left(true, 0.0, Some((end, Some([0.0; 3])))), 0.0);
         assert_eq!(stop_clip_travel_left(true, 3.0, Some((end, None))), 0.0);
         assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
+    }
+
+    /// `StopClipTravelLeft` (0x00A636B0): no anim controller (+0x74 clear, 0x00A636C8; or none at +0x70's +0x10, 0x00A636E3)
+    /// is 0 whatever the clip.
+    #[test]
+    fn stop_clip_travel_left_is_0_with_no_anim_controller() {
+        assert_eq!(
+            stop_clip_travel_left(false, 3.0, Some(([0.0, 0.8, 0.0], Some([0.0; 3])))),
+            0.0
+        );
+    }
+
+    /// `StopClipTravelLeft` (0x00A636B0): the speed must be strictly above 0 (0x00A636CE `FCOMP`, `TEST AH,5; JP`): 0, under 0
+    /// and NaN are 0.
+    #[test]
+    fn stop_clip_travel_left_is_0_unless_the_speed_is_above_0() {
+        let clip = Some(([0.0, 0.8, 0.0], Some([0.0; 3])));
+        assert_eq!(stop_clip_travel_left(true, 0.0, clip), 0.0);
+        assert_eq!(stop_clip_travel_left(true, -1.0, clip), 0.0);
+        assert_eq!(stop_clip_travel_left(true, f32::NAN, clip), 0.0);
+        assert!(stop_clip_travel_left(true, 0.01, clip) > 0.0);
+    }
+
+    /// `StopClipTravelLeft` (0x00A636B0): a clip read at its start (time 0, 0x00A636E5) leaves its whole travel, and one
+    /// read further on (the held clip's own time, 0x00A6370C) leaves less.
+    #[test]
+    fn stop_clip_travel_left_is_the_whole_travel_at_the_start_and_less_further_on() {
+        let end = [0.0, 0.8, 0.0];
+        assert_eq!(stop_clip_travel_left(true, 3.0, Some((end, Some([0.0; 3])))), 0.8);
+        assert!((stop_clip_travel_left(true, 3.0, Some((end, Some([0.0, 0.6, 0.0])))) - 0.2).abs() < 1e-6);
+    }
+
+    /// `StopClipTravelLeft` (0x00A636B0): no clip (no id and not stopping, 0x00A63704; or no node, 0x00A63714) is 0, and so is
+    /// a clip with no gob translation track (0x00A63733).
+    #[test]
+    fn stop_clip_travel_left_is_0_with_no_clip_or_no_gob_track() {
+        assert_eq!(stop_clip_travel_left(true, 3.0, None), 0.0);
+        assert_eq!(stop_clip_travel_left(true, 3.0, Some(([0.0, 0.8, 0.0], None))), 0.0);
+    }
+
+    /// `StopClipTravelLeft` (0x00A636B0) measures with `Vector4f::Distance` (0x004519D0): x, y and z, so height counts.
+    #[test]
+    fn stop_clip_travel_left_is_a_3d_distance() {
+        assert_eq!(
+            stop_clip_travel_left(true, 3.0, Some(([3.0, 0.0, 4.0], Some([0.0; 3])))),
+            5.0
+        );
     }
 
     /// The text is `wcstol` base 0 over 30 (seconds), and a new start zeroes what an earlier clip left.
