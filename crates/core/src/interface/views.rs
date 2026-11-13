@@ -826,6 +826,42 @@ mod tests {
         }
     }
 
+    /// Destroying a DragData (`scalar_deleting_destructor` 0x0060E820, also reached through its interface's thunk 0x0060E6B0)
+    /// ends the whole object: no field a drag set outlives it, so every field of the next one reads as the constructor
+    /// 0x0060DD80 leaves it, however many drags came before.
+    #[test]
+    fn a_destroyed_drag_data_leaves_no_field_behind() {
+        let strings = [
+            "DragImage",
+            "ItemTag",
+            "RefTemplate",
+            "DragSource",
+            "OnPickupCallback",
+            "OnValidDropCallback",
+            "OnInvalidDropCallback",
+            "DragAbortAttribute",
+        ];
+        let numbers = [
+            "AbilityID",
+            "ObjectID",
+            "StackSize",
+            "InfiniteStock",
+            "OwnedByStore",
+            "OwnedByBook",
+            "OwnedByInventory",
+            "OwnedByQuickbar",
+            "Indestructible",
+        ];
+        for _drag in 0..2 {
+            for field in strings {
+                assert_eq!(super::drag_data_default(field), Some(""), "{field}");
+            }
+            for field in numbers {
+                assert_eq!(super::drag_data_default(field), Some("0"), "{field}");
+            }
+        }
+    }
+
     use super::*;
 
     /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90) stores its argument in ImportItemIssues (+0x170, the write at 0x006CBAA2),
