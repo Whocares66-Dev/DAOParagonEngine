@@ -107,7 +107,7 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (SEND_ONLINE_TELEMETRY, 3), // SendOnlineTelemetry: no online services
     // UploadScreenshot 0x0066C580: uploads only when signed in to the online service; nothing in a GOG install.
     (SEND_ONLINE_SCREEN_SHOT, 3), // SendOnlineScreenShot
-    // UpdateStat 0x00651EC0 (ForScript_UpdateOnlineStatistic 0x0047F5F0: only with the online layer's byte +0xDA, it truncates the name to 64 and the text to 255 characters and hands the record to the service): nothing in a GOG install.
+    // UpdateStat 0x00651EC0 (ForScript_UpdateOnlineStatistic 0x0047F5F0: only with the online layer's byte +0xDE (0x0047F62C), it truncates the name to 64 and the text to 255 characters and hands the record to the service): nothing in a GOG install.
     (UPDATE_ONLINE_STATISTIC, 5), // UpdateOnlineStatistic
     // OpenJournalPRCTab 0x00666CB0: opens the DLC store tab of the journal GUI; no store (no shipped script calls it).
     (OPEN_JOURNAL_PRC_TAB, 1), // OpenJournalPRCTab: no DLC store

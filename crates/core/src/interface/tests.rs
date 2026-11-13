@@ -20,7 +20,7 @@ use crate::vm::commands::{
     SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_STORY_PLOT, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE,
     SET_ZOOM_LEVEL, SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI,
     SHOW_POPUP, SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN,
-    STOP_SOUND, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID,
+    STOP_SOUND, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -3073,5 +3073,59 @@ fn send_online_telemetry_takes_three_arguments_and_returns_nothing() {
             Op::Retn,
         ],
     );
+    assert_eq!(stack, [Value::Int(42), Value::Int(43)]);
+}
+
+/// Runs UpdateOnlineStatistic(name, type, id, value, text) with a value below its arguments and one pushed after, and
+/// answers the stack left and whether the interface and the log are unchanged.
+fn update_online_statistic(name: &str, kind: i32, id: i32, value: f32, text: &str) -> (Vec<Value>, bool) {
+    let mut world = World::default();
+    let before = format!("{:?}", world.interface);
+    let (log, stack) = run(
+        &mut world,
+        vec![
+            int(42),
+            s(text),
+            Op::Const(Value::Float(value)),
+            int(id),
+            int(kind),
+            s(name),
+            Op::Action {
+                command: UPDATE_ONLINE_STATISTIC,
+                args: 5,
+            },
+            int(43),
+            Op::Retn,
+        ],
+    );
+    let unchanged = log.is_empty() && format!("{:?}", world.interface) == before;
+    (stack, unchanged)
+}
+
+/// `ForScript_UpdateOnlineStatistic` (0x0047F5F0) does nothing with the online layer off (0x0047F62C: its byte +0xDE is 0,
+/// JZ to the epilogue), as without an online service: no state changes, whatever the name's and the text's lengths (the
+/// cuts to 64 and 255 characters are behind the gate) or the type.
+#[test]
+fn update_online_statistic_without_an_online_service_changes_nothing() {
+    let long_name = "n".repeat(65);
+    let long_text = "t".repeat(256);
+    for (name, kind, text) in [
+        ("STAT", 1, "text"),
+        ("", 0, ""),
+        (long_name.as_str(), 2, long_text.as_str()),
+        ("STAT", 5, "text"),
+    ] {
+        let (_, unchanged) = update_online_statistic(name, kind, 7, 1.5, text);
+        assert!(unchanged, "{name:?} {kind} {text:?}");
+    }
+}
+
+/// The script command (handler `ScriptCommand::UPDATESTAT` 0x00651EC0) takes its five arguments (the name, two ints, the
+/// float, the text), discards the function's answer (0x00652005, then XOR EAX,EAX at 0x00652028) and pushes nothing: the
+/// value below them stays and the script runs on.
+#[test]
+fn update_online_statistic_takes_five_arguments_and_returns_nothing() {
+    assert_eq!(super::functions::arity(UPDATE_ONLINE_STATISTIC), Some(5));
+    let (stack, _) = update_online_statistic("STAT", 1, 7, 1.5, "text");
     assert_eq!(stack, [Value::Int(42), Value::Int(43)]);
 }
