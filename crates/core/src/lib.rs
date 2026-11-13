@@ -36,6 +36,7 @@ mod creature_update;
 pub mod drive;
 pub mod ec_string;
 mod effects;
+pub mod emitter;
 pub mod end_shared;
 pub mod geodesic;
 pub mod grid_cell;

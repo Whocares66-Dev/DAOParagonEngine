@@ -1,0 +1,375 @@
+//! An emitter's births a step (`GraphicsStructures::ObjectNodeEmitter::ComputeSpawnCount`, 0x0053EC80), as a pure rule:
+//! how many particles it spawns, from its kind, its birth rate and range, its carry and its burst's arming.
+
+/// The draws the spawn count makes, on the emitter's stream (0x00C31994).
+pub trait SpawnDraws {
+    /// `RandomSignedUnitFloat` (0x0053DF30): -1 to 1.
+    fn signed_unit(&mut self) -> f32;
+    /// `RandomUnitFloat` (0x0053DEF0): 0 to 1.
+    fn unit(&mut self) -> f32;
+}
+
+/// What the spawn count reads of its emitter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpawnRates {
+    /// The emitter's kind (+0x414): 0 at its birth rate, 1 a burst; any other spawns nothing.
+    pub kind: u32,
+    /// Births by the metre moved, not by the second (the blueprint's +0x130 bit 4).
+    pub per_metre: bool,
+    /// The birth rate (+0x33C).
+    pub birth_rate: f32,
+    /// The birth rate's range (+0x340).
+    pub birth_rate_range: f32,
+}
+
+/// 2^32, added to a negative count read as unsigned (the float at 0x00AE095C).
+const UNSIGNED_SPAN: f64 = 4_294_967_296.0;
+
+/// `CVTTSS2SI`: truncated toward zero, and a NaN or a value out of the `i32` range the indefinite integer, `i32::MIN`.
+fn cvttss2si(x: f32) -> i32 {
+    if x.is_nan() || !(-2_147_483_648.0..2_147_483_648.0).contains(&x) {
+        i32::MIN
+    } else {
+        x as i32
+    }
+}
+
+/// `GraphicsStructures::ObjectNodeEmitter::ComputeSpawnCount` (0x0053EC80): the particles an emitter spawns this step,
+/// `movement` being its move over the step and `dt` the step (a negative one taken as 0).
+///
+/// - A burst (kind 1) armed by an event spawns `rate + signed * range`, truncated, and is disarmed; unarmed, or of a
+///   kind other than 0 or 1, nothing, the carry untouched.
+/// - Kind 0 with a birth rate of 0 or less (or NaN) spawns nothing and clears the carry (0x0053EE0D).
+/// - By the metre: the carry gains the move's length, a rate `rate + signed * range` is drawn and, above 0, the carry
+///   times it is spawned, truncated, and the carry loses what was spawned over the rate; at 0 or less nothing.
+/// - By the second with a range: `(rate + signed * range) * dt` spawns that many, truncated, at 1 or more; below 1,
+///   one with that chance (`unit` at or under it).
+/// - By the second with no range: the carry gains `dt` and the carry times the rate is spawned, truncated; once any
+///   is, the carry is cleared, remainder and all.
+///
+/// The count is the exe's `int`: a NaN or overflowing product gives `i32::MIN`. `Math::FastSqrt` (0x0052CFF0) is
+/// `RSQRTSS` with one Newton step, the processor's estimate and so a few ulps from the exact root, which is used here;
+/// the x87's chains are kept in `f64`, rounded where the exe stores a float.
+pub fn compute_spawn_count(
+    rates: &SpawnRates,
+    carry: &mut f32,
+    armed: &mut bool,
+    movement: [f32; 3],
+    dt: f32,
+    draws: &mut impl SpawnDraws,
+) -> i32 {
+    let dt = if dt < 0.0 { 0.0 } else { dt };
+    let rate = rates.birth_rate;
+    let range = rates.birth_rate_range;
+    let drawn = |s: f32| f64::from(s) * f64::from(range) + f64::from(rate);
+    match rates.kind {
+        0 => {}
+        1 if *armed => {
+            let s = draws.signed_unit();
+            *armed = false;
+            return cvttss2si(drawn(s) as f32);
+        }
+        _ => return 0,
+    }
+    // 0x0053ECAB: a NaN rate falls with one of 0 or less.
+    if !(rate > 0.0) {
+        *carry = 0.0;
+        return 0;
+    }
+    if rates.per_metre {
+        let [x, y, z] = movement;
+        let squared = (f64::from(z) * f64::from(z) + f64::from(x) * f64::from(x) + f64::from(y) * f64::from(y)) as f32;
+        // FastSqrt answers 0 at 0 or less; a sum of squares is never below 0.
+        let length = if squared > 0.0 || squared.is_nan() {
+            squared.sqrt()
+        } else {
+            0.0
+        };
+        *carry = length + *carry;
+        let r = drawn(draws.signed_unit()) as f32;
+        // 0x0053ED2E: 0 or less, or NaN, spawns nothing and keeps the carry.
+        if !(r > 0.0) {
+            return 0;
+        }
+        let n = cvttss2si((f64::from(*carry) * f64::from(r)) as f32);
+        let spawned = if n < 0 {
+            f64::from(n) + UNSIGNED_SPAN
+        } else {
+            f64::from(n)
+        };
+        *carry = (f64::from(*carry) - spawned / f64::from(r)) as f32;
+        return n;
+    }
+    // 0x0053ED81: a range of exactly 0 takes the carry; any other, NaN too, draws.
+    if range != 0.0 || range.is_nan() {
+        let x = (drawn(draws.signed_unit()) * f64::from(dt)) as f32;
+        // 0x0053EDA9: 1 or more, or NaN, is truncated.
+        if !(x < 1.0) {
+            return cvttss2si(x);
+        }
+        return if x < draws.unit() { 0 } else { 1 };
+    }
+    *carry = (f64::from(*carry) + f64::from(dt)) as f32;
+    let n = cvttss2si((f64::from(*carry) * f64::from(rate)) as f32);
+    if n != 0 {
+        *carry = 0.0;
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The draws given in order, and how many of each were made.
+    #[derive(Default)]
+    struct Draws {
+        signed: Vec<f32>,
+        unit: Vec<f32>,
+        signed_made: usize,
+        unit_made: usize,
+    }
+
+    impl SpawnDraws for Draws {
+        fn signed_unit(&mut self) -> f32 {
+            self.signed_made += 1;
+            self.signed[self.signed_made - 1]
+        }
+
+        fn unit(&mut self) -> f32 {
+            self.unit_made += 1;
+            self.unit[self.unit_made - 1]
+        }
+    }
+
+    fn rates(kind: u32, per_metre: bool, birth_rate: f32, birth_rate_range: f32) -> SpawnRates {
+        SpawnRates {
+            kind,
+            per_metre,
+            birth_rate,
+            birth_rate_range,
+        }
+    }
+
+    #[test]
+    fn an_armed_burst_spawns_its_drawn_rate_truncated_and_is_disarmed() {
+        let mut draws = Draws {
+            signed: vec![0.75],
+            ..Default::default()
+        };
+        let (mut carry, mut armed) = (0.3, true);
+        let n = compute_spawn_count(
+            &rates(1, false, 5.0, 2.0),
+            &mut carry,
+            &mut armed,
+            [0.0; 3],
+            0.5,
+            &mut draws,
+        );
+        assert_eq!(n, 6);
+        assert!(!armed);
+        assert_eq!(carry, 0.3);
+        assert_eq!((draws.signed_made, draws.unit_made), (1, 0));
+    }
+
+    #[test]
+    fn an_unarmed_burst_or_another_kind_spawns_nothing_and_changes_nothing() {
+        for (kind, was_armed) in [(1, false), (2, true), (7, false)] {
+            let mut draws = Draws::default();
+            let (mut carry, mut armed) = (0.3, was_armed);
+            let n = compute_spawn_count(
+                &rates(kind, false, 5.0, 2.0),
+                &mut carry,
+                &mut armed,
+                [1.0; 3],
+                0.5,
+                &mut draws,
+            );
+            assert_eq!(n, 0);
+            assert_eq!(carry, 0.3);
+            assert_eq!(armed, was_armed);
+            assert_eq!((draws.signed_made, draws.unit_made), (0, 0));
+        }
+    }
+
+    #[test]
+    fn a_rate_of_zero_or_less_or_nan_spawns_nothing_and_clears_the_carry() {
+        for rate in [0.0, -1.0, f32::NAN] {
+            for per_metre in [false, true] {
+                let mut draws = Draws::default();
+                let (mut carry, mut armed) = (0.3, false);
+                let n = compute_spawn_count(
+                    &rates(0, per_metre, rate, 1.0),
+                    &mut carry,
+                    &mut armed,
+                    [3.0, 4.0, 0.0],
+                    0.5,
+                    &mut draws,
+                );
+                assert_eq!(n, 0);
+                assert_eq!(carry, 0.0);
+                assert_eq!((draws.signed_made, draws.unit_made), (0, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_negative_step_is_taken_as_zero() {
+        let mut draws = Draws::default();
+        let (mut carry, mut armed) = (0.5, false);
+        let n = compute_spawn_count(
+            &rates(0, false, 1.0, 0.0),
+            &mut carry,
+            &mut armed,
+            [0.0; 3],
+            -1.0,
+            &mut draws,
+        );
+        assert_eq!(n, 0);
+        assert_eq!(carry, 0.5);
+    }
+
+    #[test]
+    fn by_the_metre_the_carry_gains_the_move_and_loses_what_is_spawned_over_the_rate() {
+        let mut draws = Draws {
+            signed: vec![0.0],
+            ..Default::default()
+        };
+        let (mut carry, mut armed) = (0.25, false);
+        // 0.25 + 5 metres at 2 a metre: 10.5, so 10, and 5.25 - 10 / 2 = 0.25 kept.
+        let n = compute_spawn_count(
+            &rates(0, true, 2.0, 1.0),
+            &mut carry,
+            &mut armed,
+            [3.0, 4.0, 0.0],
+            0.5,
+            &mut draws,
+        );
+        assert_eq!(n, 10);
+        assert_eq!(carry, 0.25);
+        assert_eq!((draws.signed_made, draws.unit_made), (1, 0));
+    }
+
+    #[test]
+    fn by_the_metre_a_drawn_rate_of_zero_or_less_spawns_nothing_and_keeps_the_gained_carry() {
+        for s in [-0.5, -1.0] {
+            let mut draws = Draws {
+                signed: vec![s],
+                ..Default::default()
+            };
+            let (mut carry, mut armed) = (0.25, false);
+            let n = compute_spawn_count(
+                &rates(0, true, 1.0, 2.0),
+                &mut carry,
+                &mut armed,
+                [3.0, 4.0, 0.0],
+                0.5,
+                &mut draws,
+            );
+            assert_eq!(n, 0);
+            assert_eq!(carry, 5.25);
+        }
+    }
+
+    #[test]
+    fn by_the_second_with_a_range_one_or_more_is_truncated_with_no_second_draw() {
+        let mut draws = Draws {
+            signed: vec![0.5, 0.5],
+            ..Default::default()
+        };
+        let (mut carry, mut armed) = (0.0, false);
+        // (10 + 0.5 * 4) * 0.25 = 3; (10 + 0.5 * 4) * 0.375 = 4.5.
+        let n = compute_spawn_count(
+            &rates(0, false, 10.0, 4.0),
+            &mut carry,
+            &mut armed,
+            [0.0; 3],
+            0.25,
+            &mut draws,
+        );
+        assert_eq!(n, 3);
+        let n = compute_spawn_count(
+            &rates(0, false, 10.0, 4.0),
+            &mut carry,
+            &mut armed,
+            [0.0; 3],
+            0.375,
+            &mut draws,
+        );
+        assert_eq!(n, 4);
+        assert_eq!((draws.signed_made, draws.unit_made), (2, 0));
+    }
+
+    #[test]
+    fn by_the_second_with_a_range_below_one_spawns_one_when_at_or_over_the_unit_draw() {
+        // (2 + 0 * 1) * 0.25 = 0.5 against draws of 0.5, 0.25 and 0.75.
+        for (u, expected) in [(0.5, 1), (0.25, 1), (0.75, 0)] {
+            let mut draws = Draws {
+                signed: vec![0.0],
+                unit: vec![u],
+                ..Default::default()
+            };
+            let (mut carry, mut armed) = (0.0, false);
+            let n = compute_spawn_count(
+                &rates(0, false, 2.0, 1.0),
+                &mut carry,
+                &mut armed,
+                [0.0; 3],
+                0.25,
+                &mut draws,
+            );
+            assert_eq!(n, expected);
+            assert_eq!((draws.signed_made, draws.unit_made), (1, 1));
+        }
+    }
+
+    #[test]
+    fn by_the_second_with_a_range_the_carry_is_untouched() {
+        for (s, u) in [(0.5, 0.0), (0.0, 0.75), (0.0, 0.25)] {
+            let mut draws = Draws {
+                signed: vec![s],
+                unit: vec![u],
+                ..Default::default()
+            };
+            let (mut carry, mut armed) = (0.3, false);
+            compute_spawn_count(
+                &rates(0, false, 2.0, 1.0),
+                &mut carry,
+                &mut armed,
+                [3.0, 4.0, 0.0],
+                0.25,
+                &mut draws,
+            );
+            assert_eq!(carry, 0.3);
+        }
+    }
+
+    #[test]
+    fn by_the_second_with_no_range_the_carry_spawns_and_is_cleared_once_any_is() {
+        let mut draws = Draws::default();
+        let (mut carry, mut armed) = (0.0, false);
+        // 0.125 * 4 = 0.5: none, the carry kept.
+        let n = compute_spawn_count(
+            &rates(0, false, 4.0, 0.0),
+            &mut carry,
+            &mut armed,
+            [0.0; 3],
+            0.125,
+            &mut draws,
+        );
+        assert_eq!(n, 0);
+        assert_eq!(carry, 0.125);
+        // 0.375 * 4 = 1.5: one, and the half's remainder dropped with the carry.
+        let n = compute_spawn_count(
+            &rates(0, false, 4.0, 0.0),
+            &mut carry,
+            &mut armed,
+            [0.0; 3],
+            0.25,
+            &mut draws,
+        );
+        assert_eq!(n, 1);
+        assert_eq!(carry, 0.0);
+        assert_eq!((draws.signed_made, draws.unit_made), (0, 0));
+    }
+}

@@ -81,6 +81,17 @@ impl Lcg {
     }
 }
 
+/// The spawn count's draws (0x0053EC80): `RandomSignedUnitFloat` (0x0053DF30) and `RandomUnitFloat` (0x0053DEF0, rand / 32767).
+impl paragon_core::emitter::SpawnDraws for Lcg {
+    fn signed_unit(&mut self) -> f32 {
+        self.signed()
+    }
+
+    fn unit(&mut self) -> f32 {
+        self.u()
+    }
+}
+
 /// An emitter's live values: the blueprint's, as the clips' channels set them (a key replaces
 /// the value: the wisp's duration keys its model's own). Angles in radians.
 #[derive(Clone, Debug)]

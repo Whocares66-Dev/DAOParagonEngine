@@ -9,6 +9,7 @@ use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, 
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
+use paragon_core::emitter::{SpawnRates, compute_spawn_count};
 use paragon_core::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
@@ -240,42 +241,21 @@ pub(crate) fn step_emitter(
     // The spawn count (0x0053EC80).
     let from = Vec3::from(previous.translation);
     let to = Vec3::from(now.translation);
-    let count = if emitter.kind == 1 {
-        if sim.armed {
-            sim.armed = false;
-            (live.birth_rate + random.signed() * live.birth_rate_range).max(0.0) as usize
-        } else {
-            0
-        }
-    } else if live.birth_rate <= 0.0 {
-        sim.carry = 0.0;
-        0
-    } else if emitter.birth_rate_per_meter {
-        sim.carry += (to - from).length();
-        let r = live.birth_rate + random.signed() * live.birth_rate_range;
-        if r > 0.0 {
-            let n = (sim.carry * r).floor();
-            sim.carry -= n / r;
-            n as usize
-        } else {
-            0
-        }
-    } else if live.birth_rate_range == 0.0 {
-        // The remainder is dropped once any is born, as the engine drops it.
-        sim.carry += h;
-        let n = (sim.carry * live.birth_rate).floor();
-        if n > 0.0 {
-            sim.carry = 0.0;
-        }
-        n as usize
-    } else {
-        let x = (live.birth_rate + random.signed() * live.birth_rate_range) * h;
-        if x >= 1.0 {
-            x as usize
-        } else {
-            usize::from(random.unit() <= x)
-        }
-    };
+    // A negative count spawns none here.
+    let count = compute_spawn_count(
+        &SpawnRates {
+            kind: emitter.kind,
+            per_metre: emitter.birth_rate_per_meter,
+            birth_rate: live.birth_rate,
+            birth_rate_range: live.birth_rate_range,
+        },
+        &mut sim.carry,
+        &mut sim.armed,
+        (to - from).to_array(),
+        h,
+        random,
+    )
+    .max(0) as usize;
     // Born on the owner's shapes (0x005420F0): the births, unchanged in number, split over the shapes by volume, each
     // shape's share carried between steps. A spawn volume wins; without shapes the emitter emits where it is.
     let attach = emitter
