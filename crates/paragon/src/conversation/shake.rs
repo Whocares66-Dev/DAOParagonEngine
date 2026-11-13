@@ -110,7 +110,8 @@ fn fractal(
                 coarse[j] = (before[j - 1] * QUARTER + before[j] * HALF + before[j + 1] * QUARTER) as f32;
             }
             coarse[0] = (before[0] * THREE_QUARTERS + before[1] * QUARTER) as f32;
-            coarse[size - 1] = (before[size - 2] * QUARTER + before[size - 1] * THREE_QUARTERS) as f32;
+            let last = size - 1;
+            coarse[last] = (before[last - 1] * QUARTER + before[last] * THREE_QUARTERS) as f32;
         }
         let period_wide = f64::from(period);
         for (k, out) in table.iter_mut().enumerate() {
