@@ -31,7 +31,6 @@ use paragon_core::animation::body_overlay::{
     Applied, COMBAT_TREES_BLEND, ChestItem, MODE_MAX, Slot0, WeightRequests, slot0_weight, slot1_weight,
 };
 use paragon_core::animation::clip_set::WeightTween;
-use std::time::Duration;
 
 /// anim_base row 99, the overlay.
 pub const ROW: i32 = 99;
@@ -94,8 +93,7 @@ impl BodyOverlay {
                     let _ = weight;
                     // A negative blend is the animation's own, which this keeps to what slot 0's just began.
                     if blend >= 0.0 || !faded {
-                        self.tween
-                            .set_linear(self.requests.combined(), Duration::from_secs_f32(blend.max(0.0)));
+                        self.tween.set_weight(self.requests.combined(), blend);
                     }
                     faded = true;
                 }
@@ -117,8 +115,7 @@ impl BodyOverlay {
             self.tween = WeightTween::at(0.0);
             // Both slots are filed by now: the weight is what they give together.
             let _ = weight;
-            self.tween
-                .set_linear(self.requests.combined(), Duration::from_secs_f32(blend.max(0.0)));
+            self.tween.set_weight(self.requests.combined(), blend);
         }
     }
 }

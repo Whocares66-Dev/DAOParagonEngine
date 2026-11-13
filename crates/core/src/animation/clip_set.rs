@@ -35,6 +35,10 @@ enum Shape {
     },
 }
 
+/// The blend code that sets a weight at once (`ModelAnimationTree::SetWeight` 0x00813740): the float -1.0 at 0x00AE2E00,
+/// loaded at 0x00813799.
+pub const BLEND_IMMEDIATE: f32 = -1.0;
+
 /// The 3.0 of mode 2's smoothstep, the double at 0x00AF0C38 (`Update` 0x00815451).
 const SMOOTHSTEP_THREE: f32 = 3.0;
 
@@ -54,6 +58,16 @@ impl WeightTween {
     /// `SetImmediate`.
     pub fn set_immediate(&mut self, value: f32) {
         *self = Self::at(value);
+    }
+
+    /// `ModelAnimationTree::SetWeight` (0x00813740), on the node's entry's tween: a blend of [`BLEND_IMMEDIATE`] is
+    /// `SetImmediate` (the compare at 0x008137A3, the call at 0x008137B8); any other is `SetLinear` over `blend` seconds.
+    pub fn set_weight(&mut self, target: f32, blend: f32) {
+        if blend == BLEND_IMMEDIATE {
+            self.set_immediate(target);
+        } else {
+            self.set_linear(target, Duration::from_secs_f32(blend.max(0.0)));
+        }
     }
 
     /// `SetLinear`: a target already reached is `SetImmediate`; a zero length (blend code -1.0 in the callers, which choose
@@ -295,6 +309,38 @@ mod tests {
         assert_eq!(t.weight(), 1.0);
         t.set_linear(1.0, Duration::from_secs(1));
         assert_eq!(t.update(0.1), 1.0);
+    }
+
+    /// `ModelAnimationTree::SetWeight` 0x00813740: a blend of -1.0 is `SetImmediate` (0x008137B8): the weight is the target at
+    /// once and stays there.
+    #[test]
+    fn set_weight_at_the_immediate_blend_is_at_once() {
+        let mut t = WeightTween::at(0.0);
+        t.set_weight(0.7, BLEND_IMMEDIATE);
+        assert_eq!(t.weight(), 0.7);
+        assert_eq!(t.update(1.0), 0.7);
+    }
+
+    /// Any other blend is `SetLinear` (the JP at 0x008137AC): from the weight it has, toward the target over the blend.
+    #[test]
+    fn set_weight_at_another_blend_is_linear() {
+        let mut t = WeightTween::at(0.0);
+        t.set_weight(1.0, 1.0);
+        assert_eq!(t.weight(), 0.0);
+        assert!((t.update(0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(t.update(0.5), 1.0);
+    }
+
+    /// The immediate blend replaces a fade under way: the weight is the target and the old fade does not carry on.
+    #[test]
+    fn set_weight_at_the_immediate_blend_ends_a_fade_under_way() {
+        let mut t = WeightTween::at(0.0);
+        t.set_weight(1.0, 1.0);
+        t.update(0.25);
+        t.set_weight(0.0, BLEND_IMMEDIATE);
+        assert_eq!(t.weight(), 0.0);
+        assert_eq!(t.update(1.0), 0.0);
+        assert!(t.is_out());
     }
 
     /// The shares weigh against the main clip's, the overrides against what the base clips total.
