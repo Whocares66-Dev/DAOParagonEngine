@@ -3114,6 +3114,63 @@ mod tests {
         assert_eq!(region.sounds.len(), 1);
     }
 
+    /// `CCTriggerAudioVolume::SaveToStruct` (0x0079A600) writes the reverb region's struct first (0x0079A450 at 0x0079A609):
+    /// a sounds region the audio host alone holds is saved with a trigger's fields, its tag, place, orientation and Active
+    /// flag, and its preset (16108).
+    #[test]
+    fn a_sounds_region_saves_a_triggers_fields_and_its_preset() {
+        let region = saved_sounds_region(Vec::new());
+        assert_eq!(region.kind, "TRAV");
+        assert_eq!(region.tag, "sounds_region");
+        assert_eq!(region.position, [10.0, 10.0, 0.0]);
+        assert_eq!(region.orientation, [0.0, 0.0, 0.0, 1.0]);
+        assert!(region.active);
+        assert_eq!(region.reverb.as_deref(), Some("cave"));
+    }
+
+    /// The preset and then the sound list (0x00799B90 at 0x0079A611) are written into the one struct (blockRef, EDI, passed
+    /// to both): a sounds region the script world saved keeps its trigger fields, and the same struct gains the preset and
+    /// the sounds, with no second struct made for it.
+    #[test]
+    fn a_sounds_regions_trigger_fields_preset_and_sounds_share_one_struct() {
+        let mut area = audio_area();
+        area.triggers.truncate(1);
+        area.triggers[0].sounds = vec![
+            daolib_sys::AreaSound {
+                tag: "first".into(),
+                ..Default::default()
+            },
+            daolib_sys::AreaSound {
+                tag: "second".into(),
+                ..Default::default()
+            },
+        ];
+        let mut host = bevy::ecs::world::World::new();
+        host.insert_resource(crate::world::level::AreaToShow(Some(area)));
+        let now = AudioNow::of(&host).expect("an area is shown");
+        let mut saved = SavedArea {
+            tag: "tst100ar_audio".into(),
+            triggers: vec![SavedTrigger {
+                id: 0x7F00_0001,
+                kind: "TRGR".into(),
+                tag: "sounds_region".into(),
+                position: [10.0, 10.0, 0.0],
+                event_script: "trg_region".into(),
+                active: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        now.apply(&mut saved);
+        assert_eq!(saved.triggers.len(), 1, "one struct for the region");
+        let t = &saved.triggers[0];
+        assert_eq!((t.id, t.event_script.as_str()), (0x7F00_0001, "trg_region"));
+        assert_eq!(t.kind, "TRAV");
+        assert_eq!(t.reverb.as_deref(), Some("cave"));
+        let tags: Vec<&str> = t.sounds.iter().map(|s| s.tag.as_str()).collect();
+        assert_eq!(tags, ["first", "second"]);
+    }
+
     /// A region with no sound objects resizes the list to 0 and writes nothing into it (0x00799BC9 skips the loop).
     #[test]
     fn a_sounds_region_without_sounds_saves_an_empty_list() {
