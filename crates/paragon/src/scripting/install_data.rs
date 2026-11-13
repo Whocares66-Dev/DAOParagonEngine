@@ -591,12 +591,23 @@ impl paragon_core::Data for InstallData<'_> {
     /// and VarTable (its name, a LocString, not read yet).
     fn item_template(&self, resref: &str) -> Option<paragon_core::ItemTemplate> {
         let name = format!("{resref}.uti");
-        let file = self
-            .install
-            .read(&name)
-            .and_then(|b| daolib_sys::Item::parse(&b))
-            .ok()?;
+        let bytes = self.install.read(&name).ok()?;
+        let file = daolib_sys::Item::parse(&bytes).ok()?;
         let int = |field| file.int(field).map(|v| v as i32);
+        // The on-hit property's two ints, which the typed view has no field for, by the generic reading (as the worn
+        // items' body tints, creature/character.rs), with the defaults of the load's reads: 200000 (`PUSH 0x30d40` at
+        // 0x00757626) and 0 (`PUSH 0x0` at 0x0075763D).
+        let generic = daolib_sys::Gff3::parse(&bytes).ok();
+        let on_hit = |label, default| {
+            generic
+                .as_ref()
+                .and_then(|g| g.int(label))
+                .map_or(default, |v| v as i32)
+        };
+        let on_hit = (
+            on_hit("OnHitEffectID", paragon_core::NO_ON_HIT_PROPERTY),
+            on_hit("OnHitPower", 0),
+        );
         // Each entry's PropertyID and PropertyPower read with the default -1 (`PUSH -0x1` at 0x0075775E and 0x00757776 in
         // `CCItem::ReadFields` 0x007572D0): an entry without either is passed over by the load (0x007577A0).
         let properties: Vec<(i32, i32)> = file
@@ -625,6 +636,7 @@ impl paragon_core::Data for InstallData<'_> {
                 .map(|t| t.locals)
                 .unwrap_or_default(),
             properties,
+            on_hit,
             crafting_recipe: int(ItemInt::CraftingRecipeID).unwrap_or(0),
             sub_group: int(ItemInt::InvSubgroup).unwrap_or(0),
         })

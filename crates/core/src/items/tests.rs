@@ -4218,6 +4218,43 @@ fn a_template_load_adds_its_properties_but_the_ones_with_a_minus_one_or_a_repeat
     assert_eq!(i.props.powers, [2, 0, 1]);
 }
 
+/// The on-hit id and power are one more property after the list's (0x007577D3) where the id is not 200000 and the power
+/// is above 0 (0x00757657, 0x0075766D); else none is added for them.
+#[test]
+fn a_template_load_adds_the_on_hit_property_last_where_it_has_an_id_and_a_power_above_zero() {
+    use crate::items::NO_ON_HIT_PROPERTY;
+    let of = |on_hit| {
+        let i = ItemData::of(&ItemTemplate {
+            properties: vec![(1, 2), (5, 0)],
+            on_hit,
+            ..plain_template()
+        });
+        (i.props.properties, i.props.powers, i.props.property_effects)
+    };
+    assert_eq!(of((9, 3)), (vec![1, 5, 9], vec![2, 0, 3], vec![-1; 3]));
+    let none = (vec![1, 5], vec![2, 0], vec![-1; 2]);
+    assert_eq!(of((NO_ON_HIT_PROPERTY, 3)), none);
+    assert_eq!(of((9, 0)), none);
+    assert_eq!(of((9, -1)), none);
+    assert_eq!(of((NO_ON_HIT_PROPERTY, 0)), none);
+}
+
+/// The on-hit property goes through `AddProperty` as the list's do (0x007577D3): an id the list gave is refused, and the
+/// load has no -1 test for it (an id of -1 with a power above 0 is added, where a list's entry of that id is not).
+#[test]
+fn a_template_load_refuses_an_on_hit_property_the_list_gave_and_does_not_test_it_for_minus_one() {
+    let of = |on_hit| {
+        let i = ItemData::of(&ItemTemplate {
+            properties: vec![(1, 2), (-1, 4)],
+            on_hit,
+            ..plain_template()
+        });
+        (i.props.properties, i.props.powers)
+    };
+    assert_eq!(of((1, 8)), (vec![1], vec![2]));
+    assert_eq!(of((-1, 8)), (vec![1, -1], vec![2, 8]));
+}
+
 /// AbilityID is read over the item's 200000 (`InitDefaults` 0x00752ECC) and a negative one made 200000 (0x007575ED,
 /// 0x007575EF); any other is kept.
 #[test]

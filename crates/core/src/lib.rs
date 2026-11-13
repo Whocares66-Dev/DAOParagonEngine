@@ -247,10 +247,10 @@ pub use items::loot::{
 };
 pub use items::saved::{Holding, SavedItem, position_to_location, restore_item};
 pub use items::{
-    GuiItemMove, ItemData, ItemProps, ItemTemplate, PropertyVfx, SLOT_MAIN, SLOT_OFFHAND, TemplateItem, TemplateItems,
-    destroy_item, drop_item_gui, equip_item, equip_item_gui, equip_sound_row, give_placeable_items,
-    give_template_items, make_ammo, move_lone_off_hands, repair_item_gui, shot_fired, switch_weapon_set, unequip_item,
-    unequip_item_gui, unequip_sound_row,
+    GuiItemMove, ItemData, ItemProps, ItemTemplate, NO_ON_HIT_PROPERTY, PropertyVfx, SLOT_MAIN, SLOT_OFFHAND,
+    TemplateItem, TemplateItems, destroy_item, drop_item_gui, equip_item, equip_item_gui, equip_sound_row,
+    give_placeable_items, give_template_items, make_ammo, move_lone_off_hands, repair_item_gui, shot_fired,
+    switch_weapon_set, unequip_item, unequip_item_gui, unequip_sound_row,
 };
 pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{

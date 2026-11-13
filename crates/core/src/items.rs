@@ -145,6 +145,10 @@ pub(crate) const EQUIP_EVENT_FLAG: u32 = 0x80;
 const OPTION_BACKPACK: i32 = 0;
 const OPTION_EQUIPPED: i32 = 2;
 
+/// The on-hit property id of a template that has none: the default of the template load's read (`PUSH 0x30d40` at
+/// 0x00757626 in `CCItem::ReadFields` 0x007572D0) and the id it adds no property for (`CMP EBX, 0x30d40` at 0x00757657).
+pub const NO_ON_HIT_PROPERTY: i32 = 200_000;
+
 /// An item template (`.uti`) as an item is made from it.
 #[derive(Clone, Debug, Default)]
 pub struct ItemTemplate {
@@ -172,6 +176,13 @@ pub struct ItemTemplate {
     pub locals: Locals,
     /// Its PropertiesList: (PropertyID, PropertyPower), a row of itemprps and its power.
     pub properties: Vec<(i32, i32)>,
+    /// Its OnHitEffectID and OnHitPower, the two ints the template load reads after CraftingRecipeID (0x00757638 with
+    /// the default 200000, 0x00757652 with the default 0) and adds as one more property after the list's
+    /// (`ItemData::of`). INFERRED: the labels, which are data (0x00B1C840, 0x00B1C834) and not in the load's code; they are
+    /// the two ints of the `.uti` schema (DAOLib `Gff3Schema.cpp`, in every item template of the install) the load reads
+    /// by no other label, and their lengths fit the exe's string table between `PropertiesList` (0x00B1C824, 16 bytes
+    /// before 0x00B1C834) and `CraftingRecipeID` (0x00B1C850): 12 bytes for `OnHitPower`, 16 for `OnHitEffectID`.
+    pub on_hit: (i32, i32),
     /// Its CraftingRecipeID: a recipe's row of crafting_recipes (the template load 0x007572D0 reads it at 0x0075760F
     /// into the item's +0x670, the data tree's `RecipeID`; DAOLib dev/ITEMS.md, 806d525; 0 where the template has none).
     pub crafting_recipe: i32,
@@ -308,8 +319,13 @@ impl ItemData {
         // item has. The load adds every entry whose id and power are not -1 (0x007577A0): a power of 0 stays, as the origins'
         // armour's ignore-requirements property (10000, power 0) has it. The command's own filter (an id and a power above 0)
         // is not the load's.
+        // After the list's entries the load adds one more property, the template's on-hit id and power, where the id is
+        // not 200000 and the power is above 0 (0x00757657, 0x0075766D), through the same appender (0x007577D3), with no
+        // -1 test of its own. It does so inside the PropertiesList's branch (0x0075768E): every item template of the
+        // install has the list, so a template without one is not told apart here.
         let mut properties: Vec<(i32, i32)> = Vec::new();
-        for p in t.properties.iter().filter(|p| p.0 != -1 && p.1 != -1) {
+        let on_hit = (t.on_hit.0 != NO_ON_HIT_PROPERTY && t.on_hit.1 > 0).then_some(t.on_hit);
+        for p in t.properties.iter().filter(|p| p.0 != -1 && p.1 != -1).chain(&on_hit) {
             if !properties.iter().any(|q| q.0 == p.0) {
                 properties.push(*p);
             }

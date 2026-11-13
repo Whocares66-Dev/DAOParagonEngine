@@ -77,7 +77,19 @@ impl Functions<'_> {
         self.data?.m2da_float(BITM_BASE, column, base, "")
     }
 
-    /// Makes an item from its template, held by no one; none where there is no such template.
+    /// Makes an item from its template, held by no one; none where there is no such template. The template's fields are
+    /// the item's as `CCItem::ReadFields` (0x007572D0) reads them (`ItemData::of`). Left of that load:
+    /// - where bitm_base is not there or has no row for the base item it stops after Description and InvSubgroup and
+    ///   answers 0 (0x0075744B, 0x00757468); what `CCItem::LoadTemplate` (0x00755820) hands on to its callers, whose code
+    ///   says what becomes of such an item, not the load's. Here the item is made with all its fields;
+    /// - Droppable, Stealable (0x00757884, 0x007578A3, default 0) and StackSize (0x007574FE, default the item's own): no
+    ///   item template of the install has the fields (crates/daolib-sys/tests/templates.rs), so the defaults are what is
+    ///   read;
+    /// - Icon, cut at its first '.', into +0x48C (0x00757870), and the int into +0x468 (0x007575C7, by the string
+    ///   table's layout `TintOverride`): `ItemTemplate` holds neither: the views read the icon from the template's file
+    ///   (crates/paragon/src/ui/gui.rs), and nothing of core reads +0x468;
+    /// - a template with no PropertiesList, which gets no on-hit property either (0x0075768E): every item template of
+    ///   the install has the list.
     pub(crate) fn make_item(&mut self, resref: &str) -> Option<u32> {
         let resref = resref.to_ascii_lowercase();
         let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
