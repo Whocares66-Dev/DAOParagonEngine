@@ -63,6 +63,10 @@ const HELD_BAND: f32 = 0.02;
 /// same constant).
 const UNIT_SCALE: f64 = 3.051_850_947_599_719_2e-5;
 
+/// 2/32767, the double at 0x00AF7EB8 a gust direction's 15-bit random numbers are scaled by (read at 0x0058698D; the
+/// lamp flicker's `SCALE` is the same constant).
+const SIGNED_SCALE: f64 = 6.103_701_895_199_438e-5;
+
 /// `PhysicsCloth::GetBoundingSphere`'s halving of the bounds' min + max for the centre: the double at 0x00AE70F8
 /// (read at 0x008307FC).
 const BOUNDS_HALF: f32 = 0.5;
@@ -92,9 +96,10 @@ impl ClothRandom {
         ((f64::from(most) - f64::from(least)) * f64::from(unit) + f64::from(least)) as f32
     }
 
-    /// A direction component `r * 6.1037019e-5 - 1` (0x00AF7EB8).
+    /// A gust direction component (`ClothWind::Update` 0x00586983-0x005869EB): the 15 bits times [`SIGNED_SCALE`] in
+    /// double, less 1, rounded to a float once.
     fn signed(&mut self) -> f32 {
-        self.raw() * 6.103_702e-5 - 1.0
+        (f64::from(self.raw()) * SIGNED_SCALE - 1.0) as f32
     }
 }
 
@@ -194,7 +199,12 @@ impl GustTrain {
         }
     }
 
-    /// `ClothWind::Update` (0x00586850).
+    /// `ClothWind::Update` (0x00586850): the time left of the gust or calm and the sample countdown go down by dt; a
+    /// countdown below 0 samples the level (0x00586895-0x005868AB, a NaN does not). Time left below 0 (0x005868B4, a NaN
+    /// is not) ends a gust (no extra strength, the base direction as the targets, no offset, a calm of the interval's
+    /// length) or ends a calm (a gust's strength and length drawn, its offset the normalised random direction times the
+    /// direction change, the targets the base direction plus the offset, normalised). Then the strength's target is the
+    /// extra plus the base, and all four channels advance by dt.
     pub fn update(&mut self, dt: f32, random: &mut ClothRandom) {
         self.left -= dt;
         self.sample_in -= dt;
@@ -215,12 +225,16 @@ impl GustTrain {
             } else {
                 self.extra = random.random_float_in_range(self.block.gust_strength);
                 self.left = random.random_float_in_range(self.block.gust_duration);
-                // The draws r1, r2, r3 go to z, y, x of the axis ratio's vector.
+                // The draws r1, r2, r3 go to z, y, x of the axis ratio's vector (0x0058694D-0x005869FF).
                 let (r1, r2, r3) = (random.signed(), random.signed(), random.signed());
                 let ratio = Vec3::from_array(self.block.gust_axis_ratio);
-                self.offset = (Vec3::new(r3, r2, r1) * ratio).normalize_or_zero();
-                let turned = (self.direction + self.offset * self.block.gust_direction_change).normalize_or_zero();
-                for (channel, value) in self.axes.iter_mut().zip(turned.to_array()) {
+                // Normalised by `Vector3::Normalized` (CALL 0x00451A30 at 0x00586A02: (1, 0, 0) when too short), then
+                // scaled by the direction change and kept so (0x00586A0D-0x00586A2F): the offset a later sample adds.
+                let unit = paragon_core::angle::normalized((Vec3::new(r3, r2, r1) * ratio).to_array());
+                self.offset = Vec3::from_array(unit) * self.block.gust_direction_change;
+                // The base direction plus the offset, normalised likewise (0x00586A32-0x00586A4A).
+                let turned = paragon_core::angle::normalized((self.offset + self.direction).to_array());
+                for (channel, value) in self.axes.iter_mut().zip(turned) {
                     channel.set(value);
                 }
                 self.in_gust = true;
@@ -1020,9 +1034,210 @@ mod tests {
         let mut random = ClothRandom::default();
         train.update(0.016, &mut random);
         assert_eq!(train.direction, Vec3::Y);
-        let turned = (Vec3::Y + train.offset * block().gust_direction_change).normalize();
-        let targets = Vec3::new(train.axes[0].target, train.axes[1].target, train.axes[2].target);
-        assert!((targets - turned).length() < 1e-5, "{targets}");
+        // The offset is kept already scaled by the direction change (0x00586A2F).
+        let turned = paragon_core::angle::normalized((train.offset + Vec3::Y).to_array());
+        assert_eq!(targets_of(&train), turned);
+    }
+
+    fn targets_of(train: &GustTrain) -> [f32; 3] {
+        [train.axes[0].target, train.axes[1].target, train.axes[2].target]
+    }
+
+    /// A gust direction component of the seed `seed` (0x00586983-0x005869EB): the 15 bits times 2/32767 in double, less
+    /// 1, rounded once.
+    fn signed_of(seed: u32) -> f32 {
+        (f64::from((seed >> 16) & 0x7FFF) * SIGNED_SCALE - 1.0) as f32
+    }
+
+    /// A train that has sampled the level and will not sample again for a while.
+    fn sampled(block: ClothWindBlock) -> GustTrain {
+        let mut train = GustTrain::new(block);
+        train.sample_world_wind();
+        train.sample_in = 100.0;
+        train
+    }
+
+    /// 0x00586883-0x005868AB: the countdown goes down by dt; only below 0 is the level sampled and the countdown
+    /// restarted; at 0 or NaN nothing is sampled.
+    #[test]
+    fn the_level_is_sampled_only_below_zero() {
+        let mut train = GustTrain::new(block());
+        let mut random = ClothRandom::default();
+        // No gust, so no offset joins the sample.
+        train.left = 100.0;
+        train.sample_in = 0.5;
+        train.update(0.5, &mut random);
+        assert_eq!(train.sample_in, 0.0);
+        assert_eq!(train.direction, Vec3::ZERO);
+        train.update(0.25, &mut random);
+        assert_eq!(train.sample_in, SAMPLE_INTERVAL);
+        assert_eq!(
+            train.direction.to_array(),
+            paragon_core::angle::normalized(block().world_direction)
+        );
+
+        let mut train = GustTrain::new(block());
+        train.sample_in = f32::NAN;
+        train.update(0.25, &mut random);
+        assert_eq!(train.direction, Vec3::ZERO);
+        assert!(train.sample_in.is_nan());
+    }
+
+    /// 0x005868B4-0x005868BC: time left of exactly 0 or NaN ends nothing: no draw, no switch, the targets kept.
+    #[test]
+    fn a_gust_ends_only_below_zero() {
+        for left in [0.5, f32::NAN] {
+            let mut train = sampled(block());
+            train.left = left;
+            let mut random = ClothRandom(7);
+            train.update(0.5, &mut random);
+            assert_eq!(random.0, 7);
+            assert!(!train.in_gust);
+            assert_eq!((train.extra, train.offset), (0.0, Vec3::ZERO));
+            assert_eq!(targets_of(&train), train.direction.to_array());
+        }
+    }
+
+    /// 0x005868CD-0x0058690F: a gust's end zeroes the extra and the offset, turns the targets back to the base
+    /// direction and draws the calm's length from the interval, one draw.
+    #[test]
+    fn a_gust_ends_in_a_calm() {
+        let block = ClothWindBlock {
+            gust_interval: [0.3, 0.9],
+            ..block()
+        };
+        let mut train = sampled(block);
+        train.in_gust = true;
+        train.extra = 5.0;
+        train.offset = Vec3::new(1.0, 2.0, 3.0);
+        for channel in &mut train.axes {
+            channel.target = 9.0;
+        }
+        let mut random = ClothRandom(7);
+        train.update(0.01, &mut random);
+        assert_eq!(random.0, next_seed(7));
+        assert_eq!(train.left, ClothRandom(7).random_float_in_range([0.3, 0.9]));
+        assert!(!train.in_gust);
+        assert_eq!((train.extra, train.offset), (0.0, Vec3::ZERO));
+        assert_eq!(targets_of(&train), train.direction.to_array());
+    }
+
+    /// 0x00586919-0x00586945: a calm's end draws the gust's strength, then its length, and is in a gust.
+    #[test]
+    fn a_calm_ends_in_a_gust() {
+        let block = ClothWindBlock {
+            gust_strength: [1.0, 3.0],
+            gust_duration: [0.3, 0.9],
+            ..block()
+        };
+        let mut train = sampled(block);
+        let mut random = ClothRandom(7);
+        train.update(0.01, &mut random);
+        let mut expected = ClothRandom(7);
+        assert_eq!(train.extra, expected.random_float_in_range([1.0, 3.0]));
+        assert_eq!(train.left, expected.random_float_in_range([0.3, 0.9]));
+        assert!(train.in_gust);
+        // Three more draws for the direction.
+        assert_eq!(random.0, next_seed(next_seed(next_seed(expected.0))));
+    }
+
+    /// 0x0058694D-0x005869F2: the third draw times the ratio's x, the second its y, the first its z, each draw
+    /// `r * 2/32767 - 1` rounded once.
+    #[test]
+    fn the_gust_direction_takes_the_draws_backwards() {
+        let ratio = [1.0, 0.5, 0.2];
+        let block = ClothWindBlock {
+            gust_axis_ratio: ratio,
+            gust_direction_change: 1.0,
+            ..block()
+        };
+        let mut train = sampled(block);
+        train.update(0.01, &mut ClothRandom(7));
+        let s1 = next_seed(next_seed(next_seed(7)));
+        let (s2, s3) = (next_seed(s1), next_seed(next_seed(s1)));
+        let raw = [
+            signed_of(s3) * ratio[0],
+            signed_of(s2) * ratio[1],
+            signed_of(s1) * ratio[2],
+        ];
+        assert_eq!(train.offset.to_array(), paragon_core::angle::normalized(raw));
+        assert_eq!(signed_of(0), -1.0);
+    }
+
+    /// 0x00586A02-0x00586A2F: the offset is the normalised vector ((1, 0, 0) when too short) times the direction change,
+    /// kept scaled: the next sample adds the scaled offset.
+    #[test]
+    fn the_offset_is_kept_scaled() {
+        let block = ClothWindBlock {
+            gust_axis_ratio: [0.0, 0.0, 0.0],
+            gust_direction_change: 0.5,
+            world_direction: [0.0, 1.0, 0.0],
+            ..block()
+        };
+        let mut train = sampled(block);
+        train.update(0.01, &mut ClothRandom(7));
+        assert_eq!(train.offset, Vec3::new(0.5, 0.0, 0.0));
+        train.sample_world_wind();
+        assert_eq!(
+            train.direction.to_array(),
+            paragon_core::angle::normalized([0.5, 1.0, 0.0])
+        );
+    }
+
+    /// 0x00586A32-0x00586A79: the targets are the base direction plus the offset, normalised by `Vector3::Normalized`:
+    /// a sum that vanishes gives (1, 0, 0).
+    #[test]
+    fn the_gust_targets_are_the_turned_direction() {
+        let block = ClothWindBlock {
+            gust_axis_ratio: [0.0, 0.0, 0.0],
+            gust_direction_change: 1.0,
+            world_direction: [-1.0, 0.0, 0.0],
+            ..block()
+        };
+        let mut train = sampled(block);
+        assert_eq!(train.direction, Vec3::NEG_X);
+        train.update(0.01, &mut ClothRandom(7));
+        assert_eq!(train.offset, Vec3::X);
+        assert_eq!(targets_of(&train), [1.0, 0.0, 0.0]);
+    }
+
+    /// 0x00586A86-0x00586A95: the strength's target is the extra plus the base strength, every update.
+    #[test]
+    fn the_strength_target_is_the_extra_plus_the_base() {
+        let mut train = GustTrain::new(ClothWindBlock {
+            strength: 2.0,
+            world_strength: 3.0,
+            gust_strength: [1.5, 1.5],
+            ..block()
+        });
+        let mut random = ClothRandom::default();
+        train.update(0.01, &mut random);
+        assert_eq!(train.strength.target, 7.5);
+        train.left = 1.0;
+        train.extra = 0.25;
+        train.update(0.01, &mut random);
+        assert_eq!(train.strength.target, 6.25);
+    }
+
+    /// 0x00586AAB-0x00586B11: all four channels advance by the update's dt with the block's response and limit.
+    #[test]
+    fn every_channel_advances_by_the_updates_dt() {
+        let mut train = sampled(ClothWindBlock {
+            strength: 2.0,
+            world_strength: 3.0,
+            response: 4.0,
+            response_limit: 0.0,
+            ..block()
+        });
+        train.left = 1.0;
+        train.update(0.02, &mut ClothRandom(7));
+        let step = |target: f32| ((f64::from(0.02f32) * 4.0) * f64::from(target)) as f32;
+        assert_eq!(train.strength.current, step(6.0));
+        for channel in &train.axes {
+            assert_eq!(channel.current, step(channel.target));
+        }
+        // A limit of 0 keeps no last step (`ClothWindChannel::Advance` 0x005862B0); the block's limit is passed.
+        assert_eq!(train.strength.last_dt, 0.0);
     }
 
     fn banner() -> (Vec<Vec3>, Vec<u32>) {
