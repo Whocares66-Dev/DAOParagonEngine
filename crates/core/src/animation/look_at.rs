@@ -1671,6 +1671,61 @@ mod tests {
         );
     }
 
+    /// `ECDynArray::At` (0x00544CB0) with index 0 from `FindCrustHookNode` (0x00547D20): of a hook id the model has more than once,
+    /// the node found is the first in the model's order (0x00544CCB to 0x00544CCD), as the host wrote `crust_nodes`.
+    #[test]
+    fn at_0x00544cb0_the_first_node_of_a_hook_id_is_the_one_found() {
+        use crate::world::{ObjectType, World};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let creature = world.add(ObjectType::Creature, "c", "", area, [9.0, 9.0, 0.0]);
+        world.get_mut(creature).unwrap().creature.crust_nodes =
+            vec![(1, [1.0, 0.0, 0.0]), (5, [2.0, 0.0, 0.0]), (5, [3.0, 0.0, 0.0])];
+        assert_eq!(eyes_of(&world, creature, None), Some([2.0, 0.0, 0.0]));
+        let named = AimInfo { hook: 1, point: None };
+        assert_eq!(eyes_of(&world, creature, Some(&named)), Some([1.0, 0.0, 0.0]));
+    }
+
+    /// `ECDynArray::At` (0x00544CB0): an id with no node gives no element (JNC 0x00544CC9), so `FindCrustHookNode` finds nothing
+    /// and the next eye hook is tried; past the end of the model's hooks nothing is read.
+    #[test]
+    fn at_0x00544cb0_a_hook_id_the_model_lacks_finds_no_node() {
+        let pose = ModelPose {
+            hooks: vec![
+                (6, [6.0, 0.0, 0.0], Quat::IDENTITY),
+                (1, [1.0, 0.0, 0.0], Quat::IDENTITY),
+            ],
+            turn: Quat::IDENTITY,
+        };
+        let named = AimInfo { hook: 3, point: None };
+        assert_eq!(
+            model_eye_placement(Some(&pose), None, Some(&named)).unwrap().position,
+            [6.0, 0.0, 0.0]
+        );
+        let only_one = ModelPose {
+            hooks: vec![(2, [2.0, 0.0, 0.0], Quat::IDENTITY)],
+            turn: Quat::IDENTITY,
+        };
+        assert_eq!(model_eye_placement(Some(&only_one), None, Some(&named)), None);
+    }
+
+    /// `ECDynArray::At` (0x00544CB0): an array never allocated (begin null, JZ 0x00544CB9) gives no element, so a creature with no
+    /// crust nodes has no hook of any id and its eyes are its own place.
+    #[test]
+    fn at_0x00544cb0_a_model_with_no_nodes_finds_no_hook() {
+        use crate::world::{ObjectType, World};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let creature = world.add(ObjectType::Creature, "c", "", area, [9.0, 9.0, 0.0]);
+        assert!(world.get(creature).unwrap().creature.crust_nodes.is_empty());
+        let empty = ModelPose::of(&world.get(creature).unwrap().creature);
+        assert_eq!(
+            model_eye_placement(Some(&empty), None, Some(&AimInfo { hook: 5, point: None })),
+            None
+        );
+        assert_eq!(eyes_of(&world, creature, None), Some([9.0, 9.0, 0.0]));
+    }
+
     /// The model's rotation is the eyes' orientation and, from hook 5 with the body part off or clipless, the offset is
     /// `conj(model) * ((hook * s_modelEyeRotation) * conj(head))` (0x006CA5BB to 0x006CA643); from another hook, or with the body
     /// part running, none. A model with none posed has the object's facing for its orientation, pitch included (0x006CAC3F).
