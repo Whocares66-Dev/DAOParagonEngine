@@ -789,6 +789,42 @@ mod tests {
         assert_eq!(dalish.last().unwrap().max, EXPRESSION_MAX);
     }
 
+    /// `GetTattooCount` (0x007FF970) counts every entry of the hero's tattoo list, its none entry too, and the Tattoo
+    /// slider (0x22) runs to that count less 0.999 (0x0080BC0F): a human's 9 give 8.001, a dwarf noble's 5 give 4.001, and
+    /// a hero with nothing of their own takes 1 + 4 for each of the config's 9 masks, 37, giving 36.001.
+    #[test]
+    fn get_tattoo_count_counts_every_entry_of_the_list() {
+        let label = |id: u32| id.to_string();
+        let c = config();
+        let top = |race: i32, background: i32| {
+            sliders(&c, race, 1, background, None, &[], 0.0, &label)
+                .iter()
+                .find(|s| s.id == 0x22)
+                .unwrap()
+                .max
+        };
+        for (race, background, count) in [(3, 5, 9.0f32), (1, 5, 5.0), (1, 4, 37.0)] {
+            assert!(
+                (top(race, background) - (count - 0.999)).abs() < 1e-4,
+                "race {race} background {background}"
+            );
+        }
+    }
+
+    /// `GetTattooCount` (0x007FF970) is 0 only for a list never built (a null begin, 0x007FF976). The sliders' list is
+    /// built for every hero (0x00804390) before it is counted, so the count is never 0: a hero with nothing of their own
+    /// and no tattoos in the config still has the none entry, plus the four of the empty first entry the config's `Load`
+    /// (0x00802290) gives every list: 5, the slider's top 4.001, not the -0.999 of an unbuilt list.
+    #[test]
+    fn get_tattoo_count_is_zero_only_for_a_list_never_built() {
+        let label = |id: u32| id.to_string();
+        let mut c = config();
+        c.lists.retain(|(kind, _, _)| kind != "tattoos");
+        let s = sliders(&c, 1, 1, 4, None, &[], 0.0, &label);
+        let tattoo = s.iter().find(|s| s.id == 0x22).unwrap();
+        assert!((tattoo.max - 4.001).abs() < 1e-5);
+    }
+
     /// `LoadHeadPreset` 0x0080AC50 keeps the slider's value as given (+0x298 at 0x0080ACA8), which `GetHeadPreset`
     /// (0x007FDBF0) reads back: the Preset slider stands at 1.7, not 2 or 1.
     #[test]
