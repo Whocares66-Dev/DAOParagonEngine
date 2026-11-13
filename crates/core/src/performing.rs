@@ -1997,4 +1997,15 @@ mod tests {
         set.set_combat_trees(true, &no_combat_tree, &[]);
         assert_eq!(set.names().map(str::to_owned).collect::<Vec<_>>(), before);
     }
+
+    /// The release of an effect's lent tree (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, `ApplyAnimationTree` kind 2): a clip
+    /// playing from the tree is played again, its row if it loops, else the pause (row 1); one of the creature's own is left.
+    #[test]
+    fn on_sync_effect_removed_0x006b9330_replays_a_clip_of_the_lent_tree() {
+        let loops = |row: i32| row == 2054;
+        assert_eq!(lent_tree_replay(Some(2054), true, loops), Some(2054));
+        assert_eq!(lent_tree_replay(Some(2019), true, loops), Some(1));
+        assert_eq!(lent_tree_replay(None, true, loops), Some(1));
+        assert_eq!(lent_tree_replay(Some(2054), false, loops), None);
+    }
 }

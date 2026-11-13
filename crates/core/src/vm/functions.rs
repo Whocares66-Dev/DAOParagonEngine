@@ -2969,4 +2969,34 @@ mod tests {
         set("NEW", None, &mut world);
         assert_eq!(world.get(c).unwrap().locals.ints["NEW"], 7);
     }
+
+    /// `GetEventObject` (0x00650990, command 117): an index past the list gives what CDataArrays::GetObject answers for it,
+    /// -1, pushed as it is (0x006509DB), not OBJECT_INVALID.
+    #[test]
+    fn get_event_object_0x00650990_past_the_list_gives_minus_one() {
+        use crate::script_commands::{EVENT as EVENT_COMMAND, GET_EVENT_OBJECT};
+        use crate::test_support::{creature, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        use crate::{Functions, Machine, Op, Script};
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, [0.0; 3]);
+        let ops = vec![
+            Op::Const(I(0)),
+            Op::Const(I(1)),
+            Op::Action {
+                command: EVENT_COMMAND,
+                args: 1,
+            },
+            Op::Action {
+                command: GET_EVENT_OBJECT,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = me;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        assert_eq!(machine.stack(), [O(u32::MAX)]);
+    }
 }

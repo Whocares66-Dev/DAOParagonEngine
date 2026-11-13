@@ -2221,6 +2221,43 @@ mod tests {
         suspend_for_cutscene(&mut w, area, false);
         assert!(!shown_in_room(&w, c) && !shown_in_room(&w, p));
     }
+
+    /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null for a
+    /// placeable (0x0065DDB6, 0x0065DE0C), so nothing is stored and the getter answers 0.
+    #[test]
+    fn set_get_combat_state_0x0065dd60_leave_a_non_creature_alone() {
+        use crate::ObjectType;
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(p), I(1)]);
+        assert!(!w.get(p).unwrap().state.contains_key("combat_state"));
+        w.get_mut(p).unwrap().state.insert("combat_state", 1);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(p)]), [I(0)]);
+        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(1)]);
+    }
+
+    /// `GetCreatureTreasureCategory` (0x0065F430, command 315): a non-creature answers 0 (0x0065F464).
+    #[test]
+    fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
+        use crate::ObjectType;
+        use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        w.get_mut(p).unwrap().state.insert("treasure_category", 7);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(p)]), [I(0)]);
+        let c = creature(&mut w, area, 0, [1.0, 0.0, 0.0]);
+        w.get_mut(c).unwrap().state.insert("treasure_category", 7);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
+    }
 }
 
 #[cfg(test)]

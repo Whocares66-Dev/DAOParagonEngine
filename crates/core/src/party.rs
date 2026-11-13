@@ -3841,4 +3841,35 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_NUM_TACTICS, &[O(f)]), [I(4)]);
         assert_eq!(call(&mut w, hero, GET_TACTIC_COMMAND, &[O(f), I(1)]), [I(0)]);
     }
+
+    /// `SetPartyLeader` (0x00636180, command 625): the leader found is taken out of the active list and put at index 0 once
+    /// (0x00636214), so the one it displaced stays at index 1: A then B leaves B, A, the rest, and a later join goes to the end.
+    #[test]
+    fn set_party_leader_0x00636180_reorders_the_stored_active_list_once() {
+        use crate::script_commands::SET_PARTY_LEADER;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Value::Object as O;
+        use crate::{members_in_order, restore_follower_state};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        restore_follower_state(&mut w, hero, 1);
+        let m: Vec<u32> = (0..3)
+            .map(|i| {
+                let c = creature(&mut w, area, 0, [i as f32, 0.0, 0.0]);
+                restore_follower_state(&mut w, c, 1);
+                c
+            })
+            .collect();
+        assert_eq!(members_in_order(&w), [hero, m[0], m[1], m[2]]);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(m[0])]);
+        assert_eq!(members_in_order(&w), [m[0], hero, m[1], m[2]]);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(m[2])]);
+        assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1]]);
+        // Already first: the list is left alone.
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(m[2])]);
+        assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1]]);
+        let late = creature(&mut w, area, 0, [9.0, 0.0, 0.0]);
+        restore_follower_state(&mut w, late, 1);
+        assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1], late]);
+    }
 }

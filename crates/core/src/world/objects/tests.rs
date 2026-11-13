@@ -3789,3 +3789,54 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     assert_eq!(get_height(&w, d, chest, false), 0.0, "a placeable with no model");
     assert_eq!(get_height(&w, d, waypoint, true), 0.0);
 }
+
+/// A host with a talk table of one string.
+struct PopupTalk;
+
+impl crate::Data for PopupTalk {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ini_value(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
+    fn string(&self, id: i32) -> Option<String> {
+        (id == 77).then(|| "Pull the lever".to_string())
+    }
+}
+
+/// `GetPlaceablePopupText` (0x0065F2E0, command 356): the placeable's LocPopupText, resolved through the talk table when asked
+/// (0x0065F35D), where it was always empty.
+#[test]
+fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
+    use crate::ObjectType;
+    use crate::script_commands::GET_PLACEABLE_POPUP_TEXT;
+    use crate::test_support::world;
+    use crate::vm::value::Value::Object as O;
+    use crate::{Functions, Machine, Op, Script, Value};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    w.get_mut(p).unwrap().state.insert("popup_strref", 77);
+    let ops = vec![
+        Op::Const(O(p)),
+        Op::Action {
+            command: GET_PLACEABLE_POPUP_TEXT,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = hero;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&PopupTalk);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [Value::String("Pull the lever".into())]);
+}
