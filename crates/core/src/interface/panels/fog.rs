@@ -187,6 +187,14 @@ impl Grid {
         })
     }
 
+    /// `ExploredAreaMap::UpdateMapNoteVisible` (0x007C9BF0): an object's `MapNoteVisible`, which is true exactly when an
+    /// explored cell is near its place (`!NoExploredCellNear` of its x and y, +0x120, at 0x007C9C0A-0x007C9C1A). An id that
+    /// names no object gives none (`GetObjectById` 0x005D5BE0 null, the JZ at 0x007C9C08).
+    pub fn update_map_note_visible(&self, world: &crate::World, id: u32) -> Option<bool> {
+        let o = world.get(id)?;
+        Some(!self.no_explored_cell_near(o.position[0], o.position[1]))
+    }
+
     /// Every cell set, or none (`SetAllExplored`, 0x007C9E00: the bytes all 0xFF or all 0, then the mask repainted, which the
     /// host does when it draws the map).
     pub fn set_all(&mut self, explored: bool) {
@@ -1276,5 +1284,60 @@ mod tests {
         assert!(mask.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
         // The corner of the world, far from the one cell, stays clear.
         assert_eq!(mask[3], 0);
+    }
+
+    /// A world with one waypoint at `at` and a 60 by 30 m grid whose cell (5, 2), corner (30, 12), is explored.
+    fn noted(at: [f32; 3]) -> (crate::World, u32, Grid) {
+        let mut w = crate::World::default();
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let note = w.add(crate::ObjectType::Waypoint, "n", "n", area, at);
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(30.0, 12.0));
+        (w, note, g)
+    }
+
+    /// 0x007C9C1A: `SETZ` on `NoExploredCellNear`, so an object near an explored cell's corner is visible.
+    #[test]
+    fn an_object_near_an_explored_cell_is_visible() {
+        // 34 m right of the corner, within SEEN.
+        let (w, note, g) = noted([64.0, 12.0, 0.0]);
+        assert_eq!(g.update_map_note_visible(&w, note), Some(true));
+    }
+
+    /// 0x007C9C1A: with no explored cell near, the flag written is false, not left as it was.
+    #[test]
+    fn an_object_with_no_explored_cell_near_is_not_visible() {
+        // 34.5 m right of the corner, past SEEN.
+        let (w, note, g) = noted([64.5, 12.0, 0.0]);
+        assert_eq!(g.update_map_note_visible(&w, note), Some(false));
+        // A grid with nothing explored has no cell near anything.
+        let (w, note, _) = noted([30.0, 12.0, 0.0]);
+        let empty = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert_eq!(empty.update_map_note_visible(&w, note), Some(false));
+    }
+
+    /// 0x007C9C0A: the place tested is the object's own (+0x120), as it is now.
+    #[test]
+    fn an_object_is_tested_where_it_stands() {
+        let (mut w, note, g) = noted([30.0, 12.0, 0.0]);
+        assert_eq!(g.update_map_note_visible(&w, note), Some(true));
+        w.get_mut(note).unwrap().position = [30.0, 50.0, 0.0];
+        assert_eq!(g.update_map_note_visible(&w, note), Some(false));
+        w.get_mut(note).unwrap().position = [31.0, 13.0, 0.0];
+        assert_eq!(g.update_map_note_visible(&w, note), Some(true));
+    }
+
+    /// 0x007C9A50 reads only x and y of the place 0x007C9C0A passes: the height plays no part.
+    #[test]
+    fn an_objects_height_does_not_hide_it() {
+        let (w, note, g) = noted([30.0, 12.0, 500.0]);
+        assert_eq!(g.update_map_note_visible(&w, note), Some(true));
+    }
+
+    /// 0x007C9C08: an id naming no object sets nothing.
+    #[test]
+    fn an_id_naming_no_object_gives_nothing() {
+        let (w, _, g) = noted([30.0, 12.0, 0.0]);
+        assert_eq!(g.update_map_note_visible(&w, crate::OBJECT_INVALID), None);
     }
 }

@@ -574,7 +574,7 @@ fn pins(
     names: &mut HashMap<String, String>,
 ) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
     use paragon_core::ObjectType;
-    let shown = |x: f32, y: f32| grid.is_none_or(|g| !g.no_explored_cell_near(x, y));
+    let shown = |id: u32| grid.is_none_or(|g| g.update_map_note_visible(w, id).unwrap_or(true));
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
     let mut notes = Vec::new();
@@ -589,7 +589,7 @@ fn pins(
             name: object_name(w, o, install, talks, names),
             x: o.position[0],
             y: o.position[1],
-            visible: shown(o.position[0], o.position[1]),
+            visible: shown(id),
         })
     };
     let mut ids = w.ids();
@@ -646,7 +646,7 @@ fn pins(
                 name: format!("{text}|{icon}"),
                 x: o.position[0],
                 y: o.position[1],
-                visible: shown(o.position[0], o.position[1]),
+                visible: shown(id),
             },
             text,
             icon,
