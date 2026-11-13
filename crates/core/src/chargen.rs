@@ -284,7 +284,8 @@ impl AssignAbility {
 }
 
 /// A `CharGenSelectAppearanceAndSoundSet` message as the movie sends it, `<creature> <n> <sound set>` (message +4, +8,
-/// +0xC); the +8 dword is not read. A missing creature is 0, a missing set empty.
+/// +0xC). The handler reads only +4 (`MOV EAX,[EBX+0x4]` at 0x00736E86) and +0xC (`ADD EBX,0xC` at 0x00736E9B), so
+/// the second word goes nowhere. A missing creature is 0, a missing set empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectAppearanceAndSoundSet {
     /// The creature the screen works on (message +4), passed on as it is as the event's object 0 (`MOV EAX,[EBX+4]`
@@ -310,10 +311,11 @@ impl SelectAppearanceAndSoundSet {
     /// The message's arguments (the text after its name, split at spaces).
     pub fn parse(tokens: &[&str]) -> Self {
         let (creature, _, _) = creature_and_two(tokens);
-        Self {
-            creature,
-            sound_set: tokens.get(2).map(|t| (*t).to_owned()).unwrap_or_default(),
-        }
+        let sound_set = match tokens {
+            [_, _, set, ..] => (*set).to_owned(),
+            _ => String::new(),
+        };
+        Self { creature, sound_set }
     }
 }
 
