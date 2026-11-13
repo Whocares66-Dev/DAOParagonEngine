@@ -382,7 +382,9 @@ pub fn set_desired_facing(
     // Summed y, x, then z (0x00A63922..0x00A6393D).
     let facing_short = (fy * fy + fx * fx) + fz * fz <= crate::angle::NO_DIRECTION_SQUARED;
     // Not over, so a NaN angle is faced as the exe's unordered compare is.
-    if !facing_short && !(crate::angle::angle_between(desired, facing) > TURN_ANGLE) {
+    if !facing_short
+        && crate::angle::angle_between(desired, facing).partial_cmp(&TURN_ANGLE) != Some(std::cmp::Ordering::Greater)
+    {
         return DesiredFacing::Faced(desired); // JNZ at 0x00A63969
     }
     if idle && (!drawn || !root_clip_held) {
