@@ -1464,3 +1464,19 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::Value;
+    use crate::script_commands::SET_ZOOM_LEVEL;
+
+    #[test]
+    fn set_zoom_level_0x00666790_stores_minus_one_for_nan() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, SET_ZOOM_LEVEL, &[Value::Float(f32::NAN)]);
+        assert_eq!(w.interface.camera_zoom, Some(-1.0));
+        crate::test_support::call(&mut w, hero, SET_ZOOM_LEVEL, &[Value::Float(0.75)]);
+        assert_eq!(w.interface.camera_zoom, Some(0.5));
+    }
+}

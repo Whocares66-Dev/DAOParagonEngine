@@ -1495,6 +1495,7 @@ pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearan
 #[cfg(test)]
 mod tests {
     use crate::combat::tests::call;
+    use crate::script_commands::GET_ITEM_IN_EQUIP_SLOT;
     use crate::vm::commands::{
         ENGINE_SET_IMMORTAL,
         ENGINE_SET_MODAL_ABILITY_GUI,
@@ -2176,6 +2177,19 @@ mod tests {
         let o = w.get(c).unwrap();
         assert!(!super::weapons_drawn(o) && o.commands.len() == 1);
         assert!(!o.creature.timers.stealth_dirty && w.statues.is_empty());
+    }
+
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_takes_set_minus_one_for_two_arguments() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let out = crate::test_support::call(
+            &mut w,
+            hero,
+            GET_ITEM_IN_EQUIP_SLOT,
+            &[Value::Int(0), Value::Object(hero)],
+        );
+        assert_eq!(out.len(), 1, "no extra pop: {out:?}");
     }
 }
 

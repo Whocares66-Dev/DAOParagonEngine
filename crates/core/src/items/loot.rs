@@ -254,7 +254,9 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_support::{creature, world};
     use crate::vm::commands::{COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING};
+    use crate::{Functions, ObjectType};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -927,5 +929,16 @@ mod tests {
         assert_eq!(lootable_body_bag(&s.world, None, corpse), None);
         // Not a creature: none.
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), bag), None);
+    }
+
+    /// 0x006A205B: a container or receiver that holds no items is a failed move, so the overlay flashes.
+    #[test]
+    fn acquire_all_items_0x006a1fd0_flashes_for_a_missing_possessor() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, [0.0; 3]);
+        let waypoint = w.add(ObjectType::Waypoint, "d", "d", area, [0.0; 3]);
+        let loot = acquire_all_items(&mut Functions::new(&mut w), c, waypoint);
+        assert!(loot.failed);
+        assert!(loot.moved.is_empty());
     }
 }

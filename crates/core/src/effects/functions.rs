@@ -821,3 +821,58 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+
+    mod remove_effects_by_parameters {
+        /// The command's creator argument of -1 (`CMP EAX,-1` at 0x00673A5C) is the only one that adds no `CreatorIs`.
+        const NO_CREATOR: u32 = u32::MAX;
+        use crate::Value::{Int as I, Object as O};
+        use crate::script_commands::REMOVE_EFFECTS_BY_PARAMETERS;
+        use crate::test_support::{call, creature, world};
+        use crate::{EffectData, OBJECT_INVALID};
+
+        fn effect(id: i32, creator: u32) -> EffectData {
+            EffectData {
+                id,
+                kind: 1013,
+                duration_type: 3,
+                creator,
+                ..EffectData::default()
+            }
+        }
+
+        fn ids(w: &crate::World, o: u32) -> Vec<i32> {
+            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+        }
+
+        /// 0x00673A5C: a creator of -1 matches any effect, and OBJECT_INVALID is -1 (0x00A301B0 case 4: CONST 1 pushes -1), which the
+        /// game's scripts pass 38 times to mean any creator; another creator is a `CreatorIs`.
+        #[test]
+        fn remove_effects_by_parameters_0x00673940_skips_the_creator_filter_only_for_minus_one() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, [0.0; 3]);
+            /// Fixture: the id of the effect the creature made.
+            const BY_C: i32 = 1;
+            /// Fixture: the id of the effect with no creator.
+            const BY_NONE: i32 = 2;
+            w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)];
+            call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(0), I(0), O(c)]);
+            assert_eq!(
+                ids(&w, c),
+                [BY_NONE],
+                "only the effect whose creator is the one given goes"
+            );
+            assert_eq!(OBJECT_INVALID, NO_CREATOR);
+            w.get_mut(c).unwrap().effects = vec![effect(BY_C, c), effect(BY_NONE, OBJECT_INVALID)];
+            call(
+                &mut w,
+                c,
+                REMOVE_EFFECTS_BY_PARAMETERS,
+                &[O(c), I(0), I(0), O(NO_CREATOR)],
+            );
+            assert!(ids(&w, c).is_empty());
+        }
+    }
+}
