@@ -562,8 +562,9 @@ pub(crate) fn object_name(
 ///
 /// `MapNoteVisible` is true within 34.2 m of an explored cell (`ExploredAreaMap::UpdateMapNoteVisible` 0x007C9BF0, written as
 /// `!NoExploredCellNear` 0x007C9A50, over the map notes, the plot givers and the plot destinations by `UpdateMapNoteVisibility`
-/// 0x007C9E30), or whatever there is no grid to say. With the PlotAssist option above 1 (`g_ClientOptions + 0xA8`, 0x007C9ED7) every
-/// plot destination is visible without the test.
+/// 0x007C9E30, [`paragon_core::panels::fog::Grid::update_map_note_visibility`]), or whatever there is no grid to say. With the
+/// PlotAssist option above 1 (`g_ClientOptions + 0xA8`, 0x007C9ED7) every plot destination is visible without the test. The flag
+/// is the object's, so an object pinned by more than one list shows alike on each.
 fn pins(
     w: &paragon_core::World,
     area: Option<u32>,
@@ -574,23 +575,26 @@ fn pins(
     names: &mut HashMap<String, String>,
 ) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
     use paragon_core::ObjectType;
-    let shown = |id: u32| grid.is_none_or(|g| g.update_map_note_visible(w, id).unwrap_or(true));
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
     let mut notes = Vec::new();
     let Some(area) = area else {
-        return (givers, destinations, notes);
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
     let plot_area = paragon_core::panels::map::plot_pin_area(w);
+    // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
     let object = |id: u32, names: &mut HashMap<String, String>| {
         let o = w.get(id)?;
-        Some(MapObject {
-            name: object_name(w, o, install, talks, names),
-            x: o.position[0],
-            y: o.position[1],
-            visible: shown(id),
-        })
+        Some((
+            id,
+            MapObject {
+                name: object_name(w, o, install, talks, names),
+                x: o.position[0],
+                y: o.position[1],
+                visible: true,
+            },
+        ))
     };
     let mut ids = w.ids();
     ids.sort_unstable();
@@ -614,14 +618,16 @@ fn pins(
             );
             for id in w.tagged(tag) {
                 if w.get(id).is_some_and(|o| o.area == plot_area && o.is_active())
-                    && let Some(mut object) = object(id, names)
+                    && let Some((id, object)) = object(id, names)
                 {
-                    object.visible |= plot_assist_level > 1;
-                    destinations.push(DestinationView {
-                        object,
-                        tooltip: tooltip.clone(),
-                        active,
-                    });
+                    destinations.push((
+                        id,
+                        DestinationView {
+                            object,
+                            tooltip: tooltip.clone(),
+                            active,
+                        },
+                    ));
                 }
             }
         }
@@ -641,18 +647,54 @@ fn pins(
             .and_then(|c| c.text().map(str::to_owned))
             .unwrap_or_default();
         let text = talks.string(note.text).unwrap_or_default();
-        notes.push(NoteView {
-            at: MapObject {
-                name: format!("{text}|{icon}"),
-                x: o.position[0],
-                y: o.position[1],
-                visible: shown(id),
+        notes.push((
+            id,
+            NoteView {
+                at: MapObject {
+                    name: format!("{text}|{icon}"),
+                    x: o.position[0],
+                    y: o.position[1],
+                    visible: true,
+                },
+                text,
+                icon,
             },
-            text,
-            icon,
-        });
+        ));
     }
-    (givers, destinations, notes)
+    // One flag per object, whatever list it is pinned by; with no grid there is nothing to say, and every pin shows.
+    let visible = grid.map(|g| {
+        g.update_map_note_visibility(
+            w,
+            &notes.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            &givers.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            &destinations.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            plot_assist_level,
+        )
+    });
+    let shown = |id: u32| visible.as_ref().is_none_or(|v| v.get(&id).copied().unwrap_or(true));
+    (
+        givers
+            .into_iter()
+            .map(|(id, o)| MapObject {
+                visible: shown(id),
+                ..o
+            })
+            .collect(),
+        destinations
+            .into_iter()
+            .map(|(id, mut d)| {
+                d.object.visible = shown(id);
+                d
+            })
+            .collect(),
+        notes
+            .into_iter()
+            .map(|(id, mut n)| {
+                n.at.visible = shown(id);
+                n
+            })
+            .collect(),
+    )
 }
 
 /// The world map's messages: a click on a pin travels (`GameModeController.AreaTransition <area> <pin>`: the script world is asked

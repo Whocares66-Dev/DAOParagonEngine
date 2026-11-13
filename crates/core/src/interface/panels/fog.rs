@@ -26,6 +26,9 @@ pub const SEEN: f32 = RADIUS * 0.95;
 const BRUSH_DOUBLE: f64 = 2.0;
 /// The double 1.25 at 0x00AFEBD0 `ExploredAreaMap::RequestMaskRepaint` (0x007C9D70) widens the brush scale by (0x007C9DAB).
 const BRUSH_SPREAD: f64 = 1.25;
+/// The PlotAssist option (`g_ClientOptions + 0xA8`) above which every plot destination's map note is visible without the
+/// explored test: the 1 of `CMP EAX, 0x1` / `SETG` at 0x007C9EE8 in `ExploredAreaMap::UpdateMapNoteVisibility` (0x007C9E30).
+pub const PLOT_ASSIST_DESTINATIONS_SHOWN: i32 = 1;
 
 /// The explored cells of an area.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,6 +196,39 @@ impl Grid {
     pub fn update_map_note_visible(&self, world: &crate::World, id: u32) -> Option<bool> {
         let o = world.get(id)?;
         Some(!self.no_explored_cell_near(o.position[0], o.position[1]))
+    }
+
+    /// `ExploredAreaMap::UpdateMapNoteVisibility` (0x007C9E30): the `MapNoteVisible` of every object the map pins, one flag
+    /// per object. In order, each of the area's map notes (`MapNoteList::GetMapNotes` 0x007C4300, 0x007C9E57-0x007C9E94) and
+    /// each of the journal's plot givers (0x007C9EC0-0x007C9ED5) takes [`Grid::update_map_note_visible`]; then each plot
+    /// destination (0x007C9F00-0x007C9F40) takes it too, unless the PlotAssist option is above
+    /// [`PLOT_ASSIST_DESTINATIONS_SHOWN`], when it is made visible without the test (`SetMapNoteVisible(1)` 0x00697970 on
+    /// `GetObjectById` 0x005D5BE0, nothing for an id naming no object). An object on more than one list keeps the last word.
+    pub fn update_map_note_visibility(
+        &self,
+        world: &crate::World,
+        notes: &[u32],
+        givers: &[u32],
+        destinations: &[u32],
+        plot_assist: i32,
+    ) -> std::collections::HashMap<u32, bool> {
+        let mut visible = std::collections::HashMap::new();
+        for &id in notes.iter().chain(givers) {
+            if let Some(v) = self.update_map_note_visible(world, id) {
+                visible.insert(id, v);
+            }
+        }
+        for &id in destinations {
+            let v = if plot_assist > PLOT_ASSIST_DESTINATIONS_SHOWN {
+                world.get(id).map(|_| true)
+            } else {
+                self.update_map_note_visible(world, id)
+            };
+            if let Some(v) = v {
+                visible.insert(id, v);
+            }
+        }
+        visible
     }
 
     /// Every cell set, or none (`SetAllExplored`, 0x007C9E00: the bytes all 0xFF or all 0, then the mask repainted, which the
@@ -1339,5 +1375,79 @@ mod tests {
     fn an_id_naming_no_object_gives_nothing() {
         let (w, _, g) = noted([30.0, 12.0, 0.0]);
         assert_eq!(g.update_map_note_visible(&w, crate::OBJECT_INVALID), None);
+    }
+
+    /// The world of [`noted`] with a second object, far (40 m above the explored corner, past SEEN): (world, near, far, grid).
+    fn near_and_far() -> (crate::World, u32, u32, Grid) {
+        let (mut w, near, g) = noted([31.0, 13.0, 0.0]);
+        let area = w.get(near).unwrap().area;
+        let far = w.add(crate::ObjectType::Placeable, "f", "f", area, [30.0, 52.0, 0.0]);
+        (w, near, far, g)
+    }
+
+    /// 0x007C9E57-0x007C9E94: each map note takes `UpdateMapNoteVisible`, near visible and far fogged.
+    #[test]
+    fn map_notes_take_the_explored_test() {
+        let (w, near, far, g) = near_and_far();
+        let v = g.update_map_note_visibility(&w, &[near, far], &[], &[], 0);
+        assert_eq!(v.get(&near), Some(&true));
+        assert_eq!(v.get(&far), Some(&false));
+    }
+
+    /// 0x007C9EC0-0x007C9ED5: each plot giver takes `UpdateMapNoteVisible` too, whatever the PlotAssist option.
+    #[test]
+    fn plot_givers_take_the_explored_test() {
+        let (w, near, far, g) = near_and_far();
+        let v = g.update_map_note_visibility(&w, &[], &[near, far], &[], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
+        assert_eq!(v.get(&near), Some(&true));
+        assert_eq!(v.get(&far), Some(&false));
+    }
+
+    /// 0x007C9EE8 `SETG` on 1, then 0x007C9F2C: at the option 1 or below a plot destination takes the test.
+    #[test]
+    fn plot_destinations_take_the_test_at_plot_assist_one_or_below() {
+        let (w, near, far, g) = near_and_far();
+        for level in [0, PLOT_ASSIST_DESTINATIONS_SHOWN] {
+            let v = g.update_map_note_visibility(&w, &[], &[], &[near, far], level);
+            assert_eq!(v.get(&near), Some(&true));
+            assert_eq!(v.get(&far), Some(&false), "PlotAssist {level}");
+        }
+    }
+
+    /// 0x007C9F21: above 1, every plot destination is set visible without the test, a far one too.
+    #[test]
+    fn plot_destinations_are_visible_above_plot_assist_one() {
+        let (w, near, far, g) = near_and_far();
+        let v = g.update_map_note_visibility(&w, &[], &[], &[near, far], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
+        assert_eq!(v.get(&near), Some(&true));
+        assert_eq!(v.get(&far), Some(&true));
+        // Nothing explored at all: still visible.
+        let empty = Grid::new(0.0, 0.0, 60.0, 30.0);
+        let v = empty.update_map_note_visibility(&w, &[], &[], &[far], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
+        assert_eq!(v.get(&far), Some(&true));
+    }
+
+    /// The flag is the object's (+0x25C), laid notes, givers, destinations in turn: the last list's verdict stands.
+    #[test]
+    fn an_object_on_several_lists_keeps_the_last_verdict() {
+        let (w, _, far, g) = near_and_far();
+        // A fogged note and giver that is a destination with PlotAssist above 1 ends visible.
+        let v = g.update_map_note_visibility(&w, &[far], &[far], &[far], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
+        assert_eq!(v.get(&far), Some(&true));
+        // At PlotAssist 1 the destination's own test agrees with the others: fogged.
+        let v = g.update_map_note_visibility(&w, &[far], &[far], &[far], PLOT_ASSIST_DESTINATIONS_SHOWN);
+        assert_eq!(v.get(&far), Some(&false));
+    }
+
+    /// 0x007C9F1D and 0x007C9C08: an id naming no object gets no flag, on any list, at any PlotAssist.
+    #[test]
+    fn ids_naming_no_object_get_no_flag() {
+        let (w, near, _, g) = near_and_far();
+        let none = crate::OBJECT_INVALID;
+        for level in [0, PLOT_ASSIST_DESTINATIONS_SHOWN + 1] {
+            let v = g.update_map_note_visibility(&w, &[none], &[none], &[none, near], level);
+            assert_eq!(v.get(&none), None);
+            assert_eq!(v.len(), 1);
+        }
     }
 }
