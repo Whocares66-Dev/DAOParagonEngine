@@ -11,6 +11,22 @@ pub struct IngredientView {
     pub have: i32,
 }
 
+impl IngredientView {
+    /// `GUI::Ingredient::Ingredient` (0x00725E70): an ingredient of tag `tag` and Need `need`, its Have 0 until counted
+    /// (0x007262D0), its Name and Icon empty unless `read_display` (`ItemTemplate::ReadDisplay` 0x007532E0) finds the
+    /// template whose resref is the tag made a `CResRef` (0x00A2A2B0: lower case, at most 32 characters) and gives them.
+    pub fn ingredient(tag: &str, need: i32, read_display: impl FnOnce(&str) -> Option<(String, String)>) -> Self {
+        let (name, icon) = read_display(&crate::world::pool::pool_key(tag)).unwrap_or_default();
+        IngredientView {
+            tag: tag.to_owned(),
+            name,
+            icon,
+            need,
+            have: 0,
+        }
+    }
+}
+
 /// One recipe the screen lists (`GUICrafting.Recipes.<i>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecipeView {
@@ -138,5 +154,59 @@ mod tests {
         assert_eq!(count(Some(&v), "GUICrafting.Recipes.1.Ingredients"), Some(2));
         assert_eq!(count(None, RECIPES), Some(0));
         assert_eq!(count(Some(&v), "Journal.PlotList"), None);
+    }
+
+    /// A template lookup that knows one resref.
+    fn display(known: &str) -> impl FnOnce(&str) -> Option<(String, String)> + '_ {
+        move |resref| (resref == known).then(|| ("Elfroot".to_owned(), "it_elfroot".to_owned()))
+    }
+
+    /// 0x00725E70 copies the tag as given (+0x58): the CResRef is only the lookup's.
+    #[test]
+    fn an_ingredient_keeps_its_tag_as_given() {
+        let i = IngredientView::ingredient("GEN_IM_ElfRoot", 1, display("gen_im_elfroot"));
+        assert_eq!(i.tag, "GEN_IM_ElfRoot");
+    }
+
+    /// 0x00725E70: Need is the count passed in (+0xC4).
+    #[test]
+    fn an_ingredients_need_is_its_count() {
+        let i = IngredientView::ingredient("elfroot", 3, display("elfroot"));
+        assert_eq!(i.need, 3);
+    }
+
+    /// 0x00725E70: Have starts at 0 (+0xD4); only CountIngredientsMessage (0x007262D0) counts it.
+    #[test]
+    fn an_ingredients_have_starts_at_zero() {
+        let i = IngredientView::ingredient("elfroot", 2, display("elfroot"));
+        assert_eq!(i.have, 0);
+    }
+
+    /// 0x00725E70: Name and Icon are the template's, from ReadDisplay (0x007532E0).
+    #[test]
+    fn an_ingredients_name_and_icon_are_its_templates() {
+        let i = IngredientView::ingredient("elfroot", 1, display("elfroot"));
+        assert_eq!(i.name, "Elfroot");
+        assert_eq!(i.icon, "it_elfroot");
+    }
+
+    /// 0x00725E70 looks the template up by the tag made a CResRef (0x00A2A220): lower case, the first RESREF_LEN characters.
+    #[test]
+    fn an_ingredients_template_is_the_tag_lowercased_and_cut() {
+        let i = IngredientView::ingredient("ElfRoot", 1, display("elfroot"));
+        assert_eq!(i.name, "Elfroot");
+        let long = "A".repeat(crate::world::pool::RESREF_LEN + 5);
+        let cut = "a".repeat(crate::world::pool::RESREF_LEN);
+        let i = IngredientView::ingredient(&long, 1, display(&cut));
+        assert_eq!(i.name, "Elfroot");
+        assert_eq!(i.tag, long);
+    }
+
+    /// 0x00725E70 builds Name and Icon empty; ReadDisplay writes nothing where no template loads.
+    #[test]
+    fn an_ingredient_without_a_template_has_no_name_or_icon() {
+        let i = IngredientView::ingredient("flask", 1, display("elfroot"));
+        assert_eq!((i.name.as_str(), i.icon.as_str()), ("", ""));
+        assert_eq!(i.need, 1);
     }
 }

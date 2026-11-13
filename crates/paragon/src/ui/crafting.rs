@@ -114,15 +114,12 @@ fn build(
                 ingredients: row
                     .ingredients
                     .iter()
-                    .map(|(tag, need)| {
-                        let (name, icon, _, _) = template(install, talks, tag);
-                        IngredientView {
-                            tag: tag.clone(),
-                            name,
-                            icon,
-                            need: *need,
-                            have: f.backpack_count(tag),
-                        }
+                    .map(|(tag, need)| IngredientView {
+                        have: f.backpack_count(tag),
+                        ..IngredientView::ingredient(tag, *need, |resref| {
+                            let (name, icon, _, _) = template(install, talks, resref);
+                            Some((name, icon))
+                        })
                     })
                     .collect(),
             }
