@@ -209,6 +209,41 @@ mod tests {
         assert_eq!(set_cursor_name("GUI.StartDragging 1 2"), None);
     }
 
+    /// `GUISystem::HandleMessage_SetCursorMessage` 0x00523940 hands the message's string (+4, 0x0052394C) to `SetCursor` as it
+    /// is: the name a movie sent reaches the cursor's set unchanged, its case included, and an empty one stays empty.
+    #[test]
+    fn handle_message_set_cursor_message_0x00523940_hands_the_name_unchanged() {
+        let sent = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("Hand2".into()),
+        ])
+        .unwrap();
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some("Hand2"));
+        let sent = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String("pickup_pressed".into()),
+        ])
+        .unwrap();
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some("pickup_pressed"));
+        let sent = from_values(&[
+            Value::String("GUI.SetCursorMessage".into()),
+            Value::String(String::new()),
+        ])
+        .unwrap();
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some(""));
+    }
+
+    /// `GUISystem::HandleMessage_SetCursorMessage` 0x00523940 returns true whatever `SetCursor` did (`MOV AL, 1` at 0x00523952):
+    /// every `SetCursorMessage` is taken, one naming no cursor there is included, and no other handler gets it.
+    #[test]
+    fn handle_message_set_cursor_message_0x00523940_always_takes_the_message() {
+        for name in ["", "standard", "no_such_cursor", "x"] {
+            let sent =
+                from_values(&[Value::String("GUI.SetCursorMessage".into()), Value::String(name.into())]).unwrap();
+            assert!(set_cursor_name(&sent).is_some(), "{sent}");
+        }
+    }
+
     /// `SetCursorMessage::SetCursorMessage` 0x00525440 builds its name (+4) as an empty string: a movie that sends the message
     /// with no value, or with a non-string one, asks for the empty name, the interface's own cursor.
     #[test]
