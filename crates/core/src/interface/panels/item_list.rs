@@ -326,6 +326,61 @@ mod tests {
         assert_eq!(ids(&refresh(items, ItemFilter::All, &[], 2, false)), [3, 2, 1]);
     }
 
+    /// A location of two swords (slot mask 1) and a shield (mask 2).
+    fn armoury() -> Vec<ItemView> {
+        let with = |id, slots| ItemView {
+            id,
+            slots,
+            ..Default::default()
+        };
+        vec![with(1, 1), with(2, 2), with(3, 1)]
+    }
+
+    /// `SetFilter` (0x007FBBB0) sets the filter (+0x5C) and rebuilds from the view's location: the list then holds what the
+    /// new filter accepts and nothing the old one let in.
+    #[test]
+    fn a_new_filter_rebuilds_the_list_with_only_what_it_accepts() {
+        let weapons = refresh(armoury(), ItemFilter::from_key(1), &[], 2, false);
+        assert_eq!(ids(&weapons), [3, 1]);
+        let armour = refresh(armoury(), ItemFilter::from_key(2), &[], 2, false);
+        assert_eq!(ids(&armour), [2]);
+    }
+
+    /// A null filter, `SetFilterByKey`'s for an unknown key (0x007FBBD0), lists the whole location again (0x007FB67A).
+    #[test]
+    fn a_null_filter_lists_every_item_again() {
+        assert_eq!(ids(&refresh(armoury(), ItemFilter::from_key(2), &[], 2, false)), [2]);
+        assert_eq!(
+            ids(&refresh(armoury(), ItemFilter::from_key(42), &[], 2, false)),
+            [3, 2, 1]
+        );
+        assert_eq!(ids(&refresh(armoury(), ItemFilter::All, &[], 2, false)), [3, 2, 1]);
+    }
+
+    /// Only the filter changes: the rebuilt list keeps the location's sort mode and folds equal items as before.
+    #[test]
+    fn a_new_filter_keeps_the_sort_and_the_grouping() {
+        let with = |id, slots, group, name: &str| ItemView {
+            id,
+            slots,
+            stacking_group: group,
+            name: name.into(),
+            ..Default::default()
+        };
+        let items = vec![
+            with(1, 1, 5, "b"),
+            with(2, 1, 5, "b"),
+            with(3, 2, 0, "c"),
+            with(4, 1, 0, "a"),
+        ];
+        let weapons = refresh(items.clone(), ItemFilter::from_key(1), &[], 1, false);
+        assert_eq!(ids(&weapons), [4, 2]);
+        assert_eq!(weapons.iter().map(|i| i.group_size).collect::<Vec<_>>(), [1, 2]);
+        let all = refresh(items, ItemFilter::All, &[], 1, false);
+        assert_eq!(ids(&all), [4, 2, 3]);
+        assert_eq!(all.iter().map(|i| i.group_size).collect::<Vec<_>>(), [1, 2, 1]);
+    }
+
     #[test]
     fn the_buy_back_tab_lists_anything_with_a_trade_state() {
         // ItemFilterBuybackSellback::Accept 0x0080E120: item +0x5C0 non-zero, whichever list it is.
