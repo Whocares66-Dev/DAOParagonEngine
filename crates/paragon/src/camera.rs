@@ -301,3 +301,140 @@ pub(crate) fn bone_under(
             .then(|| crate::audio::mixer::to_game(at.translation()))
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::EffectData;
+
+    /// The world, the rig's shake and a still render clock (its step 0), with the shake's system.
+    fn app() -> App {
+        let mut app = App::new();
+        app.insert_resource(crate::scripting::ScriptWorld(paragon_core::World::default()))
+            .init_resource::<CameraShake>()
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, apply_camera_shake);
+        app
+    }
+
+    /// Queues a temporary camera shake effect with its four floats and its length in seconds.
+    fn shake_effect(app: &mut App, floats: [f32; 4], seconds: f32) {
+        let effect = EffectData {
+            floats: floats.to_vec(),
+            duration: seconds,
+            ..EffectData::default()
+        };
+        app.world_mut()
+            .resource_mut::<crate::scripting::ScriptWorld>()
+            .0
+            .camera_shakes
+            .push((1, effect));
+    }
+
+    fn shake(app: &mut App) -> Mut<'_, CameraShake> {
+        app.world_mut().resource_mut::<CameraShake>()
+    }
+
+    /// The offset after `dt` more of the shake, read with a step of 0.
+    fn offset_after(app: &mut App, dt: f32) -> [f32; 3] {
+        let mut s = shake(app);
+        s.update(dt);
+        s.update(0.0);
+        s.offset()
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    /// `StartCameraShake` (0x0079D4FA-0x0079D516) hands `CameraRig::StartShake` (0x006C2390) the floats in order: the first
+    /// two the frequencies x and y, the last two the amplitudes x and y.
+    #[test]
+    fn the_four_floats_are_the_frequencies_then_the_amplitudes_in_order() {
+        let mut app = app();
+        shake_effect(&mut app, [2.0, 3.0, 0.5, 0.25], 1.0);
+        app.update();
+        assert!(shake(&mut app).running());
+        assert_eq!(
+            shake(&mut app).offset(),
+            [0.0, 0.25, 0.0],
+            "at time 0: sin 0 by amplitude x, cos 0 by amplitude y"
+        );
+        let at = offset_after(&mut app, 0.1);
+        assert!(close(at[0], (2.0f32 * 0.1).sin() * 0.5 * 0.9), "{at:?}");
+        assert!(close(at[1], (3.0f32 * 0.1).cos() * 0.25 * 0.9), "{at:?}");
+    }
+
+    /// The floats are copied, not clamped, negated or swapped: negative and large ones reach the rig as given.
+    #[test]
+    fn the_floats_reach_the_rig_unclamped() {
+        let mut app = app();
+        shake_effect(&mut app, [-4.0, 7.0, -2.0, 30.0], 1.0);
+        app.update();
+        assert_eq!(shake(&mut app).offset(), [0.0, 30.0, 0.0]);
+        let at = offset_after(&mut app, 0.1);
+        assert!(close(at[0], (-4.0f32 * 0.1).sin() * -2.0 * 0.9), "{at:?}");
+        assert!(close(at[1], (7.0f32 * 0.1).cos() * 30.0 * 0.9), "{at:?}");
+    }
+
+    /// The length is the effect's ms over 1000.0 (0x0079D4E8): an effect of 1500 ms, held as its 1.5 s, shakes for 1.5 s,
+    /// running at 1.375 s and over at 1.5 s.
+    #[test]
+    fn the_shake_lasts_the_effects_length_in_seconds() {
+        let mut app = app();
+        shake_effect(&mut app, [2.0, 3.0, 0.5, 0.25], 1500.0 / 1000.0);
+        app.update();
+        for _ in 0..11 {
+            shake(&mut app).update(0.125);
+        }
+        assert!(shake(&mut app).running(), "still running at 1.375 s");
+        shake(&mut app).update(0.125);
+        assert!(!shake(&mut app).running(), "over at 1.5 s");
+    }
+
+    /// `StartShake`'s answer is dropped (0x0079D519 then RET): a shake asked for while one runs is lost, not kept for
+    /// later, and the running one goes on as it was.
+    #[test]
+    fn a_shake_refused_while_one_runs_is_dropped() {
+        let mut app = app();
+        shake_effect(&mut app, [2.0, 3.0, 0.5, 0.25], 1.0);
+        app.update();
+        shake(&mut app).update(0.1);
+        shake_effect(&mut app, [5.0, 6.0, 9.0, 8.0], 2.0);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<crate::scripting::ScriptWorld>()
+                .0
+                .camera_shakes
+                .is_empty()
+        );
+        let at = offset_after(&mut app, 0.0);
+        assert!(close(at[0], (2.0f32 * 0.1).sin() * 0.5 * 0.9), "{at:?}");
+        assert!(close(at[1], (3.0f32 * 0.1).cos() * 0.25 * 0.9), "{at:?}");
+        for _ in 0..10 {
+            shake(&mut app).update(0.1);
+        }
+        assert!(!shake(&mut app).running());
+        app.update();
+        assert!(
+            !shake(&mut app).running(),
+            "the refused shake does not start once the first is over"
+        );
+    }
+
+    /// Two shakes in one frame: each goes to `StartShake` in turn, so the first is taken and the second, met by a running
+    /// shake, is refused.
+    #[test]
+    fn of_two_shakes_in_one_frame_the_first_is_taken() {
+        let mut app = app();
+        shake_effect(&mut app, [2.0, 3.0, 0.5, 0.25], 1.0);
+        shake_effect(&mut app, [5.0, 6.0, 9.0, 8.0], 2.0);
+        app.update();
+        assert_eq!(shake(&mut app).offset(), [0.0, 0.25, 0.0]);
+        for _ in 0..10 {
+            shake(&mut app).update(0.1);
+        }
+        assert!(!shake(&mut app).running(), "the first's 1 s, not the second's 2 s");
+    }
+}
