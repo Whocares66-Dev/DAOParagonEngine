@@ -2668,6 +2668,54 @@ mod tests {
         );
     }
 
+    /// `GuiFSCommand::ReplaceDesignerTags` 0x0051F410: the whole argument, decoded from UTF-8 (0x0090ED00, length -1),
+    /// goes through ReplaceDesignerTags (0x0051F48F → 0x0051F110): nothing is split off at a space or trimmed, so the
+    /// rows and the known tags are replaced all through it.
+    #[test]
+    fn gui_fs_command_replace_designer_tags_0x0051f410_takes_the_whole_argument() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<emp>", "<b>"), ("<hero>", "<FirstName/>")]);
+        assert_eq!(
+            t.replace_designer_tags("  <emp>x</emp> and <hero> with <DogName/>  ", &rows, |_| None),
+            "  <b>x</emp> and Ana with Rex  "
+        );
+    }
+
+    /// 0x0051F410: the answer is set as a string (type 5, 0x0051F4AC; SetFSCommandReturnValue 0x00518830 at 0x0051F4B8)
+    /// even when the text came out empty: nothing tests its length first.
+    #[test]
+    fn gui_fs_command_replace_designer_tags_0x0051f410_answers_an_empty_text_as_a_string() {
+        let mut t = named_tree();
+        assert_eq!(t.replace_designer_tags("", &[], |_| None), String::new());
+        t.names.dog = String::new();
+        assert_eq!(t.replace_designer_tags("<DogName/>", &[], |_| None), String::new());
+        let rows = tag_rows(&[("<gone>", "")]);
+        assert_eq!(t.replace_designer_tags("<gone>", &rows, |_| None), String::new());
+    }
+
+    /// 0x0051F410: a text with nothing to replace comes back as it was, its non-ASCII characters whole (the wide string
+    /// sized by GetLength 0x0090EDA0 at 0x0051F44C and filled by DecodeString 0x0090ED00 at 0x0051F485).
+    #[test]
+    fn gui_fs_command_replace_designer_tags_0x0051f410_keeps_a_plain_text() {
+        let t = named_tree();
+        let rows = tag_rows(&[("<emp>", "<b>")]);
+        assert_eq!(
+            t.replace_designer_tags("Ça va, ß \u{1F600} > ok", &rows, |_| None),
+            "Ça va, ß \u{1F600} > ok"
+        );
+    }
+
+    /// 0x0051F410: a tag the engine does not know stays as it was (0x0051F110's write-back, 0x0051F294) while the known
+    /// tags beside it are expanded.
+    #[test]
+    fn gui_fs_command_replace_designer_tags_0x0051f410_leaves_an_unknown_tag_beside_known_ones() {
+        let t = named_tree();
+        assert_eq!(
+            t.replace_designer_tags("<Nope/> <FullName/> <font size='9'>", &[], |_| None),
+            "<Nope/> Ana Cousland <font size='9'>"
+        );
+    }
+
     #[test]
     fn the_selected_creature_has_two_names_and_the_quickbar() {
         let t = tree();
