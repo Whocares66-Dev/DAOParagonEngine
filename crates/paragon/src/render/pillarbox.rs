@@ -333,15 +333,50 @@ mod tests {
     }
 
     #[test]
-    fn a_resize_inside_gives_the_camera_the_window_and_keeps_the_interface() {
+    fn a_resize_gives_the_camera_the_whole_new_window() {
+        let mut p = Pillarbox::default();
+        p.step(true, (2560, 1080));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
+        p.step(true, (2600, 1080));
+        assert_eq!(p.aspect(2600.0 / 1080.0), 2600.0 / 1080.0);
+        // And stays the window's while the mode goes on.
+        p.step(true, (2600, 1080));
+        assert_eq!(p.aspect(2600.0 / 1080.0), 2600.0 / 1080.0);
+    }
+
+    #[test]
+    fn entering_after_a_resize_works_from_the_new_size() {
+        let mut p = Pillarbox::default();
+        p.step(false, (1920, 1080));
+        p.step(false, (2560, 1080));
+        p.step(true, (2560, 1080));
+        assert_eq!(p.interface((2560, 1080)), (320, (1920, 1080)));
+        // Resized on the very frame the mode is entered: the new size.
+        let mut q = Pillarbox::default();
+        q.step(false, (1920, 1080));
+        q.step(true, (3440, 1440));
+        assert_eq!(q.interface((3440, 1440)), (440, (2560, 1440)));
+        assert_eq!(q.aspect(3440.0 / 1440.0), 2560.0 / 1440.0);
+    }
+
+    #[test]
+    fn a_resize_inside_keeps_the_interface_s_rectangle() {
         let mut p = Pillarbox::default();
         p.step(true, (2560, 1080));
         p.step(true, (2600, 1080));
-        assert_eq!(p.camera, None);
         assert_eq!(p.interface((2600, 1080)), (320, (1920, 1080)));
-        // What no longer fits the frame goes.
-        p.step(true, (1920, 1080));
-        assert_eq!(p.interface((1920, 1080)), (0, (1920, 1080)));
+        p.step(true, (2600, 1200));
+        assert_eq!(p.interface((2600, 1200)), (320, (1920, 1080)));
+    }
+
+    #[test]
+    fn leaving_after_a_resize_inside_gives_the_interface_the_whole_window() {
+        let mut p = Pillarbox::default();
+        p.step(true, (2560, 1080));
+        p.step(true, (2600, 1080));
+        p.step(false, (2600, 1080));
+        assert_eq!(p.interface((2600, 1080)), (0, (2600, 1080)));
+        assert_eq!(p.aspect(2600.0 / 1080.0), 2600.0 / 1080.0);
     }
 
     #[test]
