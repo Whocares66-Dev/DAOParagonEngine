@@ -1082,6 +1082,69 @@ fn refresh_item_a_use_item_row_with_no_item_is_unchanged() {
     assert_eq!(refreshed(&mut w, c), kept);
 }
 
+/// `PartyTactics::RefreshAllItems` (0x007AD070): every row is refreshed by its own rule in one call.
+#[test]
+fn refresh_all_items_refreshes_every_row() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(0)]);
+    let live = item(&mut w, c, true);
+    {
+        let o = w.get_mut(live).unwrap();
+        o.tag = "item_tag".into();
+        o.resref = "item_resref".into();
+        o.item.as_mut().unwrap().ability = 11;
+    }
+    let gone = item(&mut w, c, true);
+    let old = |command: i32, command_item: u32| Tactic {
+        command,
+        param: 5,
+        command_item,
+        item_tag: "old_tag".into(),
+        item_resref: "old_resref".into(),
+        ..Tactic::default()
+    };
+    {
+        let rows = &mut w.get_mut(c).unwrap().creature.tactics;
+        rows.insert(1, old(4, live));
+        rows.insert(2, old(TACTIC_USE_ITEM, live));
+        rows.insert(3, old(TACTIC_USE_ITEM, gone));
+    }
+    w.destroy(gone);
+    assert!(refresh_tactic_items(&mut w, c));
+    let rows = tactics_of(&w, c).unwrap().entries;
+    assert_eq!(rows.len(), 3);
+    // Another command: cleared.
+    assert_eq!(rows[0].command_item, OBJECT_INVALID);
+    assert!(rows[0].item_tag.is_empty() && rows[0].item_resref.is_empty());
+    // A live item: its tag, resref and ability.
+    assert_eq!(rows[1].command_item, live);
+    assert_eq!(
+        (rows[1].item_tag.as_str(), rows[1].item_resref.as_str(), rows[1].param),
+        ("item_tag", "item_resref", 11)
+    );
+    // A gone item: no id, the rest kept.
+    assert_eq!(rows[2].command_item, OBJECT_INVALID);
+    assert_eq!(
+        (rows[2].item_tag.as_str(), rows[2].item_resref.as_str(), rows[2].param),
+        ("old_tag", "old_resref", 5)
+    );
+}
+
+/// `PartyTactics::RefreshAllItems` (0x007AD070, the JBE at 0x007AD087): a creature with no rows is left as it was.
+#[test]
+fn refresh_all_items_with_no_rows_does_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    w.get_mut(c).unwrap().creature.tactics.clear();
+    let before = tactics_of(&w, c);
+    refresh_tactic_items(&mut w, c);
+    assert!(w.get(c).unwrap().creature.tactics.is_empty());
+    assert_eq!(tactics_of(&w, c), before);
+}
+
 /// The tactics tables as the shipped ones have the rows the test uses (137, 139, 140, 141), and abi_base: 50 a
 /// talent of UseType 4 shown in tactics with no AOE_Type, 51 a mode (UseType 2) shown, 52 a talent not shown, 60 an
 /// item's ability for an enemy (TargetType 4) shown.
