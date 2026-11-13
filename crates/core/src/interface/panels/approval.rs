@@ -1037,6 +1037,56 @@ mod tests {
         assert_eq!(alerts.uber_notified, 0);
     }
 
+    /// `AddConnectionLostAlert` 0x00629B32: in the loading mode, nothing made and nothing notified.
+    #[test]
+    fn no_connection_lost_alert_while_loading() {
+        let mut alerts = Alerts::default();
+        alerts.add_plain_alert(GameMode::Loading, ALERT_CONNECTION_LOST);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+    }
+
+    /// `AddConnectionLostAlert` 0x00629B40: a connection-lost alert there, played or not, and nothing is made, changed or
+    /// notified.
+    #[test]
+    fn a_second_connection_lost_alert_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.add_plain_alert(GameMode::Explore, ALERT_CONNECTION_LOST);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_CONNECTION_LOST);
+        assert_eq!((alerts.list.len(), alerts.notified), (1, 1));
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        alerts.add_plain_alert(GameMode::Explore, ALERT_CONNECTION_LOST);
+        assert_eq!((alerts.list.len(), alerts.notified), (1, 1));
+        assert!(!alerts.list[0].new);
+    }
+
+    /// `AddConnectionLostAlert` 0x00629B48 to 0x00629B6E: a new type 12 alert, as `Alert::Alert` leaves it, appended behind
+    /// the alerts of other types (`FindByType` compares the type alone).
+    #[test]
+    fn a_connection_lost_alert_is_appended_behind_others() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "A".into(), 2);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_OFFER);
+        alerts.add_plain_alert(GameMode::Explore, ALERT_CONNECTION_LOST);
+        let kinds: Vec<_> = alerts.list.iter().map(|a| a.kind).collect();
+        assert_eq!(kinds, [ALERT_APPROVAL, ALERT_OFFER, ALERT_CONNECTION_LOST]);
+        let read = |f: &'static str| get(&[], &alerts, &["Alerts", "2", f]);
+        assert_eq!(read("Type").as_deref(), Some("12"));
+        assert_eq!(read("New").as_deref(), Some("1"));
+        assert_eq!(read("ObjectID").as_deref(), Some("4294967295"));
+        assert_eq!(read("IntegerArg").as_deref(), Some("0"));
+    }
+
+    /// `AddConnectionLostAlert` 0x00629B7E: one notify of `Alerts` (+0x68) per alert made; `UberAlerts` untouched.
+    #[test]
+    fn a_connection_lost_alert_notifies_alerts_once() {
+        let mut alerts = Alerts::default();
+        alerts.add_plain_alert(GameMode::Explore, ALERT_CONNECTION_LOST);
+        assert_eq!(alerts.notified, 1);
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.uber_notified, 0);
+    }
+
     /// A list holding one new record of a type, read as the movie reads `Party.Alerts.0.<member>`.
     fn new_record(kind: i32) -> Alerts {
         let mut alerts = Alerts::default();
