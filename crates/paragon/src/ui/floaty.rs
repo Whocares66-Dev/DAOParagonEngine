@@ -568,6 +568,11 @@ impl FloatyLayer {
         }
         if !icon.is_empty() {
             let id = self.add_floaty(owner, Kind::Icon);
+            // The name is set on the floaty found by `AddFloaty`'s id (the find at 0x0063FE11, the found path at
+            // 0x0063FE42): the 0 of an invalid owner finds none, so no floaty is named.
+            if !self.floaties.contains_key(&id) {
+                return;
+            }
             self.batch.icon_ids.push(id);
             self.batch.icon_names.push(icon.to_owned());
         }
@@ -1707,15 +1712,18 @@ mod tests {
         assert_eq!(layer.batch.create_symbols, [4, 0]);
     }
 
-    /// `AddMessageFloaty` (0x0063FAF0) on AddFloaty's 0: no message is set for an invalid owner, nothing queued.
+    /// `AddMessageFloaty` (0x0063FAF0) and `ShowFloatyIcon` (0x0063FCF0, its find at 0x0063FE11) on AddFloaty's 0: no
+    /// message is set and no floaty is named for an invalid owner, nothing queued, no id spent.
     #[test]
-    fn add_floaty_0x0063e530_a_message_for_an_invalid_owner_is_not_made() {
+    fn add_floaty_0x0063e530_callers_make_nothing_for_an_invalid_owner() {
         let mut layer = FloatyLayer::default();
         assert!(
             layer
                 .add_message_floaty(paragon_core::OBJECT_INVALID, "a", 0, WHITE, 0.5, None)
                 .is_none()
         );
+        layer.show_floaty_icon(paragon_core::OBJECT_INVALID, "PlotGiver");
+        assert!(layer.floaties.is_empty());
         assert!(layer.batch.is_empty());
         assert_eq!(layer.add_floaty(1, Kind::Message), 1);
     }
