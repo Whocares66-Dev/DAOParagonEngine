@@ -472,25 +472,64 @@ fn engine_value(name: &str) -> Option<Runtime> {
     }
 }
 
+/// The width a float resource's range must pass for its `value` to be clamped to it (0x00AE7714, compared at 0x0045DE2E).
+const RANGE_LEAST: f32 = 1e-6;
+
+/// The C runtime's number at the start of `text`, as `__wtof` 0x008E19CD and `swscanf`'s `%f` (0x008E6A43) read it: C
+/// white space skipped, then a sign, digits with at most one point (at least one digit), and an exponent only when digits
+/// follow its `e`. No `inf`, `nan` or hex. The number's text and what follows it; None where no number starts.
+fn leading_number(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\x0B', '\x0C', '\r']);
+    let bytes = text.as_bytes();
+    let digits = |from: usize| bytes[from..].iter().take_while(|b| b.is_ascii_digit()).count();
+    let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let whole = digits(end);
+    end += whole;
+    let mut fraction = 0;
+    if bytes.get(end) == Some(&b'.') {
+        fraction = digits(end + 1);
+        end += 1 + fraction;
+    }
+    if whole + fraction == 0 {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let exponent = digits(end + 1 + sign);
+        if exponent > 0 {
+            end += 1 + sign + exponent;
+        }
+    }
+    Some(text.split_at(end))
+}
+
 /// A float resource's value as its file's attributes set it, in the file's order (FBFloat32Resource::SetAttribute
-/// 0x0045DDE0): `range` ("%f %f") when it is read, and `value` clamped to the range as it stands then, unless that is
-/// narrower than 1e-6. A range written after its value, as every shipped file does, clamps nothing.
+/// 0x0045DDE0): `range` read by `swscanf(.., "%f %f", low, high)` (0x0045DF5B), each bound kept where its number is
+/// missing and the second unread when the first is; `value` by `__wtof` (0 where no number starts, a double made a
+/// float), clamped to the range as it stands then unless that is no wider than 1e-6 (or not a number). A range written
+/// after its value, as every shipped file does, clamps nothing. `expose` and `animatable` are the editor's and change no
+/// value.
 fn float_default(attributes: &[(String, String)]) -> f32 {
     let (mut low, mut high, mut result) = (0.0f32, 0.0f32, 0.0f32);
-    let number = |p: &str| p.parse::<f32>().unwrap_or(0.0);
     for (name, text) in attributes {
         if name.eq_ignore_ascii_case("range") {
-            let mut parts = text.split_whitespace();
-            low = parts.next().map_or(low, number);
-            high = parts.next().map_or(high, number);
+            if let Some((first, rest)) = leading_number(text) {
+                low = first.parse().unwrap_or(low);
+                if let Some((second, _)) = leading_number(rest) {
+                    high = second.parse().unwrap_or(high);
+                }
+            }
         } else if name.eq_ignore_ascii_case("value") {
-            let value = number(text.trim());
-            result = if (low - high).abs() <= 1e-6 {
+            let value = leading_number(text).map_or(0.0, |(n, _)| n.parse::<f64>().unwrap_or(0.0)) as f32;
+            // 0x0045DE36: no clamp where the width is below, at or unordered with the least.
+            result = if (low - high).abs().partial_cmp(&RANGE_LEAST) != Some(std::cmp::Ordering::Greater) {
                 value
             } else if value <= low {
                 low
+            } else if high <= value {
+                high
             } else {
-                value.min(high)
+                value
             };
         }
     }
@@ -1697,6 +1736,144 @@ mod tests {
         assert_eq!(float_default(&attrs(&[("value", "9"), ("range", "0 2")])), 9.0);
         assert_eq!(float_default(&attrs(&[("range", "0 2"), ("value", "9")])), 2.0);
         assert_eq!(float_default(&attrs(&[("range", "0 2"), ("value", "-9")])), 0.0);
+    }
+
+    fn default_of(list: &[(&str, &str)]) -> f32 {
+        let list: Vec<_> = list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        float_default(&list)
+    }
+
+    /// SetAttribute 0x0045DDE0 matches attribute names by _wcsicmp (0x0045DDEE, 0x0045DF0E).
+    #[test]
+    fn attribute_names_ignore_case() {
+        assert_eq!(default_of(&[("Range", "0 2"), ("VALUE", "9")]), 2.0);
+    }
+
+    /// With no range read (both ends 0), a value is stored as given (0x0045DE39 to 0x0045DE85).
+    #[test]
+    fn no_range_clamps_nothing() {
+        assert_eq!(default_of(&[("value", "-7.5")]), -7.5);
+        assert_eq!(default_of(&[("value", "1000")]), 1000.0);
+    }
+
+    /// A value at or below the low end becomes the low end (0x0045DE45, 0x0045DE4D).
+    #[test]
+    fn a_value_at_or_below_low_is_low() {
+        assert_eq!(default_of(&[("range", "1 3"), ("value", "1")]), 1.0);
+        assert_eq!(default_of(&[("range", "1 3"), ("value", "0.5")]), 1.0);
+    }
+
+    /// A value at or above the high end becomes the high end; one inside the range is kept (0x0045DE60 to 0x0045DE7D).
+    #[test]
+    fn a_value_at_or_above_high_is_high_and_inside_is_kept() {
+        assert_eq!(default_of(&[("range", "1 3"), ("value", "3")]), 3.0);
+        assert_eq!(default_of(&[("range", "1 3"), ("value", "4")]), 3.0);
+        assert_eq!(default_of(&[("range", "1 3"), ("value", "2.5")]), 2.5);
+    }
+
+    /// Only a range read before the value clamps it; one written after leaves the stored value (0x0045DF5B writes only
+    /// the range).
+    #[test]
+    fn a_range_after_the_value_clamps_nothing() {
+        assert_eq!(default_of(&[("value", "9"), ("range", "0 2")]), 9.0);
+        assert_eq!(default_of(&[("range", "0 2"), ("value", "9")]), 2.0);
+    }
+
+    /// A range no wider than 1e-6 (0x00AE7714) clamps nothing (0x0045DE2E, 0x0045DE39).
+    #[test]
+    fn a_range_no_wider_than_the_least_clamps_nothing() {
+        let low = 2.0f32;
+        let high = low + RANGE_LEAST / 2.0;
+        let range = format!("{low} {high}");
+        assert_eq!(default_of(&[("range", &range), ("value", "9")]), 9.0);
+        assert_eq!(default_of(&[("range", "2 2"), ("value", "-9")]), -9.0);
+        assert_eq!(default_of(&[("range", "2 2.001"), ("value", "9")]), 2.001);
+    }
+
+    /// A range whose width is not a number (both ends overflowing to infinity) clamps nothing: the unordered compare
+    /// takes the jump at 0x0045DE39.
+    #[test]
+    fn an_unordered_range_width_clamps_nothing() {
+        assert_eq!(default_of(&[("range", "1e40 1e40"), ("value", "5")]), 5.0);
+    }
+
+    /// `value` is read as __wtof 0x008E19CD reads it: white space skipped, the leading number, 0 where none starts; no
+    /// `inf` or `nan`.
+    #[test]
+    fn a_value_is_read_as_wtof_reads_it() {
+        assert_eq!(default_of(&[("value", "  1.5f")]), 1.5);
+        assert_eq!(default_of(&[("value", "\t-2e1x")]), -20.0);
+        assert_eq!(default_of(&[("value", "3e")]), 3.0);
+        assert_eq!(default_of(&[("value", ".5")]), 0.5);
+        assert_eq!(default_of(&[("value", "abc")]), 0.0);
+        assert_eq!(default_of(&[("value", "inf")]), 0.0);
+        assert_eq!(default_of(&[("value", "nan")]), 0.0);
+        assert_eq!(default_of(&[("value", "")]), 0.0);
+    }
+
+    /// __wtof's double is stored as a float (FSTP float at 0x0045DE08).
+    #[test]
+    fn a_value_is_a_double_made_a_float() {
+        assert_eq!(default_of(&[("value", "0.1")]), 0.1f64 as f32);
+        assert_eq!(default_of(&[("value", "1e300")]), f32::INFINITY);
+    }
+
+    /// `range` is read by swscanf "%f %f" (0x0045DF61): an unreadable first number leaves both ends, a missing second
+    /// sets only the low end, and the second may follow the first with no space.
+    #[test]
+    fn a_range_is_read_as_swscanf_reads_it() {
+        // Both ends kept: 1 3 still clamps.
+        assert_eq!(default_of(&[("range", "1 3"), ("range", "x 0"), ("value", "9")]), 3.0);
+        // Only the low end set: 0 and 3.
+        assert_eq!(default_of(&[("range", "1 3"), ("range", "0"), ("value", "-1")]), 0.0);
+        assert_eq!(default_of(&[("range", "1 3"), ("range", "0 x"), ("value", "9")]), 3.0);
+        // "1-2" is 1 and -2: a value of 0 is at or below 1.
+        assert_eq!(default_of(&[("range", "1-2"), ("value", "0")]), 1.0);
+        assert_eq!(default_of(&[("range", "1-2"), ("value", "5")]), -2.0);
+    }
+
+    /// A later range replaces an earlier one, and a later value an earlier one, clamped to the range then.
+    #[test]
+    fn later_attributes_replace_earlier_ones() {
+        assert_eq!(default_of(&[("range", "0 2"), ("range", "0 5"), ("value", "4")]), 4.0);
+        assert_eq!(default_of(&[("range", "0 2"), ("value", "1"), ("value", "9")]), 2.0);
+        assert_eq!(
+            default_of(&[("range", "0 2"), ("value", "9"), ("range", "0 5"), ("value", "4")]),
+            4.0
+        );
+    }
+
+    /// `expose`, `animatable` and any other attribute change no value (0x0045DED6, 0x0045DF34, 0x0045DF69).
+    #[test]
+    fn other_attributes_change_no_value() {
+        assert_eq!(
+            default_of(&[
+                ("range", "0 2"),
+                ("value", "1.5"),
+                ("expose", "slider"),
+                ("animatable", "true"),
+                ("other", "7"),
+            ]),
+            1.5
+        );
+    }
+
+    /// A file's float resource starts its instance at the value its attributes give, in the file's order (compile, then
+    /// Instance::new).
+    #[test]
+    fn a_files_float_starts_at_its_clamped_value() {
+        let p = program(
+            r#"<Effect id="x" layer="0" minlod="0">
+                <resources>
+                    <float id="Clamped" range="0 2" value="9"/>
+                    <float id="Kept" value="9" range="0 2"/>
+                </resources>
+                <implementation></implementation>
+            </Effect>"#,
+        );
+        let i = Instance::new(p, Owner::Game);
+        assert_eq!(i.get("Clamped"), 2.0);
+        assert_eq!(i.get("Kept"), 9.0);
     }
 
     /// An area's floats ease over 2 s from the old list's (0x0067E392), moving only while the effect runs.
