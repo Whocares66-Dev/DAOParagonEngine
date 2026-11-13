@@ -157,6 +157,48 @@ pub fn finish_scene(held_mask: u8) -> (Vec<ButtonCall>, (i32, i32)) {
     )
 }
 
+/// A call `ScaleformManager::HideMovie` 0x00511990 makes on the movie it hides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HideCall {
+    /// A mouse move to this point (`GuiMovie::SendMouseMove` 0x00518860, the call at 0x005119BD).
+    Move((i32, i32)),
+    /// One step of this many seconds (`MovieRecord::Step` 0x0051ADA0, the call at 0x005119D2).
+    Step(f32),
+    /// The movie is made inactive (`GuiMovie::SetActive(false)` 0x00518CB0, the call at 0x005119DB): from here it is
+    /// neither stepped (0x0051ADC9) nor under the pointer (0x005155D7), and it stays loaded.
+    Inactive,
+}
+
+/// The point `HideMovie` gives `SendMouseMove`: both coordinates 0 (0x005119AD, 0x005119B5).
+pub const HIDE_POINT: (i32, i32) = (0, 0);
+/// The `inside` flag `HideMovie` gives `SendMouseMove`: 0 (the PUSH at 0x005119A4).
+pub const HIDE_INSIDE: bool = false;
+/// The time `HideMovie` gives `Step`, as both of its candidates: 0 (the FLDZ at 0x005119C2, stored at 0x005119C9 and
+/// 0x005119CF).
+pub const HIDE_STEP: f32 = 0.0;
+
+/// `GUI::ScaleformManager::HideMovie` 0x00511990: the calls it makes, in its order. `found` is whether `FindMovie`
+/// 0x00511730 answered a movie for the name; with none nothing is done (0x005119A2).
+///
+/// On a movie found: the move at `HIDE_POINT` with `HIDE_INSIDE`, which `SendMouseMove` sends to `OFF_SCREEN` so every
+/// rollover lets go; one step of `HIDE_STEP` seconds for the roll-outs to land; then the movie is made inactive. The step
+/// is given 0 for the loading task's flag (the PUSH at 0x005119C4), so it is made for every scene, a load running or not
+/// (the gate at 0x0051ADD3 passes).
+///
+/// Not here: `RemoveFromRenderer` 0x005187F0, which `SetActive(false)` calls at 0x00518CBB (the byte +0x29 and the call
+/// through `g_graphics`' slot +0xD0 take the view out of the renderer's list). Paragon has no such list: the host gives an
+/// inactive movie no frame.
+pub fn hide_movie(found: bool) -> Vec<HideCall> {
+    if !found {
+        return Vec::new();
+    }
+    vec![
+        HideCall::Move(mouse_move_target(HIDE_POINT, HIDE_INSIDE, STATE_SHOWN)),
+        HideCall::Step(HIDE_STEP),
+        HideCall::Inactive,
+    ]
+}
+
 /// A double click is the button's number plus this, as the engine numbers the events (`DispatchMouseDown` 0x00512340).
 pub const DOUBLE_CLICK: u8 = 4;
 
@@ -630,6 +672,69 @@ mod tests {
         assert_eq!(
             gui_scene_on_notified(true, || false, || -1),
             Some(SceneCache::Uncache(-1))
+        );
+    }
+
+    /// HideMovie 0x00511990: FindMovie 0x00511730 answering no movie (the branch at 0x005119A2) leaves nothing done.
+    #[test]
+    fn hide_movie_0x00511990_does_nothing_with_no_movie_found() {
+        assert!(hide_movie(false).is_empty());
+    }
+
+    /// HideMovie 0x00511990: the move is sent with the inside flag 0 (0x005119A4), which SendMouseMove 0x00518860 sends to
+    /// (-999, -999) (0x00518890 to 0x005188FD).
+    #[test]
+    fn hide_movie_0x00511990_moves_the_pointer_off_screen() {
+        let calls = hide_movie(true);
+        assert_eq!(calls.first(), Some(&HideCall::Move((-999, -999))));
+        assert_eq!(OFF_SCREEN, (-999, -999));
+        let moves = calls.iter().filter(|c| matches!(c, HideCall::Move(_))).count();
+        assert_eq!(moves, 1);
+    }
+
+    /// HideMovie 0x00511990 with SendMouseMove 0x00518860: the flag is 0, so the move is off screen whatever the movie's
+    /// state, a finished movie's too (the state test at 0x00518892 is not reached).
+    #[test]
+    fn hide_movie_0x00511990_move_is_the_one_send_mouse_move_makes_of_inside_false() {
+        assert!(!HIDE_INSIDE);
+        for state in [0, STATE_FINISHED, STATE_SHOWN] {
+            assert_eq!(mouse_move_target(HIDE_POINT, HIDE_INSIDE, state), OFF_SCREEN);
+        }
+        assert_eq!(hide_movie(true)[0], HideCall::Move(OFF_SCREEN));
+    }
+
+    /// HideMovie 0x00511990: one step of 0 seconds (the FLDZ at 0x005119C2, the call at 0x005119D2).
+    #[test]
+    fn hide_movie_0x00511990_steps_once_with_zero_time() {
+        let steps: Vec<HideCall> = hide_movie(true)
+            .into_iter()
+            .filter(|c| matches!(c, HideCall::Step(_)))
+            .collect();
+        assert_eq!(steps, vec![HideCall::Step(0.0)]);
+        assert_eq!(HIDE_STEP, 0.0);
+    }
+
+    /// HideMovie 0x00511990: Step is given 0 for the loading task's flag (0x005119C4), so its gate (0x0051ADD3) passes for a
+    /// scene without the loading flag as for one with it: the step is among the calls with nothing about a load asked.
+    #[test]
+    fn hide_movie_0x00511990_steps_whatever_the_scene_and_the_load() {
+        assert!(hide_movie(true).contains(&HideCall::Step(HIDE_STEP)));
+        assert!(runs_in_load(false, 0));
+        assert!(runs_in_load(false, FLAG_MODAL));
+        assert!(runs_in_load(false, FLAG_LOADING));
+    }
+
+    /// HideMovie 0x00511990: the move (0x005119BD), then the step (0x005119D2), then SetActive(false) (0x005119DB), and
+    /// nothing else: the movie is not finished or closed.
+    #[test]
+    fn hide_movie_0x00511990_moves_then_steps_then_makes_inactive() {
+        assert_eq!(
+            hide_movie(true),
+            vec![
+                HideCall::Move(OFF_SCREEN),
+                HideCall::Step(HIDE_STEP),
+                HideCall::Inactive
+            ]
         );
     }
 }

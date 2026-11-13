@@ -38,7 +38,7 @@ use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
 use paragon_gui::layers::{Layer, Layers};
 use paragon_gui::player::{Device, ExternalValue, Gui, Host, InitValue, Reply};
-use paragon_gui::pointer::{self, ButtonCall, Call, MovieInfo, Pointer, Viewport, ViewportCache};
+use paragon_gui::pointer::{self, ButtonCall, Call, HideCall, MovieInfo, Pointer, Viewport, ViewportCache};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -3037,11 +3037,15 @@ fn drive(
         if !open && !switched && !hud_closed && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some()
         {
             if !movie.hid {
-                movie.hid = true;
                 movie.held = [false; 3];
-                if let Some(gui) = movie.gui.as_mut() {
-                    gui.mouse_move(-999.0, -999.0);
-                    gui.tick(0.0);
+                for call in pointer::hide_movie(movie.gui.is_some()) {
+                    match (call, movie.gui.as_mut()) {
+                        (HideCall::Move(to), Some(gui)) => gui.mouse_move(f64::from(to.0), f64::from(to.1)),
+                        // The player's step is in milliseconds.
+                        (HideCall::Step(seconds), Some(gui)) => gui.tick(f64::from(seconds) * 1000.0),
+                        (HideCall::Inactive, _) => movie.hid = true,
+                        (HideCall::Move(_) | HideCall::Step(_), None) => {}
+                    }
                 }
             }
             shared.0.frames.lock().unwrap()[i] = None;
