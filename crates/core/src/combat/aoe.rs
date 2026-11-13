@@ -190,16 +190,19 @@ fn nearest_point_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
     if a == b {
         return a;
     }
-    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]; // SUBPS at 0x004EEDC0
+    let ([ax, ay, az], [bx, by, bz], [px, py, pz]) = (a, b, p);
+    // b - a by SUBPS (0x004EEDC0).
+    let (abx, aby, abz) = (bx - ax, by - ay, bz - az);
     let wide = |v: f32| f64::from(v);
     // Each square stored as a float (0x004EEDE8, 0x004EEDF6, 0x004EEE06), summed y² + x² then + z² on the x87 stack and
     // stored (0x004EEE12): the sums wider than a float, done in f64 here.
     let square = |v: f32| wide(v * v);
-    let len2 = ((square(ab[1]) + square(ab[0])) + square(ab[2])) as f32;
+    let len2 = ((square(aby) + square(abx)) + square(abz)) as f32;
     let mut t = if len2 != 0.0 {
-        let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]]; // SUBPS at 0x004EEE31
+        // p - a by SUBPS (0x004EEE31).
+        let (apx, apy, apz) = (px - ax, py - ay, pz - az);
         // The products and sums kept on the x87 stack, the dot stored as a float (0x004EEE4F), then divided (0x004EEE53).
-        let dot = (wide(ap[1]) * wide(ab[1]) + wide(ab[0]) * wide(ap[0]) + wide(ab[2]) * wide(ap[2])) as f32;
+        let dot = (wide(apy) * wide(aby) + wide(abx) * wide(apx) + wide(abz) * wide(apz)) as f32;
         dot / len2
     } else {
         len2
@@ -211,7 +214,7 @@ fn nearest_point_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
         t = SHARE_MIN;
     }
     // Each t * (b - a) stored as a float (0x004EEE9E-0x004EEEAE), added to `a` by ADDPS (0x004EEEB7).
-    [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]]
+    [ax + t * abx, ay + t * aby, az + t * abz]
 }
 
 /// Whether the creature is listed in the area of effect or trigger (IsInAOE, 0x006AE2B0 on its +0xBA8).
