@@ -2386,4 +2386,86 @@ mod tests {
         );
         assert!(shake.start([5.0, 5.0], [9.0, 9.0], 2.0), "taken once it is over");
     }
+
+    /// `CameraRig::StartShake` (0x006C2390): while time is under the length the start is refused, false, and the running
+    /// shake keeps its frequencies, amplitudes, length, time and offset.
+    #[test]
+    fn a_shake_asked_for_while_one_runs_is_refused_and_changes_nothing() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([2.0, 3.0], [0.5, 0.25], 1.0));
+        shake.update(0.1);
+        shake.update(0.1);
+        let before = shake;
+        assert!(!shake.start([7.0, 8.0], [4.0, 5.0], 3.0));
+        assert_eq!(shake, before);
+    }
+
+    /// `StartShake` with none running (a fresh rig, 0 and 0, or a shake that is over) is true and takes the new frequencies,
+    /// amplitudes and length.
+    #[test]
+    fn a_shake_with_none_running_is_taken_with_its_values() {
+        let mut shake = CameraShake::default();
+        assert!(!shake.running());
+        assert!(shake.start([2.0, 3.0], [0.5, 0.25], 1.0));
+        assert!(shake.running());
+        shake.update(0.0);
+        assert_eq!(shake.offset(), [0.0, 0.25, 0.0]);
+        shake.update(0.1);
+        shake.update(0.0);
+        let at = shake.offset();
+        assert!((at[0] - (0.2f32).sin() * 0.5 * 0.9).abs() < 1e-6, "{at:?}");
+        assert!((at[1] - (0.3f32).cos() * 0.25 * 0.9).abs() < 1e-6, "{at:?}");
+        for _ in 0..20 {
+            shake.update(0.1);
+        }
+        assert!(!shake.running());
+        assert!(shake.start([4.0, 0.0], [1.0, 2.0], 2.0));
+        shake.update(0.0);
+        assert_eq!(shake.offset(), [0.0, 2.0, 0.0]);
+        shake.update(MANAGER_STEP);
+        shake.update(0.0);
+        let p = MANAGER_STEP / 2.0;
+        let at = shake.offset();
+        assert!((at[0] - (4.0 * p).sin() * (1.0 - p)).abs() < 1e-6, "{at:?}");
+        assert!((at[1] - 2.0 * (1.0 - p)).abs() < 1e-6, "{at:?}");
+    }
+
+    /// `StartShake` sets time to 0: the new shake runs its whole length from the start and refuses others meanwhile.
+    #[test]
+    fn a_taken_shake_runs_its_whole_length_from_the_start() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([1.0, 1.0], [1.0, 1.0], 0.2));
+        for _ in 0..4 {
+            shake.update(0.1);
+        }
+        assert!(!shake.running());
+        assert!(shake.start([1.0, 1.0], [1.0, 1.0], 0.5));
+        for _ in 0..4 {
+            shake.update(0.1);
+            assert!(shake.running());
+            assert!(!shake.start([9.0, 9.0], [9.0, 9.0], 9.0));
+        }
+        for _ in 0..2 {
+            shake.update(0.1);
+        }
+        assert!(!shake.running());
+    }
+
+    /// `StartShake` stores nothing at the offset (+0x20): taken or refused, the offset is the last update's until the next.
+    #[test]
+    fn a_start_leaves_the_offset_as_it_was() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([0.0, 0.0], [0.0, 1.0], 0.2));
+        shake.update(0.1);
+        shake.update(0.1);
+        let last = shake.offset();
+        assert!(!shake.running());
+        assert!((last[1] - 0.5).abs() < 1e-6, "{last:?}");
+        assert!(shake.start([3.0, 3.0], [5.0, 5.0], 1.0));
+        assert_eq!(shake.offset(), last);
+        shake.update(0.1);
+        let running = shake.offset();
+        assert!(!shake.start([0.0, 0.0], [9.0, 9.0], 1.0));
+        assert_eq!(shake.offset(), running);
+    }
 }
