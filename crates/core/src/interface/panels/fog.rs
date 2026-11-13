@@ -1450,4 +1450,28 @@ mod tests {
             assert_eq!(v.len(), 1);
         }
     }
+
+    /// `ExploredAreaMap::ExploredAreaMap` (0x007C9890) leaves the bits null (0x007C989D, 0x007C98A3), and `CCArea::Load`'s
+    /// `Init` (0x007C9580) then gives the map W * H / 8 + 1 zero bytes: no cell of a new map is explored.
+    #[test]
+    fn a_new_explored_map_has_no_explored_cells() {
+        // 60 by 30 m: 10 by 5 cells, 7 bytes.
+        let g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert_eq!(g.bytes(), &[0; 7]);
+        assert_eq!(g.count(), 0);
+        assert!(!g.any());
+        assert!((0..10).all(|x| (0..5).all(|y| !g.is_set((x, y)))));
+        // No object shows near any place of it on the full map.
+        assert!(g.no_explored_cell_near(30.0, 15.0));
+    }
+
+    /// The render and refresh operations 0x007C9890 registers with the graphics device (slot +0xE8, 0x007C991F and 0x007C9933)
+    /// stamp each set cell: a new map has none, so its mask is the cleared 256 by 256, whatever the brush.
+    #[test]
+    fn a_new_explored_maps_mask_is_clear() {
+        let g = Grid::new(0.0, 0.0, 180.0, 180.0);
+        let mask = g.mask(&[255; 16], 4, 4);
+        assert_eq!(mask.len(), MASK * MASK * 4);
+        assert!(mask.iter().all(|b| *b == 0));
+    }
 }
