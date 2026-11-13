@@ -647,6 +647,62 @@ mod tests {
         assert_eq!(top_animation_effect(o).map(|e| e.id), Some(REFUSED));
     }
 
+    /// `General::SafePointer::Get` (0x004621C0) read at creature +0x158 returns the effect the list keeps as its top: the
+    /// highest animation priority above 0, the latest of equals.
+    #[test]
+    fn safe_pointer_get_0x004621c0_returns_the_lists_top_effect() {
+        /// Fixture: the stun's kind (priority 1) and the feign death's (priority 997).
+        const LOW: i32 = 1027;
+        const HIGH: i32 = 1041;
+        /// Fixture: the animation of every effect.
+        const ANIMATION: i32 = 250;
+        let mut world = World::default();
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let o = world.get_mut(holder).unwrap();
+        o.effects.push(effect(1, LOW, ANIMATION));
+        o.effects.push(effect(2, HIGH, ANIMATION));
+        o.effects.push(effect(3, HIGH, ANIMATION));
+        o.effects.push(effect(4, LOW, ANIMATION));
+        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(3));
+    }
+
+    /// `General::SafePointer::Get` (0x004621C0) returns the null it holds untested: a list with no top gives none.
+    #[test]
+    fn safe_pointer_get_0x004621c0_gives_none_where_the_list_has_no_top() {
+        /// Fixture: a kind with no row, so priority 0.
+        const NO_ROW: i32 = 5000;
+        /// Fixture: the animation.
+        const ANIMATION: i32 = 250;
+        let mut world = World::default();
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let o = world.get_mut(holder).unwrap();
+        assert!(top_animation_effect(o).is_none());
+        o.effects.push(effect(1, NO_ROW, ANIMATION));
+        assert_eq!(animation_priority(&o.effects[0]), 0);
+        assert!(top_animation_effect(o).is_none());
+        assert!(!shows_an_effect(&world, holder));
+    }
+
+    /// `General::SafePointer::Get` (0x004621C0) only reads: the effects and their order are as they were after it.
+    #[test]
+    fn safe_pointer_get_0x004621c0_changes_nothing() {
+        /// Fixture: the stun's kind and the feign death's.
+        const LOW: i32 = 1027;
+        const HIGH: i32 = 1041;
+        /// Fixture: the animation.
+        const ANIMATION: i32 = 250;
+        let mut world = World::default();
+        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, [0.0; 3]);
+        let o = world.get_mut(holder).unwrap();
+        o.effects.push(effect(1, HIGH, ANIMATION));
+        o.effects.push(effect(2, LOW, ANIMATION));
+        let before = o.effects.clone();
+        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(1));
+        assert_eq!(top_animation_effect(o).map(|e| e.id), Some(1));
+        assert!(shows_an_effect(&world, holder));
+        assert_eq!(world.get(holder).unwrap().effects, before);
+    }
+
     /// `EffectsHolder::TryStartEffectAnimation` (0x0079F180): a sync effect starts unless the holder's top effect outranks it or the
     /// holder is deathblowing (`IsNotDeathblowing` 0x006953C0); an effect that is not sync never starts.
     #[test]
