@@ -2029,6 +2029,87 @@ mod tests {
         assert_eq!(plan.targets[0].name.as_ref(), "BackBufferCopy");
     }
 
+    /// An effect copying into a target `name` sized `width` by `height`.
+    fn copying_into(id: &str, name: &str, width: &str, height: &str) -> Arc<Program> {
+        Arc::new(Program {
+            steps: vec![Step::Copy {
+                source: Surface::BackBuffer,
+                destination: Surface::Target(name.into()),
+            }],
+            targets: vec![TargetSize {
+                name: name.into(),
+                width: width.to_owned(),
+                height: height.to_owned(),
+            }],
+            ..Arc::into_inner(named(id, 0, 0, false)).expect("one holder")
+        })
+    }
+
+    /// RegisterSharedTarget 0x00458E50 stores a target under its name (0x00458E5A-0x00458E6C), and an effect naming it
+    /// finds that one: two effects naming one target make one target of the frame, which both copy into.
+    #[test]
+    fn effects_naming_one_target_share_it() {
+        let mut effects = FrameEffects::default();
+        effects
+            .first
+            .push(Instance::new(copying_into("a", "Shared", "4", "4"), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(copying_into("b", "Shared", "4", "4"), Owner::Game));
+        let plan = effects.plan();
+        assert_eq!(plan.targets.len(), 1);
+        assert_eq!(plan.targets[0].name.as_ref(), "Shared");
+        let into: Vec<&Surface> = plan
+            .steps
+            .iter()
+            .map(|s| match s {
+                PlannedStep::Copy { destination, .. } => destination,
+                PlannedStep::Draw(_) => panic!("a copy was planned"),
+            })
+            .collect();
+        assert_eq!(
+            into,
+            [&Surface::Target("Shared".into()), &Surface::Target("Shared".into())]
+        );
+    }
+
+    /// One entry a name (0x00458E64, the map's operator[]): targets of different names are each their own.
+    #[test]
+    fn targets_of_different_names_are_each_their_own() {
+        let mut effects = FrameEffects::default();
+        effects
+            .first
+            .push(Instance::new(copying_into("a", "One", "4", "4"), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(copying_into("b", "Two", "4", "4"), Owner::Game));
+        let plan = effects.plan();
+        let names: Vec<&str> = plan.targets.iter().map(|t| t.name.as_ref()).collect();
+        assert_eq!(names, ["One", "Two"]);
+    }
+
+    /// Create 0x00461C00 registers a shared target only when its name is not yet registered (0x00461C3C-0x00461C54
+    /// adopts the registered one instead): the first effect's target is the one the name keeps, its size with it.
+    #[test]
+    fn a_registered_name_keeps_its_first_target() {
+        let mut effects = FrameEffects::default();
+        effects
+            .first
+            .push(Instance::new(copying_into("a", "Shared", "4", "8"), Owner::Game));
+        effects
+            .first
+            .push(Instance::new(copying_into("b", "Shared", "16", "32"), Owner::Game));
+        let plan = effects.plan();
+        assert_eq!(
+            plan.targets,
+            [TargetSize {
+                name: "Shared".into(),
+                width: "4".to_owned(),
+                height: "8".to_owned(),
+            }]
+        );
+    }
+
     /// ApplicationTime holds while paused, an effect's own time doesn't (0x0052AE80 against 0x0045EEE0).
     #[test]
     fn the_two_clocks() {
