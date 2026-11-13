@@ -8,7 +8,8 @@
 //! - `SendMouseMoves` 0x00515680: [`Pointer::send_mouse_moves`], with `GuiMovie::SyncButtons` 0x00518BD0: [`sync_buttons`].
 //! - `StopMovie` 0x00511940 and `GuiMovie::FinishSceneFromGame` 0x00518CD0: [`finish_scene`].
 //! - `DeliverAllTokens` 0x00511CA0, `GuiMovie::DeliverTokens` 0x00519B00 and `MovieRecord::Step` 0x0051ADA0: [`runs_in_load`].
-//! - `HasViewportChanged` 0x00523A80: [`ViewportCache::changed`].
+//! - `HasViewportChanged` 0x00523A80: [`ViewportCache::changed`], with the cache's start from `GUISystem::GUISystem`
+//!   0x00524240: [`ViewportCache::gui_system`].
 //! - `MessageRegistry::DeliverPosted` 0x004D8380: [`next_posted`].
 //! - `GUIScene::OnNotified` 0x00A55A70: [`gui_scene_on_notified`].
 //!
@@ -341,13 +342,24 @@ pub fn runs_in_load(loading_task: bool, scene_flags: u8) -> bool {
 }
 
 /// The graphics' rectangle and fullscreen byte `GUISystem::HasViewportChanged` 0x00523A80 keeps (+0xF0..+0xFC, +0x100).
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct ViewportCache {
     rect: [i32; 4],
     fullscreen: bool,
 }
 
 impl ViewportCache {
+    /// `GUI::GUISystem::GUISystem` 0x00524240: the cache as the system's constructor leaves it, the screen's rectangle the
+    /// GUI manager gives then (`GUIManager::GetScreenRect` 0x00522BB0 into +0xF0, the call at 0x00524374) and the
+    /// fullscreen byte +0x100 clear (0x00524384), whatever the window's mode. So the first `changed` reports a change only
+    /// when the screen has changed since, or the window is fullscreen.
+    pub fn gui_system(screen_rect: [i32; 4]) -> Self {
+        Self {
+            rect: screen_rect,
+            fullscreen: false,
+        }
+    }
+
     /// Whether the screen rectangle or the fullscreen flag differs from the last call's (0x00523AAF to 0x00523ADB); both are
     /// stored as they are now.
     pub fn changed(&mut self, rect: [i32; 4], fullscreen: bool) -> bool {
@@ -406,6 +418,28 @@ pub fn gui_scene_on_notified(
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    /// `GUISystem::GUISystem` 0x00524240 stores the GUI manager's screen rectangle at +0xF0 (0x00524374), so the first
+    /// `HasViewportChanged` 0x00523A80 on a screen still that size, windowed, sees no change; a screen that changed since does.
+    #[test]
+    fn gui_system_0x00524240_starts_the_viewport_at_the_screen_rect() {
+        let mut cache = ViewportCache::gui_system([0, 0, 1280, 720]);
+        assert!(!cache.changed([0, 0, 1280, 720], false));
+        let mut cache = ViewportCache::gui_system([0, 0, 1280, 720]);
+        assert!(cache.changed([0, 0, 1920, 1080], false));
+        let mut cache = ViewportCache::gui_system([0, 0, 1280, 720]);
+        assert!(cache.changed([0, 0, 1280, 721], false));
+    }
+
+    /// `GUISystem::GUISystem` 0x00524240 clears the fullscreen byte +0x100 (0x00524384) whatever the window's mode: the
+    /// first `HasViewportChanged` 0x00523A80 in a fullscreen window reports a change on the same rectangle, then none.
+    #[test]
+    fn gui_system_0x00524240_starts_the_viewport_windowed() {
+        let mut cache = ViewportCache::gui_system([0, 0, 1280, 720]);
+        assert!(cache.changed([0, 0, 1280, 720], true));
+        assert!(!cache.changed([0, 0, 1280, 720], true));
+        assert!(cache.changed([0, 0, 1280, 720], false));
+    }
 
     /// `GUIJournal`'s constructor (0x007083F0) passes `b` 0xA (0x00708443): the click and the book's backing, nothing else.
     #[test]

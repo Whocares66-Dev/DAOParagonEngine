@@ -2724,7 +2724,9 @@ struct Raw<'w, 's> {
     ime: MessageReader<'w, 's, bevy::window::Ime>,
     focus: MessageReader<'w, 's, bevy::window::WindowFocused>,
     pointer: Local<'s, Pointer>,
-    viewport: Local<'s, ViewportCache>,
+    /// The GUI system's viewport cache, made with the system (`GUISystem::GUISystem` 0x00524240) on the first frame the
+    /// window has a size.
+    viewport: Local<'s, Option<ViewportCache>>,
 }
 
 /// What the movies share with the engine's side, in one parameter (a system takes sixteen).
@@ -2815,10 +2817,12 @@ fn drive(
     });
     let cursor = (at != pointer::OUTSIDE).then_some((f64::from(at.0), f64::from(at.1)));
     // `HasViewportChanged` 0x00523A80: the screen's rectangle or the fullscreen flag differs from the last frame's.
-    let viewport_changed = raw.viewport.changed(
-        [0, 0, size.0 as i32, size.1 as i32],
-        window.mode != bevy::window::WindowMode::Windowed,
-    );
+    // The screen's rectangle is the back buffer's, the window's (`GUIManager::GetScreenRect` 0x00522BB0).
+    let screen_rect = [0, 0, size.0 as i32, size.1 as i32];
+    let viewport_changed = raw
+        .viewport
+        .get_or_insert_with(|| ViewportCache::gui_system(screen_rect))
+        .changed(screen_rect, window.mode != bevy::window::WindowMode::Windowed);
     let mut notches: f32 = raw
         .wheel
         .read()

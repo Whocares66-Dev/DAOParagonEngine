@@ -1130,6 +1130,11 @@ impl DragBox {
 #[derive(Component)]
 pub(crate) struct DragOutline;
 
+/// The drag box's outline colour, red, green, blue: the arguments `GUISystem::GUISystem` 0x00524240 gives
+/// `SelectionBox::SelectionBox` 0x005551B0 (0xFF at 0x005243D8, 0xCC at 0x005243D3, 0 at 0x005243D2; the alpha 0xFF at
+/// 0x005243CD, opaque).
+pub const SELECTION_BOX_COLOUR: [u8; 3] = [0xFF, 0xCC, 0x00];
+
 fn spawn_drag_outline(mut commands: Commands) {
     commands.spawn((
         DragOutline,
@@ -1138,7 +1143,11 @@ fn spawn_drag_outline(mut commands: Commands) {
             border: UiRect::all(Val::Px(1.0)),
             ..default()
         },
-        BorderColor::all(Color::srgb_u8(0xFF, 0xCC, 0x00)),
+        BorderColor::all(Color::srgb_u8(
+            SELECTION_BOX_COLOUR[0],
+            SELECTION_BOX_COLOUR[1],
+            SELECTION_BOX_COLOUR[2],
+        )),
         Visibility::Hidden,
     ));
 }
@@ -1281,6 +1290,21 @@ fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `GUISystem::GUISystem` 0x00524240 makes the selection box with 0xFF, 0xCC, 0, 0xFF (0x005243CD-0x005243DF): the drag
+    /// box's outline is an opaque gold, and is hidden until a drag.
+    #[test]
+    fn gui_system_0x00524240_makes_the_selection_box_opaque_gold() {
+        use bevy::ecs::system::RunSystemOnce;
+        assert_eq!(SELECTION_BOX_COLOUR, [255, 204, 0]);
+        let mut world = bevy::ecs::world::World::new();
+        world.run_system_once(spawn_drag_outline).unwrap();
+        let mut outlines = world.query_filtered::<(&BorderColor, &Visibility), With<DragOutline>>();
+        let (border, visibility) = outlines.single(&world).unwrap();
+        assert_eq!(border.top, Color::srgba_u8(255, 204, 0, 255));
+        assert_eq!(border.left, Color::srgba_u8(255, 204, 0, 255));
+        assert_eq!(*visibility, Visibility::Hidden);
+    }
 
     /// `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EDE74, 0x007EDF41): unlatched, the middle button or both buttons
     /// (input 6) latch at once, and the travel is cleared.

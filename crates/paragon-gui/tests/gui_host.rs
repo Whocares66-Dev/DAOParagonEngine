@@ -284,10 +284,10 @@ fn deliver_tokens_0x00519b00_rounds() {
 /// 0x00523ADB (the fullscreen flag).
 #[test]
 fn has_viewport_changed_0x00523a80() {
-    let mut cache = ViewportCache::default();
+    let mut cache = ViewportCache::gui_system([0, 0, 640, 480]);
     assert!(
         cache.changed([0, 0, 1280, 720], false),
-        "the first look differs from the empty cache"
+        "the first look differs from the rectangle the system was made with"
     );
     assert!(!cache.changed([0, 0, 1280, 720], false));
     for (i, rect) in [
