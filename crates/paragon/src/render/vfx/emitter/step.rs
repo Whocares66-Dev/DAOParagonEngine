@@ -2277,4 +2277,214 @@ mod tests {
         );
         assert!(sim.particles.is_empty());
     }
+
+    /// Fixture: an emitter's place, `x` along the level's x.
+    fn at_x(x: f32) -> Affine3A {
+        Affine3A::from_translation(Vec3::new(x, 0.0, 0.0))
+    }
+
+    /// Fixture: a burst of `count` (kind 1, no range: the count is the rate, truncated).
+    fn burst(count: f32) -> Emitter {
+        Emitter {
+            kind: 1,
+            birth_rate: count,
+            life: LIFE,
+            ..Emitter::default()
+        }
+    }
+
+    /// Fixture: one emitting step of `h` from `from` to `to`, with the stream `random`.
+    fn emitting_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: Affine3A, to: Affine3A, random: &mut Lcg) {
+        let a = Affine3A::IDENTITY;
+        step_emitter(sim, emitter, h, from, to, a, a, None, true, None, 1.0, random);
+    }
+
+    use crate::render::vfx::emitter::WorldShape;
+
+    /// Fixture: a sphere of no radius at `x` along the level's x, of `volume`: a birth on it lands on that point.
+    fn point_shape(x: f32, volume: f32) -> WorldShape {
+        WorldShape {
+            kind: daolib_sys::ShapeKind::Sphere,
+            a: Vec3::new(x, 0.0, 0.0),
+            b: Vec3::new(x, 0.0, 0.0),
+            radius: 0.0,
+            half: Vec3::ZERO,
+            volume,
+        }
+    }
+
+    /// Fixture: an armed burst of `count` born on `shapes` (the owner's own, inside, along the emitter's z), the shares
+    /// starting at `shares`.
+    fn on_shapes(count: f32, shapes: Vec<WorldShape>, shares: Vec<f32>) -> (EmitterSim, Emitter) {
+        let emitter = Emitter {
+            attachment: Some(daolib_sys::Attachment {
+                kind: 1,
+                surface: false,
+                use_normal: false,
+            }),
+            ..burst(count)
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        sim.shapes = shapes;
+        sim.shares = shares;
+        (sim, emitter)
+    }
+
+    /// `Update` 0x005534C0: the particles update (slot 0xA0, 0x005538AA) before the step's births (0x005538EC on): one
+    /// alive at the step's start ages by it, one born in it is not aged.
+    #[test]
+    fn update_moves_the_particles_before_the_births() {
+        let emitter = burst(1.0);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        sim.particles = vec![sprite(0.01, 0.5, 0.0)];
+        emitting_step(&mut sim, &emitter, 0.25, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 2);
+        assert_eq!(sim.particles[0].age, 0.75);
+        assert_eq!(sim.particles[1].age, 0.0);
+    }
+
+    /// `Update` 0x005534C0 (0x005538BD-0x005538C1): with the emit bit clear the step neither counts nor spawns, so an
+    /// armed burst stays armed; what is alive still ages.
+    #[test]
+    fn update_with_the_emit_bit_clear_spawns_nothing_and_keeps_the_burst_armed() {
+        let emitter = burst(3.0);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        sim.particles = vec![sprite(0.01, 0.5, 0.0)];
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.25,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert!(sim.armed);
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].age, 0.75);
+    }
+
+    /// `Update` 0x005534C0 (`TEST; JBE` at 0x00553B15, `JC` at 0x00553C44): the spawn count is unsigned, so a negative
+    /// one is a very large one and the emitter fills to its 256.
+    #[test]
+    fn update_takes_a_negative_spawn_count_as_a_large_one() {
+        let emitter = burst(-3.0);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        assert_eq!(sim.particles.len(), MOST_PARTICLES);
+    }
+
+    /// `Update` 0x005534C0 (0x00553BAA-0x00553C35): a birth on no shape is at previous + move * u, `u` the spawn stream's
+    /// next bits over 32767 (`RandomUnitFloat`'s scale), the draw after the burst's.
+    #[test]
+    fn update_places_a_birth_at_the_draw_over_32767_along_the_move() {
+        let emitter = burst(1.0);
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        let mut expected = Lcg::default();
+        expected.raw();
+        let bits = expected.raw();
+        emitting_step(&mut sim, &emitter, 0.1, at_x(1.0), at_x(4.0), &mut Lcg::default());
+        let u = paragon_core::emitter::random_unit_float(bits);
+        assert_eq!(sim.particles[0].position.x, 1.0 + 3.0 * u);
+    }
+
+    /// `Update` 0x005534C0 (0x00553B28-0x00553BA8): a linked emitter born by the metre lays its n-th of count joints at
+    /// previous + (n * move) * (1 / count), the reciprocal a float (Vector3::DivideScalar 0x004D47E0), the last on its
+    /// place.
+    #[test]
+    fn update_lays_a_linked_metre_emitters_joints_evenly() {
+        // 2 m at 1.75 a metre: 3 joints.
+        let emitter = Emitter {
+            birth_rate: 1.75,
+            birth_rate_per_meter: true,
+            link_particles_together: true,
+            life: LIFE,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        emitting_step(&mut sim, &emitter, 0.1, at_x(1.0), at_x(3.0), &mut Lcg::default());
+        let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
+        let reciprocal = 1.0 / 3.0_f32;
+        assert_eq!(
+            xs,
+            vec![1.0 + 2.0 * reciprocal, 1.0 + 4.0 * reciprocal, 1.0 + 6.0 * reciprocal]
+        );
+        assert_eq!(xs[2], 3.0);
+    }
+
+    /// `Update` 0x005534C0 (0x005539E2-0x00553A17): each shape's share gains count * (its volume / the total).
+    #[test]
+    fn update_splits_the_count_over_the_shapes_by_volume() {
+        let (mut sim, emitter) = on_shapes(8.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 3.0)], vec![0.0, 0.0]);
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        let near = sim.particles.iter().filter(|p| p.position.x == 0.0).count();
+        let far = sim.particles.iter().filter(|p| p.position.x == 10.0).count();
+        assert_eq!((near, far), (2, 6));
+    }
+
+    /// `Update` 0x005534C0 (0x00553A1A-0x00553A23): a share gives births only past 1; one of exactly 1 waits, kept, and
+    /// gives at the next step.
+    #[test]
+    fn update_holds_a_share_of_exactly_one() {
+        let (mut sim, emitter) = on_shapes(2.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 1.0)], vec![0.0, 0.0]);
+        let mut random = Lcg::default();
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut random);
+        assert!(sim.particles.is_empty());
+        assert_eq!(sim.shares, vec![1.0, 1.0]);
+        sim.armed = true;
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut random);
+        assert_eq!(sim.particles.len(), 4);
+        assert_eq!(sim.shares, vec![0.0, 0.0]);
+    }
+
+    /// `Update` 0x005534C0 (0x00553A29-0x00553A51): a share past 1 gives its truncated whole, which it loses.
+    #[test]
+    fn update_spawns_a_shares_whole_and_keeps_the_rest() {
+        let (mut sim, emitter) = on_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 3);
+        assert_eq!(sim.shares, vec![0.5]);
+    }
+
+    /// `Update` 0x005534C0 (0x00553A60-0x00553A99): a birth on a shape is placed by the shape, not along the move.
+    #[test]
+    fn update_places_a_shape_birth_on_the_shape() {
+        let (mut sim, emitter) = on_shapes(2.0, vec![point_shape(10.0, 1.0)], vec![0.0]);
+        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(5.0), &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 2);
+        assert!(sim.particles.iter().all(|p| p.position.x == 10.0));
+    }
+
+    /// `Update` 0x005534C0: a ribbon's UV counter moves on for every spawn of the count, the dropped ones too (its full
+    /// test comes after it).
+    #[test]
+    fn update_moves_a_ribbons_uv_counter_for_every_spawn() {
+        let emitter = Emitter {
+            link_particles_together: true,
+            uv_distribution_size: 7,
+            ..burst(10.0)
+        };
+        let uv_after = |held: usize| {
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.armed = true;
+            sim.particles = vec![sprite(0.01, 0.0, 0.0); held];
+            emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+            (sim.particles.len(), sim.ribbon.as_ref().map(|r| r.uv_count))
+        };
+        // From -1, ten spawns: 9 mod 7.
+        assert_eq!(uv_after(0), (10, Some(2)));
+        assert_eq!(uv_after(MOST_LINKED - 5), (MOST_LINKED, Some(2)));
+        assert_eq!(uv_after(MOST_LINKED), (MOST_LINKED, Some(2)));
+    }
 }
