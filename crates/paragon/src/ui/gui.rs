@@ -4191,8 +4191,8 @@ fn chargen_message(
         // create mode with the movie's exit point (1 Quick Play, 2 every page), the events due drained, and
         // `CharGenCreature` cleared. Creation's screen is up, with its paperdoll.
         "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
-            let mut end = paragon_core::chargen::CharGenEnd::parse(&tokens);
-            end.exit = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(1);
+            // The message's three words as they are (+4, +8, +0xC), the movie's exit point among them.
+            let end = paragon_core::chargen::CharGenEnd::parse(&tokens);
             tree.front_end = 2;
             tree.chargen_creature = None;
             drop(tree);
@@ -4472,12 +4472,12 @@ fn screen_message(
         // level-up's end, CHARGEN_END with the message's mode and exit point, and `CharGenCreature` cleared; the creation
         // screen is not up, so no paperdoll.
         "GUILevelUp.CharGenEnd" => {
-            let Some(&creature) = n.first() else { return true };
-            let end = paragon_core::chargen::CharGenEnd {
-                creature: creature as u32,
-                mode: n.get(1).copied().unwrap_or(1),
-                exit: n.get(2).copied().unwrap_or(1),
-            };
+            if n.is_empty() {
+                return true;
+            }
+            // The message's three words as they are (+4, +8, +0xC).
+            let words: Vec<&str> = args.split_whitespace().collect();
+            let end = paragon_core::chargen::CharGenEnd::parse(&words);
             let paperdoll = {
                 let mut t = tree.0.lock().unwrap();
                 t.chargen_creature = None;

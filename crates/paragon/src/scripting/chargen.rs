@@ -143,7 +143,9 @@ pub fn char_gen_end(
     paperdoll: bool,
     after_event: impl FnOnce(&mut ScriptWorld),
 ) -> Result<Vec<String>, String> {
-    // The app's save-game object (+0x14C) is taken as always there while a game runs (INFERRED).
+    // The exe tests its save-game object (app +0x14C, 0x007FCC29) only before the story's record, the portrait and the
+    // stats (0x007FCC99 to 0x007FCD0D), and its drain at 0x007FCD12 is reached either way. Those three steps are not
+    // ported, so the object's presence changes nothing done here; it is passed as present.
     let save_game = true;
     let steps = paragon_core::chargen::handle_message_char_gen_end_message(&world.0, message, save_game, paperdoll);
     let mut after_event = Some(after_event);
