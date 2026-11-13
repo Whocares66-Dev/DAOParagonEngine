@@ -2388,6 +2388,36 @@ mod tests {
         assert_eq!(layer.floaties[&bar].kind, Kind::ActionBar);
     }
 
+    /// 0x00764662-0x00764667: an offscreen-indicator floaty is of kind 5: a lookup by that kind finds it, and a damage
+    /// signal takes the owner's arrow rather than making another.
+    #[test]
+    fn offscreen_indicator_floaty_is_kind_0x00764660_an_arrow_is_kind_5() {
+        assert_eq!(Kind::Offscreen as i32, 5);
+        let mut layer = FloatyLayer::default();
+        layer.set_offscreen_indicator_floaty(7, true);
+        let id = layer.arrows[&7];
+        assert_eq!(layer.find(7, Kind::Offscreen), Some(id));
+        assert_eq!(layer.floaties[&id].kind, Kind::Offscreen);
+        layer.signal_damage(7, true);
+        assert_eq!(layer.find(7, Kind::Offscreen), Some(id));
+        assert_eq!(layer.floaties.values().filter(|f| f.kind == Kind::Offscreen).count(), 1);
+    }
+
+    /// 0x00764667: an offscreen-indicator floaty is of no other kind: no lookup by another kind finds it, and it counts
+    /// as none of the owner's messages.
+    #[test]
+    fn offscreen_indicator_floaty_is_kind_0x00764660_an_arrow_is_no_other_kind() {
+        let mut layer = FloatyLayer::default();
+        layer.set_offscreen_indicator_floaty(7, true);
+        let arrow = layer.arrows[&7];
+        for kind in [Kind::Stats, Kind::Message, Kind::Icon, Kind::ActionBar] {
+            assert_eq!(layer.find(7, kind), None, "{kind:?}");
+        }
+        messages(&mut layer, 7, MESSAGES_PER_OWNER);
+        assert!(layer.add_message_floaty(7, "x", 0, WHITE, 0.5, None).is_none());
+        assert_eq!(layer.floaties[&arrow].kind, Kind::Offscreen);
+    }
+
     /// A world with `n` creatures in area 1, their ids.
     fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
         (0..n)
