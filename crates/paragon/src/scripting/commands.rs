@@ -1540,9 +1540,10 @@ pub(crate) fn carry_out(
         }
         // A flight (`Commands::FlyStart` 0x00742C30: sub-action 47, commands.md). Its sub-action (`CSSubActionHandler::Fly`
         // 0x007A2B60, `paragon_core::carry_out::fly_at`) fails a place further than 30 m on the ground, or one with no straight
-        // way where the command's flag 0 is clear (-4); at the place and facing it it is done. Stand-in for the flight it plays
-        // (sub-action 37 of the clip, placed onto the point and facing): put there at once, the fly clips not read; its end
-        // (`Commands::FlyEnd` 0x00747330, `EnableControllerCollision`) not ported.
+        // way where the command's flag 0 is clear (-4); at the place and facing it it is done. Otherwise it adds sub-action 37
+        // of the chosen clip (0x007A3053), whose placement ends with the creature on the point at the place's facing: the
+        // creature is put at that end here, and the command answered. `Commands::FlyEnd` (0x00747330) then switches the
+        // controller collision back on (`EnableControllerCollision`, 0x00747347).
         if command.kind == FLY {
             // 0x00742C60: a non-creature owner (slot 0x10's cast null) answers 0, adds no sub-action and is not moved.
             let is_creature = world
@@ -1560,7 +1561,8 @@ pub(crate) fn carry_out(
                     })
                 };
                 let skip_walk_test = command.flags.first().copied().unwrap_or(false);
-                // The clips are not read (the stand-in plays none): the plain flight or turn, which a teleport stands for.
+                // `HasAnimation` (0x00694E70) and the clip's events 35 and 36 (0x00A38780) choose only which clip carries the
+                // creature to the placement's end, which is the same for each: the plain flight or turn is asked for.
                 let flight = paragon_core::carry_out::fly_at(
                     &world.0,
                     object.0,
