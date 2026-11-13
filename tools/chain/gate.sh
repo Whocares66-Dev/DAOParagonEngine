@@ -29,10 +29,14 @@ build() { pwsh -NoProfile -File tools/build.ps1 "$@"; }
 fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 # What failed, from a build's or a test run's log on stdin: each error with where it is, each failed test and where it
-# panicked. The blame reads the files named here, so a warning's place is left out: the app's standing warnings named
-# files of batches that had failed nothing (train 225707 listed seven such files beside the two that failed).
+# panicked, and for a test binary that died, how (its exit code, the thread whose stack overflowed). The blame reads the
+# files named here, so a warning's place is left out: the app's standing warnings named files of batches that had
+# failed nothing (train 225707 listed seven such files beside the two that failed).
 failures() {
-    sed 's/\x1b\[[0-9;]*m//g' | awk '/^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-160 | head -16
+    sed 's/\x1b\[[0-9;]*m//g' | awk '
+        match($0, /\(exit code: [^)]*\)/) {print "the test binary died " substr($0, RSTART, RLENGTH); next}
+        /has overflowed its stack/ {print; next}
+        /^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-160 | head -16
 }
 
 checks() {  # <base> <log dir>: the checks over the working tree against base
@@ -175,8 +179,15 @@ gate_one() {  # <commit>...: one gate over these commits
     # is the full game. The build without Ruffle is the porters'
     # (their check's app step), so it is not built a second time here.
     { build clippy -p daolib-sys --all-targets -- -D warnings && build test --workspace --features paragon/remote; } > scratch/gate/tests.log 2>&1
-    say "workspace clippy and tests" $?
-    [ $fail = 0 ] || failures < scratch/gate/tests.log
+    workspace=$?; say "workspace clippy and tests" $workspace
+    if [ $workspace != 0 ]; then
+        failures < scratch/gate/tests.log
+        # The step's whole output is kept, the newest ten: the next gate writes over tests.log, and a test binary that
+        # dies leaves no failed test to name (trains 013754 and 015925 said only that `-p paragon --bin paragon` failed).
+        kept="scratch/gate/failed-$(date +%m%d-%H%M%S).log"
+        cp scratch/gate/tests.log "$kept" && echo "(the whole output: $(pwd)/$kept)"
+        ls -t scratch/gate/failed-*.log 2>/dev/null | tail -n +11 | xargs -r rm -f
+    fi
     fi
     { git log --format=%B "$B"..HEAD; git log -p --format= "$B"..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
     python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1
