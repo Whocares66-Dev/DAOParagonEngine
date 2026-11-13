@@ -60,6 +60,8 @@ class Rules(unittest.TestCase):
         good = {"commit": "A resize keeps live rows and fills new ones from the preset (0x007AF2E0)."}
         self.assertEqual(port.subject("PartyTactics::ResizeEntries", "0x007AF2E0", good, fallback),
                          "PartyTactics::ResizeEntries 0x007AF2E0: A resize keeps live rows and fills new ones from the preset (0x007AF2E0)")
+        again = {"commit": "F 0x1: Tests pin its name, the same each call"}  # the function given a second time
+        self.assertEqual(port.subject("F", "0x1", again, fallback), "F 0x1: Tests pin its name, the same each call")
         for bad in ("I added seven ResizeEntries tests to the mod tests", "", "x" * (port.SUBJECT + 1), "Tests for my port of the resize"):
             self.assertTrue(port.subject("F", "0x1", {"commit": bad}, fallback).endswith(": " + fallback), bad)
 

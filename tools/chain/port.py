@@ -84,7 +84,8 @@ one that pins nothing the function promises is deleted. Each test says what the 
 Where the source names a value, a test uses that constant; a test's own values are plain. Answer with the same
 `contract`, each item now naming its test fn, and with `commit`: your whole change (port and tests) as one line of the
 project's history, at most {subject} characters, saying what Paragon now does, or what the tests now pin where you
-changed no code. Present tense, no "I", nothing about how you worked or what you ran.""".replace("{subject}", str(SUBJECT)),
+changed no code. The script puts the function's name and address in front of it, so give neither. Present tense, no
+"I", nothing about how you worked or what you ran.""".replace("{subject}", str(SUBJECT)),
     "pass": """STAGE: PASS. The script ran the lint and the tests over the batch your function is in, and this fails:
 
 {why}
@@ -256,7 +257,7 @@ def subject(name, addr, a, fallback):
     """A commit's first line: the function, then the agent's one line where it has the form asked for (one line, in the
     project's voice, no longer than SUBJECT), else `fallback`. The agent's account of its own work is never a subject:
     whole summaries, cut at 400 characters and beginning "I added", once went to master as subjects."""
-    line = " ".join((a.get("commit") or "").split()).rstrip(".")
+    line = " ".join((a.get("commit") or "").split()).rstrip(".").removeprefix("%s %s: " % (name, addr))
     if not 15 <= len(line) <= SUBJECT or FIRST_PERSON.search(line):
         line = fallback
     return "%s %s: %s" % (name, addr, line)
