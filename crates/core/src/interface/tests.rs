@@ -1974,6 +1974,50 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
     );
 }
 
+/// `ShowContainerGUIMessage::ForScript_OpenInventory` 0x0064DC00: the message carries the container as given (+4,
+/// 0x0064DC10), whichever object with an inventory it is.
+#[test]
+fn for_script_open_inventory_0x0064dc00_carries_the_container_as_given() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, [0.0; 3]);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
+    let other = world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, [0.0; 3]);
+    for container in [chest, store, other, hero] {
+        open_inventory(&mut world, container, hero, 1);
+        assert_eq!(world.interface.open_container, Some(container));
+    }
+}
+
+/// 0x0064DC00 stores the canAdd byte (+8, 0x0064DC19) that OpenInventory makes of bCanAddItems != 0: any non-zero int
+/// is can-add, 0 read-only, for every kind of container.
+#[test]
+fn for_script_open_inventory_0x0064dc00_carries_can_add_as_any_non_zero() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
+    for (given, can_add) in [(1, true), (7, true), (-1, true), (256, true), (0, false)] {
+        open_inventory(&mut world, store, hero, given);
+        assert_eq!(world.interface.open_container_can_add, can_add, "bCanAddItems {given}");
+    }
+}
+
+/// A later message replaces the earlier: the container and its flag are the last OpenInventory's, not kept from before.
+#[test]
+fn for_script_open_inventory_0x0064dc00_a_later_message_replaces_the_earlier() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, [0.0; 3]);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
+    open_inventory(&mut world, chest, hero, 1);
+    open_inventory(&mut world, store, hero, 0);
+    assert_eq!(world.interface.open_container, Some(store));
+    assert!(!world.interface.open_container_can_add);
+    open_inventory(&mut world, chest, hero, 1);
+    assert_eq!(world.interface.open_container, Some(chest));
+    assert!(world.interface.open_container_can_add);
+}
+
 #[test]
 fn item_upgrade_and_fade_map_are_asked_of_the_host() {
     let mut world = World::default();
