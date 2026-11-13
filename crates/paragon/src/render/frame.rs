@@ -2763,6 +2763,68 @@ mod tests {
         assert_eq!(the_bind("bind A At 1").1, 1);
     }
 
+    /// What FBParseDump 0x00461190 appends to a target's name for the default path (the string at 0xAE7B18).
+    const DUMP_EXTENSION: &str = ".dds";
+
+    /// The dumps `line` adds to its filter, as (target, path): FBParseDump 0x00461190 adds one, or nothing on a line it
+    /// refuses.
+    fn dumps(line: &str) -> Vec<(String, String)> {
+        read_frame_effects(copy_file(line).as_bytes())
+            .expect("read")
+            .iter()
+            .flat_map(|e| &e.stages)
+            .flat_map(|s| &s.filters)
+            .flat_map(|f| &f.instructions)
+            .filter_map(|i| match i {
+                FrameEffectInstruction::Dump { target, path } => Some((target.clone(), path.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn dump_of(target: &str, path: &str) -> Vec<(String, String)> {
+        vec![(target.to_owned(), path.to_owned())]
+    }
+
+    /// FBParseDump 0x00461190: `dump A path` of a render target (kind 0, 0x0046129A) adds one dump of A with the path as
+    /// written (Assign at 0x00461295, FBIDumpRenderTarget 0x0045D8C0 at 0x004612C2); words split at spaces and tabs
+    /// (wcstok's " \t", 0xADEE0C).
+    #[test]
+    fn fb_parse_dump_0x00461190_dumps_a_target_to_the_path_given() {
+        assert_eq!(dumps("dump A Shots/One.DDS"), dump_of("A", "Shots/One.DDS"));
+        assert_eq!(dumps("dump\tB\tb.tga"), dump_of("B", "b.tga"));
+    }
+
+    /// FBParseDump 0x00461190: with no path the target's own name and ".dds" make it (operator+ at 0x00461255 on the
+    /// name at target+0xC).
+    #[test]
+    fn fb_parse_dump_0x00461190_names_the_default_path_for_the_target() {
+        assert_eq!(dumps("dump A"), dump_of("A", &format!("A{DUMP_EXTENSION}")));
+        assert_eq!(dumps("dump B"), dump_of("B", &format!("B{DUMP_EXTENSION}")));
+    }
+
+    /// FBParseDump 0x00461190: only two words after `dump` are read (wcstok at 0x004611D9 and 0x00461213).
+    #[test]
+    fn fb_parse_dump_0x00461190_reads_only_the_target_and_the_path() {
+        assert_eq!(dumps("dump A a.dds B b.dds"), dump_of("A", "a.dds"));
+        assert_eq!(dumps("dump A F"), dump_of("A", "F"));
+    }
+
+    /// FBParseDump 0x00461190: a resource that is no render target (a back buffer resource or a float here) adds nothing
+    /// (0x0046129E to 0x0046133D), with or without a path.
+    #[test]
+    fn fb_parse_dump_0x00461190_dumps_no_other_kind_of_resource() {
+        for line in ["dump Depth", "dump Depth d.dds", "dump F", "dump F f.dds"] {
+            assert!(dumps(line).is_empty(), "{line}");
+        }
+    }
+
+    /// FBParseDump 0x00461190: `dump` with no word after it adds nothing (0x004611E3).
+    #[test]
+    fn fb_parse_dump_0x00461190_dumps_nothing_without_a_target() {
+        assert!(dumps("dump").is_empty());
+    }
+
     /// BindTargetToFilter 0x0045D2F0: an unbound texture parameter is bound to the named target (0x0045D396-0x0045D39D),
     /// which the filter's pass reads.
     #[test]
