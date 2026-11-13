@@ -1453,6 +1453,21 @@ impl RoofFade {
     }
 }
 
+/// `GraphicsStructures::Object::SetEnvModelCutAwayOverride` 0x00546650 (Object slot 0x148), which a room's model
+/// creation (0x0053A510, at 0x0053A737..0x0053A755) calls with false for an EnvModelCutAwayOverride of 1 and true for 2,
+/// and not at all for any other. Every node of the Object (its list, +0x5C..+0x60) whose kind (the node's slot 0x1C) is
+/// 1, a mesh, has its cut-away byte (+0x1C9, the one the area's cutoff tests, 0x00466F40) set to `over`, whatever the
+/// mesh's own MMHMeshCutAway was; a node of any other kind is left as it is. Then the Object's flag bit 8 (+0x258) is set
+/// for true and cleared for false (0x005466D9..0x005466EB), the bit by which the cutoff writes the Object's emitters'
+/// opacity. `meshes` is the Object's nodes in order, each mesh node's cut-away byte and `None` for a node that is not a
+/// mesh; `emitters_cut_away` is the flag's bit.
+pub fn set_env_model_cut_away_override(over: bool, meshes: &mut [Option<bool>], emitters_cut_away: &mut bool) {
+    for cut_away in meshes.iter_mut().flatten() {
+        *cut_away = over;
+    }
+    *emitters_cut_away = over;
+}
+
 /// The part of `CClientExoApp::FrameUpdate` (0x005D7560) at 0x005D7729 to 0x005D776A: the float the frame gives the scene
 /// camera after its place, field of view and shake offset (its slot 0x24, `SceneCamera::SetFloat138` 0x005377D0, which
 /// passes it to the render camera's slot 0x24, `ICameraInternal::SetFloat138` 0x00465690: the camera's +0x138). In a
@@ -1549,6 +1564,61 @@ impl CameraShake {
 
 #[cfg(test)]
 mod tests {
+    /// `Object::SetEnvModelCutAwayOverride` (0x00546650) with true writes true into every mesh node's cut-away byte
+    /// (0x005466CC), the ones that were false and the ones already true.
+    #[test]
+    fn a_true_override_cuts_every_mesh_away_whatever_it_was() {
+        let mut meshes = [Some(false), Some(true), Some(false)];
+        let mut flag = false;
+        set_env_model_cut_away_override(true, &mut meshes, &mut flag);
+        assert_eq!(meshes, [Some(true), Some(true), Some(true)]);
+    }
+
+    /// With false it writes false into every mesh node's byte (0x005466CC), a mesh marked MMHMeshCutAway among them.
+    #[test]
+    fn a_false_override_leaves_no_mesh_cut_away_whatever_it_was() {
+        let mut meshes = [Some(true), Some(false), Some(true)];
+        let mut flag = true;
+        set_env_model_cut_away_override(false, &mut meshes, &mut flag);
+        assert_eq!(meshes, [Some(false), Some(false), Some(false)]);
+    }
+
+    /// A node whose kind is not 1 is passed over (0x0054669E), for either value, and the mesh nodes about it are
+    /// still written.
+    #[test]
+    fn a_node_that_is_not_a_mesh_is_left_as_it_is() {
+        for over in [true, false] {
+            let mut nodes = [None, Some(!over), None, Some(over), None];
+            let mut flag = false;
+            set_env_model_cut_away_override(over, &mut nodes, &mut flag);
+            assert_eq!(nodes, [None, Some(over), None, Some(over), None]);
+        }
+    }
+
+    /// The Object's flag bit 8 is set for true (0x005466DD) and cleared for false (0x005466EB), whatever it was.
+    #[test]
+    fn the_objects_flag_bit_8_follows_the_override_whatever_it_was() {
+        for before in [false, true] {
+            let mut meshes = [Some(false)];
+            let mut flag = before;
+            set_env_model_cut_away_override(true, &mut meshes, &mut flag);
+            assert!(flag);
+            let mut flag = before;
+            set_env_model_cut_away_override(false, &mut meshes, &mut flag);
+            assert!(!flag);
+        }
+    }
+
+    /// An Object with no nodes skips the loop (0x00546671) and still has its flag written.
+    #[test]
+    fn an_object_with_no_nodes_still_takes_the_flag() {
+        let mut flag = false;
+        set_env_model_cut_away_override(true, &mut [], &mut flag);
+        assert!(flag);
+        set_env_model_cut_away_override(false, &mut [], &mut flag);
+        assert!(!flag);
+    }
+
     /// Fixture: a pull-in in progress.
     const FIXTURE_PULL: f32 = 0.4;
     /// Fixture: a release speed in progress.

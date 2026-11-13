@@ -3427,15 +3427,6 @@ pub fn spawn_level(
                     ChildOf(room_entity),
                 ))
                 .id();
-            // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
-            // hierarchy has emitters plays them (vfx.rs skips the rest).
-            commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
-                model: placed.file.clone(),
-                scale: placed.scale,
-                params: placed.user_params.clone(),
-                cut_away: placed.cut_away_override == 2,
-            });
-
             // Not ported: for a scale other than 1 the game's world bounding sphere (GetWorldBoundingSphere 0x00545540)
             // takes the stored box, already scaled by SetUniformScale (0x00545330), through the scale again, so its centre
             // is scaled twice and its radius once (an exe fault, read only by culling); Bevy's culling is its own.
@@ -3449,6 +3440,27 @@ pub fn spawn_level(
                 let _phase = daolib_sys::profile::phase("model.nodes() (shim)");
                 (model.mesh_file(), model.nodes())
             };
+            // The room model's EnvModelCutAwayOverride overrides its meshes' MMHMeshCutAway: room model creation
+            // (0x0053A510, 0x0053A737..0x0053A755) calls slot 0x148 (0x00546650) with false for 1 and true for
+            // 2, which sets every mesh's cut-away byte (+0x1C9) and the Object's flag bit 8; 0 leaves each mesh its own
+            // and the flag clear (DAOLib dev/CAMERA.md).
+            let mut cut_aways: Vec<Option<bool>> = nodes.iter().map(|n| n.mesh.as_ref().map(|m| m.cut_away)).collect();
+            let mut emitters_cut_away = false;
+            if let Some(over) = match placed.cut_away_override {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            } {
+                paragon_core::camera::set_env_model_cut_away_override(over, &mut cut_aways, &mut emitters_cut_away);
+            }
+            // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
+            // hierarchy has emitters plays them (vfx.rs skips the rest).
+            commands.entity(placed_entity).insert(crate::render::vfx::RoomEffect {
+                model: placed.file.clone(),
+                scale: placed.scale,
+                params: placed.user_params.clone(),
+                cut_away: emitters_cut_away,
+            });
             // The placed model's Object is flagged 0x10000 by any prop-class mesh (`ObjectLighting::owner_prop`).
             let owner_prop = loader.owner_prop(&nodes);
             // Its default animation: its nodes are driven by a player on the placed model's entity.
@@ -3472,7 +3484,9 @@ pub fn spawn_level(
             let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
             // Each node's place in the level, its parents' composed, for the lamps it is given.
             let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
-            for node in &nodes {
+            for (node, cut_away) in nodes.iter().zip(&cut_aways) {
+                // The mesh node's cut-away byte, after the override.
+                let cut_away = *cut_away == Some(true);
                 let local = Mat4::from_scale_rotation_translation(
                     Vec3::splat(node.scale),
                     quat(node.rotation),
@@ -3575,7 +3589,8 @@ pub fn spawn_level(
                                 instance: None,
                             },
                         ));
-                        if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
+                        // The mask is a second draw of the one mesh node, whose cut-away byte is the overridden one.
+                        if cut_away {
                             over.insert(crate::camera::cutoff::CutAway);
                         }
                         entity = commands.entity(parent);
@@ -3583,14 +3598,6 @@ pub fn spawn_level(
                     if let Some(id) = room_id {
                         entity.insert(crate::world::rooms::RoomMember(id));
                     }
-                    // The room model's EnvModelCutAwayOverride overrides its meshes' MMHMeshCutAway: room model creation
-                    // (0x0053A510, 0x0053A737..0x0053A755) calls slot 0x148 (0x00546650) with false for 1 and true for
-                    // 2, which sets every mesh's cut-away byte (+0x1C9); 0 leaves each mesh its own (DAOLib dev/CAMERA.md).
-                    let cut_away = match placed.cut_away_override {
-                        1 => false,
-                        2 => true,
-                        _ => node.mesh.as_ref().is_some_and(|m| m.cut_away),
-                    };
                     if cut_away {
                         entity.insert(crate::camera::cutoff::CutAway);
                     }

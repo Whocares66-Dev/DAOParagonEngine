@@ -48,7 +48,7 @@ pub struct RoomEffect {
     /// The record's user params (EnvModelUserParamList): the emitters that name one take its value as their
     /// colour (lib-agent-2's flames note, 0x005413E0: mml_vUserColorMultiplier).
     pub params: Vec<(String, [f32; 4])>,
-    /// Its EnvModelCutAwayOverride is 2: the slot 0x148 call (0x00546650) set its owner's Object flag bit 8 (+0x260),
+    /// Its EnvModelCutAwayOverride is 2: the slot 0x148 call (0x00546650) set its owner's Object flag bit 8 (+0x258),
     /// so the area's cutoff writes its emitters' opacity (+0x4E0; DAOLib dev/CAMERA.md, "Object flag 8").
     pub cut_away: bool,
 }
