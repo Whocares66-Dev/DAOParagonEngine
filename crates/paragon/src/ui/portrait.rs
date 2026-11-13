@@ -197,6 +197,57 @@ impl Pose {
 /// is set to 1 by the constructor (0x007F3D80) and `ReadPortraitRow` (0x007F3740) counts from `EDI = 1` (0x007F3780).
 const RENDERER_START_INDEX: usize = 1;
 
+/// The row index Render's static-portrait search starts at: `MOV EBP, 0x1` (0x007F47A7), so row 0 is never examined.
+const OVERRIDE_START_INDEX: usize = 1;
+
+/// A creature's static portrait, the override check of `PortraitRenderer::Render` (0x007F46E0, 0x007F4775-0x007F4803): the
+/// first of the table's rows from index 1 (`EBP = 1`, 0x007F47A7) whose Appearance is the creature's appearance type (+0x58,
+/// 0x007F47D4) gives its Override (0x007F47FC), and a non-empty one is the portrait (0x007F47FE). The search stops at that
+/// row whatever its Override, and no appearance type is left out.
+pub(crate) fn static_portrait<R: Copy>(
+    rows: &[R],
+    appearance_of: impl Fn(R) -> Option<i32>,
+    override_of: impl Fn(R) -> Option<String>,
+    appearance: i32,
+) -> Option<String> {
+    rows.iter()
+        .skip(OVERRIDE_START_INDEX)
+        .copied()
+        .find(|&r| appearance_of(r) == Some(appearance))
+        .and_then(override_of)
+        .filter(|o| !o.is_empty())
+}
+
+/// The portrait expression clip of a male figure: anim_base 677 (`MOV EBP, 0x2A5`, 0x007F48D3).
+pub(crate) const EXPRESSION_CLIP_MALE: u32 = 0x2A5;
+/// The portrait expression clip of a female figure (gender 2): anim_base 678 (`MOV EBP, 0x2A6`, 0x007F48E1).
+pub(crate) const EXPRESSION_CLIP_FEMALE: u32 = 0x2A6;
+/// The gender byte that takes the female clip (`CMP AL, 0x2`, 0x007F48DD).
+pub(crate) const GENDER_FEMALE: u8 = 2;
+
+/// The expression clip Render (0x007F46E0) poses a figure of `gender` by (0x007F48D3-0x007F48E1): the female one for gender 2,
+/// the male one for any other.
+pub(crate) fn expression_clip(gender: u8) -> u32 {
+    if gender == GENDER_FEMALE {
+        EXPRESSION_CLIP_FEMALE
+    } else {
+        EXPRESSION_CLIP_MALE
+    }
+}
+
+/// Whether Render (0x007F46E0) frames a creature of `tag` by its own record: the paperdoll's (`g_TagPaperdoll` 0x00C3907C,
+/// 0x007F494F) and the hero's (`g_TagPlayer` 0x00C39060, 0x007F4969); any other is framed by its row (every parameter the
+/// unset marker, 0x007F4977).
+pub(crate) fn framed_by_record(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case("player") || tag.eq_ignore_ascii_case("paperdoll")
+}
+
+/// The camera Render (0x007F46E0) gives PlaceCamera from a creature's record (0x007F499E-0x007F4A14): (pitch +0x58, turn
+/// +0x5C, distance +0x60, up / down +0x68, left / right +0x64 times -1.0, the double at 0x00AF0E48).
+pub(crate) fn record_camera(r: &daolib_sys::save::SavedPortrait) -> (f32, f32, f32, f32, f32) {
+    (r.pitch, r.yaw, r.distance, r.position_v, -r.position_h)
+}
+
 /// The table's row for a creature: its tag's, else its appearance's (but for appearance 15), else the default's, as
 /// PlaceCamera forces it (0x007F3175-0x007F31D1); the override texture for its appearance. The hero and the paperdoll take
 /// their camera from `record` (the save's), else the Default row's as character creation copies it, and the row's lights.
@@ -221,11 +272,12 @@ fn row_of(
             .and_then(|c| c.number())
             .map(|n| n as f32)
     };
-    // A static portrait, for the appearances that have one.
-    let overridden = rows
-        .iter()
-        .filter(|&&r| number(r, "Appearance").is_some_and(|a| a as i32 == appearance && appearance != 0))
-        .find_map(|&r| text(r, "Override").filter(|o| !o.is_empty()));
+    let overridden = static_portrait(
+        &rows,
+        |r| number(r, "Appearance").map(|a| a as i32),
+        |r| text(r, "Override"),
+        appearance,
+    );
     // The renderer's row (+0xD48), found when it is made (0x007F3740, from PortraitRenderer's constructor 0x007F3D80):
     // the first row whose Tag is the creature's, else row 1, the Default row; the hero's (tag `player`, the global
     // 0x00C39060 0x00AD3570 makes from 0x00AECCB0) is never looked up, so it keeps the Default row whatever the table
@@ -242,7 +294,7 @@ fn row_of(
                 .find(|&r| text(r, "Tag").is_some_and(|t| t.eq_ignore_ascii_case(tag)))
         })
         .flatten();
-    let own = hero || tag.eq_ignore_ascii_case("paperdoll");
+    let own = framed_by_record(tag);
     let by_appearance = || {
         (!own && appearance != 0 && appearance != 15)
             .then(|| {
@@ -284,7 +336,7 @@ fn row_of(
     // The hero and the paperdoll: the record's camera, X given the other way (Render pushes the record's H times -1.0, the
     // double at 0x00AF0E48).
     let (pitch, rotation, distance, z, x) = match (own, record) {
-        (true, Some(r)) => (r.pitch, r.yaw, r.distance, r.position_v, -r.position_h),
+        (true, Some(r)) => record_camera(&r),
         (true, None) => (
             from_default("CameraPitch", d.pitch),
             from_default("CameraRotation", d.rotation),
@@ -730,7 +782,11 @@ fn make(
     // the clip behind it by the name pattern if the table's row has no file).
     let clip = install
         .0
-        .anim_clip(appearance, if female { 2 } else { 1 }, if female { 678 } else { 677 })
+        .anim_clip(
+            appearance,
+            if female { 2 } else { 1 },
+            expression_clip(if female { GENDER_FEMALE } else { 1 }) as i32,
+        )
         .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
         .and_then(|file| install.0.read(&file).ok())
         .and_then(|b| Clip::parse(&b).ok());
@@ -1123,5 +1179,112 @@ mod tests {
         let mut pose = Pose::DEFAULT;
         apply_moves(&mut pose, &[(0x22, 3.0), (0x37, 3.0)]);
         assert_eq!(pose.distance, before.distance);
+    }
+
+    /// A table of rows (appearance, override), each row its own index.
+    fn table(
+        rows: &[(Option<i32>, &str)],
+    ) -> (
+        Vec<usize>,
+        impl Fn(usize) -> Option<i32>,
+        impl Fn(usize) -> Option<String>,
+    ) {
+        let appearances: Vec<Option<i32>> = rows.iter().map(|r| r.0).collect();
+        let overrides: Vec<String> = rows.iter().map(|r| r.1.to_owned()).collect();
+        (
+            (0..rows.len()).collect(),
+            move |r| appearances[r],
+            move |r| Some(overrides[r].clone()),
+        )
+    }
+
+    /// Render (0x007F46E0) searches the portraits table from row index 1 (0x007F47A7): row 0 is never examined, even when its
+    /// Appearance is the creature's.
+    #[test]
+    fn the_static_portrait_search_never_reads_row_0() {
+        let (rows, app, over) = table(&[(Some(30), "portrait_bear"), (None, ""), (Some(31), "portrait_wolf")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 30), None);
+        assert_eq!(
+            static_portrait(&rows, &app, &over, 31).as_deref(),
+            Some("portrait_wolf")
+        );
+    }
+
+    /// Render stops at the first row whose Appearance matches (0x007F47DF), and reads only that row's Override: a later
+    /// matching row with an Override is not reached when the first match's is empty.
+    #[test]
+    fn the_first_matching_row_settles_the_static_portrait() {
+        let (rows, app, over) = table(&[(None, ""), (Some(30), "first"), (Some(30), "second")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 30).as_deref(), Some("first"));
+        let (rows, app, over) = table(&[(None, ""), (Some(30), ""), (Some(30), "second")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 30), None);
+    }
+
+    /// A non-empty Override is the creature's portrait and nothing is rendered (0x007F47FE-0x007F4847).
+    #[test]
+    fn a_non_empty_override_is_the_portrait() {
+        let (rows, app, over) = table(&[(None, ""), (Some(12), "portrait_09")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 12).as_deref(), Some("portrait_09"));
+    }
+
+    /// No row of the appearance, or a matching row's empty Override, leaves the creature to be rendered (0x007F4803 to
+    /// 0x007F485D).
+    #[test]
+    fn no_override_falls_through_to_the_render() {
+        let (rows, app, over) = table(&[(None, ""), (Some(12), ""), (Some(13), "portrait_09")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 12), None);
+        assert_eq!(static_portrait(&rows, &app, &over, 14), None);
+        let none: Vec<usize> = Vec::new();
+        assert_eq!(static_portrait(&none, &app, &over, 12), None);
+    }
+
+    /// Appearance type 0 is searched like any other (0x007F47D4-0x007F47DB compare the cell with the type alone).
+    #[test]
+    fn appearance_0_is_searched_like_any_other() {
+        let (rows, app, over) = table(&[(None, ""), (Some(0), "portrait_00")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 0).as_deref(), Some("portrait_00"));
+    }
+
+    /// A row whose Appearance cell is not read (no number) never matches (the cell read's result must be 1, 0x007F47C4).
+    #[test]
+    fn a_row_with_no_appearance_never_matches() {
+        let (rows, app, over) = table(&[(None, ""), (None, "portrait_x"), (Some(5), "portrait_05")]);
+        assert_eq!(static_portrait(&rows, &app, &over, 5).as_deref(), Some("portrait_05"));
+    }
+
+    /// Render poses a figure by anim_base 678 for gender 2 and 677 for any other (0x007F48D3-0x007F48E1).
+    #[test]
+    fn the_expression_clip_follows_the_gender() {
+        assert_eq!(expression_clip(GENDER_FEMALE), EXPRESSION_CLIP_FEMALE);
+        assert_eq!(EXPRESSION_CLIP_FEMALE, 678);
+        assert_eq!(expression_clip(1), EXPRESSION_CLIP_MALE);
+        assert_eq!(EXPRESSION_CLIP_MALE, 677);
+        assert_eq!(expression_clip(0), EXPRESSION_CLIP_MALE);
+        assert_eq!(expression_clip(3), EXPRESSION_CLIP_MALE);
+    }
+
+    /// The paperdoll and the hero are framed by their own record (0x007F4954, 0x007F496E); every other creature by its row.
+    #[test]
+    fn the_paperdoll_and_the_hero_are_framed_by_their_record() {
+        assert!(framed_by_record("paperdoll"));
+        assert!(framed_by_record("player"));
+        assert!(!framed_by_record("gen00fl_alistair"));
+        assert!(!framed_by_record(""));
+    }
+
+    /// From the record Render passes pitch +0x58, turn +0x5C, distance +0x60, up / down +0x68 and left / right +0x64 times
+    /// -1.0 (0x007F499E-0x007F4A14), in PlaceCamera's order.
+    #[test]
+    fn the_record_camera_turns_the_sideways_move_round() {
+        let r = daolib_sys::save::SavedPortrait {
+            pitch: 1.0,
+            yaw: 2.0,
+            tint: 3.0,
+            expression: 4.0,
+            distance: 5.0,
+            position_h: 6.0,
+            position_v: 7.0,
+        };
+        assert_eq!(record_camera(&r), (1.0, 2.0, 5.0, 7.0, -6.0));
     }
 }
