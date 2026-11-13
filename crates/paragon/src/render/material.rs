@@ -2304,7 +2304,7 @@ mod static_instance_tests {
 }
 
 #[cfg(test)]
-mod tests {
+mod remote_material_tests {
     use super::*;
     use daolib_sys::RemoteMaterial;
 

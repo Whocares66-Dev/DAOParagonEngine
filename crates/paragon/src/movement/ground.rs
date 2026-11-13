@@ -344,6 +344,7 @@ impl Ground {
             sdk_controller: true,
             collision: RwLock::new(Collision::new()),
             chunked: false,
+            static_physics: false,
             sees: HashMap::default(),
             index: HashMap::default(),
             connects: HashMap::default(),
