@@ -328,4 +328,88 @@ mod tests {
             "a found cell with no subset differs from the start's -2"
         );
     }
+
+    /// Fixture: a held light in that fade, its fade having run `time` seconds.
+    fn slot(fade: Fade, time: f32) -> Slot {
+        Slot {
+            id: 0,
+            fade,
+            time,
+            chosen: false,
+        }
+    }
+
+    /// `LightSlot::Weight` (0x0046A470): fading in, the time times `s_fadeRate` while that is below 1 (0x0046A4C3).
+    #[test]
+    fn weight_0x0046a470_fading_in_is_the_time_times_the_rate() {
+        assert_eq!(slot(Fade::In, 0.0).weight(), 0.0);
+        assert_eq!(slot(Fade::In, 0.0625).weight(), 0.0625 * FADE_RATE);
+        assert_eq!(slot(Fade::In, 0.125).weight(), 0.5);
+    }
+
+    /// Fading in, a product of 1 or more is 1 (0x0046A4C1 to 0x0046A4CD keeps the 1.0).
+    #[test]
+    fn weight_0x0046a470_fading_in_stops_at_one() {
+        assert_eq!(slot(Fade::In, 1.0 / FADE_RATE).weight(), 1.0);
+        assert_eq!(slot(Fade::In, 1.0).weight(), 1.0);
+        assert_eq!(slot(Fade::In, 100.0).weight(), 1.0);
+    }
+
+    /// Full, the weight is 1 whatever the time (0x0046A4AB).
+    #[test]
+    fn weight_0x0046a470_full_is_one() {
+        assert_eq!(slot(Fade::Full, 0.0).weight(), 1.0);
+        assert_eq!(slot(Fade::Full, 0.125).weight(), 1.0);
+        assert_eq!(slot(Fade::Full, 5.0).weight(), 1.0);
+    }
+
+    /// Fading out, one less the time times the rate while that is below 1 (0x0046A487..0x0046A4A1).
+    #[test]
+    fn weight_0x0046a470_fading_out_is_one_less_the_time_times_the_rate() {
+        assert_eq!(slot(Fade::Out, 0.0).weight(), 1.0);
+        assert_eq!(slot(Fade::Out, 0.0625).weight(), 1.0 - 0.0625 * FADE_RATE);
+        assert_eq!(slot(Fade::Out, 0.125).weight(), 0.5);
+    }
+
+    /// Fading out, a product of 1 or more gives 0 (0x0046A499..0x0046A4A1 subtract the 1.0 from itself).
+    #[test]
+    fn weight_0x0046a470_fading_out_ends_at_zero() {
+        assert_eq!(slot(Fade::Out, 1.0 / FADE_RATE).weight(), 0.0);
+        assert_eq!(slot(Fade::Out, 2.0).weight(), 0.0);
+    }
+
+    /// A NaN product compares unordered, which sets C0 and C3 (the TEST of 0x41 at 0x0046A4BE and 0x0046A496): fading in
+    /// gives 1, fading out 0.
+    #[test]
+    fn weight_0x0046a470_a_nan_time_is_full_in_and_none_out() {
+        assert_eq!(slot(Fade::In, f32::NAN).weight(), 1.0);
+        assert_eq!(slot(Fade::Out, f32::NAN).weight(), 0.0);
+    }
+
+    /// `ChooseFor` (0x00463E40) through `SetFadeState` (0x0046A430): a light fading out that is chosen again fades in
+    /// from the weight it had reached, not from 0 or from full.
+    #[test]
+    fn weight_0x0046a470_a_fade_turned_back_in_keeps_its_weight() {
+        let mut group = LightGroup::new(1);
+        let lit = Candidate {
+            id: 7,
+            version: 0,
+            score: 1.0,
+            marked: false,
+        };
+        let unlit = Candidate { score: 0.0, ..lit };
+        group.choose_for(&[lit], true, 0.0);
+        assert_eq!(group.slots()[0].weight(), 1.0, "a forced first choice is full");
+        group.choose_for(&[unlit], false, 0.0);
+        assert_eq!(group.slots()[0].fade, Fade::Out);
+        assert_eq!(group.slots()[0].weight(), 1.0, "fading out from full starts at 1");
+        group.choose_for(&[lit], false, 0.125);
+        let slot = group.slots()[0];
+        assert_eq!(slot.fade, Fade::In);
+        assert_eq!(
+            slot.weight(),
+            1.0 - 0.125 * FADE_RATE,
+            "the weight it had reached fading out"
+        );
+    }
 }
