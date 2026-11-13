@@ -186,41 +186,63 @@ fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) 
         1 => spawn_volume_sphere_sample(v, random, as_direction),
         2 => spawn_volume_cylinder_sample(v, random, as_direction),
         3 => spawn_volume_box_sample(v, random),
-        // A mesh (0x0053F440), its own points: within, a point between two of them (the last never
-        // picked); on its surface, a triangle drawn rand % T, at three draws' weights.
-        _ => {
-            let points = &v.points;
-            let n = points.len();
-            if v.within && n > 1 {
-                let i = (random.raw() as usize) % (n - 1);
-                let j = (random.raw() as usize) % (n - 1);
-                let t = random.u();
-                let (a, b) = (Vec3::from_array(points[j]), Vec3::from_array(points[i]));
-                return (a * (1.0 - t) + b * t, as_direction((a - b).normalize_or(Vec3::Z)));
-            }
-            let triangles = v.indices.len() / 3;
-            if triangles == 0 {
-                return (Vec3::ZERO, Vec3::Z);
-            }
-            let tri = (random.raw() as usize) % triangles;
-            let (r1, r2, r3) = (random.u(), random.u(), random.u());
-            let sum = (r1 + r2 + r3).max(1e-6);
-            let at = |k: usize| {
-                points
-                    .get(usize::from(v.indices[tri * 3 + k]))
-                    .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
-            };
-            // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum
-            // of the unit normals of the triangles at each vertex, (1, 0, 0) for a degenerate one; the cross's sign is
-            // inferred). Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take this.
-            let normal = |k: usize| vertex_normal(v, usize::from(v.indices[tri * 3 + k]));
-            let weighed = normal(0) * r1 + normal(1) * r2 + normal(2) * r3;
-            (
-                (at(0) * r1 + at(1) * r2 + at(2) * r3) / sum,
-                as_direction((weighed / sum).normalize_or(Vec3::Z)),
-            )
-        }
+        _ => spawn_volume_mesh_sample(v, random, as_direction),
     }
+}
+
+/// A draw's scale to [0, 1] for the mesh's weights (the double 1/32767 at 0x00AF7EB0, `FMUL` at 0x0053F4F2 and loaded at
+/// 0x0053F71F).
+const MESH_UNIT_SCALE: f64 = 1.0 / 32767.0;
+
+/// `GraphicsStructures::SpawnVolumeMesh::Sample` (0x0053F440), the volume's own points (+0x4, count +0x8) and triangles
+/// (+0x20..+0x24, three u16 each):
+/// - within, with points: two draws pick points i and j, each rand % (count - 1) (the last never picked; one point is a
+///   divide fault in the exe, here the surface's path), and a third u = rand / 32767 gives u * p[i] + (1 - u) * p[j]; the
+///   normal is p[j] - p[i] normalised (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for coincident points);
+/// - else, with no triangle, the origin and unit z, with no draw;
+/// - else a triangle rand % T, then three draws w1, w2, w3, each scaled by 1 / (w1 + w2 + w3) (that reciprocal a float);
+///   the point is the weighed corners, and the normal the weighed vertex normals (+0x10), not normalised.
+///
+/// Without NormalsAsDirection the normal is unit z; inverted, it is negated.
+fn spawn_volume_mesh_sample(
+    v: &daolib_sys::SpawnVolume,
+    random: &mut Lcg,
+    as_direction: impl Fn(Vec3) -> Vec3,
+) -> (Vec3, Vec3) {
+    let unit = |random: &mut Lcg| (f64::from(random.raw()) * MESH_UNIT_SCALE) as f32;
+    let points = &v.points;
+    let n = points.len();
+    if v.within && n > 1 {
+        let i = (random.raw() as usize) % (n - 1);
+        let j = (random.raw() as usize) % (n - 1);
+        let t = unit(random);
+        let (a, b) = (Vec3::from_array(points[j]), Vec3::from_array(points[i]));
+        let direction = Vec3::from_array(paragon_core::angle::normalized((a - b).to_array()));
+        return (b * t + a * (1.0 - t), as_direction(direction));
+    }
+    let triangles = v.indices.len() / 3;
+    if triangles == 0 {
+        return (Vec3::ZERO, Vec3::Z);
+    }
+    let tri = (random.raw() as usize) % triangles;
+    let (r1, r2, r3) = (unit(random), unit(random), unit(random));
+    // The sum is taken on the x87 stack (w2 + w1, then + w3) and only its reciprocal stored as a float (0x0053F765-0x0053F781);
+    // three zero draws give an infinite reciprocal and NaN weights, as there.
+    let inverse = (1.0 / (f64::from(r2) + f64::from(r1) + f64::from(r3))) as f32;
+    let (r1, r2, r3) = (r1 * inverse, r2 * inverse, r3 * inverse);
+    let at = |k: usize| {
+        points
+            .get(usize::from(v.indices[tri * 3 + k]))
+            .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
+    };
+    // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum
+    // of the unit normals of the triangles at each vertex, (1, 0, 0) for a degenerate one; the cross's sign is
+    // inferred). Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take this.
+    let normal = |k: usize| vertex_normal(v, usize::from(v.indices[tri * 3 + k]));
+    (
+        at(0) * r1 + at(1) * r2 + at(2) * r3,
+        as_direction(normal(0) * r1 + normal(1) * r2 + normal(2) * r3),
+    )
 }
 
 /// A mesh volume's vertex normal, as the blueprint's post-load fills them (0x00561E30).
@@ -838,6 +860,199 @@ mod tests {
             for (within, _, invert) in flag_sets() {
                 let (p, n) = sample_volume(&boxed(within, false, invert), &mut Lcg(seed));
                 let (q, _) = sample_volume(&boxed(within, true, invert), &mut Lcg(seed));
+                assert_eq!(n, Vec3::Z);
+                assert_eq!(p, q);
+            }
+        }
+    }
+
+    fn mesh(
+        points: &[[f32; 3]],
+        indices: &[u16],
+        within: bool,
+        as_direction: bool,
+        invert: bool,
+    ) -> daolib_sys::SpawnVolume {
+        daolib_sys::SpawnVolume {
+            kind: 0,
+            within,
+            normals_as_direction: as_direction,
+            invert_normals: invert,
+            points: points.to_vec(),
+            indices: indices.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    /// Four points, the last far off: within, it is never picked.
+    const SPREAD: [[f32; 3]; 4] = [
+        [0.0, 0.0, 0.0],
+        [10.0, 0.0, 0.0],
+        [0.0, 10.0, 0.0],
+        [100.0, 100.0, 100.0],
+    ];
+    /// A tent: the triangle (0, 1, 2) faces +z, (0, 3, 1) faces +y, and a trailing index makes no triangle.
+    const TENT: [[f32; 3]; 4] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    const TENT_INDICES: [u16; 7] = [0, 1, 2, 0, 3, 1, 2];
+
+    /// A draw as the mesh scales it: rand / 32767, rounded to a float.
+    fn mesh_unit(random: &mut Lcg) -> f32 {
+        (f64::from(random.raw()) * MESH_UNIT_SCALE) as f32
+    }
+
+    /// The surface's three weights after the triangle draw: each draw times the float 1 / (w2 + w1 + w3)
+    /// (0x0053F6E6-0x0053F79F).
+    fn mesh_weights(random: &mut Lcg) -> (f32, f32, f32) {
+        let (a, b, c) = (mesh_unit(random), mesh_unit(random), mesh_unit(random));
+        let inverse = (1.0 / (f64::from(b) + f64::from(a) + f64::from(c))) as f32;
+        (a * inverse, b * inverse, c * inverse)
+    }
+
+    /// 0x0053F466-0x0053F54F: within, i and j are rand % (count - 1) and t a third draw; the point is t * p[i] + (1 - t) * p[j].
+    #[test]
+    fn within_the_mesh_three_draws_blend_two_points_short_of_the_last() {
+        let v = mesh(&SPREAD, &[], true, true, false);
+        for seed in [1u32, 13, 777, 0xABCD_0123, 0x7FFF_FFFF] {
+            let mut expected = Lcg(seed);
+            let i = expected.raw() as usize % 3;
+            let j = expected.raw() as usize % 3;
+            let t = mesh_unit(&mut expected);
+            let mut random = Lcg(seed);
+            let (p, _) = sample_volume(&v, &mut random);
+            assert_eq!(random.0, expected.0, "three draws");
+            let want = Vec3::from_array(SPREAD[i]) * t + Vec3::from_array(SPREAD[j]) * (1.0 - t);
+            assert!((p - want).length() < 1e-5, "{p} against {want}");
+            assert!(p.max_element() <= 10.0, "the last point is never picked");
+        }
+    }
+
+    /// 0x0053F558-0x0053F5AB with 0x00451A30: within, the normal is p[j] - p[i] normalised, (1, 0, 0) for coincident points;
+    /// inverted, negated.
+    #[test]
+    fn within_the_mesh_the_normal_runs_from_the_first_point_to_the_second() {
+        let v = mesh(&SPREAD, &[], true, true, false);
+        for seed in [2u32, 22, 0x1111_2222, 0x0F00_000F] {
+            let mut expected = Lcg(seed);
+            let i = expected.raw() as usize % 3;
+            let j = expected.raw() as usize % 3;
+            let d = Vec3::from_array(SPREAD[j]) - Vec3::from_array(SPREAD[i]);
+            let want = if d == Vec3::ZERO { Vec3::X } else { d.normalize() };
+            let (_, n) = sample_volume(&v, &mut Lcg(seed));
+            assert!((n - want).length() < 1e-6, "{n} against {want}");
+            let (_, m) = sample_volume(&mesh(&SPREAD, &[], true, true, true), &mut Lcg(seed));
+            assert_eq!(m, -n);
+        }
+        // Points 0 and 1 drawn (j is the second draw, 1): the normal is +x.
+        let (_, n) = sample_volume(&v, &mut rewound(1 << 16, 2));
+        let first = draw_of(before(1 << 16)) as usize % 3;
+        let want = (Vec3::from_array(SPREAD[1]) - Vec3::from_array(SPREAD[first])).normalize_or(Vec3::X);
+        assert!((n - want).length() < 1e-6, "{n}");
+        // Coincident points have no direction: (1, 0, 0).
+        let same = [[1.0, 2.0, 3.0]; 3];
+        for seed in [3u32, 33] {
+            let (p, n) = sample_volume(&mesh(&same, &[], true, true, false), &mut Lcg(seed));
+            assert_eq!(n, Vec3::X);
+            assert!((p - Vec3::new(1.0, 2.0, 3.0)).length() < 1e-6);
+        }
+    }
+
+    /// 0x0053F5B7-0x0053F5D5, 0x0053F91D-0x0053F969: with no triangle (no index, or fewer than three), the origin and unit
+    /// z whatever the flags, and no draw; within with no point takes this path too.
+    #[test]
+    fn a_mesh_without_a_triangle_gives_the_origin_and_unit_z_with_no_draw() {
+        for indices in [&[][..], &[0, 1][..]] {
+            for (within, as_direction, invert) in flag_sets() {
+                let points: &[[f32; 3]] = if within { &[] } else { &TENT };
+                let mut random = Lcg(4321);
+                let (p, n) = sample_volume(&mesh(points, indices, within, as_direction, invert), &mut random);
+                assert_eq!((p, n), (Vec3::ZERO, Vec3::Z));
+                assert_eq!(random.0, 4321, "no draw");
+            }
+        }
+    }
+
+    /// 0x0053F5DB-0x0053F740: on the surface the first draw is the triangle, rand % T with T the whole triples only, then three
+    /// weight draws.
+    #[test]
+    fn on_the_mesh_the_first_draw_picks_a_whole_triangle() {
+        let v = mesh(&TENT, &TENT_INDICES, false, true, false);
+        for draw in [0u32, 1, 2, 3, 32767] {
+            let tri = (draw % 2) as usize;
+            let mut drawn = rewound((draw << 16) | 0x0000_0BAD, 1);
+            let mut expected = Lcg(drawn.0);
+            expected.raw();
+            let (w1, w2, w3) = mesh_weights(&mut expected);
+            let corner = |k: usize| Vec3::from_array(TENT[usize::from(TENT_INDICES[tri * 3 + k])]);
+            let (p, _) = sample_volume(&v, &mut drawn);
+            assert_eq!(drawn.0, expected.0, "four draws");
+            let want = corner(0) * w1 + corner(1) * w2 + corner(2) * w3;
+            assert!((p - want).length() < 1e-6, "draw {draw}: {p} against {want}");
+            if tri == 0 {
+                assert_eq!(p.z, 0.0, "the first triangle lies in z = 0");
+            } else {
+                assert_eq!(p.y, 0.0, "the second in y = 0");
+            }
+        }
+    }
+
+    /// 0x0053F6E6-0x0053F820: the weights are the draws times the float reciprocal of their sum; the point is the weighed
+    /// corners, so within the triangle.
+    #[test]
+    fn the_meshs_weights_are_the_draws_over_their_sum() {
+        let points = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 8.0, 0.0]];
+        let v = mesh(&points, &[0, 1, 2], false, false, false);
+        for seed in [5u32, 55, 0x5050_5050, 0xFFFF_0000] {
+            let mut expected = Lcg(seed);
+            expected.raw();
+            let (w1, w2, w3) = mesh_weights(&mut expected);
+            assert!((w1 + w2 + w3 - 1.0).abs() < 1e-5);
+            let (p, _) = sample_volume(&v, &mut Lcg(seed));
+            let want =
+                Vec3::from_array(points[0]) * w1 + Vec3::from_array(points[1]) * w2 + Vec3::from_array(points[2]) * w3;
+            assert_eq!(p, want);
+            assert!(p.x >= 0.0 && p.y >= 0.0 && p.x / 4.0 + p.y / 8.0 <= 1.0 + 1e-5, "{p}");
+        }
+    }
+
+    /// 0x0053F829-0x0053F8F9: on the surface the normal is the weighed vertex normals (the post-load's, 0x00561E30), not
+    /// normalised; inverted, negated.
+    #[test]
+    fn on_the_mesh_the_normal_is_the_weighed_vertex_normals_unnormalised() {
+        // The first triangle's corners: 0 and 1 are shared with the +y face, so their normals are (0, 1, 1) / sqrt 2; 2's is +z.
+        let shared = Vec3::new(0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
+        let mut shorter = false;
+        // The first start's triangle draw is 0; the others' as they come.
+        for start in [rewound(0x0000_5A5A, 1).0, 60, 600, 0x6000_0006, 0x0123_4567] {
+            let mut expected = Lcg(start);
+            let tri = expected.raw() as usize % 2;
+            let (w1, w2, w3) = mesh_weights(&mut expected);
+            let normals = if tri == 0 {
+                [shared, shared, Vec3::Z]
+            } else {
+                // The second triangle (0, 3, 1): 3's normal is +y.
+                [shared, Vec3::Y, shared]
+            };
+            let want = normals[0] * w1 + normals[1] * w2 + normals[2] * w3;
+            let (_, n) = sample_volume(&mesh(&TENT, &TENT_INDICES, false, true, false), &mut Lcg(start));
+            assert!((n - want).length() < 1e-5, "{n} against {want}");
+            shorter |= n.length() < 0.99;
+            let (_, m) = sample_volume(&mesh(&TENT, &TENT_INDICES, false, true, true), &mut Lcg(start));
+            assert_eq!(m, -n);
+        }
+        assert!(
+            shorter,
+            "a blend of unlike unit normals is shorter than 1, and is left so"
+        );
+    }
+
+    /// 0x0053F552, 0x0053F823 to 0x0053F905: without NormalsAsDirection the normal is unit z, inverted or not, within or on
+    /// the surface; the point is the same as with it.
+    #[test]
+    fn without_normals_as_direction_the_meshs_normal_is_unit_z() {
+        for seed in [7u32, 70, 0x7070_0707] {
+            for (within, _, invert) in flag_sets() {
+                let (p, n) = sample_volume(&mesh(&TENT, &TENT_INDICES, within, false, invert), &mut Lcg(seed));
+                let (q, _) = sample_volume(&mesh(&TENT, &TENT_INDICES, within, true, invert), &mut Lcg(seed));
                 assert_eq!(n, Vec3::Z);
                 assert_eq!(p, q);
             }
