@@ -107,7 +107,53 @@ pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
     others.into_iter().map(|o| o.1).find(|&mask| mask != 0).unwrap_or(0)
 }
 
-/// The shapes of a .phy's bytes, in the file's order; none for bytes that are no .phy.
+/// The lowest MMHShapeType `ReadPHYShape` keeps, a sphere's: the 1 it takes from the type at 0x0058A303 before its
+/// compare.
+const SHAPE_TYPE_FIRST: i32 = 1;
+
+/// How far above [`SHAPE_TYPE_FIRST`] a kept MMHShapeType may be: the 4 of the unsigned compare at 0x0058A306, so
+/// the last kept is 5, a mesh's.
+const SHAPE_TYPE_SPAN: u32 = 4;
+
+/// `ReadPHYShape` (0x00589DB0), the end of it: one shape as DAOLib's `core::collision::ShapesOf` read it from its
+/// `shap` struct (`raw`, with the name of the node it hangs under), added to its collision object or cancelled. The
+/// reads themselves are DAOLib's (`ShapeOf` and `MaskOf`, Collision.cpp), field for field what the exe reads: the
+/// type 0x17AA, the position 0x17AD and rotation 0x17AC, the volume 0x1860, MMHShapeAllowEmitterSpawn 0x1864, bits0
+/// from the mask flags of 0x00589F99-0x0058A1CD (All every bit, Items 0x1, Creatures 0x2, Placeables 0x4, Triggers
+/// 0x8, StaticGeometry 0x20, Nonwalkable 0x01000000, Walkable 0x02000000, Water 0x100, TerrainWall 0x10000,
+/// 0x80000000 with any, None read and dropped) and its 0x2000 for static geometry that is not MMHShapeFadeable
+/// (0x0058A1D3-0x0058A20F), then from the type's struct 0x1B56 a sphere's radius 0x17B8, a box's dimensions 0x17B7,
+/// a capsule's radius and height 0x17B9, a mesh's cooked stream 0x17BD. What is settled here is the switch at
+/// 0x0058A2FF-0x0058A30F: a type from 1 to 5 ends in the builder's slot 0x74 (`PHYToBlueprintBuilder::AddShape`
+/// 0x005AEE20), any other in its slot 0x78 (0x0058A4DE-0x0058A4E5, `CancelShape` 0x005AEE40), which made no
+/// prototype for it (`SetShapeType` 0x005AF600, its setters each passing over a null one) and so leaves the object
+/// without the shape: `None`. A convex (4) and a mesh (5) are kept as [`ShapeKind::Other`].
+fn read_phy_shape(raw: &ffi::dl_shape, node: String) -> Option<PhysicsShape> {
+    // One unsigned compare, as the exe's: a type below the first wraps above the span.
+    if raw.kind.wrapping_sub(SHAPE_TYPE_FIRST) as u32 > SHAPE_TYPE_SPAN {
+        return None;
+    }
+    Some(PhysicsShape {
+        node,
+        kind: match raw.kind {
+            1 => ShapeKind::Sphere,
+            2 => ShapeKind::Box,
+            3 => ShapeKind::Capsule,
+            _ => ShapeKind::Other,
+        },
+        position: raw.position,
+        rotation: raw.rotation,
+        dimensions: raw.dimensions,
+        radius: raw.radius,
+        height: raw.height,
+        allow_emitter_spawn: raw.allow_emitter_spawn != 0,
+        volume: raw.volume,
+        mask: raw.mask,
+    })
+}
+
+/// The shapes of a .phy's bytes, in the file's order, each as [`read_phy_shape`] keeps it; none for bytes that are
+/// no .phy.
 pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
     let raw = unsafe { ffi::dl_shapes_parse(phy.as_ptr(), phy.len()) };
     if raw.is_null() {
@@ -116,23 +162,10 @@ pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
     let shapes = (0..unsafe { ffi::dl_shapes_count(raw) })
         .filter_map(|i| {
             let mut s = ffi::dl_shape::default();
-            (unsafe { ffi::dl_shapes_at(raw, i, &mut s) } != 0).then(|| PhysicsShape {
-                node: text(unsafe { ffi::dl_shapes_node(raw, i) }),
-                kind: match s.kind {
-                    1 => ShapeKind::Sphere,
-                    2 => ShapeKind::Box,
-                    3 => ShapeKind::Capsule,
-                    _ => ShapeKind::Other,
-                },
-                position: s.position,
-                rotation: s.rotation,
-                dimensions: s.dimensions,
-                radius: s.radius,
-                height: s.height,
-                allow_emitter_spawn: s.allow_emitter_spawn != 0,
-                volume: s.volume,
-                mask: s.mask,
-            })
+            if unsafe { ffi::dl_shapes_at(raw, i, &mut s) } == 0 {
+                return None;
+            }
+            read_phy_shape(&s, text(unsafe { ffi::dl_shapes_node(raw, i) }))
         })
         .collect();
     unsafe { ffi::dl_shapes_free(raw) };
@@ -141,7 +174,428 @@ pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
 
 #[cfg(test)]
 mod tests {
-    use super::physics_object_get_groups_mask;
+    use super::{PhysicsShape, ShapeKind, physics_object_get_groups_mask, physics_shapes};
+
+    /// GFF4 field flags and element types (DAOLib dao/core/Gff4.h).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    const GENERIC: u32 = 0xFFFF;
+    const T_U8: u32 = 0;
+    const T_U32: u32 = 4;
+    const T_F32: u32 = 8;
+    const T_VECTOR3: u32 = 10;
+    const T_VECTOR4: u32 = 12;
+    const T_QUATERNION: u32 = 13;
+
+    /// The fields `ReadPHYShape` asks, each by the address of its push.
+    const TYPE: u32 = 0x17AA; // 0x00589DFE
+    const POSITION: u32 = 0x17AD; // 0x00589E7C
+    const ROTATION: u32 = 0x17AC; // 0x00589EBA
+    const VOLUME: u32 = 0x1860; // 0x00589F10
+    const ALLOW_EMITTER_SPAWN: u32 = 0x1864; // 0x00589F6A
+    const MASK_ALL: u32 = 0x17AF; // 0x00589F99
+    const MASK_NONE: u32 = 0x17B0; // 0x00589FCD
+    const MASK_ITEMS: u32 = 0x17B1; // 0x00589FF9
+    const MASK_CREATURES: u32 = 0x17B2; // 0x0058A025
+    const MASK_PLACEABLES: u32 = 0x17B3; // 0x0058A057
+    const MASK_TRIGGERS: u32 = 0x17B4; // 0x0058A08A
+    const MASK_STATIC_GEOMETRY: u32 = 0x17B5; // 0x0058A0BD
+    const MASK_NONWALKABLE: u32 = 0x17B6; // 0x0058A0F7
+    const MASK_WALKABLE: u32 = 0x18A1; // 0x0058A123
+    const MASK_WATER: u32 = 0x1885; // 0x0058A158
+    const MASK_TERRAIN_WALL: u32 = 0x1897; // 0x0058A18D
+    const FADEABLE: u32 = 0x186C; // 0x0058A1D3
+    const TYPE_STRUCT: u32 = 0x1B56; // 0x0058A2BF
+    const RADIUS: u32 = 0x17B8; // 0x0058A37A, 0x0058A3D6
+    const BOX_DIMENSIONS: u32 = 0x17B7; // case 2
+    const HEIGHT: u32 = 0x17B9; // 0x0058A3A2
+    const COOKED_STREAM: u32 = 0x17BD; // 0x0058A489
+    /// A node's children (MMHChildren), which `ReadPHYNode` 0x0058BA10 walks down to each `shap`.
+    const CHILDREN: u32 = 6999;
+
+    /// A field's value in a test file.
+    enum V {
+        U8(u8),
+        U32(u32),
+        F32(f32),
+        Floats(u32, Vec<f32>),
+        Bytes(Vec<u8>),
+    }
+
+    type Fields = Vec<(u32, V)>;
+
+    /// A struct laid out: its template's fields (id, type | flags << 16, offset), its bytes, and the byte lists its
+    /// slots (by their place in the bytes) are to point at.
+    struct Packed {
+        fields: Vec<(u32, u32, u32)>,
+        bytes: Vec<u8>,
+        lists: Vec<(usize, Vec<u8>)>,
+    }
+
+    fn pack(fields: &[(u32, V)]) -> Packed {
+        let mut p = Packed {
+            fields: Vec::new(),
+            bytes: Vec::new(),
+            lists: Vec::new(),
+        };
+        for (id, v) in fields {
+            let at = p.bytes.len();
+            let kind = match v {
+                V::U8(b) => {
+                    p.bytes.push(*b);
+                    T_U8
+                }
+                V::U32(n) => {
+                    p.bytes.extend_from_slice(&n.to_le_bytes());
+                    T_U32
+                }
+                V::F32(f) => {
+                    p.bytes.extend_from_slice(&f.to_le_bytes());
+                    T_F32
+                }
+                V::Floats(kind, floats) => {
+                    for f in floats {
+                        p.bytes.extend_from_slice(&f.to_le_bytes());
+                    }
+                    *kind
+                }
+                V::Bytes(bytes) => {
+                    p.lists.push((at, bytes.clone()));
+                    p.bytes.extend_from_slice(&[0; 4]);
+                    T_U8 | (LIST << 16)
+                }
+            };
+            p.fields.push((*id, kind, at as u32));
+        }
+        p
+    }
+
+    /// A `.phy` as the game lays a GFF4 out: a root whose children are the given `shap` structs, each with its own
+    /// fields and, where given, its type's struct (0x1B56) held in place with its own.
+    fn phy(shapes: &[(Fields, Option<Fields>)]) -> Vec<u8> {
+        let mut templates: Vec<(&[u8; 4], Vec<(u32, u32, u32)>, u32)> =
+            vec![(b"root", vec![(CHILDREN, GENERIC | ((LIST | REFERENCE) << 16), 0)], 4)];
+        let mut data = Vec::new();
+        data.extend_from_slice(&4u32.to_le_bytes());
+        data.extend_from_slice(&(shapes.len() as u32).to_le_bytes());
+        let elements_at = data.len();
+        data.resize(elements_at + 8 * shapes.len(), 0);
+        for (i, (own, kind)) in shapes.iter().enumerate() {
+            let template = templates.len() as u32;
+            let mut shap = pack(own);
+            let mut inner_template = None;
+            if let Some(kind) = kind {
+                let inner = pack(kind);
+                let at = shap.bytes.len();
+                shap.fields
+                    .push((TYPE_STRUCT, (template + 1) | (STRUCT << 16), at as u32));
+                shap.lists.extend(inner.lists.into_iter().map(|(p, b)| (p + at, b)));
+                shap.bytes.extend_from_slice(&inner.bytes);
+                inner_template = Some((inner.fields, inner.bytes.len() as u32));
+            }
+            let start = data.len();
+            let element = elements_at + 8 * i;
+            data[element..element + 4].copy_from_slice(&(template | (STRUCT << 16)).to_le_bytes());
+            data[element + 4..element + 8].copy_from_slice(&(start as u32).to_le_bytes());
+            data.extend_from_slice(&shap.bytes);
+            for (slot, bytes) in &shap.lists {
+                let list = data.len() as u32;
+                data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                data.extend_from_slice(bytes);
+                data[start + slot..start + slot + 4].copy_from_slice(&list.to_le_bytes());
+            }
+            templates.push((b"shap", shap.fields, shap.bytes.len() as u32));
+            if let Some((fields, size)) = inner_template {
+                templates.push((b"kind", fields, size));
+            }
+        }
+        let mut file = b"GFF V4.0PC  PHY V1.0".to_vec();
+        file.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, list, size) in &templates {
+            file.extend_from_slice(*label);
+            file.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            file.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            file.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        file.extend_from_slice(&fields);
+        let data_at = file.len() as u32;
+        file[24..28].copy_from_slice(&data_at.to_le_bytes());
+        file.extend_from_slice(&data);
+        file
+    }
+
+    /// A shape of a type with the given fields more, its type's struct there and empty.
+    fn typed(kind: u32, more: Fields) -> (Fields, Option<Fields>) {
+        let mut fields = vec![(TYPE, V::U32(kind))];
+        fields.extend(more);
+        (fields, Some(Vec::new()))
+    }
+
+    /// The one shape of a file of one sphere with the given fields more.
+    fn sphere_with(more: Fields) -> PhysicsShape {
+        let shapes = physics_shapes(&phy(&[typed(1, more)]));
+        assert_eq!(shapes.len(), 1);
+        shapes.into_iter().next().expect("the sphere")
+    }
+
+    /// The bits0 of a sphere with the given flag bytes.
+    fn mask_of(flags: &[(u32, u8)]) -> u32 {
+        sphere_with(flags.iter().map(|&(id, byte)| (id, V::U8(byte))).collect()).mask
+    }
+
+    /// PhysX 2's cooked triangle mesh as a mesh shape's 0x17BD holds it: "NXS" 1 "MESH", version 1, flags 8 (an index
+    /// a byte), the three height-field words, then four points and two triangles.
+    fn cooked_square() -> Vec<u8> {
+        let mut s = b"NXS\x01MESH".to_vec();
+        s.extend_from_slice(&1u32.to_le_bytes());
+        s.extend_from_slice(&8u32.to_le_bytes());
+        s.extend_from_slice(&0.0f32.to_le_bytes());
+        s.extend_from_slice(&255u32.to_le_bytes());
+        s.extend_from_slice(&0.0f32.to_le_bytes());
+        s.extend_from_slice(&4u32.to_le_bytes());
+        s.extend_from_slice(&2u32.to_le_bytes());
+        for point in [[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]] {
+            for f in point {
+                s.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        s.extend_from_slice(&[0, 1, 2, 1, 3, 2]);
+        s
+    }
+
+    /// `ReadPHYShape` 0x00589DB0: a type from 1 to 5 ends in AddShape (slot 0x74; the switch at
+    /// 0x0058A2FF-0x0058A30F), so the object has the shape: a sphere, a box and a capsule of their kinds, a convex
+    /// and a mesh as the other kind, in the file's order.
+    #[test]
+    fn read_phy_shape_adds_a_shape_of_type_1_to_5() {
+        let file = phy(&[
+            typed(1, vec![]),
+            typed(2, vec![]),
+            typed(3, vec![]),
+            typed(4, vec![]),
+            typed(5, vec![]),
+        ]);
+        let kinds: Vec<ShapeKind> = physics_shapes(&file).iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                ShapeKind::Sphere,
+                ShapeKind::Box,
+                ShapeKind::Capsule,
+                ShapeKind::Other,
+                ShapeKind::Other
+            ]
+        );
+    }
+
+    /// `ReadPHYShape` 0x00589DB0: a type outside 1..=5 (one unsigned compare of type - 1 against 4,
+    /// 0x0058A303-0x0058A309) ends in CancelShape (slot 0x78, 0x0058A4DE-0x0058A4E5): the object has no such shape,
+    /// whatever its mask, and the shapes around it are kept in their order. A shape with no type field reads the
+    /// default 0 (0x00589E0C) and is cancelled too.
+    #[test]
+    fn read_phy_shape_cancels_a_shape_of_any_other_type() {
+        for cancelled in [0, 6, 7, 0x100, 0x8000_0001, u32::MAX] {
+            let file = phy(&[typed(cancelled, vec![(MASK_ALL, V::U8(1))])]);
+            assert!(physics_shapes(&file).is_empty(), "type {cancelled:#x}");
+        }
+        let untyped = phy(&[(vec![(MASK_ALL, V::U8(1))], Some(Vec::new()))]);
+        assert!(physics_shapes(&untyped).is_empty());
+        let mixed = phy(&[
+            typed(1, vec![]),
+            typed(0, vec![]),
+            typed(2, vec![]),
+            typed(6, vec![]),
+            typed(3, vec![]),
+        ]);
+        let kinds: Vec<ShapeKind> = physics_shapes(&mixed).iter().map(|s| s.kind).collect();
+        assert_eq!(kinds, [ShapeKind::Sphere, ShapeKind::Box, ShapeKind::Capsule]);
+    }
+
+    /// A cancelled shape is in no actor, so `PhysicsObject::GetGroupsMask` 0x00839080 never sees its bits0: beside a
+    /// kept shape the object's mask is the kept one's alone, and alone it leaves the object's mask 0.
+    #[test]
+    fn a_cancelled_shape_gives_the_object_no_mask() {
+        let beside = phy(&[
+            typed(0, vec![(MASK_ITEMS, V::U8(1))]),
+            typed(1, vec![(MASK_CREATURES, V::U8(1))]),
+        ]);
+        assert_eq!(physics_object_get_groups_mask(&beside, &[]), 0x8000_0002);
+        let alone = phy(&[typed(9, vec![(MASK_ITEMS, V::U8(1))])]);
+        assert_eq!(physics_object_get_groups_mask(&alone, &[]), 0);
+    }
+
+    /// `ReadPHYShape` 0x00589DB0: a kept shape carries what was read: its position (0x17AD) and rotation (0x17AC,
+    /// slot 0x54 at 0x0058A256), its volume (0x1860, slot 0x60), its bits0 (slot 0x58 at 0x0058A2AE), and
+    /// MMHShapeAllowEmitterSpawn (0x1864) true for any byte that is not 0 (TEST AL,AL / SETNZ, 0x00589F97-0x00589FA2).
+    #[test]
+    fn read_phy_shape_carries_the_pose_volume_mask_and_emitter_flag() {
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let shape = sphere_with(vec![
+            (POSITION, V::Floats(T_VECTOR4, vec![1.5, -2.0, 3.25, 1.0])),
+            (ROTATION, V::Floats(T_QUATERNION, vec![0.0, 0.0, half, half])),
+            (VOLUME, V::F32(2.5)),
+            (ALLOW_EMITTER_SPAWN, V::U8(2)),
+            (MASK_PLACEABLES, V::U8(1)),
+        ]);
+        assert_eq!(shape.node, "");
+        for (got, want) in shape.position.iter().zip([1.5, -2.0, 3.25]) {
+            assert!((got - want).abs() < 1e-5, "{:?}", shape.position);
+        }
+        // The same turn, by either of its two quaternions.
+        let dot: f32 = shape
+            .rotation
+            .iter()
+            .zip([0.0, 0.0, half, half])
+            .map(|(a, b)| a * b)
+            .sum();
+        assert!((dot.abs() - 1.0).abs() < 1e-5, "{:?}", shape.rotation);
+        assert_eq!(shape.volume, 2.5);
+        assert!(shape.allow_emitter_spawn);
+        assert_eq!(shape.mask, 0x8000_0004);
+        assert!(!sphere_with(vec![(ALLOW_EMITTER_SPAWN, V::U8(0))]).allow_emitter_spawn);
+    }
+
+    /// `ReadPHYShape` 0x00589DB0, 0x00589F99-0x0058A1C9: each mask flag that is not 0 gives its bit of bits0: All
+    /// every bit, Items 0x1, Creatures 0x2, Placeables 0x4, Triggers 0x8, StaticGeometry 0x20, Nonwalkable
+    /// 0x01000000, Walkable 0x02000000, Water 0x100, TerrainWall 0x10000, together their OR; None (0x17B0) is read
+    /// and gives nothing. A byte of any value but 0 counts (NEG AL / SBB).
+    #[test]
+    fn read_phy_shape_builds_bits0_from_the_mask_flags() {
+        // Fadeable throughout, so that StaticGeometry's own bit is seen without its 0x2000.
+        let any = 0x8000_0000u32;
+        assert_eq!(mask_of(&[(MASK_ALL, 1)]), 0xFFFF_FFFF);
+        for (flag, bit) in [
+            (MASK_ITEMS, 0x1u32),
+            (MASK_CREATURES, 0x2),
+            (MASK_PLACEABLES, 0x4),
+            (MASK_TRIGGERS, 0x8),
+            (MASK_STATIC_GEOMETRY, 0x20),
+            (MASK_NONWALKABLE, 0x0100_0000),
+            (MASK_WALKABLE, 0x0200_0000),
+            (MASK_WATER, 0x100),
+            (MASK_TERRAIN_WALL, 0x1_0000),
+        ] {
+            assert_eq!(mask_of(&[(flag, 1), (FADEABLE, 1)]), bit | any, "flag {flag:#x}");
+            assert_eq!(mask_of(&[(flag, 0x80), (FADEABLE, 1)]), bit | any, "flag {flag:#x}");
+            assert_eq!(mask_of(&[(flag, 0), (FADEABLE, 1)]), 0, "flag {flag:#x}");
+        }
+        assert_eq!(mask_of(&[(MASK_NONE, 1)]), 0);
+        assert_eq!(mask_of(&[(MASK_NONE, 1), (MASK_ITEMS, 1)]), 0x1 | any);
+        assert_eq!(
+            mask_of(&[(MASK_CREATURES, 1), (MASK_NONWALKABLE, 1), (MASK_WATER, 1)]),
+            0x2 | 0x0100_0000 | 0x100 | any
+        );
+    }
+
+    /// `ReadPHYShape` 0x00589DB0, 0x0058A1C9-0x0058A1CD: with any mask bit set bits0 has 0x80000000 too; with none it
+    /// is 0, the high bit not set.
+    #[test]
+    fn read_phy_shape_sets_the_high_bit_with_any_other() {
+        assert_eq!(mask_of(&[]), 0);
+        assert_eq!(mask_of(&[(MASK_ITEMS, 0), (MASK_NONE, 1)]), 0);
+        assert_eq!(mask_of(&[(MASK_ITEMS, 1)]), 0x8000_0001);
+        assert_eq!(mask_of(&[(MASK_TRIGGERS, 1)]) & 0x8000_0000, 0x8000_0000);
+    }
+
+    /// `ReadPHYShape` 0x00589DB0, 0x0058A1D3-0x0058A20F: static geometry (0x20) whose MMHShapeFadeable (0x186C) is 0
+    /// or not there gets 0x2000 as well; a fadeable one does not, nor does a shape without 0x20 whatever its
+    /// fadeable. All's every bit has both already.
+    #[test]
+    fn read_phy_shape_marks_static_geometry_that_does_not_fade() {
+        assert_eq!(mask_of(&[(MASK_STATIC_GEOMETRY, 1)]), 0x8000_2020);
+        assert_eq!(mask_of(&[(MASK_STATIC_GEOMETRY, 1), (FADEABLE, 0)]), 0x8000_2020);
+        assert_eq!(mask_of(&[(MASK_STATIC_GEOMETRY, 1), (FADEABLE, 1)]), 0x8000_0020);
+        assert_eq!(mask_of(&[(MASK_STATIC_GEOMETRY, 1), (FADEABLE, 7)]), 0x8000_0020);
+        assert_eq!(mask_of(&[(MASK_PLACEABLES, 1), (FADEABLE, 0)]), 0x8000_0004);
+        assert_eq!(mask_of(&[(FADEABLE, 0)]), 0);
+        assert_eq!(mask_of(&[(MASK_ALL, 1), (FADEABLE, 1)]), 0xFFFF_FFFF);
+    }
+
+    /// `ReadPHYShape` 0x00589DB0: a field the struct lacks reads its default: the position and rotation (0, 0, 0, 1)
+    /// (0x00589E69-0x00589E88, 0x00589EA7-0x00589EC6), the volume 0 (0x00589F0E), every flag byte 0 (0x00589F7A and
+    /// on), a sphere's radius 0 (0x0058A3C9).
+    #[test]
+    fn read_phy_shape_reads_a_missing_field_as_its_default() {
+        let shape = sphere_with(vec![]);
+        assert_eq!(shape.kind, ShapeKind::Sphere);
+        assert_eq!(shape.position, [0.0; 3]);
+        let rotation = shape.rotation;
+        assert!(
+            rotation[..3].iter().all(|c| c.abs() < 1e-6) && (rotation[3].abs() - 1.0).abs() < 1e-6,
+            "{rotation:?}"
+        );
+        assert_eq!(shape.volume, 0.0);
+        assert!(!shape.allow_emitter_spawn);
+        assert_eq!(shape.mask, 0);
+        assert_eq!(shape.radius, 0.0);
+    }
+
+    /// `ReadPHYShape` 0x00589DB0, 0x0058A3C7-0x0058A3ED: a sphere's radius is its type struct's 0x17B8.
+    #[test]
+    fn read_phy_shape_reads_a_spheres_radius() {
+        let file = phy(&[(vec![(TYPE, V::U32(1))], Some(vec![(RADIUS, V::F32(0.75))]))]);
+        let shapes = physics_shapes(&file);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!((shapes[0].kind, shapes[0].radius), (ShapeKind::Sphere, 0.75));
+    }
+
+    /// `ReadPHYShape` 0x00589DB0, case 2: a box's dimensions are its type struct's 0x17B7, three floats handed to
+    /// slot 0x50.
+    #[test]
+    fn read_phy_shape_reads_a_boxs_dimensions() {
+        let dimensions = V::Floats(T_VECTOR3, vec![0.5, 1.25, 2.0]);
+        let file = phy(&[(vec![(TYPE, V::U32(2))], Some(vec![(BOX_DIMENSIONS, dimensions)]))]);
+        let shapes = physics_shapes(&file);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(
+            (shapes[0].kind, shapes[0].dimensions),
+            (ShapeKind::Box, [0.5, 1.25, 2.0])
+        );
+    }
+
+    /// `ReadPHYShape` 0x00589DB0, 0x0058A36B-0x0058A3B9: a capsule's radius is its type struct's 0x17B8 and its
+    /// height 0x17B9.
+    #[test]
+    fn read_phy_shape_reads_a_capsules_radius_and_height() {
+        let kind = vec![(RADIUS, V::F32(0.25)), (HEIGHT, V::F32(1.5))];
+        let file = phy(&[(vec![(TYPE, V::U32(3))], Some(kind))]);
+        let shapes = physics_shapes(&file);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(
+            (shapes[0].kind, shapes[0].radius, shapes[0].height),
+            (ShapeKind::Capsule, 0.25, 1.5)
+        );
+    }
+
+    /// `ReadPHYShape` 0x00589DB0, 0x0058A489-0x0058A4D3: a mesh's (type 5) cooked stream is its type struct's byte
+    /// list 0x17BD, handed whole to the shape (slot 0x70) before it is added: the placeable's collision has the
+    /// stream's two triangles, and the shape is kept with its mask.
+    #[test]
+    fn read_phy_shape_hands_a_mesh_its_cooked_stream() {
+        let own = vec![
+            (TYPE, V::U32(5)),
+            (MASK_STATIC_GEOMETRY, V::U8(1)),
+            (FADEABLE, V::U8(1)),
+        ];
+        let file = phy(&[(own, Some(vec![(COOKED_STREAM, V::Bytes(cooked_square()))]))]);
+        let shapes = physics_shapes(&file);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!((shapes[0].kind, shapes[0].mask), (ShapeKind::Other, 0x8000_0020));
+        let mut scene = crate::Collision::new();
+        assert_eq!(scene.triangle_count(), 0);
+        scene.add_prop(&file, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(scene.triangle_count(), 2);
+    }
 
     /// `PhysicsObject::GetGroupsMask` 0x00839080: an object with no actors never asks one (the loop skipped at 0x0083909E)
     /// and answers the zeroed EAX (0x00839098), 0: bytes that are no `.phy`, with a model or without, make no actor.
