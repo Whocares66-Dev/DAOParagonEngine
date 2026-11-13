@@ -310,19 +310,21 @@ pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent],
     }
 }
 
-/// The anim_base row of an animation's name (`GdaTables`' lookup, 0x005CB780), 0 for none.
+/// The anim_base row of an animation's name, read from the install (`GdaTables::GetAnimId` 0x005CB780, core's
+/// [`get_anim_id`](paragon_core::animation::rows::get_anim_id)), 0 for none.
 fn row_named(install: &Index, name: &str) -> i32 {
     static ROWS: OnceLock<HashMap<String, i32>> = OnceLock::new();
-    let rows = ROWS.get_or_init(|| {
-        let mut rows = HashMap::new();
-        for id in install.table_rows("anim_base.gda").unwrap_or_default() {
-            if let Ok(daolib_sys::Cell::Text(t)) = install.table_cell("anim_base.gda", id, "AnimName") {
-                rows.entry(t.trim().to_ascii_lowercase()).or_insert(id);
-            }
-        }
-        rows
-    });
-    rows.get(&name.to_ascii_lowercase()).copied().unwrap_or(0)
+    let load = || {
+        let ids = install.table_rows("anim_base.gda").ok()?;
+        Some(ids.into_iter().map(|id| {
+            let name = match install.table_cell("anim_base.gda", id, "AnimName") {
+                Ok(daolib_sys::Cell::Text(t)) => Some(t),
+                _ => None,
+            };
+            (id, name)
+        }))
+    };
+    paragon_core::animation::rows::get_anim_id(&ROWS, load, name)
 }
 
 /// A transition row's clip and its root motion for a creature of an appearance and gender (`PlayTransition`'s test that

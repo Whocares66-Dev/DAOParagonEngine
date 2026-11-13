@@ -1,6 +1,9 @@
 //! The Animations table's (worksheet 0) columns the engine reads by row: `State`, `Replacement` and the name, and the
 //! fallback `CCObject::Play` takes where a creature lacks the row asked for.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use crate::commands::animation::TABLE_ANIMATIONS;
 use crate::world::game::Data;
 
@@ -35,6 +38,43 @@ pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
     data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")
         .map(|name| name.trim_matches(ANIM_NAME_TRIM).to_owned())
         .unwrap_or_default()
+}
+
+/// `GdaTables::LoadAnimNames` (0x005CB4F0), the name side: each row's `AnimName` trimmed of [`ANIM_NAME_TRIM`] at both
+/// ends (0x005CB5FA) and lowercased A to Z (`String::ToLowerAscii` 0x004C3970, at 0x005CB60E), filed to the row's ID; the
+/// first row of a name keeps it (`StringMap::Insert` 0x005CB460 leaves an existing key). `rows` are the table's rows in
+/// order, each with its ID and its `AnimName` where it has one.
+pub fn load_anim_names(rows: impl IntoIterator<Item = (i32, Option<String>)>) -> HashMap<String, i32> {
+    let mut names = HashMap::new();
+    for (id, name) in rows {
+        if let Some(name) = name {
+            names
+                .entry(name.trim_matches(ANIM_NAME_TRIM).to_ascii_lowercase())
+                .or_insert(id);
+        }
+    }
+    names
+}
+
+/// `GdaTables::GetAnimId` (0x005CB780): the Animations row of an animation's name, 0 for none. The names are loaded once
+/// ([`load_anim_names`] over the rows `load` reads); where `load` cannot read the table the answer is 0 and the load is
+/// tried again on the next ask (0x005CB7B6, the loaded flag 0x00C32700 left clear). The name asked is lowercased A to Z,
+/// not trimmed (0x005CB7D2), and a name not kept answers the map's default 0 (`StringMap::FindOrDefault` 0x00680000).
+pub fn get_anim_id<R: IntoIterator<Item = (i32, Option<String>)>>(
+    names: &OnceLock<HashMap<String, i32>>,
+    load: impl FnOnce() -> Option<R>,
+    name: &str,
+) -> i32 {
+    let names = match names.get() {
+        Some(names) => names,
+        None => {
+            let Some(rows) = load() else {
+                return 0;
+            };
+            names.get_or_init(|| load_anim_names(rows))
+        }
+    };
+    names.get(&name.to_ascii_lowercase()).copied().unwrap_or(0)
 }
 
 /// The row `CCObject::Play` (0x0069B3D0) shows for a row asked: the row itself where the creature has it (`HasAnimation`
@@ -220,6 +260,107 @@ mod tests {
         assert_eq!(get_anim_replacement(&Rows, 0x1_0064), 0);
         assert_eq!(get_anim_replacement(&Rows, 0x1_0064 & 0xffff), 110);
         assert_eq!(play_target(&Rows, 0x1_0064, true, |r| r == 110), Some(110));
+    }
+
+    fn named(rows: &[(i32, Option<&str>)]) -> Option<Vec<(i32, Option<String>)>> {
+        Some(rows.iter().map(|(id, n)| (*id, n.map(str::to_owned))).collect())
+    }
+
+    /// GetAnimId (0x005CB780) answers the ID of the row whose AnimName is the name asked, not the row's place in the table.
+    #[test]
+    fn a_name_answers_its_rows_id() {
+        let names = OnceLock::new();
+        let rows = || named(&[(7, Some("walk")), (250, Some("die")), (9, None)]);
+        assert_eq!(get_anim_id(&names, rows, "die"), 250);
+        assert_eq!(get_anim_id(&names, rows, "walk"), 7);
+    }
+
+    /// Both the stored names (0x005CB60E) and the name asked (0x005CB7D2) are lowercased A to Z only; other letters
+    /// keep their case.
+    #[test]
+    fn names_match_ignoring_case_of_a_to_z_only() {
+        let names = OnceLock::new();
+        let rows = || named(&[(3, Some("RunPauseFL")), (4, Some("ÉLAN"))]);
+        assert_eq!(get_anim_id(&names, rows, "runpausefl"), 3);
+        assert_eq!(get_anim_id(&names, rows, "RUNPAUSEFL"), 3);
+        assert_eq!(get_anim_id(&names, rows, "Élan"), 4);
+        assert_eq!(get_anim_id(&names, rows, "élan"), 0);
+    }
+
+    /// The stored names are trimmed of spaces and tabs at both ends only (0x005CB5FA with the set at 0x00ADEE0C); other
+    /// whitespace stays part of the name.
+    #[test]
+    fn stored_names_are_trimmed_of_spaces_and_tabs_only() {
+        let names = OnceLock::new();
+        let rows = || named(&[(5, Some(" \tDie Slow\t ")), (6, Some("\nfall\n"))]);
+        assert_eq!(get_anim_id(&names, rows, "die slow"), 5);
+        assert_eq!(get_anim_id(&names, rows, "fall"), 0);
+        assert_eq!(get_anim_id(&names, rows, "\nfall\n"), 6);
+    }
+
+    /// The name asked is lowercased but not trimmed (0x005CB7C9-0x005CB7D2): padding makes it miss.
+    #[test]
+    fn the_asked_name_is_not_trimmed() {
+        let names = OnceLock::new();
+        let rows = || named(&[(5, Some("die"))]);
+        assert_eq!(get_anim_id(&names, rows, " die"), 0);
+        assert_eq!(get_anim_id(&names, rows, "die\t"), 0);
+        assert_eq!(get_anim_id(&names, rows, "die"), 5);
+    }
+
+    /// Two rows of one name once trimmed and lowercased: the first loaded keeps it (StringMap::Insert 0x005CB460 leaves an
+    /// existing key).
+    #[test]
+    fn the_first_row_of_a_name_keeps_it() {
+        let names = OnceLock::new();
+        let rows = || named(&[(20, Some("Pause")), (10, Some(" pause ")), (30, Some("pause"))]);
+        assert_eq!(get_anim_id(&names, rows, "pause"), 20);
+    }
+
+    /// A name no row holds, the empty name too, answers the map's default 0 (FindOrDefault 0x00680000); so does a row with
+    /// no AnimName, which is never filed.
+    #[test]
+    fn a_name_no_row_holds_answers_zero() {
+        let names = OnceLock::new();
+        let rows = || named(&[(5, Some("die")), (6, None)]);
+        assert_eq!(get_anim_id(&names, rows, "walk"), 0);
+        assert_eq!(get_anim_id(&names, rows, ""), 0);
+    }
+
+    /// A table that cannot be read answers 0 and leaves the names unloaded (0x005CB7B6), so the next ask loads again; once
+    /// loaded they are never read again (0x005CB7A4).
+    #[test]
+    fn a_failed_load_answers_zero_and_is_tried_again() {
+        let names = OnceLock::new();
+        let loads = std::cell::Cell::new(0);
+        let failing = || {
+            loads.set(loads.get() + 1);
+            None::<Vec<(i32, Option<String>)>>
+        };
+        assert_eq!(get_anim_id(&names, failing, "die"), 0);
+        assert!(names.get().is_none());
+        let reading = || {
+            loads.set(loads.get() + 1);
+            named(&[(5, Some("die"))])
+        };
+        assert_eq!(get_anim_id(&names, reading, "die"), 5);
+        let changed = || {
+            loads.set(loads.get() + 1);
+            named(&[(9, Some("die"))])
+        };
+        assert_eq!(get_anim_id(&names, changed, "die"), 5);
+        assert_eq!(loads.get(), 2);
+    }
+
+    /// GetAnimId and GetAnimNameOrEmpty (0x005CB810) keep the same trim: a padded row's name, as GetAnimNameOrEmpty answers
+    /// it, finds that row back.
+    #[test]
+    fn a_rows_trimmed_name_finds_the_row_back() {
+        let names = OnceLock::new();
+        let load = || Some((250..254).map(|r| (r, Rows.m2da_string(TABLE_ANIMATIONS, "AnimName", r, ""))));
+        assert_eq!(get_anim_id(&names, load, &name_or_empty(&Rows, 251)), 251);
+        assert_eq!(get_anim_id(&names, load, &name_or_empty(&Rows, 250)), 250);
+        assert_eq!(get_anim_id(&names, load, &name_or_empty(&Rows, 253)), 253);
     }
 
     /// The stub only matters on the fallback: a non-creature that has the row asked plays it.
