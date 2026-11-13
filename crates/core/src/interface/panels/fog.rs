@@ -428,8 +428,9 @@ mod tests {
     /// 0x0072F077-0x0072F08B: srand is given the float's bits, not the float truncated to an integer.
     #[test]
     fn the_seed_is_the_bits_of_x_times_10_plus_y() {
-        // 0.25 * 10 - 0.5 = 2.0, bits 0x40000000: 0x40269EC3 >> 16 & 0x7FFF = 38; srand(2) would draw 45.
-        assert_eq!(stamp_angle(0.25, -0.5), 38);
+        // 0.25 * 10 - 0.5 = 2.0, bits 0x40000000: 0x40269EC3 >> 16 & 0x7FFF = 0x4026 = 16422, % 360 = 222; srand(2) would
+        // draw 45.
+        assert_eq!(stamp_angle(0.25, -0.5), 222);
         // 0.1 * 10 = 1.0, bits 0x3F800000: 0x41A69EC3 >> 16 = 16806, % 360 = 246; srand(1) would draw 41.
         assert_eq!(stamp_angle(0.1, 0.0), 246);
     }
