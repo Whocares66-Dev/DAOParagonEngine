@@ -659,12 +659,12 @@ mod tests {
             "not at the unturned (12, 5)"
         );
         assert!(
-            scene.cast([0.0, 7.0, 0.0], [20.0, 7.0, 0.0], TREE_MASK).is_some(),
+            scene.cast([0.0, 7.0, 1.4], [20.0, 7.0, 1.4], TREE_MASK).is_some(),
             "radius 0.5 about z 1"
         );
         assert!(
-            scene.cast([0.0, 7.0, -0.6], [20.0, 7.0, -0.6], TREE_MASK).is_none(),
-            "not on the ground"
+            scene.cast([0.0, 7.0, 0.4], [20.0, 7.0, 0.4], TREE_MASK).is_none(),
+            "raised by the instance's z: not down to 0.5 below it"
         );
     }
 
