@@ -4436,6 +4436,94 @@ mod tests {
         assert_eq!(update_denominations(w.money(c)), update_denominations(i32::MIN));
     }
 
+    /// An event of `kind` due at `at`, to be put on the queue as a save's is.
+    fn restored(kind: i32, at: f64) -> Queued {
+        Queued {
+            at,
+            event: EventData::new(kind),
+            script: None,
+        }
+    }
+
+    /// `AddEventNow` (0x00649E40) walks the list from the front and puts the new event in front of the first whose time is
+    /// strictly later (`CompareTimes` answering 1, 0x00649F40, the insert at 0x00649F56), not by a search of a sorted list:
+    /// in a queue a save left out of order the first later event found from the front is the one it goes before.
+    #[test]
+    fn add_event_now_0x00649e40_goes_before_the_first_later_event_from_the_front() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.add_event_delta_time(to, 2, 0, EventData::new(1), None);
+        w.add_event_delta_time(to, 3, 0, EventData::new(2), None);
+        w.add_event_delta_time(to, 1, 0, EventData::new(3), None);
+        assert_eq!(kinds(&w), [3, 1, 2]);
+
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 1.0));
+        w.queue_restored(to, restored(2, 5.0));
+        w.queue_restored(to, restored(3, 2.0));
+        w.now = 3.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(4), None);
+        assert_eq!(
+            kinds(&w),
+            [1, 4, 2, 3],
+            "before the first later one, the earlier one behind it passed by"
+        );
+    }
+
+    /// An event of the same time is not later (`CompareTimes` answers 0, the walk goes on, 0x00649F64): the new event goes
+    /// behind every one due with it, those `AddEventLater` put there included, so events due together come out oldest first.
+    #[test]
+    fn add_event_now_0x00649e40_goes_behind_the_events_of_its_time() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 0.5;
+        w.add_event_delta_time(to, 0, 500, EventData::new(1), None);
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(2), None);
+        w.add_event_delta_time(to, 0, 0, EventData::new(3), None);
+        w.queue_restored(to, restored(4, 1.0));
+        w.queue_restored(to, restored(5, 9.0));
+        w.add_event_delta_time(to, 0, 0, EventData::new(6), None);
+        assert_eq!(kinds(&w), [1, 2, 3, 4, 6, 5]);
+    }
+
+    /// With no event later than it (an empty list, `CMP byte [ESP+0x24], BL; JZ` at 0x00649EE2, or a walk to its end) the new
+    /// event is appended (`push_back` 0x00698C30 at 0x00649F7F).
+    #[test]
+    fn add_event_now_0x00649e40_appends_where_none_is_later() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 4.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(1), None);
+        assert_eq!(kinds(&w), [1]);
+        w.queue_restored(to, restored(2, 3.0));
+        w.queue_restored(to, restored(3, 1.0));
+        w.add_event_delta_time(to, 0, 0, EventData::new(4), None);
+        assert_eq!(kinds(&w), [1, 2, 3, 4]);
+    }
+
+    /// Times compare as `CompareTimes` (0x00A35BE0) compares the (day, ms) pairs, day first: an event a day on at an earlier
+    /// time of day is later than one late in the day before, and one early in the day before is not later.
+    #[test]
+    fn add_event_now_0x00649e40_compares_the_day_first() {
+        let mut w = World::default();
+        let to = w.hero();
+        let day = f64::from(DAY_SECONDS);
+        // Day 1 at 100 ms.
+        w.add_event_delta_time(to, 1, 100, EventData::new(1), None);
+        // Day 0 at the day's last second: before it.
+        w.now = day - 1.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(2), None);
+        // Day 1 at 50 ms: before it too, behind the day before's.
+        w.now = day + 0.05;
+        w.add_event_delta_time(to, 0, 0, EventData::new(3), None);
+        // Day 1 at 200 ms: behind it.
+        w.now = day + 0.2;
+        w.add_event_delta_time(to, 0, 0, EventData::new(4), None);
+        assert_eq!(kinds(&w), [2, 3, 1, 4]);
+    }
+
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
     /// are false (0x005C5E80), so the controller's take (0x00640C60) takes nothing: a stack mode's request waits on the
     /// stack and an unforced base request is filed in the base slot, the mode staying 4.
