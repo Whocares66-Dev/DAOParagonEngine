@@ -575,7 +575,7 @@ impl Gui {
     }
 
     /// Whether a clip's path resolves in the movie (`daoGet` answers something).
-    fn resolves(&mut self, path: &str) -> bool {
+    pub fn resolves(&mut self, path: &str) -> bool {
         !matches!(self.get_variable(path), Value::Undefined | Value::Null)
     }
 
@@ -1034,6 +1034,11 @@ impl Gui {
     /// The engine setting a variable in the movie (`GFxMovieView::SetVariable`), by its path (`_root.a.b`).
     pub fn set_variable(&mut self, path: &str, value: Value) {
         self.set_variable_typed(path, value, SetType::Normal);
+    }
+
+    /// [`Self::set_variable`], answering whether the set took (its clip resolved).
+    pub fn set_variable_took(&mut self, path: &str, value: Value) -> bool {
+        self.set_variable_typed(path, value, SetType::Normal)
     }
 
     /// `GFxMovieRoot::SetVariable(path, value, setType)` (0x0095A3B0): the set is tried; its answer is whether it took (a path with a

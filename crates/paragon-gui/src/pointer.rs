@@ -254,6 +254,17 @@ impl Pointer {
         &self.hits
     }
 
+    /// A movie destroyed (`RemoveUnshownMovies` 0x00515320, for each movie it deletes): taken out of the hit list
+    /// (`VectorRemoveValue` on +0x80), out of the drag list (+0x90), and no longer the capture if it was (+0xA0 zeroed when
+    /// it holds that movie). A movie made again in its place starts on none of them.
+    pub fn forget(&mut self, movie: usize) {
+        self.hits.retain(|&m| m != movie);
+        self.drag.retain(|&m| m != movie);
+        if self.capture == Some(movie) {
+            self.capture = None;
+        }
+    }
+
     /// `MouseOverInterface` 0x00511420: false while the manager is not active (+0x15); else true unless the hit list is empty
     /// and there is no capture movie.
     /// (The capture counts: 0x00511438.)
@@ -463,6 +474,36 @@ pub fn gui_scene_on_notified(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `RemoveUnshownMovies` 0x00515320: a movie destroyed after it took a press is no longer the capture, nor in the hit
+    /// list, so the next press goes to the movie in front alone and the pointer over the world is not over the interface
+    /// (`MouseOverInterface` 0x00511420 counts the capture). Without it the capture held a movie no longer there.
+    #[test]
+    fn a_destroyed_movie_is_let_go_by_the_hit_list_the_drag_list_and_the_capture() {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let movies = [shown; 3];
+        let mut p = Pointer::default();
+        p.send_mouse_moves((10, 10), vec![0, 2], &movies, [true, false, false]);
+        p.mouse_down_targets(false);
+        assert_eq!(p.capture, Some(2));
+        p.drag.push(2);
+        p.forget(2);
+        assert_eq!(p.capture, None);
+        assert_eq!(p.hits(), &[0]);
+        assert!(p.drag.is_empty());
+        // Another movie's state is left alone.
+        p.forget(1);
+        assert_eq!(p.hits(), &[0]);
+        let mut over_world = Pointer {
+            capture: Some(2),
+            ..Default::default()
+        };
+        over_world.forget(2);
+        assert!(!over_world.over_interface(true));
+    }
     use std::cell::RefCell;
 
     /// `GUISystem::GUISystem` 0x00524240 stores the GUI manager's screen rectangle at +0xF0 (0x00524374), so the first

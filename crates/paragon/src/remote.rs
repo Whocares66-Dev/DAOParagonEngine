@@ -2515,7 +2515,7 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         return Ok(json!({ "value": crate::ui::gui::variable(world, &movie, &path) }));
     }
     if action == "probe" {
-        world.resource_mut::<crate::ui::gui::GuiInput>().cursor = Some((x, y));
+        world.resource_mut::<crate::ui::gui::GuiInput>().point(x, y);
         // The pointer is given to the movies on the next frame: the answer is of the one before. Ask again.
         let found: Vec<Value> = crate::ui::gui::probe(world)
             .into_iter()

@@ -141,7 +141,11 @@ impl Drop for Lending<'_> {
 /// What the remote control gives the movies in place of a person at the window (paragon/gui).
 #[derive(Resource, Default)]
 pub struct GuiInput {
+    /// The remote control's pointer, in the window's physical pixels: read before the window's until a person moves the
+    /// real mouse ([`release_remote_pointer`]), so a test's last point does not take the player's clicks.
     pub cursor: Option<(f64, f64)>,
+    /// Where the window's own cursor was when the remote's pointer took over (none until the next frame looks).
+    real_at: Option<Option<(f64, f64)>>,
     /// The remote control's last left press, for what the world takes of it (the party picker's scene).
     pub last_press: Option<(f64, f64)>,
     events: Vec<RemoteEvent>,
@@ -158,6 +162,12 @@ enum RemoteEvent {
 
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 impl GuiInput {
+    /// The remote control's pointer set: it stands for the window's until the real mouse moves.
+    pub fn point(&mut self, x: f64, y: f64) {
+        self.cursor = Some((x, y));
+        self.real_at = None;
+    }
+
     /// A test's pointer move, press, release or wheel notch.
     /// A test's typing: the text, as keys.
     pub fn type_text(&mut self, text: &str) {
@@ -165,7 +175,7 @@ impl GuiInput {
     }
 
     pub fn push(&mut self, action: &str, x: f64, y: f64, button: u8, amount: f32) -> Result<(), String> {
-        self.cursor = Some((x, y));
+        self.point(x, y);
         match action {
             "move" => {}
             "press" => {
@@ -186,6 +196,28 @@ impl GuiInput {
             other => return Err(format!("no gui action {other}")),
         }
         Ok(())
+    }
+}
+
+/// The remote control's pointer given up once a person moves the window's real mouse: the first frame after it is set
+/// records where the real cursor is, and any later frame that finds it elsewhere drops the remote's, so the window's is
+/// read again. (A remote-control rule; the game has no such pointer.)
+fn release_remote_pointer(windows: Query<&Window, With<PrimaryWindow>>, mut remote: ResMut<GuiInput>) {
+    if remote.cursor.is_none() {
+        return;
+    }
+    let real = windows
+        .single()
+        .ok()
+        .and_then(|w| w.physical_cursor_position())
+        .map(|c| (f64::from(c.x), f64::from(c.y)));
+    match remote.real_at {
+        None => remote.real_at = Some(real),
+        Some(at) if at != real => {
+            remote.cursor = None;
+            remote.real_at = None;
+        }
+        Some(_) => {}
     }
 }
 
@@ -331,6 +363,8 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::ui::portrait::Registered>()
             .init_resource::<crate::ui::portrait::PortraitNames>()
             .add_systems(Startup, spawn_nodes)
+            // Before every reader of the pointer: the GUI's frame and the world's (controls.rs `Pointer`).
+            .add_systems(PreUpdate, release_remote_pointer)
             .add_systems(
                 Update,
                 (
@@ -733,7 +767,7 @@ pub(crate) fn screen_open(name: &str, tree: &Tree) -> bool {
         "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
         // The Saving scene, from the save's mode's enter until its movie's outro has ended (saving.rs).
         "savescreen" => tree.saving_up,
-        // The HUD's scenes as the last mode change left them (`hud_on_mode`), and in GM_DEAD not at all: seen in play (Eluvian's
+        // The HUD's scenes as the last mode change left them (`paragon_core::views::hud_on_mode`), and in GM_DEAD not at all: seen in play (Eluvian's
         // `gui` in the mode lists Tooltips, PopupLayer and DeathScreen alone).
         // The alerts (an approval's change among them) are not shown in a conversation: Eluvian's `gui` in dialogue mode lists
         // Tooltips, PopupLayer and Conversation alone, and an approval noticed there is shown, merged with the later ones, once
@@ -757,7 +791,7 @@ pub(crate) fn screen_open(name: &str, tree: &Tree) -> bool {
 }
 
 /// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
-/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`hud_closed_on_mode`]), the
+/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`paragon_core::views::hud_closed_on_mode`]), the
 /// conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and `HideScene(4)`, 0x00610860, 0x00610870) and the
 /// slideshow's (0x30, 0x00610880). The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
 /// exe calls a scene's show, hide or close with 0x2D (every decompile searched).
@@ -820,61 +854,41 @@ fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)
     }
 }
 
-/// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60, the mode switch's call after the new mode's enter) does with the
-/// HUD. Explore and combat show it; the GUI mode and creation keep it over one of the twelve panels (`IsFullScreenPanelShown`
-/// 0x00606DB0), as does the GUI mode with a box up (+0x1FA) and a save's load (the loading mode's state 3), with the floaty
-/// layer and the alerts hidden; the GUI mode with neither hides it (`HideHud` 0x00606D50), any other mode closes it
-/// (`CloseHud` 0x00606CF0).
-///
-/// The alerts' hide in explore and combat under the tutorial control's +0x88 (0x0060BDB7), a training mode, is `Tree::training`.
-fn hud_on_mode(mode: GameMode, panel: bool, popup: bool, loading_kind: i32) -> Hud {
-    match mode {
-        GameMode::Explore | GameMode::Combat => Hud::Up,
-        GameMode::Gui | GameMode::CharGen if panel => Hud::Panel,
-        GameMode::Gui if popup => Hud::Panel,
-        GameMode::Loading if loading_kind == 3 => Hud::Panel,
-        _ => Hud::Down,
-    }
+/// What `OnGameModeChanged` (0x0060BC60) asks of the screens, told to core before a switch: one of the twelve panels up
+/// (`IsFullScreenPanelShown` 0x00606DB0) and a box up (+0x1FA).
+fn report_screens(t: &Tree, ui: &mut paragon_core::Interface) {
+    ui.full_screen_panel = t.is_full_screen_panel_shown();
+    ui.popup_up = t.popup_gui || t.popup;
 }
 
-/// Whether the mode switch's down HUD was closed, not hidden: the GUI mode with neither a panel nor a box hides it (`HideHud`),
-/// any other mode closes it (`CloseHud` 0x00606CF0, `CloseScene` of each of the seven by slot 0x38: their movies are dropped).
-fn hud_closed_on_mode(mode: GameMode, hud: Hud) -> bool {
-    hud == Hud::Down && mode != GameMode::Gui
-}
-
-/// The mode switch's HUD (`hud_on_mode`), asked when the mode changes, and when the training mode does (`SetTrainingMode`
-/// 0x00692E90 calls `OnGameModeChanged` after every change, 0x0069316A): moving between screens in the GUI mode leaves it,
-/// so a cycle from the inventory to the options keeps it, where the options alone hide it. The Escape menu's show hides it
-/// whatever the mode's change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change;
-/// the same show turns the tutorials off first ([`paragon_core::World::gui_main_menu_on_show`]).
+/// The HUD for the movies (`Tree::hud`), as core's mode switch left it ([`paragon_core::Interface::on_game_mode_changed`],
+/// `OnGameModeChanged` 0x0060BC60), with what that switch asks of the screens reported first: whether one of the twelve panels
+/// is up (`IsFullScreenPanelShown` 0x00606DB0) and whether a box is. A training mode's change runs the rule again (`SetTrainingMode`
+/// 0x00692E90 calls `OnGameModeChanged` after every change, 0x0069316A). The Escape menu's show hides the HUD whatever the mode's
+/// change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change; the same show turns
+/// the tutorials off first ([`paragon_core::World::gui_main_menu_on_show`]).
 fn hud_on_mode_change(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
-    mut last_mode: Local<Option<(GameMode, i32)>>,
+    mut last_training: Local<Option<i32>>,
     mut menu_was_up: Local<bool>,
 ) {
-    let mode = world.0.interface.game_mode;
     let training = world.0.interface.training_mode;
     let mut t = tree.0.lock().unwrap();
     t.training = training != 0;
-    if *last_mode != Some((mode, training)) {
-        *last_mode = Some((mode, training));
-        t.hud = hud_on_mode(
-            mode,
-            t.is_full_screen_panel_shown(),
-            t.popup_gui || t.popup,
-            world.0.interface.loading_kind,
-        );
-        t.hud_closed = hud_closed_on_mode(mode, t.hud);
+    let ui = &mut world.0.interface;
+    report_screens(&t, ui);
+    if last_training.is_some_and(|last| last != training) {
+        ui.on_game_mode_changed();
     }
+    *last_training = Some(training);
     let menu = t.up(Screen::MainMenu);
     if menu && !*menu_was_up {
         world.0.gui_main_menu_on_show();
-        t.hud = Hud::Down;
-        t.hud_closed = false;
+        world.0.interface.hide_hud();
     }
     *menu_was_up = menu;
+    t.hud = world.0.interface.hud;
 }
 
 /// The scenes up in the game, by script.ldf's `GUI_*` id, each with whether it is the inventory as a container's view: the
@@ -946,8 +960,6 @@ struct Movie {
     /// The movie's own stage size, which its layout code is told (`_root.OriginalStageWidth`).
     own: (u32, u32),
     elapsed: f32,
-    /// When the minimap's batch was last given (`elapsed`).
-    minimap_at: f32,
     /// The movie's time scale (`GuiMovie` +0x30), its player's [`Hook`]'s: set by its `SetTimeScale`, its step's dt times it.
     time_scale: Arc<Mutex<f32>>,
     /// The steps its `AdvanceFrame`s asked for (their times), its player's [`Hook`]'s: taken after its step (`drive`).
@@ -1052,7 +1064,6 @@ fn spawn_nodes(
             size,
             own: size,
             elapsed: 0.0,
-            minimap_at: 0.0,
             time_scale: Arc::new(Mutex::new(paragon_core::GUI_MOVIE_TIME_SCALE)),
             advances: Arc::default(),
             started: false,
@@ -2807,6 +2818,9 @@ struct Raw<'w, 's> {
     /// The GUI system's viewport cache, made with the system (`GUISystem::GUISystem` 0x00524240) on the first frame the
     /// window has a size.
     viewport: Local<'s, Option<ViewportCache>>,
+    /// The time gathered toward the minimap's next batch (`DragonAgeGUISystem` +0x158): the GUI system's, so a map movie made
+    /// again starts on it as it stands.
+    map_batch: Local<'s, f32>,
 }
 
 /// What the movies share with the engine's side, in one parameter (a system takes sixteen).
@@ -2860,6 +2874,8 @@ fn drive(
         paperdoll,
         pillarbox,
     } = shares;
+    // `CloseHud` closed the HUD's seven (core's `Interface::hud_closed`), read before the world is lent to the movies.
+    let hud_was_closed = world.0.interface.hud_closed;
     // From here to the end of the movies' step the world is theirs to answer with.
     let lending = Lending::new(&lend, &mut world, &mut cache, &mut job, &mut chargen);
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
@@ -3179,7 +3195,7 @@ fn drive(
         };
         let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
         // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
-        let hud_closed = MAIN_INTERFACE.contains(&movie.name.as_str()) && tree.0.lock().unwrap().hud_closed;
+        let hud_closed = MAIN_INTERFACE.contains(&movie.name.as_str()) && hud_was_closed;
         if !open && !switched && !hud_closed && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some()
         {
             if !movie.hid {
@@ -3207,8 +3223,15 @@ fn drive(
                 }
                 movie.finished = false;
                 movie.gui = None;
+                // The manager's lists let the destroyed movie go (`RemoveUnshownMovies` 0x00515320).
+                raw.pointer.forget(i);
                 movie.started = false;
                 movie.elapsed = 0.0;
+                // The new movie has been sent no press: a press of the old one, timed on the old clock, is no first half of
+                // a double click on the new one, and it holds no button.
+                movie.last_press = [None; 3];
+                movie.double = [false; 3];
+                movie.held = [false; 3];
                 // Made again with the screen: the book under it too.
                 movie.book = None;
                 movie.book_begun = false;
@@ -3458,7 +3481,9 @@ fn drive(
                     "loadMovie",
                     &[ExternalValue::String("bookback.swf".into())],
                 );
-            } else if !movie.book_begun && movie.book.is_some_and(|at| movie.elapsed - at > 1.0) {
+            } else if !movie.book_begun && gui.resolves("_root.daoBook.Background_mc") {
+                // The book is begun once the movie loaded into its clip is there (the load is the player's, a frame or
+                // more after `loadMovie`, longer for a movie converted as it opens); until then a set on it is lost.
                 movie.book_begun = true;
                 // Its own root, so what it does to `_root` (a jump to its intro) is to itself.
                 gui.set_variable("_root.daoBook._lockroot", ExternalValue::Bool(true));
@@ -3473,14 +3498,17 @@ fn drive(
             if movie.book_begun {
                 // Scene 0x3B shown or hidden (HideBookBack, 0x00717120).
                 let back = tree.0.lock().unwrap().bookback.back_up;
-                if movie.book_back != Some(back) {
+                // Kept as done only when the set took.
+                if movie.book_back != Some(back)
+                    && gui.set_variable_took("_root.daoBook._visible", ExternalValue::Bool(back))
+                {
                     movie.book_back = Some(back);
-                    gui.set_variable("_root.daoBook._visible", ExternalValue::Bool(back));
                 }
                 let black = tree.0.lock().unwrap().bookback.show_black;
-                if movie.book_black != Some(black) {
+                if movie.book_black != Some(black)
+                    && gui.set_variable_took("_root.daoBook.Background_mc._visible", ExternalValue::Bool(black))
+                {
                     movie.book_black = Some(black);
-                    gui.set_variable("_root.daoBook.Background_mc._visible", ExternalValue::Bool(black));
                 }
             }
         }
@@ -3513,12 +3541,12 @@ fn drive(
         // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
         //
         // The minimap's is built at most 15 times a second (`UpdateSharedMapCreatures` 0x00610D50 lets the Minimap scene's through once
-        // 1/15 s has gathered, 0x00B01EEC), with the rim's rule on its creatures (map.rs `rim`).
-        let minimap_due = movie.name != "minimap" || movie.elapsed - movie.minimap_at >= 1.0 / 15.0;
-        if matches!(movie.name.as_str(), "minimap" | "map") && movie.elapsed > 0.5 && minimap_due {
-            if movie.name == "minimap" {
-                movie.minimap_at = movie.elapsed;
-            }
+        // 1/15 s has gathered in the GUI system's +0x158, 0x00610DB8), with the rim's rule on its creatures (map.rs `rim`). The
+        // exe's only other gate is that the scene's movie is found (`ScaleformManager::FindMovie`): a movie that has started.
+        if matches!(movie.name.as_str(), "minimap" | "map")
+            && movie.started
+            && paragon_core::panels::map::shared_map_batch_due(&mut raw.map_batch, dt, movie.name == "minimap")
+        {
             let (ids, positions, flags, fogged) = {
                 let t = tree.0.lock().unwrap();
                 if movie.name == "minimap" {
@@ -5393,6 +5421,9 @@ fn screen_pause(
             && (tree.popup_gui
                 || (tree.screen != Screen::PartyPicker && (tree.any_screen() || tree.container.is_some())))
     };
+    // The screens as they stand now, which the switch the enter or the leave below makes asks of them (`OnGameModeChanged`
+    // runs after the scene is shown: the exe's show comes first, its mode request is taken at the controller's next update).
+    report_screens(&tree.0.lock().unwrap(), &mut world.0.interface);
     if std::mem::replace(&mut *was_up, up) == up {
         let interface = &world.0.interface;
         if up && *entered && interface.game_mode != GameMode::Gui {
@@ -6530,44 +6561,39 @@ mod tests {
         }
     }
 
-    /// `HideHud` (the GUI mode with neither a panel nor a box) hides the HUD's scenes, their movies kept; `CloseHud`
-    /// 0x00606CF0 (any other mode, `OnGameModeChanged` 0x0060BC60) closes them, their movies dropped.
+    /// The remote control's pointer stands for the window's only until a person moves the real mouse: a test's last point
+    /// must not take the player's clicks in the same window.
     #[test]
-    fn close_hud_closes_the_movies_where_hide_hud_hides_them_0x00610860() {
-        assert!(!hud_closed_on_mode(GameMode::Gui, Hud::Down));
-        for mode in [
-            GameMode::Dialog,
-            GameMode::Cutscene,
-            GameMode::Dead,
-            GameMode::CharGen,
-            GameMode::Loading,
-        ] {
-            assert!(hud_closed_on_mode(mode, Hud::Down), "{mode:?}");
-        }
-        // A shown HUD is not closed, nor one kept over a panel.
-        assert!(!hud_closed_on_mode(GameMode::Explore, Hud::Up));
-        assert!(!hud_closed_on_mode(GameMode::Gui, Hud::Panel));
-    }
-
-    #[test]
-    fn the_hud_follows_the_mode_and_the_panels() {
-        // Explore and combat show it; a panel keeps part of it; the Escape menu's mode, the options, hides it.
-        assert_eq!(hud_on_mode(GameMode::Explore, false, false, 0), Hud::Up);
-        assert_eq!(hud_on_mode(GameMode::Combat, true, false, 0), Hud::Up);
-        assert_eq!(hud_on_mode(GameMode::Gui, true, false, 0), Hud::Panel);
-        assert_eq!(hud_on_mode(GameMode::Gui, false, false, 0), Hud::Down);
-        // A box keeps it in the GUI mode only; creation needs a panel.
-        assert_eq!(hud_on_mode(GameMode::Gui, false, true, 0), Hud::Panel);
-        assert_eq!(hud_on_mode(GameMode::CharGen, false, true, 0), Hud::Down);
-        assert_eq!(hud_on_mode(GameMode::CharGen, true, false, 0), Hud::Panel);
-        // A save's load keeps it, an area's closes it; so does any other mode.
-        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 3), Hud::Panel);
-        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 7), Hud::Down);
-        assert_eq!(hud_on_mode(GameMode::Dialog, false, false, 0), Hud::Down);
-        // The GUI mode's down HUD is hidden (`HideHud`), every other mode's closed (`CloseHud`).
-        assert!(!hud_closed_on_mode(GameMode::Gui, Hud::Down));
-        assert!(hud_closed_on_mode(GameMode::Dialog, Hud::Down));
-        assert!(!hud_closed_on_mode(GameMode::Explore, Hud::Up));
+    fn the_remote_pointer_gives_way_once_the_real_mouse_moves() {
+        let mut app = App::new();
+        let mut window = Window::default();
+        window.set_physical_cursor_position(Some(bevy::math::DVec2::new(100.0, 100.0)));
+        app.world_mut().spawn((window, PrimaryWindow));
+        app.init_resource::<GuiInput>()
+            .add_systems(Update, release_remote_pointer);
+        app.world_mut().resource_mut::<GuiInput>().point(912.0, 16.0);
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<GuiInput>().cursor,
+            Some((912.0, 16.0)),
+            "kept while the mouse is still"
+        );
+        let mut windows = app.world_mut().query::<&mut Window>();
+        windows
+            .single_mut(app.world_mut())
+            .unwrap()
+            .set_physical_cursor_position(Some(bevy::math::DVec2::new(300.0, 200.0)));
+        app.update();
+        assert_eq!(
+            app.world().resource::<GuiInput>().cursor,
+            None,
+            "the person's mouse is read again"
+        );
+        // A new point from the remote takes over again.
+        app.world_mut().resource_mut::<GuiInput>().point(5.0, 5.0);
+        app.update();
+        assert_eq!(app.world().resource::<GuiInput>().cursor, Some((5.0, 5.0)));
     }
 
     /// `GUIMainMenu::OnShow` 0x0072E130: the Escape menu's show turns the tutorials off (0x0072E169) and hides the HUD
@@ -6591,7 +6617,10 @@ mod tests {
         {
             let t = tree.0.lock().unwrap();
             assert_eq!(t.hud, Hud::Down);
-            assert!(!t.hud_closed, "hidden, not closed");
+            assert!(
+                !app.world().resource::<ScriptWorld>().0.interface.hud_closed,
+                "hidden, not closed"
+            );
         }
         assert!(!app.world().resource::<ScriptWorld>().0.interface.tutorials.enabled);
         // Only the show does it: the menu left up, a tutorial switched back on stays on.
@@ -6612,7 +6641,7 @@ mod tests {
         let hud = |mode| Tree {
             front_end: 2,
             game_mode: mode,
-            hud: hud_on_mode(mode, false, false, 0),
+            hud: paragon_core::views::hud_on_mode(mode, false, false, 0),
             ..Tree::default()
         };
         for mode in [GameMode::Cutscene, GameMode::Dialog] {

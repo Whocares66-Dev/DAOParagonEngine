@@ -327,7 +327,7 @@ pub(crate) const ENTER: i32 = 8;
 ///   `CCObject::RemoveFromArea` 0x00697060 -> 0x0068B050), and then adds it (`CCArea::AddObject` 0x0068BF90, which queues
 ///   ENTER (8) to the new area the same way): EXIT then ENTER.
 ///
-/// Paragon lets the area left go as it writes it (`savegame::leave_area`), where the engine keeps an area of the list in
+/// Paragon lets the area left go as it writes it (`savegame::leave_areas`), where the engine keeps an area of the list in
 /// memory, so the EXIT is delivered here, before that, in both cases. The camp's script (`cam000ar_all_camps`) clears
 /// `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of nothing. Read
 /// 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
