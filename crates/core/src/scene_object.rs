@@ -120,29 +120,38 @@ pub struct NodeBox {
 }
 
 /// `ComputeBoundsFromMeshNodes` (0x00549140): the least box holding every node's box moved to the node's place, relative to
-/// the object's `place`. No node with a box gives (0, 0, 0) both. Only the place's position is taken off (no rotation).
+/// the object's `place` (+0x100). No node with a box gives (0, 0, 0) both (the out-parameters' `FLDZ` stores, 0x0054922F).
+/// Only the place's position is taken off (no rotation). The first node with a box sets both corners (0x0054931B), then
+/// every node's moved corners are folded in. Each moved corner is box + translation then minus the place on the x87
+/// stack, rounded to a float once (0x005493A9). The fold keeps the held corner unless the moved one is strictly beyond it:
+/// min takes the node's only when the held is greater (`TEST AH, 0x41`, `JZ` at 0x005493DE), max only when the held is less
+/// (`TEST AH, 0x5`, `JNP` at 0x0054946E), so an equal or unordered compare keeps the held value.
 pub fn bounds_from_mesh_nodes(place: [f32; 3], nodes: &[NodeBox]) -> ([f32; 3], [f32; 3]) {
-    let mut out: Option<([f32; 3], [f32; 3])> = None;
+    let moved = |corner: [f32; 3], at: [f32; 3]| -> [f32; 3] {
+        std::array::from_fn(|i| ((f64::from(corner[i]) + f64::from(at[i])) - f64::from(place[i])) as f32)
+    };
+    let mut min = [0.0f32; 3];
+    let mut max = [0.0f32; 3];
+    let mut first = true;
     for node in nodes {
         let Some((lo, hi)) = node.bounds else { continue };
-        let mut nlo = [0.0; 3];
-        let mut nhi = [0.0; 3];
-        for i in 0..3 {
-            nlo[i] = lo[i] + node.world_translation[i] - place[i];
-            nhi[i] = hi[i] + node.world_translation[i] - place[i];
+        let nlo = moved(lo, node.world_translation);
+        let nhi = moved(hi, node.world_translation);
+        if first {
+            first = false;
+            min = nlo;
+            max = nhi;
         }
-        out = Some(match out {
-            None => (nlo, nhi),
-            Some((mut min, mut max)) => {
-                for i in 0..3 {
-                    min[i] = min[i].min(nlo[i]);
-                    max[i] = max[i].max(nhi[i]);
-                }
-                (min, max)
+        for i in 0..3 {
+            if min[i] > nlo[i] {
+                min[i] = nlo[i];
             }
-        });
+            if max[i] < nhi[i] {
+                max[i] = nhi[i];
+            }
+        }
     }
-    out.unwrap_or(([0.0; 3], [0.0; 3]))
+    (min, max)
 }
 
 #[cfg(test)]
@@ -221,27 +230,107 @@ mod tests {
         assert_eq!(t.set_tint_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
     }
 
-    /// The object's bounds hold every mesh node's box, measured from the object's place; nodes with no box are passed over
-    /// (0x00549140).
+    fn node(lo: [f32; 3], hi: [f32; 3], at: [f32; 3]) -> NodeBox {
+        NodeBox {
+            bounds: Some((lo, hi)),
+            world_translation: at,
+        }
+    }
+
+    /// With no node that has a box, both corners are the out-parameters' initial zeros (0x0054922F).
     #[test]
-    fn bounds_hold_every_box_from_the_place() {
+    fn bounds_without_a_box_are_zero() {
+        assert_eq!(bounds_from_mesh_nodes([5.0, 6.0, 7.0], &[]), ([0.0; 3], [0.0; 3]));
+        let boxless = [NodeBox {
+            bounds: None,
+            world_translation: [1.0, 2.0, 3.0],
+        }];
+        assert_eq!(bounds_from_mesh_nodes([5.0, 6.0, 7.0], &boxless), ([0.0; 3], [0.0; 3]));
+    }
+
+    /// Each box is moved by its node's translation and by minus the object's place: (box + translation) - place.
+    #[test]
+    fn bounds_move_each_box_by_its_translation_less_the_place() {
+        let nodes = [node([-1.0, -2.0, -3.0], [1.0, 2.0, 3.0], [10.0, 20.0, 30.0])];
+        let (min, max) = bounds_from_mesh_nodes([4.0, 5.0, 6.0], &nodes);
+        assert_eq!(min, [5.0, 13.0, 21.0]);
+        assert_eq!(max, [7.0, 17.0, 27.0]);
+    }
+
+    /// The bounds are the per-axis union of the moved boxes: least min, greatest max, each axis on its own.
+    #[test]
+    fn bounds_are_the_union_of_the_moved_boxes() {
+        let nodes = [
+            node([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0], [10.0, 0.0, 0.0]),
+            node([0.0, 0.0, 0.0], [1.0, 3.0, 1.0], [10.0, 0.0, 1.0]),
+            node([-4.0, 0.0, 0.0], [0.0, 0.0, 5.0], [10.0, 0.0, 0.0]),
+        ];
+        let (min, max) = bounds_from_mesh_nodes([10.0, 0.0, 0.0], &nodes);
+        assert_eq!(min, [-4.0, -1.0, 0.0]);
+        assert_eq!(max, [1.0, 3.0, 5.0]);
+    }
+
+    /// A node with no box (its slot 0x84 answers no, 0x005492A2) adds nothing, wherever it stands.
+    #[test]
+    fn bounds_pass_over_a_node_without_a_box() {
         let nodes = [
             NodeBox {
-                bounds: Some(([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0])),
-                world_translation: [10.0, 0.0, 0.0],
+                bounds: None,
+                world_translation: [-99.0, -99.0, -99.0],
             },
+            node([1.0, 1.0, 1.0], [2.0, 2.0, 2.0], [0.0; 3]),
             NodeBox {
                 bounds: None,
                 world_translation: [99.0, 99.0, 99.0],
             },
-            NodeBox {
-                bounds: Some(([0.0, 0.0, 0.0], [1.0, 3.0, 1.0])),
-                world_translation: [10.0, 0.0, 1.0],
-            },
         ];
-        let (min, max) = bounds_from_mesh_nodes([10.0, 0.0, 0.0], &nodes);
-        assert_eq!(min, [-1.0, -1.0, 0.0]);
-        assert_eq!(max, [1.0, 3.0, 2.0]);
-        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &[]), ([0.0; 3], [0.0; 3]));
+        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &nodes), ([1.0; 3], [2.0; 3]));
+    }
+
+    /// The first node with a box sets both corners (0x0054931B): a box wholly away from the place is not stretched to the
+    /// initial zeros, on either side.
+    #[test]
+    fn bounds_start_from_the_first_box_not_from_zero() {
+        let above = [node([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [0.0; 3])];
+        assert_eq!(
+            bounds_from_mesh_nodes([0.0; 3], &above),
+            ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0])
+        );
+        let below = [node([-6.0, -5.0, -4.0], [-3.0, -2.0, -1.0], [0.0; 3])];
+        assert_eq!(
+            bounds_from_mesh_nodes([0.0; 3], &below),
+            ([-6.0, -5.0, -4.0], [-3.0, -2.0, -1.0])
+        );
+    }
+
+    /// A held corner is replaced only by one strictly beyond it (0x005493DE, 0x0054946E): a tie keeps the held value
+    /// (+0 against -0), a later NaN does not replace a number, and a held NaN stays.
+    #[test]
+    fn bounds_keep_the_held_corner_on_a_tie_or_nan() {
+        // A -0 translation keeps each corner's sign through the place's sum (-0 + +0 would be +0, as on the x87).
+        let zero_then_negative_zero = [node([0.0; 3], [-0.0; 3], [-0.0; 3]), node([-0.0; 3], [0.0; 3], [-0.0; 3])];
+        let (min, max) = bounds_from_mesh_nodes([0.0; 3], &zero_then_negative_zero);
+        assert!(min.iter().all(|v| v.to_bits() == 0.0f32.to_bits()));
+        assert!(max.iter().all(|v| v.to_bits() == (-0.0f32).to_bits()));
+
+        let nan = f32::NAN;
+        let number_then_nan = [node([1.0; 3], [2.0; 3], [0.0; 3]), node([nan; 3], [nan; 3], [0.0; 3])];
+        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &number_then_nan), ([1.0; 3], [2.0; 3]));
+
+        let nan_then_number = [node([nan; 3], [nan; 3], [0.0; 3]), node([-5.0; 3], [5.0; 3], [0.0; 3])];
+        let (min, max) = bounds_from_mesh_nodes([0.0; 3], &nan_then_number);
+        assert!(min.iter().chain(max.iter()).all(|v| v.is_nan()));
+    }
+
+    /// Min and max fold apart, each from its own corner of each box: an inverted box is taken as given, no swap.
+    #[test]
+    fn bounds_fold_min_and_max_apart() {
+        let inverted = [node([3.0, 3.0, 3.0], [1.0, 1.0, 1.0], [0.0; 3])];
+        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &inverted), ([3.0; 3], [1.0; 3]));
+        let nodes = [
+            node([3.0, 3.0, 3.0], [1.0, 1.0, 1.0], [0.0; 3]),
+            node([2.0, 2.0, 2.0], [0.0, 0.0, 0.0], [0.0; 3]),
+        ];
+        assert_eq!(bounds_from_mesh_nodes([0.0; 3], &nodes), ([2.0; 3], [1.0; 3]));
     }
 }

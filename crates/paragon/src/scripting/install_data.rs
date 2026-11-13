@@ -702,7 +702,7 @@ fn model_extent(
     axis: usize,
 ) -> f32 {
     let mut places: Vec<Mat4> = Vec::with_capacity(nodes.len());
-    let mut extent: Option<(f32, f32)> = None;
+    let mut boxes: Vec<paragon_core::scene_object::NodeBox> = Vec::new();
     for node in nodes {
         let local = Mat4::from_scale_rotation_translation(
             Vec3::splat(node.scale),
@@ -715,18 +715,17 @@ fn model_extent(
             .unwrap_or(Mat4::IDENTITY)
             * local;
         places.push(place);
-        let Some((low, high)) = node
-            .mesh
-            .as_ref()
-            .and_then(|m| bounds_of(&m.chunk))
-            .map(|(low, high)| (low[axis], high[axis]))
-        else {
-            continue;
-        };
-        let at = place.w_axis[axis];
-        extent = Some(extent.map_or((low + at, high + at), |(lo, hi)| (lo.min(low + at), hi.max(high + at))));
+        // Only a mesh node takes part (its slot 0x1C answers 1, 0x0054927D); one with no box is passed over.
+        if let Some(mesh) = node.mesh.as_ref() {
+            boxes.push(paragon_core::scene_object::NodeBox {
+                bounds: bounds_of(&mesh.chunk),
+                world_translation: place.w_axis.truncate().to_array(),
+            });
+        }
     }
-    extent.map_or(0.0, |(low, high)| high - low)
+    // The model's own frame: the object's place is its origin.
+    let (low, high) = paragon_core::scene_object::bounds_from_mesh_nodes([0.0; 3], &boxes);
+    high[axis] - low[axis]
 }
 
 fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::TemplateItem> {
