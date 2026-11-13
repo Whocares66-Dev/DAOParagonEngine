@@ -499,6 +499,15 @@ pub fn close(f: &mut Functions<'_>, store: u32) {
     });
 }
 
+/// `GUIStore::Close` (0x00729820): the store bound to the data tree's `Store` is sent CloseStoreMessage (0x00729878-0x0072989D,
+/// handled by [`close`]) and the binding is cleared (`TokenManager::ClearObject`, 0x007298F4). With nothing bound, `Messages::Send`
+/// delivers nothing (0x004D20C6) and the clear still runs.
+pub fn gui_store_close(f: &mut Functions<'_>) {
+    if let Some(store) = f.world.interface.store.take() {
+        close(f, store);
+    }
+}
+
 /// The global item flags the store's close runs under: no inventory events and no "Items received" alert, `g_inventoryFlags |= 6`
 /// (0x007ECB09).
 const CLOSE_FLAGS: u32 = crate::items::NO_EVENTS | crate::items::NO_ALERT;
@@ -677,6 +686,49 @@ mod tests {
         for i in s.world.backpack(store) {
             assert_eq!(trade_of(&s.world, *i), 0);
         }
+    }
+
+    /// 0x00729878-0x0072989D: the close sends CloseStoreMessage to the bound store, whose handler clears the trade states and
+    /// merges what was sold into the store's stacks.
+    #[test]
+    fn gui_store_close_sends_close_store_message_to_the_bound_store() {
+        let mut s = scene(stock_of(&[("arrows", 10, false)], |d| d.gold = 500));
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.with(|f| f.create_items("arrows", hero, 5, "", true));
+        assert!(s.with(|f| sell(f, store, hero, arrows, 5)).is_ok());
+        s.world.interface.store = Some(store);
+        s.with(gui_store_close);
+        for i in s.world.backpack(store) {
+            assert_eq!(trade_of(&s.world, *i), 0);
+        }
+        // The five sold arrows, added again, join the store's own ten.
+        assert_eq!(s.held(store), vec![("arrows".to_string(), 15)]);
+    }
+
+    /// 0x007298F4: after the message the `Store` binding is cleared.
+    #[test]
+    fn gui_store_close_clears_the_store_binding() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        s.world.interface.store = Some(s.store);
+        s.with(gui_store_close);
+        assert_eq!(s.world.interface.store, None);
+        assert!(
+            s.world.get(s.store).is_some(),
+            "the store itself is only let go, not destroyed"
+        );
+    }
+
+    /// 0x004D20C6: with nothing bound no message is delivered; the stock keeps its trade states and the clear still leaves
+    /// nothing bound.
+    #[test]
+    fn gui_store_close_with_nothing_bound_delivers_nothing() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let sword = s.world_first(s.store);
+        set_trade(&mut s.world, sword, 2);
+        s.world.interface.store = None;
+        s.with(gui_store_close);
+        assert_eq!(trade_of(&s.world, sword), 2);
+        assert_eq!(s.world.interface.store, None);
     }
 
     #[test]

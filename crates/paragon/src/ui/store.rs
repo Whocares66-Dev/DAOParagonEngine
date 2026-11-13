@@ -31,11 +31,13 @@ use bevy::prelude::*;
 /// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0, sent by `GUIStore::Close` 0x00729820): the
 /// trade states cleared and what was sold or bought added again to merge; the store let go.
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
-    if let Some(store) = cx.world.0.interface.store.take() {
-        crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-            paragon_core::store::close(f, store)
-        });
-    }
+    crate::scripting::with_functions(
+        cx.world,
+        cx.install,
+        cx.cache,
+        Some(cx.talks),
+        paragon_core::store::gui_store_close,
+    );
     info!("gui: store closed");
 }
 

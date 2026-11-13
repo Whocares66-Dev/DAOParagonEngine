@@ -6020,6 +6020,22 @@ mod tests {
         assert!(!t.quit);
     }
 
+    /// `GUIStore::Close` (0x00729820) releases its list attributes (0x0072992F, 0x0072993A): once the store screen is closed
+    /// its StoreView lists nothing.
+    #[test]
+    fn gui_store_close_0x00729820_releases_the_store_list() {
+        let mut t = crate::ui::tree::Tree::default();
+        t.show_screen(Screen::Store);
+        t.store = Some(crate::ui::tree::StoreView {
+            id: 1,
+            items: vec![crate::ui::tree::ItemView::default()],
+            ..Default::default()
+        });
+        assert_eq!(t.count("GUIStore.StoreView"), 1);
+        pop_full_screens(&mut t);
+        assert_eq!(t.count("GUIStore.StoreView"), 0);
+    }
+
     /// 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the view of the message's object.
     #[test]
     fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container() {
