@@ -103,6 +103,21 @@ pub fn gui_fs_command_set_time_scale(args: &str) -> f32 {
     gui_movie_set_time_scale(crate::vm::strings::wcstod_f32(args))
 }
 
+/// The rows a table answers when `GdaStore::FindTable` finds none: the count's local is zeroed (0x0051C506) and the call
+/// of its slot +0x14 skipped (`JZ` at 0x0051C51D).
+const GET_NUM_2DA_ROWS_NO_TABLE: i32 = 0;
+
+/// `GuiFSCommand::GetNum2DARows` 0x0051C4B0, a movie's "<table>": the whole argument made a wide string (0x0051C4ED) and
+/// read by `ForScript_StringToInt` (0x0051C50E, `wcstol` base 0: leading blanks skipped, the base from the prefix, the
+/// rest ignored, 0 for no digits), the table of that m2da number found (`GdaStore::FindTable` 0x0051C516) and its row
+/// count taken (slot +0x14, 0x0051C526); no such table is 0 rows. The count is always answered, as a number (`FILD`
+/// 0x0051C52C, the return value's type 3 at 0x0051C53B, `SetFSCommandReturnValue` 0x0051C543). `rows` is the table's
+/// row count, none where there is no table.
+pub fn gui_fs_command_get_num_2da_rows(args: &str, rows: impl FnOnce(i32) -> Option<usize>) -> f64 {
+    let count = rows(crate::vm::strings::wcstol(args)).map_or(GET_NUM_2DA_ROWS_NO_TABLE, |n| n as i32);
+    f64::from(count)
+}
+
 /// `GUI::MovieRecord::Step` 0x0051ADA0: the time a movie is advanced by, the frame's dt times the movie's time scale
 /// (`FLD` of +0x30 at 0x0051AE23, `FMUL` at 0x0051AE26), stored as a float (0x0051AE35).
 pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
@@ -112,6 +127,65 @@ pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The table number `GetNum2DARows` 0x0051C4B0 looks up: the whole argument read by `ForScript_StringToInt`
+    /// (0x0051C50E, `wcstol` base 0).
+    fn table_asked(args: &str) -> i32 {
+        let mut asked = None;
+        gui_fs_command_get_num_2da_rows(args, |t| {
+            asked = Some(t);
+            Some(1)
+        });
+        asked.expect("FindTable is always asked (0x0051C516)")
+    }
+
+    /// The argument is read as `wcstol(s, &end, 0)` reads it (0x0051C50E): leading blanks skipped, the base from the
+    /// prefix, what follows the digits ignored, no digits 0.
+    #[test]
+    fn get_num_2da_rows_0x0051c4b0_reads_the_table_as_wcstol_base_0() {
+        assert_eq!(table_asked("42"), 42);
+        assert_eq!(table_asked("  42"), 42);
+        assert_eq!(table_asked("42 7"), 42);
+        assert_eq!(table_asked("42abc"), 42);
+        assert_eq!(table_asked("0x10"), 16);
+        assert_eq!(table_asked("010"), 8);
+        assert_eq!(table_asked("-3"), -3);
+        assert_eq!(table_asked("abc"), 0);
+        assert_eq!(table_asked(""), 0);
+    }
+
+    /// A table found answers its row count (slot +0x14, 0x0051C526), for the table the argument names.
+    #[test]
+    fn get_num_2da_rows_0x0051c4b0_answers_the_found_tables_row_count() {
+        let rows = |t: i32| match t {
+            5 => Some(12),
+            6 => Some(0),
+            _ => None,
+        };
+        assert_eq!(gui_fs_command_get_num_2da_rows("5", rows), 12.0);
+        assert_eq!(gui_fs_command_get_num_2da_rows("6", rows), 0.0);
+        assert_eq!(gui_fs_command_get_num_2da_rows("0x5", rows), 12.0);
+    }
+
+    /// No such table: the count stays at the 0 stored at 0x0051C506 (`JZ` at 0x0051C51D skips slot +0x14).
+    #[test]
+    fn get_num_2da_rows_0x0051c4b0_answers_0_with_no_table() {
+        assert_eq!(
+            gui_fs_command_get_num_2da_rows("7", |_| None),
+            f64::from(GET_NUM_2DA_ROWS_NO_TABLE)
+        );
+        assert_eq!(gui_fs_command_get_num_2da_rows("junk", |_| None), 0.0);
+    }
+
+    /// The answer is always a number (`FILD` 0x0051C52C, type 3 at 0x0051C53B): the int count made a double, found
+    /// table or not.
+    #[test]
+    fn get_num_2da_rows_0x0051c4b0_always_answers_a_number() {
+        let n: f64 = gui_fs_command_get_num_2da_rows("1", |_| Some(300));
+        assert_eq!(n, 300.0);
+        let none: f64 = gui_fs_command_get_num_2da_rows("", |_| None);
+        assert_eq!(none, 0.0);
+    }
 
     /// `GuiFSCommand::SetValue` 0x0051BD40 cuts at the first space (find of 0x20 from 0, 0x0051BD8D): the path before it,
     /// the value all of what follows (`substr(pos + 1)`, 0x0051BDB9), later spaces and all.

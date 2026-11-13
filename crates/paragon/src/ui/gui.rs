@@ -2168,11 +2168,14 @@ impl Host for Hook {
                 };
                 Some(ExternalValue::String(text).into())
             }
-            // "<table>": how many rows the table has (the table is its m2da number; `GuiFSCommand::GetNum2DARows` 0x0051C4B0,
-            // `GetNumM2DARows` shares its code).
+            // "<table>": how many rows the table has, 0 with no such table (the table is its m2da number;
+            // `GuiFSCommand::GetNum2DARows` 0x0051C4B0, core's `gui_fs_command_get_num_2da_rows`; `GetNumM2DARows`
+            // shares its code).
             "GetNum2DARows" | "GetNumM2DARows" => {
-                let table: i32 = args.trim().parse().ok()?;
-                Some(ExternalValue::Number(self.install.worksheet_rows(table).ok()?.len() as f64).into())
+                let rows = paragon_core::gui_fs_command_get_num_2da_rows(args, |table| {
+                    self.install.worksheet_rows(table).ok().map(|r| r.len())
+                });
+                Some(ExternalValue::Number(rows).into())
             }
             // "<table> <row> <column name>", and the by-index forms "<table> <row index> <column index or name>"
             // (`Get2DAValueByColumnName` 0x00521320, `ByIndex` 0x005215D0, `ByRowIndexColumnHash` 0x00520F80,
