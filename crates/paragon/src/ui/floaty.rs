@@ -2090,6 +2090,81 @@ mod tests {
         assert_eq!(gone.destroy_ids, [id]);
     }
 
+    /// 0x0063FB96 / 0x0063FC75: a damager with no arrow gets one, an off-screen floaty of its own, its create queued.
+    #[test]
+    fn signal_damage_0x0063fb80_a_damager_without_an_arrow_gets_one() {
+        let mut layer = FloatyLayer::default();
+        layer.signal_damage(9, true);
+        assert_eq!(layer.floaties.len(), 1);
+        let (&id, f) = layer.floaties.iter().next().unwrap();
+        assert_eq!((f.owner, f.kind), (9, Kind::Offscreen));
+        assert_eq!(layer.batch.create_ids, [id]);
+        assert_eq!(layer.batch.create_symbols, [Kind::Offscreen.symbol()]);
+    }
+
+    /// 0x0063FBD9-0x0063FC73: a damager's arrow is found again: no second one, no id spent, no create queued.
+    #[test]
+    fn signal_damage_0x0063fb80_the_damagers_arrow_is_kept() {
+        let mut layer = FloatyLayer::default();
+        layer.signal_damage(9, true);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        layer.signal_damage(9, true);
+        layer.signal_damage(9, false);
+        assert_eq!(layer.floaties.len(), 1);
+        assert_eq!(layer.batch.create_ids, [id]);
+        assert_eq!(layer.add_floaty(1, Kind::Icon), id + 1);
+    }
+
+    /// 0x0063FBD9 (the owner) and 0x0063FC0A (`IsKind(5)`): another owner's arrow and the damager's other floaties are not
+    /// its arrow, so one is made.
+    #[test]
+    fn signal_damage_0x0063fb80_only_the_damagers_own_arrow_is_found() {
+        let mut layer = FloatyLayer::default();
+        let others = layer.add_floaty(2, Kind::Offscreen);
+        layer.show_floaty_icon(9, "PlotGiver");
+        layer.add_message_floaty(9, "x", 0, WHITE, 0.5, None).unwrap();
+        layer.ensure_bar(9);
+        layer.signal_damage(9, true);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_ne!(id, others);
+        assert_eq!(
+            layer.floaties[&others].lifetime, -1.0,
+            "the other owner's arrow is not signalled"
+        );
+        assert_eq!(layer.floaties.values().filter(|f| f.kind == Kind::Offscreen).count(), 2);
+    }
+
+    /// 0x0063FCD8 / `OnSignalDamage` 0x0076477C: a hostile damager's arrow, made or found, gets SIGNAL_SECONDS of life,
+    /// set again at each signal.
+    #[test]
+    fn signal_damage_0x0063fb80_a_hostiles_arrow_gets_two_seconds() {
+        let mut layer = FloatyLayer::default();
+        layer.signal_damage(9, true);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS);
+        layer.floaties.get_mut(&id).unwrap().lifetime = 0.5;
+        layer.signal_damage(9, true);
+        assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS);
+        // A party member's arrow (made without a lifetime) found by a hostile signal gets one too.
+        layer.set_offscreen_indicator_floaty(5, true);
+        let member = layer.find(5, Kind::Offscreen).unwrap();
+        layer.signal_damage(5, true);
+        assert_eq!(layer.floaties[&member].lifetime, SIGNAL_SECONDS);
+    }
+
+    /// 0x00764774: a damager not hostile still gets its arrow found or made, its lifetime left as it was (-1 for a new
+    /// one, never running out).
+    #[test]
+    fn signal_damage_0x0063fb80_a_non_hostiles_arrow_keeps_its_lifetime() {
+        let mut layer = FloatyLayer::default();
+        layer.signal_damage(9, false);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, -1.0);
+        layer.floaties.get_mut(&id).unwrap().lifetime = 0.5;
+        layer.signal_damage(9, false);
+        assert_eq!(layer.floaties[&id].lifetime, 0.5);
+    }
+
     /// The icon floaties of an owner, in id order.
     fn icons_of(layer: &FloatyLayer, owner: u32) -> Vec<u32> {
         layer
