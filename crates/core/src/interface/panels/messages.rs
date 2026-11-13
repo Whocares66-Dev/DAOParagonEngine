@@ -753,6 +753,67 @@ mod tests {
         assert!(!drag.beginning);
     }
 
+    /// A StartDragging message's text from the values a movie sends after its name.
+    fn start_dragging(values: &[Value]) -> String {
+        let mut all = vec![Value::String("GUI.StartDragging".into())];
+        all.extend_from_slice(values);
+        from_values(&all).unwrap()
+    }
+
+    /// `Messages::GFxValueDataStream::ReadFloat` 0x00527260 narrows the value's double (FLD qword, 0x0052726E) to a float by
+    /// FSTP dword (0x00527276), rounding to nearest: 0.1 reads as 0.1f32, not the float below it a cut toward zero gives.
+    #[test]
+    fn read_float_0x00527260_narrows_the_double_to_nearest() {
+        let sent = start_dragging(&[Value::Number(0.1), Value::Number(-123.456)]);
+        assert_eq!(floats(&sent), (0.1_f32, -123.456_f32));
+        let below = f32::from_bits(0.1_f32.to_bits() - 1);
+        assert!(f64::from(below) < 0.1 && 0.1 < f64::from(0.1_f32));
+        assert_ne!(floats(&sent).0, below);
+        let sent = start_dragging(&[Value::Number(2.0 / 3.0), Value::Number(1.0)]);
+        assert_eq!(floats(&sent).0, (2.0_f64 / 3.0) as f32);
+    }
+
+    /// `Messages::GFxValueDataStream::ReadFloat` 0x00527260: FSTP dword (0x00527276) with the exceptions masked gives an
+    /// infinity of the sign for a double past a float's range, and keeps a NaN.
+    #[test]
+    fn read_float_0x00527260_overflows_to_infinity_and_keeps_nan() {
+        let sent = start_dragging(&[Value::Number(1e300), Value::Number(-1e300)]);
+        assert_eq!(floats(&sent), (f32::INFINITY, f32::NEG_INFINITY));
+        let sent = start_dragging(&[Value::Number(f64::NAN), Value::Number(0.0)]);
+        assert!(floats(&sent).0.is_nan());
+    }
+
+    /// `Messages::GFxValueDataStream::ReadFloat` 0x00527260 consumes one value a read (0x00527278): the two float fields take
+    /// the first value and the second, in order.
+    #[test]
+    fn read_float_0x00527260_takes_one_value_a_field_in_order() {
+        let sent = start_dragging(&[Value::Number(1.5), Value::Number(2.5), Value::Number(9.0)]);
+        assert_eq!(sent, "GUI.StartDragging 1.5 2.5");
+        assert_eq!(floats(&sent), (1.5, 2.5));
+    }
+
+    /// `Messages::GFxValueDataStream::ReadFloat` 0x00527260 past the last value (JNC 0x0052727C) writes nothing: the field
+    /// keeps its default and is not sent.
+    #[test]
+    fn read_float_0x00527260_past_the_last_value_leaves_the_field() {
+        assert_eq!(start_dragging(&[Value::Number(1.5)]), "GUI.StartDragging 1.5");
+        assert_eq!(start_dragging(&[]), "GUI.StartDragging");
+    }
+
+    /// `Messages::GFxValueDataStream::ReadFloat` 0x00527260 reads at the stream's index whatever read before it: in
+    /// PrintToConsoleMessage the float follows a string and an int, and takes the third value.
+    #[test]
+    fn read_float_0x00527260_reads_after_the_other_fields_reads() {
+        let sent = from_values(&[
+            Value::String("GUI.PrintToConsole".into()),
+            Value::String("hi".into()),
+            Value::Number(3.9),
+            Value::Number(0.1),
+        ])
+        .unwrap();
+        assert_eq!(sent, format!("GUI.PrintToConsole hi 3 {}", 0.1_f32));
+    }
+
     /// A StartDragging message as a movie sends it, and its copy.
     fn start_dragging_and_its_clone(x: f64, y: f64) -> (String, String) {
         let message = from_values(&[
