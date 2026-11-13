@@ -260,6 +260,35 @@ mod tests {
         assert!((right.x / right.w - 1.0).abs() < 1e-5);
     }
 
+    /// `ICameraInternal::GetFar` (0x00465760) gives back the stored far plane as it is, no clamp and no default: the area's
+    /// until one is set, then exactly the one set, a zero included. The scene camera's projection is given that value.
+    #[test]
+    fn the_far_plane_read_back_is_the_one_stored() {
+        assert_eq!(SceneClip::default().far, AREA_FAR);
+        let mut app = App::new();
+        app.init_resource::<SceneClip>().add_systems(Update, apply_clip);
+        let camera = app
+            .world_mut()
+            .spawn((
+                Projection::Perspective(PerspectiveProjection::default()),
+                crate::render::render_path::PathCamera,
+            ))
+            .id();
+        let far = |app: &mut App| {
+            app.update();
+            match app.world().get::<Projection>(camera) {
+                Some(Projection::Perspective(p)) => p.far,
+                _ => panic!("the camera is a perspective one"),
+            }
+        };
+        assert_eq!(far(&mut app), AREA_FAR);
+        for stored in [250.0, 12345.5, 0.0] {
+            app.world_mut().resource_mut::<SceneClip>().far = stored;
+            assert_eq!(app.world().resource::<SceneClip>().far, stored);
+            assert_eq!(far(&mut app), stored);
+        }
+    }
+
     fn blend_app(mode: paragon_core::GameMode, on: bool, zoom: f32) -> App {
         let mut app = App::new();
         app.init_resource::<crate::camera::GameCamera>()
