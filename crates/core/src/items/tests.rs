@@ -3629,3 +3629,97 @@ fn read_entry_fields_0x00753710_serves_a_stores_stock() {
         (5, true, false, false)
     );
 }
+
+// `Stub::NoOp` (0x005BDCF0): the item's virtual slot +0x64, a bare `RET`, called last by the item's setters, its stack's
+// use and its entry reader. It changes nothing: what the caller set is all there is.
+
+/// The sword from the tables, made in the creature's backpack.
+fn backpack_sword(w: &mut World, data: &Tables, c: u32) -> u32 {
+    let made = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(sword)] = made[..] else { panic!("{made:?}") };
+    sword
+}
+
+/// SetItemIndestructible (`ForScript_SetItemIndestructible` 0x00752C30) ends in the item's slot +0x64, the empty 0x005BDCF0:
+/// the flag is set and nothing else of the item changes.
+#[test]
+fn no_op_0x005bdcf0_after_set_item_indestructible_leaves_the_item_as_set() {
+    use crate::vm::commands::{IS_ITEM_INDESTRUCTIBLE, SET_ITEM_INDESTRUCTIBLE};
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = backpack_sword(&mut w, &data, c);
+    let before = w.get(sword).unwrap().item.clone().unwrap();
+    call(&mut w, &data, c, SET_ITEM_INDESTRUCTIBLE, &[O(sword), I(1)]);
+    assert_eq!(call(&mut w, &data, c, IS_ITEM_INDESTRUCTIBLE, &[O(sword)]), [I(1)]);
+    let after = w.get(sword).unwrap().item.clone().unwrap();
+    assert_eq!(
+        after,
+        ItemData {
+            indestructible: true,
+            ..before
+        }
+    );
+    assert!(w.get(c).unwrap().inventory.contains(&sword));
+}
+
+/// SetItemAbilityId (0x00752D80) ends in the same empty slot +0x64: the ability is the one set and nothing else of the item
+/// changes; the item stays with its holder.
+#[test]
+fn no_op_0x005bdcf0_after_set_item_ability_id_leaves_only_the_ability_set() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = backpack_sword(&mut w, &data, c);
+    let before = w.get(sword).unwrap().item.clone().unwrap();
+    call(&mut w, &data, c, SET_ITEM_ABILITY_ID, &[O(sword), I(300), I(1)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_ABILITY_ID, &[O(sword)]), [I(300)]);
+    let after = w.get(sword).unwrap().item.clone().unwrap();
+    assert_eq!(after, ItemData { ability: 300, ..before });
+    assert!(w.get(c).unwrap().inventory.contains(&sword));
+}
+
+/// The item's event 0x10 (`CCItem::EventHandler` 0x00753B10) sets the stack (slot 0x1CC) and then calls the empty slot
+/// +0x64: a stack of 3 is 2 after, the item still held and otherwise as it was.
+#[test]
+fn no_op_0x005bdcf0_after_a_stack_is_used_leaves_it_one_lower_and_held() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = made(&mut w, 2);
+    w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 3;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.put_in(c, item);
+    let before = f.item(item).unwrap().clone();
+    f.consume_one(item);
+    assert_eq!(f.item(item).unwrap(), &ItemData { stack: 2, ..before });
+    assert!(f.world.get(c).unwrap().inventory.contains(&item));
+}
+
+/// `CCItem::ReadEntryFields` (0x00753710) calls the empty slot +0x64 last: the item is the `.uti`'s with the entry's fields
+/// over it, nothing more.
+#[test]
+fn no_op_0x005bdcf0_after_read_entry_fields_leaves_the_entrys_values() {
+    let plain = loaded_from_list(&[listed_entry("quiver")]);
+    let read = loaded_from_list(&[TemplateItem {
+        stack: Some(9),
+        droppable: Some(true),
+        stealable: Some(true),
+        infinite: Some(true),
+        ..listed_entry("quiver")
+    }]);
+    assert_eq!((plain.len(), read.len()), (1, 1));
+    let mut want = plain[0].clone();
+    want.stack = 9;
+    want.droppable = true;
+    want.stealable = true;
+    want.props.infinite = true;
+    assert_eq!(read[0], want);
+}
