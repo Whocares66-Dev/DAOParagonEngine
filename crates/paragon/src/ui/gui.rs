@@ -4958,12 +4958,15 @@ fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local
 /// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the pages
 /// may show), `ShowBookFront` (0x007170C0), `HideBookFront` (0x00717100) and `HideBookBack` (0x00717120, at the end of
 /// the book's outro). True where it was one of them.
+///
+/// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the class
+/// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage` (0x00716A40).
 fn book_message(message: &str, tree: &SharedTree, world: &ScriptWorld) -> bool {
     let name = message.trim();
     let name = name.strip_prefix("GUIBookback.").unwrap_or(name);
     let mut t = tree.0.lock().unwrap();
     match name {
-        "ShowBookContents" => t.bookback.show_contents = true,
+        "ShowBookContents" | "ShowBookContentsMessage" => t.bookback.show_contents = true,
         "ShowBookFront" | "ShowBookFrontMessage" => {
             let state = Some(world.0.interface.world_map.travel.state);
             t.bookback.show_book_front(state);
@@ -6120,6 +6123,62 @@ mod tests {
     }
 
     use super::*;
+
+    use paragon_core::views::BookBack;
+
+    /// A fresh tree behind the lock the message routing takes.
+    fn shared_tree() -> SharedTree {
+        SharedTree(Arc::new(Mutex::new(Tree::default())))
+    }
+
+    /// `RegisterHandler_ShowBookContentsMessage` (0x007172A0) binds the class `ShowBookContentsMessage` (its name from
+    /// `GetName` 0x00716C90) to GUIBookback's `HandleMessage` (0x00716A40, stored at 0x007172BF), which sets ShowContents:
+    /// the message under that name shows the book's contents, read back as the `GUIBookback.ShowContents` attribute.
+    #[test]
+    fn register_handler_show_book_contents_message_0x007172a0_routes_the_message_to_show_contents() {
+        let world = ScriptWorld::default();
+        for message in ["ShowBookContentsMessage", "GUIBookback.ShowBookContentsMessage"] {
+            let tree = shared_tree();
+            assert_eq!(
+                tree.0.lock().unwrap().get("GUIBookback.ShowContents").as_deref(),
+                Some("0")
+            );
+            book_message(message, &tree, &world);
+            let t = tree.0.lock().unwrap();
+            assert!(
+                t.bookback.show_contents,
+                "{message}: HandleMessage 0x00716A40 sets ShowContents"
+            );
+            assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("1"), "{message}");
+        }
+    }
+
+    /// 0x007172A0 registers the message to GUIBookback's class (0x00C082CC): the book backing takes it, and its handler
+    /// (0x00716A40) sets ShowContents alone, leaving the scenes shown and ShowBlack as they were.
+    #[test]
+    fn register_handler_show_book_contents_message_0x007172a0_is_taken_by_the_book_and_touches_nothing_else() {
+        let world = ScriptWorld::default();
+        for (front_up, back_up, show_black) in [(false, false, false), (true, true, true), (true, false, true)] {
+            let tree = shared_tree();
+            tree.0.lock().unwrap().bookback = BookBack {
+                show_contents: false,
+                show_black,
+                front_up,
+                back_up,
+            };
+            assert!(
+                book_message("ShowBookContentsMessage", &tree, &world),
+                "the book backing takes the message"
+            );
+            let expected = BookBack {
+                show_contents: true,
+                show_black,
+                front_up,
+                back_up,
+            };
+            assert_eq!(tree.0.lock().unwrap().bookback, expected);
+        }
+    }
 
     #[test]
     fn a_mode_leave_pops_every_screen_and_tells_each_to_finish() {
