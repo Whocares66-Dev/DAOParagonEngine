@@ -182,10 +182,12 @@ fn tilt(
         // The area is the ground's: a creature is only here with a level up.
         let moved = body.tilt.update(mode, true, rate, dt, || {
             let (limits, precision) = limits_of(&p, lying);
-            if limits.0 > 0.0 || limits.1 > 0.0 {
-                target(&ground, p, place.translation, yaw, limits, precision)
-            } else {
+            // Limits of 0 hold any angle to 0 (0x006A78F4), so the ground is not probed for them; any other limit, a
+            // negative one too, is the exe's clamp's to answer.
+            if limits == (0.0, 0.0) {
                 (0.0, 0.0)
+            } else {
+                target(&ground, p, place.translation, yaw, limits, precision)
             }
         });
         if let Some((pitch, roll)) = moved {

@@ -16,7 +16,8 @@
 
 use super::quat::{Quat, normalize_or_zero};
 
-/// The limit corpses and sleepers take, degrees.
+/// The limit corpses and sleepers take, degrees (`s_terrainTiltMinLimitDegrees`, the float at 0x00C021D8 that
+/// `UpdateTerrainTilt` 0x006A7520 raises both limits to at 0x006A75A9).
 pub const LYING: f32 = 60.0;
 
 /// What an appearance's row gives the tilt.
@@ -111,7 +112,23 @@ pub fn target(
         }
         _ => (0.0, 0.0),
     };
-    (pitch.clamp(-limits.0, limits.0), roll.clamp(-limits.1, limits.1))
+    (clamp_to_limit(pitch, limits.0), clamp_to_limit(roll, limits.1))
+}
+
+/// An angle held to ±`limit` as `UpdateTerrainTilt` (0x006A7520) does it, pitch at 0x006A78F4 and roll at 0x006A7953: `v` is
+/// the angle where it is above `-limit`, else `-limit`; `limit` where `v` is not below it (a NaN `limit` too), else the angle
+/// where it is above `-limit`, else `-limit`. A negative limit gives the limit itself (no panic, as `f32::clamp` would), and a
+/// NaN angle gives `-limit`.
+pub fn clamp_to_limit(angle: f32, limit: f32) -> f32 {
+    let low = -limit;
+    let v = if low < angle { angle } else { low };
+    if !(v < limit) {
+        limit
+    } else if low < angle {
+        angle
+    } else {
+        low
+    }
 }
 
 /// The limits and precision a creature tilts by: its appearance's, or while it lies dying at least [`LYING`] and precision 1.
@@ -257,6 +274,177 @@ mod tests {
             ),
             (0.2, 0.8, 1.0)
         );
+    }
+
+    use crate::GameMode;
+    use std::cell::{Cell, RefCell};
+
+    /// Limits wide enough to leave any angle as it is.
+    const WIDE: (f32, f32) = (90.0, 90.0);
+
+    /// UpdateTerrainTilt (0x006A753C-0x006A7555): in the dialog and cutscene modes, or with no mark, no target is taken and the
+    /// mark stays for the first update after.
+    #[test]
+    fn no_target_is_taken_in_dialog_or_cutscene_or_unmarked() {
+        let asked = Cell::new(0);
+        let target = || {
+            asked.set(asked.get() + 1);
+            (4.0, 2.0)
+        };
+        let mut tilt = Tilt::default();
+        tilt.update(GameMode::Explore, true, 1.0, 0.01, target);
+        assert_eq!(asked.get(), 0, "unmarked");
+        tilt.mark_placement_dirty(true);
+        for mode in [GameMode::Dialog, GameMode::Cutscene] {
+            assert_eq!(tilt.update(mode, true, 1.0, 0.01, target), None);
+        }
+        assert_eq!(asked.get(), 0);
+        assert_eq!(tilt.update(GameMode::Combat, true, 1.0, 0.01, target), Some((4.0, 2.0)));
+        assert_eq!(asked.get(), 1);
+    }
+
+    /// With no area (slot 0xA0 null, 0x006A75EB) no target is taken and the mark is kept.
+    #[test]
+    fn no_area_takes_no_target_and_keeps_the_mark() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(true);
+        assert_eq!(tilt.update(GameMode::Explore, false, 1.0, 0.01, || (3.0, 1.0)), None);
+        assert_eq!(
+            tilt.update(GameMode::Explore, true, 1.0, 0.01, || (3.0, 1.0)),
+            Some((3.0, 1.0))
+        );
+    }
+
+    /// The appearance's limits and precision; lying (State 1) raises each limit to at least LYING (0x00C021D8) and sets the
+    /// precision to 1 (0x006A75A0-0x006A75D3), a limit already above it kept.
+    #[test]
+    fn lying_raises_the_limits_to_at_least_lying_and_the_precision_to_one() {
+        let p = Params {
+            pitch: 16.0,
+            roll: LYING + 10.0,
+            precision: 2,
+            ..Params::default()
+        };
+        assert_eq!(limits_of(&p, false), ((16.0, LYING + 10.0), 2));
+        assert_eq!(limits_of(&p, true), ((LYING, LYING + 10.0), 1));
+    }
+
+    /// Precision 0 (0x006A7654-0x006A76BC): the one normal at the creature under its heading.
+    #[test]
+    fn precision_zero_takes_the_one_normal_at_the_creature() {
+        let at = [1.0, 2.0, 3.0];
+        let asked = RefCell::new(Vec::new());
+        let normal = [0.1, -0.2, 1.0];
+        let probe = |a: [f32; 3]| {
+            asked.borrow_mut().push(a);
+            Some(normal)
+        };
+        let p = Params {
+            space: 2.0,
+            height: 1.0,
+            ..Params::default()
+        };
+        assert_eq!(target(probe, p, at, 0.5, WIDE, 0), sample(normal, 0.5));
+        assert_eq!(*asked.borrow(), [at]);
+    }
+
+    /// Precision 1: the ground ahead and behind by the personal space, raised by the height, the one ahead first; the two
+    /// pairs averaged (0.5 at 0x006A78CF), and (0, 0) where either misses (0x006A7792, 0x006A77DD).
+    #[test]
+    fn precision_one_averages_ahead_and_behind_and_a_miss_is_level() {
+        let p = Params {
+            space: 2.0,
+            height: 1.0,
+            ..Params::default()
+        };
+        let at = [1.0, 2.0, 3.0];
+        let ahead = [1.0, 4.0, 4.0];
+        let behind = [1.0, 0.0, 4.0];
+        let (na, nb) = ([0.0, -0.2, 1.0], [0.1, 0.0, 1.0]);
+        let asked = RefCell::new(Vec::new());
+        let probe = |a: [f32; 3]| {
+            asked.borrow_mut().push(a);
+            if a == ahead { Some(na) } else { Some(nb) }
+        };
+        let (pitch, roll) = target(probe, p, at, 0.0, WIDE, 1);
+        let (pa, ra) = sample(na, 0.0);
+        let (pb, rb) = sample(nb, 0.0);
+        assert!((pitch - (pa + pb) * 0.5).abs() < 1e-4 && (roll - (ra + rb) * 0.5).abs() < 1e-4);
+        assert_eq!(asked.borrow()[0], ahead);
+        assert_eq!(asked.borrow()[1], behind);
+        let ahead_missed = |a: [f32; 3]| (a != ahead).then_some(nb);
+        assert_eq!(target(ahead_missed, p, at, 0.0, WIDE, 1), (0.0, 0.0));
+        let behind_missed = |a: [f32; 3]| (a == ahead).then_some(na);
+        assert_eq!(target(behind_missed, p, at, 0.0, WIDE, 1), (0.0, 0.0));
+    }
+
+    /// A precision other than 0 or 1 is level and probes nothing (0x006A76C4).
+    #[test]
+    fn another_precision_is_level() {
+        for precision in [2, -1] {
+            let probe = |_: [f32; 3]| -> Option<[f32; 3]> { panic!("probed at precision {precision}") };
+            assert_eq!(
+                target(probe, Params::default(), [0.0; 3], 0.0, WIDE, precision),
+                (0.0, 0.0)
+            );
+        }
+    }
+
+    /// The clamp (0x006A78F4-0x006A79B0): within ±limit; a negative limit answers the limit itself; a NaN angle answers
+    /// -limit; a NaN limit answers the limit.
+    #[test]
+    fn the_clamp_holds_to_the_limit_as_the_exe_does() {
+        assert_eq!(clamp_to_limit(20.0, 16.0), 16.0);
+        assert_eq!(clamp_to_limit(-20.0, 16.0), -16.0);
+        assert_eq!(clamp_to_limit(5.0, 16.0), 5.0);
+        assert_eq!(clamp_to_limit(5.0, -3.0), -3.0);
+        assert_eq!(clamp_to_limit(-5.0, -3.0), -3.0);
+        assert_eq!(clamp_to_limit(f32::NAN, 16.0), -16.0);
+        assert!(clamp_to_limit(5.0, f32::NAN).is_nan());
+        assert_eq!(clamp_to_limit(-7.0, 0.0), 0.0);
+        // Through the target: both axes are clamped, a negative limit giving the limit.
+        let steep = |_: [f32; 3]| Some([0.3, -0.6, 1.0]);
+        assert_eq!(
+            target(steep, Params::default(), [0.0; 3], 0.0, (-5.0, -2.0), 0),
+            (-5.0, -2.0)
+        );
+    }
+
+    /// The weights (0x006A7A3D-0x006A7AC5): 180 (1 - t) + 720 t degrees a second, t = min(|target - current| / 180, 1)
+    /// measured from the tilt now; with the snap set the tilt goes to its target at once.
+    #[test]
+    fn the_weights_follow_the_distance_from_the_tilt_now_unless_snapping() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(false);
+        let (pitch, _) = tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, 0.0)).unwrap();
+        assert!((pitch - 2.1).abs() < 1e-4, "{pitch}");
+        // 180 or more from the tilt now: the full 720.
+        tilt.mark_placement_dirty(false);
+        let (pitch, roll) = tilt
+            .update(GameMode::Explore, true, 1.0, 0.01, || (pitch + 200.0, -200.0))
+            .unwrap();
+        assert!(
+            (pitch - 9.3).abs() < 1e-3 && (roll + 7.2).abs() < 1e-3,
+            "{pitch} {roll}"
+        );
+        tilt.mark_placement_dirty(true);
+        assert_eq!(
+            tilt.update(GameMode::Explore, true, 1.0, 0.01, || (30.0, 4.0)),
+            Some((30.0, 4.0))
+        );
+    }
+
+    /// The target is kept (+0xB30, +0xB34) and the mark cleared (0x006A7ACB): later updates go on toward it without
+    /// taking another.
+    #[test]
+    fn the_target_is_kept_and_the_mark_cleared() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(false);
+        tilt.update(GameMode::Explore, true, 1.0, 0.01, || (10.0, -10.0));
+        for _ in 0..100 {
+            tilt.update(GameMode::Explore, true, 1.0, 0.01, || unreachable!());
+        }
+        assert_eq!(tilt.current(), (10.0, -10.0));
     }
 
     /// The target of precision 0 is the one normal at the creature, clamped to the limits; a missed ray is level.
