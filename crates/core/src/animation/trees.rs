@@ -661,4 +661,39 @@ mod tests {
         assert_eq!(s.ask("B", only_b), Some(1));
         assert_eq!(s.ask("a", only_b), None);
     }
+
+    #[test]
+    fn a_named_tree_is_found_without_case() {
+        // FindAnimationTree (0x005485E0) compares each tree's name with EqualsNoCase: any case finds the tree.
+        let s = set(&["stance", "combat"]);
+        let name = |tree: &str| Some(tree.to_owned());
+        assert_eq!(s.ask("COMBAT", name).as_deref(), Some("combat"));
+        assert_eq!(s.ask("Stance", name).as_deref(), Some("stance"));
+    }
+
+    #[test]
+    fn a_tree_name_the_set_lacks_reaches_no_tree() {
+        // FindAnimationTree answers null and StopAnimationNode returns at 0x00546EBE without touching a tree.
+        let s = set(&["stance", "combat"]);
+        let reached = std::cell::Cell::new(false);
+        let ask = |_: &str| {
+            reached.set(true);
+            Some(())
+        };
+        assert_eq!(s.ask("ambient", ask), None);
+        assert!(!reached.get());
+    }
+
+    #[test]
+    fn a_named_tree_is_the_only_one_asked_even_when_it_lacks_the_node() {
+        // The tree found is the one StopNode is called on (0x00546ED6), once: no other tree is tried after it.
+        let s = set(&["stance", "combat"]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let only_combat_has_it = |tree: &str| {
+            asked.borrow_mut().push(tree.to_owned());
+            (tree == "combat").then_some(())
+        };
+        assert_eq!(s.ask("stance", only_combat_has_it), None);
+        assert_eq!(*asked.borrow(), ["stance"]);
+    }
 }
