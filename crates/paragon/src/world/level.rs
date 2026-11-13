@@ -424,6 +424,7 @@ pub struct LevelBounds {
 /// A material object as read: its definition, semantic, the pixel shader the game draws it with
 /// (its definition's pass for that semantic, at shader model 3), and its textures and parameters
 /// by their names in lower case, each parameter the object's own or else the pass's default.
+#[derive(Clone)]
 struct MaterialObject {
     definition: String,
     /// The definition's name as the object writes it ("Water.mat") and the semantic it names ("" for the default),
@@ -463,6 +464,41 @@ impl MaterialObject {
         self.texture_requests
             .iter()
             .find(|r| r.name.eq_ignore_ascii_case("mml_tLightmap"))
+    }
+
+    /// The object as an instance holding parameters of its own gives them to its pass: the instance's vectors and
+    /// floats before the object's (`apply_pass_parameters`, a request taken by its kind and name), the textures being
+    /// read from `own` where they are bound. The object's parameters are text with no kind, so a kind is told by its
+    /// count: a float is not put over more than one number, nor one vector over more than a vector's four. An array
+    /// shorter than the object's keeps the object's further vectors (`MaterialObjectInstance::SetVector4ArrayParameter`
+    /// 0x004F4780, which makes the instance's as long as the object's and copies those in).
+    fn with_own(&self, own: &MorphNodeParameters) -> Self {
+        use paragon_core::material_instance::ParameterKind;
+        let mut object = self.clone();
+        for ((kind, name), value) in own {
+            let theirs: Vec<f32> = self
+                .parameters
+                .get(name)
+                .map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect())
+                .unwrap_or_default();
+            let values: Vec<f32> = match (kind, value) {
+                (ParameterKind::Float, MorphValue::Float(value)) if theirs.len() <= [*value].len() => vec![*value],
+                (ParameterKind::Vector4, MorphValue::Vectors(v)) if theirs.len() <= v.as_flattened().len() => {
+                    v.as_flattened().to_vec()
+                }
+                (ParameterKind::Vector4Array, MorphValue::Vectors(v)) => {
+                    let mut values = v.as_flattened().to_vec();
+                    if let Some(further) = theirs.get(values.len()..) {
+                        values.extend_from_slice(further);
+                    }
+                    values
+                }
+                _ => continue,
+            };
+            let text: Vec<String> = values.iter().map(f32::to_string).collect();
+            object.parameters.insert(name.clone(), text.join(" "));
+        }
+        object
     }
 
     /// The texture its pass's own default names for a slot the object leaves empty (`Default_Black`, ...), where the
@@ -1896,19 +1932,33 @@ impl Loader<'_> {
 
     /// A material tinted as its family colours it, baked (convert.rs): HairAlpha.mat's hair cards
     /// from their packed texture, Face.mat's surfaces from their diffuse, age, tint mask and stubble
-    /// textures, a morph's `textures` (parameter name, texture) in place of the .mao's. None for
+    /// textures, the mesh node's `own` parameters (a morph's, `apply_material_params`) in place of the .mao's: its
+    /// textures (parameter name, texture), and its vectors and floats (`MaterialObject::with_own`). None for
     /// another family, or a texture that doesn't read.
     fn tinted_material(
         &mut self,
         name: &str,
         look: &convert::FaceLook,
-        textures: &[(String, String)],
+        own: &MorphNodeParameters,
         lighting: &ObjectLighting,
     ) -> Option<Handle<crate::render::material::DaoCharacter>> {
         let _phase = daolib_sys::profile::phase("tinted_material");
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key)?;
+        let object = if own.is_empty() {
+            object
+        } else {
+            Arc::new(object.with_own(own))
+        };
+        let textures: Vec<(String, String)> = own
+            .iter()
+            .filter_map(|((_, name), value)| match value {
+                MorphValue::Texture(texture) => Some((name.clone(), texture.clone())),
+                _ => None,
+            })
+            .collect();
+        let textures = textures.as_slice();
         // The files its family bakes: a morph's own textures over the object's. A texture the install has none of
         // takes the figure to its untinted material, as one that did not read did.
         let file_of = |slot: &str| -> Option<String> {
@@ -4024,7 +4074,7 @@ struct Assembly {
     /// for a mesh the morph gives no tint of its own.
     tints: HashMap<String, [Vec4; 10]>,
     /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
-    parameters: HashMap<String, daolib_sys::MorphParameters>,
+    parameters: HashMap<String, MorphNodeParameters>,
     /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from the
     /// head's tint block 6: its tint vectors 3, 4, 5 and 2; white where the slot is empty).
     tattoo_colours: Option<[Vec4; 4]>,
@@ -4290,10 +4340,22 @@ fn spawn_model_tree(
         // for the stand-in material both paths draw them with, until those families are ported.
         // The morph's own parameters for the mesh node come first (its tint array is the toolset's
         // baking of the tint files, alpha's pair the skin's), the part's tint file after.
-        let own = assembly.parameters.get(&node.name.to_ascii_lowercase());
+        // They are put on the mesh node's material instance (`apply_material_params` 0x005696E0, from
+        // `ObjectNodeMesh::ApplyMorph` 0x0055B540 with nothing removed: a figure is spawned anew, not unmorphed).
+        let mut own = MorphNodeParameters::new();
+        paragon_core::material_instance::apply_material_params(
+            assembly.parameters.get(&node.name.to_ascii_lowercase()),
+            Some(&mut own),
+            false,
+        );
         let vector = |name: &str| {
-            own.and_then(|p| p.vectors.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)))
-                .map(|(_, v)| v.as_slice())
+            use paragon_core::material_instance::ParameterKind;
+            [ParameterKind::Vector4Array, ParameterKind::Vector4]
+                .into_iter()
+                .find_map(|kind| match own.get(&(kind, name.to_ascii_lowercase())) {
+                    Some(MorphValue::Vectors(v)) => Some(v.as_slice()),
+                    _ => None,
+                })
         };
         let tint = vector("mml_vTintMaskColours")
             .map(convert::tint_of)
@@ -4333,7 +4395,7 @@ fn spawn_model_tree(
                         }
                     }),
                 },
-                own.map_or(&[][..], |p| p.textures.as_slice()),
+                &own,
                 lighting,
             )
         {
@@ -4466,6 +4528,51 @@ fn spawn_model_tree(
         }
     }
     drawn
+}
+
+/// A morph node's material parameter as its file gives it: a texture's name, a parameter's vectors (one for a
+/// Vector4 parameter), a float.
+#[derive(Clone, Debug, PartialEq)]
+enum MorphValue {
+    Texture(String),
+    Vectors(Vec<[f32; 4]>),
+    Float(f32),
+}
+
+/// A morph node's material parameters, or a mesh node's instance's own, by kind and name in lower case.
+type MorphNodeParameters = paragon_core::material_instance::Parameters<MorphValue>;
+
+/// The most vectors a morph node's vector parameter is a Vector4 parameter with, its first; one of more is a Vector4
+/// array (`Morph::ReadNode`'s `CMP ..., 1` and `JBE` at 0x00588F19).
+const MORPH_VECTOR4_MOST: usize = 1;
+
+/// A morph node's material object by kind (`Morph::ReadNode` 0x00588A60): each float a float parameter, each vector
+/// list with any vectors a Vector4 parameter or a Vector4 array by its count ([`MORPH_VECTOR4_MOST`]; one with none
+/// sets nothing), each texture whose name is not empty a texture parameter (0x0058905E).
+fn morph_node_parameters(read: &daolib_sys::MorphParameters) -> MorphNodeParameters {
+    use paragon_core::material_instance::ParameterKind;
+    let mut node = MorphNodeParameters::new();
+    for (name, value) in &read.floats {
+        node.insert(
+            (ParameterKind::Float, name.to_ascii_lowercase()),
+            MorphValue::Float(*value),
+        );
+    }
+    for (name, vectors) in read.vectors.iter().filter(|(_, v)| !v.is_empty()) {
+        let kind = if vectors.len() <= MORPH_VECTOR4_MOST {
+            ParameterKind::Vector4
+        } else {
+            ParameterKind::Vector4Array
+        };
+        node.insert((kind, name.to_ascii_lowercase()), MorphValue::Vectors(vectors.clone()));
+    }
+    for (name, texture) in read.textures.iter().filter(|(_, t)| !t.is_empty()) {
+        node.insert(
+            (ParameterKind::Texture, name.to_ascii_lowercase()),
+            MorphValue::Texture(texture.clone()),
+        );
+    }
+    node
 }
 
 /// Whether a part's file at a level of detail can be drawn as the game draws it: each of its meshes' materials drawn by
@@ -6298,7 +6405,7 @@ fn spawn_creature(
                     assembly.parameters = head
                         .parameters
                         .into_iter()
-                        .map(|(name, p)| (name.to_ascii_lowercase(), p))
+                        .map(|(name, p)| (name.to_ascii_lowercase(), morph_node_parameters(&p)))
                         .collect();
                     body = models.len();
                     models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));

@@ -49,6 +49,51 @@ pub fn apply_pass_parameters<R, V>(
         .collect()
 }
 
+/// The kinds of parameter a morph node's material object can hold, each a map of its own in the object and in an
+/// instance (`Morph::NodeInfo::ApplyMaterialParams` 0x005696E0 walks the object's at +0x78, +0x90, +0xB0 and +0xD0 in
+/// this order): a name is one parameter per kind, and a value of one kind neither sets nor removes another kind's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ParameterKind {
+    Texture,
+    Vector4Array,
+    Vector4,
+    Float,
+}
+
+/// Parameters by kind and name: a morph node's material object's, or the ones an instance has of its own (the ones
+/// its pass asks before its material object's, [`apply_pass_parameters`]).
+pub type Parameters<P> = std::collections::BTreeMap<(ParameterKind, String), P>;
+
+/// `GraphicsStructures::Morph::NodeInfo::ApplyMaterialParams` (0x005696E0): a morph node's material parameters put
+/// on a mesh node's material object instance, or taken off it. Nothing is done for a node with no material object
+/// (`node`, 0x005696E9: `Morph::ReadNode` 0x00588A60 makes one only for a node that lists a texture, a vector or a
+/// float) or where there is no instance (0x005696F6). Otherwise every parameter the node's object holds is, by its
+/// kind and name, removed from the instance's own when `remove` is set (0x0056976D, 0x0056987E, 0x0056995D,
+/// 0x00569A3C: the instance's pass then has the material object's value again) and else set there to a copy of the
+/// node's value, in place of one the instance had (0x005697CB, 0x005698B6, 0x00569995, 0x00569A74; a texture by the
+/// name of the node's, 0x005697C0). What the instance has under other names and kinds stays.
+///
+/// Not here: a texture parameter whose texture is null is removed rather than set (0x00569794), which no node has
+/// (`ReadNode` skips an empty name at 0x0058905E, and `TextureManager::Load` 0x00845D80 answers a name it does not
+/// find with the missing texture); and the object's matrix parameters (+0xF8, 0x00569ABF), which neither writer of a
+/// node's object sets (`ReadNode`, `Morph::ApplyMaterialParameters` 0x00570B30).
+pub fn apply_material_params<P: Clone>(
+    node: Option<&Parameters<P>>,
+    instance: Option<&mut Parameters<P>>,
+    remove: bool,
+) {
+    let (Some(node), Some(instance)) = (node, instance) else {
+        return;
+    };
+    for (parameter, value) in node {
+        if remove {
+            instance.remove(parameter);
+        } else {
+            instance.insert(parameter.clone(), value.clone());
+        }
+    }
+}
+
 /// `MaterialObjectManager::Load` (0x004F72D0): the resource a material object is read from, `exists` saying whether the
 /// install has a resource of that name. The name is made a ".mao" one when it is shorter than 4 characters or does not end
 /// in ".mao" (0x004F735C, 0x004F738F, case-insensitive); "X.mao.xml" is looked up first, and "X.mao" only when it is
@@ -218,5 +263,104 @@ mod tests {
     fn a_substituted_request_is_still_cut_as_written() {
         let lm = request("n", "Lm.DDS", false);
         assert_eq!((lm.base.as_str(), lm.extension.as_str()), ("Lm", ".DDS"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ParameterKind, Parameters, apply_material_params};
+
+    fn key(kind: ParameterKind, name: &str) -> (ParameterKind, String) {
+        (kind, name.to_owned())
+    }
+
+    /// A node's object with one parameter of each kind.
+    fn node() -> Parameters<&'static str> {
+        Parameters::from([
+            (key(ParameterKind::Texture, "diffuse"), "skin"),
+            (key(ParameterKind::Vector4Array, "tints"), "ten vectors"),
+            (key(ParameterKind::Vector4, "colour"), "one vector"),
+            (key(ParameterKind::Float, "rim"), "2.5"),
+        ])
+    }
+
+    #[test]
+    fn a_node_without_a_material_object_changes_nothing() {
+        let had = Parameters::from([(key(ParameterKind::Float, "rim"), "1")]);
+        for remove in [false, true] {
+            let mut instance = had.clone();
+            apply_material_params(None, Some(&mut instance), remove);
+            assert_eq!(instance, had);
+        }
+    }
+
+    #[test]
+    fn no_instance_is_no_work() {
+        let node = node();
+        for remove in [false, true] {
+            apply_material_params(Some(&node), None, remove);
+        }
+        assert_eq!(node.len(), 4);
+    }
+
+    #[test]
+    fn every_parameter_of_the_node_is_set_by_kind_and_name() {
+        let mut instance = Parameters::new();
+        apply_material_params(Some(&node()), Some(&mut instance), false);
+        assert_eq!(instance, node());
+    }
+
+    #[test]
+    fn a_set_replaces_what_the_instance_had() {
+        let mut instance = Parameters::from([
+            (key(ParameterKind::Texture, "diffuse"), "old skin"),
+            (key(ParameterKind::Float, "rim"), "1"),
+        ]);
+        apply_material_params(Some(&node()), Some(&mut instance), false);
+        assert_eq!(instance[&key(ParameterKind::Texture, "diffuse")], "skin");
+        assert_eq!(instance[&key(ParameterKind::Float, "rim")], "2.5");
+    }
+
+    #[test]
+    fn a_remove_takes_off_every_parameter_of_the_node() {
+        let mut instance = node();
+        apply_material_params(Some(&node()), Some(&mut instance), true);
+        assert!(instance.is_empty());
+        // One the instance does not have is no harm.
+        apply_material_params(Some(&node()), Some(&mut instance), true);
+        assert!(instance.is_empty());
+    }
+
+    #[test]
+    fn other_names_stay_on_set_and_on_remove() {
+        let other = key(ParameterKind::Float, "opacity");
+        for remove in [false, true] {
+            let mut instance = Parameters::from([(other.clone(), "0.5")]);
+            apply_material_params(Some(&node()), Some(&mut instance), remove);
+            assert_eq!(instance[&other], "0.5");
+            assert_eq!(instance.len(), if remove { 1 } else { 5 });
+        }
+    }
+
+    #[test]
+    fn a_kind_does_not_touch_the_same_name_in_another_kind() {
+        // The node's "colour" is a Vector4; the instance's "colour" array is another parameter.
+        let array = key(ParameterKind::Vector4Array, "colour");
+        for remove in [false, true] {
+            let mut instance = Parameters::from([(array.clone(), "its own array")]);
+            apply_material_params(Some(&node()), Some(&mut instance), remove);
+            assert_eq!(instance[&array], "its own array");
+            assert_eq!(instance.contains_key(&key(ParameterKind::Vector4, "colour")), !remove);
+        }
+    }
+
+    #[test]
+    fn a_morph_put_on_and_taken_off_leaves_the_instance_as_it_was() {
+        // ObjectNodeMesh::ApplyMorph (0x0055B540) sets with modes 0 and 1 and removes with mode 2.
+        let had = Parameters::from([(key(ParameterKind::Float, "opacity"), "0.5")]);
+        let mut instance = had.clone();
+        apply_material_params(Some(&node()), Some(&mut instance), false);
+        apply_material_params(Some(&node()), Some(&mut instance), true);
+        assert_eq!(instance, had);
     }
 }
