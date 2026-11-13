@@ -2409,7 +2409,8 @@ impl Room {
 pub struct MaoTexture {
     pub slot: String,
     pub resource: String,
-    /// RequiresID="true": a texture request the engine can substitute (AddTextureRequest 0x00500DF0).
+    /// RequiresID="true": a texture request, not a texture parameter (the builder's branch at 0x0050789C calls
+    /// AddTextureRequest 0x00500DF0, which `paragon_core::material_instance::add_texture_request` is).
     pub requires_id: bool,
 }
 

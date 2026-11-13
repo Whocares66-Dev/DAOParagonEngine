@@ -70,3 +70,153 @@ pub fn material_object_resource(name: &str, exists: impl Fn(&str) -> bool) -> Op
         None
     }
 }
+
+/// The resource whose texture request is given a substitute, compared with the resource lowercased (A to Z only,
+/// `String::ToLowerAscii` 0x004C3970): the wide string at 0x00AF41B0.
+const LIGHTMAP_RESOURCE: &str = "lm.dds";
+
+/// The substitute of an `lm.dds` request where the game does not render: the wide string at 0x00AF4194.
+pub const DEFAULT_BLACK: &str = "Default_Black";
+
+/// The character a request's resource is cut at: the 0x2E pushed at 0x00500EFB.
+const EXTENSION_DOT: char = '.';
+
+/// One of a material object's texture declarations (`Graphics::MaterialTextureDeclaration`, 0x40 bytes, the vector
+/// at the object's +0x10C that `GetDeclaredTextures` 0x004FE910 gives): a RequiresID texture, which
+/// `ApplyDeclaredTextures` (0x004F6310) binds as `base` + a variant + `extension`, or as `substitute` where there is
+/// no variant.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextureRequest {
+    /// The parameter the texture is for (+0x00, the name's id in `MaterialParameterNames`, 0x00506D40: a name has
+    /// one id, so the name is the id here).
+    pub name: String,
+    /// The resource up to its first '.', as written (+0x04): the whole resource when it has none.
+    pub base: String,
+    /// The resource from its first '.' on, the dot with it (+0x20): empty when it has none.
+    pub extension: String,
+    /// The texture bound where there is no variant (+0x3C, a name's id). `None` is the value the record's
+    /// constructor (0x004F26B0) leaves, which `AddTextureRequest` writes only for `lm.dds`.
+    pub substitute: Option<String>,
+}
+
+/// `Graphics::MaterialObject::AddTextureRequest` (0x00500DF0): a RequiresID texture of a material object (the
+/// builder's call at 0x005078AD, made in place of `SetTextureParameterByName`) is appended to the object's
+/// `requests` (0x00500F8A) as its parameter `name` and its `resource` cut at the first '.' (0x00500EFF: "LM.dds" is
+/// "LM" and ".dds"; with no '.' the whole is the base, 0x00500F0B).
+///
+/// A resource that is "lm.dds" once lowercased (0x00500E62, 0x00500E76), and no other, is given a substitute:
+/// `missing_texture`, the texture manager's name for a texture it does not find (the global string 0x00C39DA0, which
+/// `TextureManager::Load` 0x00845D80 loads in its place at 0x008461CA), when `rendering` (the graphics object
+/// 0x00C31650 is there and its slot 0xF8 answers true, 0x00500E98 and 0x00500EA8: `TreeLodFactor::rendering_enabled`),
+/// else [`DEFAULT_BLACK`] (0x00500EC1).
+pub fn add_texture_request(
+    requests: &mut Vec<TextureRequest>,
+    name: &str,
+    resource: &str,
+    rendering: bool,
+    missing_texture: &str,
+) {
+    let substitute = (resource.to_ascii_lowercase() == LIGHTMAP_RESOURCE)
+        .then(|| if rendering { missing_texture } else { DEFAULT_BLACK }.to_owned());
+    let (base, extension) = resource.split_at(resource.find(EXTENSION_DOT).unwrap_or(resource.len()));
+    requests.push(TextureRequest {
+        name: name.to_owned(),
+        base: base.to_owned(),
+        extension: extension.to_owned(),
+        substitute,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The texture manager's missing name, as a test gives it.
+    const MISSING: &str = "default_missing";
+
+    fn request(name: &str, resource: &str, rendering: bool) -> TextureRequest {
+        let mut requests = Vec::new();
+        add_texture_request(&mut requests, name, resource, rendering, MISSING);
+        assert_eq!(requests.len(), 1);
+        requests.remove(0)
+    }
+
+    /// 0x00500F8A: one record a call, pushed at the back.
+    #[test]
+    fn each_call_appends_one_request_after_those_there() {
+        let mut requests = Vec::new();
+        add_texture_request(&mut requests, "first", "a.dds", true, MISSING);
+        add_texture_request(&mut requests, "second", "b.dds", true, MISSING);
+        add_texture_request(&mut requests, "first", "c.dds", true, MISSING);
+        let bases: Vec<&str> = requests.iter().map(|r| r.base.as_str()).collect();
+        assert_eq!(bases, ["a", "b", "c"]);
+    }
+
+    /// 0x00500E52: the record's slot is the name given.
+    #[test]
+    fn the_request_keeps_its_parameter_name_as_given() {
+        assert_eq!(request("mml_tLightmap", "LM.dds", true).name, "mml_tLightmap");
+        assert_eq!(request("lightmap", "x.dds", true).name, "lightmap");
+    }
+
+    /// 0x00500EFF, 0x00500F21, 0x00500F53: cut at the first '.', the dot going with the extension, case kept.
+    #[test]
+    fn a_resource_is_cut_at_its_first_dot() {
+        let lm = request("n", "LM.dds", true);
+        assert_eq!((lm.base.as_str(), lm.extension.as_str()), ("LM", ".dds"));
+        let two = request("n", "a.b.dds", true);
+        assert_eq!((two.base.as_str(), two.extension.as_str()), ("a", ".b.dds"));
+        let leading = request("n", ".dds", true);
+        assert_eq!((leading.base.as_str(), leading.extension.as_str()), ("", ".dds"));
+    }
+
+    /// 0x00500F09: no '.' and the whole resource is the base.
+    #[test]
+    fn a_resource_with_no_dot_is_all_base() {
+        let whole = request("n", "Texture", true);
+        assert_eq!((whole.base.as_str(), whole.extension.as_str()), ("Texture", ""));
+    }
+
+    /// 0x00500E62 to 0x00500EBA: lm.dds in any case, while the game renders, is substituted by the missing texture.
+    #[test]
+    fn lm_dds_in_any_case_takes_the_missing_texture_while_rendering() {
+        for resource in ["lm.dds", "LM.dds", "Lm.DDS"] {
+            assert_eq!(
+                request("n", resource, true).substitute.as_deref(),
+                Some(MISSING),
+                "{resource}"
+            );
+        }
+    }
+
+    /// 0x00500EC1: not rendering, the substitute is Default_Black.
+    #[test]
+    fn lm_dds_takes_default_black_when_the_game_does_not_render() {
+        for resource in ["lm.dds", "LM.dds"] {
+            assert_eq!(
+                request("n", resource, false).substitute.as_deref(),
+                Some(DEFAULT_BLACK),
+                "{resource}"
+            );
+        }
+        assert_eq!(DEFAULT_BLACK, "Default_Black");
+    }
+
+    /// 0x00500E90: the whole lowercased name must be lm.dds, else +0x3C is not written.
+    #[test]
+    fn any_other_resource_gets_no_substitute() {
+        for resource in ["lm2.dds", "lm", "xlm.dds", "lm.dds.dds", "lm.tga", "", "diffuse.dds"] {
+            for rendering in [true, false] {
+                assert_eq!(request("n", resource, rendering).substitute, None, "{resource}");
+            }
+        }
+    }
+
+    /// The substitute does not change the cut: an lm.dds request still has its base and extension as written, which
+    /// `ApplyDeclaredTextures` (0x004F63CE) joins about the variant.
+    #[test]
+    fn a_substituted_request_is_still_cut_as_written() {
+        let lm = request("n", "Lm.DDS", false);
+        assert_eq!((lm.base.as_str(), lm.extension.as_str()), ("Lm", ".DDS"));
+    }
+}

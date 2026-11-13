@@ -23,6 +23,7 @@ use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Index, Layout, LevelLayout, LightmapPart, Mao, Materials, Model, Room, Usage};
+use paragon_core::material_instance::{TextureRequest, add_texture_request};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -445,9 +446,9 @@ struct MaterialObject {
     /// Whether the engine draws it: its definition has a semantic and a valid technique for it
     /// (`SelectTechnique`, DAOLib #298). One with none draws nothing.
     drawn: bool,
-    /// Whether it has a RequiresID texture in `mml_tLightmap` (`LM.dds` in the shipped objects): a texture request the
-    /// engine fills with a room model's own lightmap (0x004F6310; [`choose_lightmap`]).
-    requests_lightmap: bool,
+    /// Its RequiresID textures, in the file's order (`AddTextureRequest` 0x00500DF0): the texture requests the engine
+    /// fills by a variant (0x004F6310), as a room model's own lightmap is ([`choose_lightmap`]).
+    texture_requests: Vec<TextureRequest>,
     textures: HashMap<String, String>,
     parameters: HashMap<String, String>,
 }
@@ -455,6 +456,13 @@ struct MaterialObject {
 impl MaterialObject {
     fn texture(&self, slot: &str) -> Option<&str> {
         self.textures.get(slot).map(String::as_str)
+    }
+
+    /// Its texture request for `mml_tLightmap` (`LM.dds` in the shipped objects), if it has one.
+    fn lightmap_request(&self) -> Option<&TextureRequest> {
+        self.texture_requests
+            .iter()
+            .find(|r| r.name.eq_ignore_ascii_case("mml_tLightmap"))
     }
 
     /// The texture its pass's own default names for a slot the object leaves empty (`Default_Black`, ...), where the
@@ -499,23 +507,25 @@ impl MaterialObject {
 /// "The atlas against the variant"). A model whose atlas list is not empty takes the atlas, whatever its variant: the
 /// first record naming the node (0x00548860), the record's file on `mml_tLightmap` with its four floats, and a node no
 /// record names is left alone. Only with the list empty does `EnvModelInstanceID` apply (`SetTextureVariant`
-/// 0x005459E0, name 0x0055AB10): a node whose material has the RequiresID lightmap texture (0x004F6310) gets `lm` +
-/// the id + its MMHID + `.dds`. Never both. The variant sets no offset and scale (`ApplyTextureVariant` 0x0055AB10 only calls
+/// 0x005459E0, name 0x0055AB10): a node whose material has the RequiresID lightmap texture (`request`, its
+/// `AddTextureRequest` 0x00500DF0 record) gets the request's base + the id + its MMHID + the request's extension
+/// (0x004F63CE to 0x004F63F1: `LM` + the id + its MMHID + `.dds` for the shipped `LM.dds`). Never both. The variant sets no offset and scale (`ApplyTextureVariant` 0x0055AB10 only calls
 /// `ApplyDeclaredTextures` 0x004F6310; `SetLightmapOffsetAndScale` is not reached), so the material's default
-/// stands: `mml_vLightmapOffsetAndScale` Default = "0 0 1 1" in Static.mat (materials.erf), [0, 0, 1, 1]. An empty id is the empty variant, whose
-/// substitute (Default_Black) is what a node with no lightmap shows already.
+/// stands: `mml_vLightmapOffsetAndScale` Default = "0 0 1 1" in Static.mat (materials.erf), [0, 0, 1, 1]. An empty id is the empty variant, which
+/// binds the request's substitute (0x004F63F8): that binding is not made here, and such a node draws as one with no
+/// lightmap does.
 fn choose_lightmap(
     parts: &[LightmapPart],
     instance_id: &str,
     mmhid: &str,
-    requests_lightmap: bool,
+    request: Option<&TextureRequest>,
 ) -> Option<LightmapPart> {
     if !parts.is_empty() {
         return parts.iter().find(|p| p.part == mmhid).cloned();
     }
-    (requests_lightmap && !instance_id.is_empty()).then(|| LightmapPart {
+    request.filter(|_| !instance_id.is_empty()).map(|request| LightmapPart {
         part: mmhid.to_owned(),
-        atlas: format!("lm{instance_id}{mmhid}.dds"),
+        atlas: format!("{}{instance_id}{mmhid}{}", request.base, request.extension),
         offset_scale: [0.0, 0.0, 1.0, 1.0],
     })
 }
@@ -1210,6 +1220,19 @@ impl Loader<'_> {
                     &[],
                 );
                 let draw = self.pass_state(&state);
+                // The game renders here (the graphics object's slot 0xF8, as the tree level of detail starts with it),
+                // so an `lm.dds` request's substitute is the missing texture.
+                let rendering = paragon_core::tree_lod::TreeLodFactor::default().rendering_enabled;
+                let mut texture_requests = Vec::new();
+                for texture in mao.textures().iter().filter(|t| t.requires_id) {
+                    add_texture_request(
+                        &mut texture_requests,
+                        &texture.slot,
+                        &texture.resource,
+                        rendering,
+                        MISSING_TEXTURE,
+                    );
+                }
                 let later_passes = if pixel_shader == "hair0_pass1.psh" {
                     (1..4)
                         .map_while(|at| self.definitions.pass_loaded(&mao.material(), &semantic, at, loads).ok())
@@ -1233,10 +1256,7 @@ impl Loader<'_> {
                     // where the archive lacks Default_Missing.mat too its material does not load and the semantic is null,
                     // which `MaterialObjectInstance::Render` 0x004F5840 does not draw (0x004F58FD).
                     drawn: paragon_core::material_instance::instance_draws(pass.is_some()),
-                    requests_lightmap: mao
-                        .textures()
-                        .iter()
-                        .any(|t| t.requires_id && t.slot.eq_ignore_ascii_case("mml_tLightmap")),
+                    texture_requests,
                     textures: mao
                         .textures()
                         .into_iter()
@@ -1395,14 +1415,15 @@ impl Loader<'_> {
 
     /// The lightmap of a room model's mesh node ([`choose_lightmap`]).
     fn room_lightmap(&mut self, placed: &daolib_sys::Placed, mesh: &daolib_sys::MeshRef) -> Option<LightmapPart> {
-        let requests = if placed.parts.is_empty() && !placed.instance_id.is_empty() {
+        let object = if placed.parts.is_empty() && !placed.instance_id.is_empty() {
             let lower = mesh.material.to_ascii_lowercase();
             let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-            self.object(&key).is_some_and(|o| o.requests_lightmap)
+            self.object(&key)
         } else {
-            false
+            None
         };
-        choose_lightmap(&placed.parts, &placed.instance_id, &mesh.part, requests)
+        let request = object.as_ref().and_then(|o| o.lightmap_request());
+        choose_lightmap(&placed.parts, &placed.instance_id, &mesh.part, request)
     }
 
     /// A mesh node's material.
@@ -8029,6 +8050,14 @@ mod ambient_tests {
 mod lightmap_choice_tests {
     use super::choose_lightmap;
     use daolib_sys::LightmapPart;
+    use paragon_core::material_instance::{TextureRequest, add_texture_request};
+
+    /// The shipped objects' lightmap request: `mml_tLightmap`, `LM.dds`.
+    fn lm() -> TextureRequest {
+        let mut requests = Vec::new();
+        add_texture_request(&mut requests, "mml_tLightmap", "LM.dds", true, super::MISSING_TEXTURE);
+        requests.remove(0)
+    }
 
     fn atlas(part: &str) -> LightmapPart {
         LightmapPart {
@@ -8041,27 +8070,27 @@ mod lightmap_choice_tests {
     #[test]
     fn a_models_atlas_wins_over_its_variant() {
         let parts = [atlas("a"), atlas("b")];
-        let got = choose_lightmap(&parts, "Inst_0", "b", true).unwrap();
+        let got = choose_lightmap(&parts, "Inst_0", "b", Some(&lm())).unwrap();
         assert_eq!(got.atlas, "lm_atlas.dds");
         assert_eq!(got.offset_scale, [0.25, 0.5, 0.125, 0.25]);
     }
 
     #[test]
     fn a_node_no_atlas_record_names_is_left_alone_even_with_a_variant() {
-        assert!(choose_lightmap(&[atlas("a")], "Inst_0", "other", true).is_none());
+        assert!(choose_lightmap(&[atlas("a")], "Inst_0", "other", Some(&lm())).is_none());
     }
 
     #[test]
     fn the_variant_names_its_file_from_the_id_and_the_node() {
-        let got = choose_lightmap(&[], "Brc201d_ri_0", "_z", true).unwrap();
-        assert_eq!(got.atlas, "lmBrc201d_ri_0_z.dds");
+        let got = choose_lightmap(&[], "Brc201d_ri_0", "_z", Some(&lm())).unwrap();
+        assert_eq!(got.atlas, "LMBrc201d_ri_0_z.dds");
         assert_eq!(got.offset_scale, [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]
     fn the_variant_needs_an_id_and_a_material_that_requests_a_lightmap() {
-        assert!(choose_lightmap(&[], "", "_z", true).is_none());
-        assert!(choose_lightmap(&[], "Brc201d_ri_0", "_z", false).is_none());
+        assert!(choose_lightmap(&[], "", "_z", Some(&lm())).is_none());
+        assert!(choose_lightmap(&[], "Brc201d_ri_0", "_z", None).is_none());
     }
 }
 
