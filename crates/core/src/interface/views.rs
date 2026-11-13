@@ -921,7 +921,8 @@ mod tests {
     /// `~GUIBookback` (0x00717150) only releases the scene: its two attributes ShowContents (+0xC0) and ShowBlack (+0xD0)
     /// and its GUIScene base go, with nothing done on the way. The scene's state has nothing to release and nothing that
     /// outlives it. Its scalar deleting destructor (0x00717510) and that destructor's adjustor thunk for the second base
-    /// (0x007171E0, `this` - 0x1C) run that same destructor on the whole object, whichever base it is destroyed through.
+    /// (0x007171E0, `this` - 0x1C) and third base (0x007171F0, `this` - 0x20) run that same destructor on the whole
+    /// object, whichever base it is destroyed through.
     #[test]
     fn the_bookback_scene_goes_with_nothing_left_behind() {
         assert!(!std::mem::needs_drop::<BookBack>());
