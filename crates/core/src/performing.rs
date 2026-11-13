@@ -704,22 +704,14 @@ pub fn adjusted_distance(world: &World, id: u32, distance: f32, door: bool) -> f
     }
 }
 
-/// `LodManager::PutInBand` 0x006184E0 for one object, given its `BandDistance` and the band chosen: a creature has the band
-/// stored ([`crate::party::set_band`]); then the same put shows the object or hides it by the distance, unless it is bound to
-/// the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and raises no
-/// animation event ([`crate::party::set_visible`]). `dt` is the frame's real seconds, `game_dt` its game seconds.
-pub fn put_in_band(world: &mut World, id: u32, distance: f32, band: i32, dt: f32, game_dt: f32) {
-    if world
-        .get(id)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
-    {
-        crate::party::set_band(world, id, Some(band));
-    }
-    if world.get(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
-        let shown = crate::party::shown_at(world, id, distance);
-        crate::party::set_visible(world, id, shown, dt, game_dt);
-    }
-}
+/// What an object adds to a band's tally (`CCObject` +0x244): 1.0, the `FLD1` the constructor stores (`CCObject::CCObject`
+/// 0x00699670, at 0x00699A8F); only the copy constructor writes it after (0x00751959, the source's value).
+pub const OBJECT_BAND_COST: f32 = 1.0;
+
+/// Each of bands 0 to 2's cap on its tally (`LodBand` +8, `SetBandEdge` 0x00616FF0's third argument), the same in every mode
+/// (`GameMode::SetLodBandEdges` 0x006942E0, `GameModeCutscene::SetLodBandEdges` 0x00691E70): the float 10.0 at 0x00AE72F8
+/// for bands 0 and 2, 0 for band 1 (`FLDZ` at 0x006942FC and 0x00691E92). Band 3 has none (0x00618528).
+pub const BAND_CAP: [f32; 3] = [10.0, 0.0, 10.0];
 
 /// What a band pass needs of the frame.
 #[derive(Clone, Copy, Debug)]
@@ -747,13 +739,16 @@ pub struct Candidate {
 /// The LodManager (`g_lodManager` 0x00C33B20) as the band pass uses it: the countdown, and the three queues (`+0x2C`, 16 bytes
 /// apart, one per LOD class) of (object, distance) that `UpdateObjectBand` fills and `ClassifyDistancesTimed` empties.
 /// The enable byte at +0x28 gates the rebuild; the constructor sets it (0x00618D1F) and nothing else in the exe writes it
-/// (no reference to 0x00C33B48, none in the class's code), so it is always on and is not modelled. The cost cap
-/// (`LodBand::EvictOverBudget` 0x00618370) and the bands' own per-object tallies (`RebuildBands`' first loop) are not
-/// modelled.
+/// (no reference to 0x00C33B48, none in the class's code), so it is always on and is not modelled. Each band's tally of the
+/// objects put in it this pass (`LodBand` +0xC) holds it to its cap ([`LodManager::put_in_band`]). The bands' maps of
+/// acquired objects (`LodBand` +0x1C, their cost +0x10, `LodBand::Add` 0x00618950), which `RebuildBands`' first loop
+/// measures again and `LodBand::EvictOverBudget` 0x00618370 trims, are the model loader's and are not modelled.
 #[derive(Debug, Clone, Default)]
 pub struct LodManager {
     countdown: BandCountdown,
     queues: [Vec<(u32, f32)>; 3],
+    /// Bands 0 to 3's tallies (`LodBand` +0xC, the bands 0x3C apart from `g_lodManager` +0x5C), zeroed at each rebuild.
+    tallies: [f32; 4],
 }
 
 impl LodManager {
@@ -790,6 +785,8 @@ impl LodManager {
     /// 0x00618A90, and each queue sorted by distance ascending (`LodLess`: `a.second < b.second`; ties keep the list's order
     /// here, which the exe's introsort leaves unspecified).
     fn rebuild_bands(&mut self, world: &mut World, list: &[Candidate], cx: PassContext) {
+        // Each of the four bands' tally (and count) zeroed first (0x00616F80 on each band, CALL at 0x00618DD9).
+        self.tallies = [0.0; 4];
         for q in &mut self.queues {
             q.clear();
         }
@@ -799,9 +796,9 @@ impl LodManager {
                 continue;
             }
             if c.distance > mid + crate::party::BAND_HYSTERESIS {
-                put_in_band(world, c.id, c.distance, 3, cx.dt, cx.game_dt);
+                self.put_in_band(world, c.id, c.distance, 3, cx);
             } else if c.class == 0 && cx.explore {
-                put_in_band(world, c.id, c.distance, 0, cx.dt, cx.game_dt);
+                self.put_in_band(world, c.id, c.distance, 0, cx);
             } else {
                 self.queues[c.class.min(2)].push((c.id, c.distance));
             }
@@ -836,7 +833,7 @@ impl LodManager {
                 let (id, distance) = self.queues[q][i];
                 if world.get(id).is_some() {
                     let band = crate::party::band_of(distance, crate::party::band(world, id), cx.cutscene);
-                    put_in_band(world, id, distance, band, cx.dt, cx.game_dt);
+                    self.put_in_band(world, id, distance, band, cx);
                 }
                 done += 1;
                 if budget_ms != 0 {
@@ -844,6 +841,41 @@ impl LodManager {
                 }
             }
             self.queues[q].drain(..done);
+        }
+    }
+
+    /// `LodManager::PutInBand` 0x006184E0 for one object, given its `BandDistance` and the band chosen. The object's cost
+    /// ([`OBJECT_BAND_COST`]) is added to the band's tally; band 3 takes it whatever its tally, and a band of 0 to 2 takes
+    /// it while the tally is at most its cap ([`BAND_CAP`], 0x0061856D), else the tally is put back and the next band is
+    /// tried (0x00618572-0x00618587). So a pass puts at most 10 objects in band 0, none in band 1 and 10 in band 2, the
+    /// rest further out. (Before the test, a tally over the cap less the acquired objects' cost trims those
+    /// (`LodBand::EvictOverBudget` 0x00618370), which is the model loader's and changes no tally.)
+    ///
+    /// Then a creature has the band stored (slot 0x144, [`crate::party::set_band`]), and the object is shown or hidden by
+    /// the distance, unless it is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one
+    /// fades out of the scene and raises no animation event ([`crate::party::set_visible`]). `cx.dt` is the frame's real
+    /// seconds, `cx.game_dt` its game seconds.
+    pub fn put_in_band(&mut self, world: &mut World, id: u32, distance: f32, band: i32, cx: PassContext) {
+        let mut band = band;
+        loop {
+            let i = band as usize;
+            let before = self.tallies[i];
+            self.tallies[i] = OBJECT_BAND_COST + before;
+            if i == 3 || self.tallies[i] <= BAND_CAP[i] {
+                break;
+            }
+            self.tallies[i] = before;
+            band += 1;
+        }
+        if world
+            .get(id)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            crate::party::set_band(world, id, Some(band));
+        }
+        if world.get(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
+            let shown = crate::party::shown_at(world, id, distance);
+            crate::party::set_visible(world, id, shown, cx.dt, cx.game_dt);
         }
     }
 
@@ -1024,6 +1056,163 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: a frame of no time outside explore and cutscenes.
+    fn pass() -> PassContext {
+        PassContext {
+            explore: false,
+            cutscene: false,
+            dt: 0.0,
+            game_dt: 0.0,
+        }
+    }
+
+    /// Fixture: `n` creatures in the hero's area.
+    fn creatures(w: &mut World, n: usize) -> Vec<u32> {
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        (0..n)
+            .map(|_| w.add(crate::world::ObjectType::Creature, "c", "", here, [0.0; 3]))
+            .collect()
+    }
+
+    /// `LodManager::PutInBand` (0x006184E0): band 0 takes an object while its tally, the object's cost of 1.0 added, is at most
+    /// its cap of 10 (0x0061856D): the 10th object of a pass stays in band 0, the 11th does not.
+    #[test]
+    fn put_in_band_0x006184e0_band_zero_takes_up_to_its_cap() {
+        let mut w = World::default();
+        let full = (BAND_CAP[0] / OBJECT_BAND_COST) as usize;
+        let cs = creatures(&mut w, full + 1);
+        let mut m = LodManager::default();
+        for &c in &cs {
+            m.put_in_band(&mut w, c, 5.0, 0, pass());
+        }
+        for &c in &cs[..full] {
+            assert_eq!(crate::party::band(&w, c), Some(0));
+        }
+        assert_ne!(crate::party::band(&w, cs[full]), Some(0));
+    }
+
+    /// `LodManager::PutInBand` (0x006184E0): an object a full band turns away is tried in the next (0x00618572-0x00618587);
+    /// band 1's cap is 0 (`FLDZ`, 0x006942FC), so one turned away from band 0, or asked for band 1, ends in band 2.
+    #[test]
+    fn put_in_band_0x006184e0_passes_an_object_on_past_band_one() {
+        let mut w = World::default();
+        let full = (BAND_CAP[0] / OBJECT_BAND_COST) as usize;
+        let cs = creatures(&mut w, full + 2);
+        let mut m = LodManager::default();
+        let one = cs[full + 1];
+        m.put_in_band(&mut w, one, 5.0, 1, pass());
+        assert_eq!(crate::party::band(&w, one), Some(2), "band 1 takes nothing");
+        for &c in &cs[..=full] {
+            m.put_in_band(&mut w, c, 5.0, 0, pass());
+        }
+        assert_eq!(
+            crate::party::band(&w, cs[full]),
+            Some(2),
+            "past a full band 0 and band 1"
+        );
+    }
+
+    /// `LodManager::PutInBand` (0x006184E0): band 2's cap is 10, so once 10 objects are in it the next for band 2 is band 3.
+    #[test]
+    fn put_in_band_0x006184e0_a_full_band_two_passes_on_to_band_three() {
+        let mut w = World::default();
+        let full = (BAND_CAP[2] / OBJECT_BAND_COST) as usize;
+        let cs = creatures(&mut w, full + 1);
+        let mut m = LodManager::default();
+        for &c in &cs {
+            m.put_in_band(&mut w, c, 20.0, 2, pass());
+        }
+        for &c in &cs[..full] {
+            assert_eq!(crate::party::band(&w, c), Some(2));
+        }
+        assert_eq!(crate::party::band(&w, cs[full]), Some(3));
+    }
+
+    /// `LodManager::PutInBand` (0x006184E0): band 3 takes every object whatever its tally (0x00618528, 0x00618547).
+    #[test]
+    fn put_in_band_0x006184e0_band_three_takes_any_number() {
+        let mut w = World::default();
+        let cs = creatures(&mut w, 25);
+        let mut m = LodManager::default();
+        for &c in &cs {
+            m.put_in_band(&mut w, c, 40.0, 3, pass());
+        }
+        for &c in &cs {
+            assert_eq!(crate::party::band(&w, c), Some(3));
+        }
+    }
+
+    /// `RebuildBands` (0x00618DC0) zeroes each band's tally (0x00616F80, CALL at 0x00618DD9) before it files an object: a band
+    /// filled in one pass takes as many again in the next.
+    #[test]
+    fn put_in_band_0x006184e0_tallies_count_only_the_pass() {
+        let mut w = World::default();
+        let full = (BAND_CAP[0] / OBJECT_BAND_COST) as usize;
+        let cs = creatures(&mut w, full);
+        // Class 0 in explore: `UpdateObjectBand` (0x00618A90) puts each in band 0 at once.
+        let list: Vec<Candidate> = cs
+            .iter()
+            .map(|&id| Candidate {
+                id,
+                distance: 5.0,
+                class: 0,
+            })
+            .collect();
+        let cx = PassContext {
+            explore: true,
+            ..pass()
+        };
+        let mut m = LodManager::default();
+        let mut clock = || 0;
+        for _ in 0..2 {
+            assert!(m.update(&mut w, 1.0, cx, |_| Some(list.clone()), 0, &mut clock));
+            for &c in &cs {
+                assert_eq!(crate::party::band(&w, c), Some(0));
+            }
+        }
+    }
+
+    /// `LodManager::PutInBand` (0x006184E0) gives a creature the band it was finally put in (slot 0x144 with EBX after the
+    /// loop, 0x00618599): asked for band 0 and turned away, it stores band 2, not 0.
+    #[test]
+    fn put_in_band_0x006184e0_stores_the_band_taken_not_the_band_asked() {
+        let mut w = World::default();
+        let full = (BAND_CAP[0] / OBJECT_BAND_COST) as usize;
+        let cs = creatures(&mut w, full + 1);
+        let mut m = LodManager::default();
+        for &c in &cs[..full] {
+            m.put_in_band(&mut w, c, 5.0, 0, pass());
+        }
+        let last = cs[full];
+        assert_eq!(crate::party::band(&w, last), None);
+        m.put_in_band(&mut w, last, 5.0, 0, pass());
+        assert_eq!(crate::party::band(&w, last), Some(2));
+    }
+
+    /// `LodManager::PutInBand` (0x006184E0) shows or hides the object by its distance (slot 0x13C, 0x006186BA): a creature
+    /// past every show distance and 60 m is hidden, a near one shown; one bound to the dialogue running is left as it is
+    /// (`IsObjectInDialogOrCutscene`, 0x006185EE).
+    #[test]
+    fn put_in_band_0x006184e0_shows_or_hides_by_the_distance() {
+        let mut w = World::default();
+        let cs = creatures(&mut w, 3);
+        let mut m = LodManager::default();
+        let shown = |w: &World, c: u32| w.get(c).unwrap().scene.shown();
+        m.put_in_band(&mut w, cs[0], 100.0, 3, pass());
+        assert!(!shown(&w, cs[0]), "far: hidden");
+        m.put_in_band(&mut w, cs[0], 5.0, 0, pass());
+        assert!(shown(&w, cs[0]), "near: shown");
+        m.put_in_band(&mut w, cs[1], 5.0, 0, pass());
+        assert!(shown(&w, cs[1]));
+        // Bound to the conversation running: left shown, though far.
+        w.scene_bound.insert(cs[2]);
+        w.interface.game_mode = crate::interface::GameMode::Dialog;
+        assert!(w.object_in_dialog_or_cutscene(cs[2]));
+        m.put_in_band(&mut w, cs[2], 100.0, 3, pass());
+        assert!(shown(&w, cs[2]), "bound: left as it is");
+    }
 
     /// `Animation::BlendLength` (0x00694FE0): -2.0 fades over a fifth of the step and -3.0 over a twentieth (the branch to
     /// `mov ecx, 0x5` at 0x0069504C), in whole milliseconds truncated; any other code is taken as -2.0.

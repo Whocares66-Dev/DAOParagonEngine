@@ -690,8 +690,8 @@ pub const BAND_PERIOD: f32 = 1.0 / 3.0;
 /// (read 2026-10-23): beyond band 2's outer edge, 3 at once (0x00618A90); else the first band i whose edge the distance
 /// is under (0x00618B60), or whose [e, e + 0.5) it is in, where a creature already in i or i + 1 keeps its band and any
 /// other takes i. So 0 to 10.5 m is band 0 coming in and going out (band 1 never kept: no creature has it), and band 3
-/// is kept down to 29 m. The cost cap of 10 objects a band (0x006184E0, 0x00618370) is not modelled [I for its effect];
-/// the band compared with is the model's (object +0x70's slot 25, taken to give the stored band [I]).
+/// is kept down to 29 m. The band put in may be further out: a full band passes the object on (the cap of 10 objects,
+/// `PutInBand` 0x006184E0, [`crate::performing::LodManager::put_in_band`]); the band compared with is the model's (object +0x70's slot 25, taken to give the stored band [I]).
 pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
     let (near, mid) = band_edges(cutscene);
     if distance > mid + BAND_HYSTERESIS {
