@@ -812,7 +812,10 @@ impl WalkGrid {
         // The segment from the centre to the user against the rectangle's edges, from its first corner through
         // (lo.x, hi.y), the last corner and (hi.x, lo.y) back to the first (0x0074E286, 0x0074E2AA, 0x0074E2CE, 0x0074E2F2): the first edge it meets.
         let corners = [lo, Vec2::new(lo.x, hi.y), hi, Vec2::new(hi.x, lo.y)];
-        let hit = (0..4).find_map(|i| segment_intersection_2d(centre, local_user, corners[i], corners[(i + 1) % 4]));
+        let hit = corners
+            .iter()
+            .zip(corners.iter().cycle().skip(1))
+            .find_map(|(&q0, &q1)| segment_intersection_2d(centre, local_user, q0, q1));
         let Some(edge) = hit else {
             // A user it meets no edge of is inside: it stays where it is (-1) when nearer the centre than the first
             // corner. Else the engine answers 0, a ring about the placeable 0x0074F240 makes, not made here.
