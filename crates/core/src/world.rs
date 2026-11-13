@@ -910,21 +910,30 @@ const SECOND_MS: i32 = 1000;
 /// A second above 59, counted as 56 s (`ADD 0xDAC0` at 0x00A35CE3).
 const SECOND_OVER_MS: i32 = 56_000;
 
+/// The last hour counted as given (`CMP EDX, 0x17` / `JA` at 0x00A35C94).
+const LAST_HOUR: u32 = 0x17;
+
+/// The last minute counted as given (`CMP ECX, 0x3B` / `JA` at 0x00A35CB1).
+const LAST_MINUTE: u32 = 0x3B;
+
+/// The last second counted as given (`CMP ECX, 0x3B` / `JA` at 0x00A35CC9).
+const LAST_SECOND: u32 = 0x3B;
+
 /// The milliseconds into a day of a time (`EC::WorldTimer::MillisecondsOfDay` 0x00A35C90): the hour counts the minutes an
 /// hour has (5) x 60,000 ms and the minute 60,000 ms, as the exe has them; an hour above 23 counts as 23, a minute above 59 as
 /// 59 and a second above 59 as 56 s; `ms` is added as it is. The sum is the exe's 32-bit one, wrapping.
 pub const fn milliseconds_of_day(hour: u32, minute: u32, second: u32, ms: i32) -> i32 {
-    let mut of_day = if hour < 24 {
+    let mut of_day = if hour <= LAST_HOUR {
         MINUTES_PER_HOUR.wrapping_mul(hour as i32).wrapping_mul(MINUTE_MS)
     } else {
         MINUTES_PER_HOUR.wrapping_mul(HOUR_OVER_MS)
     };
-    of_day = of_day.wrapping_add(if minute < 60 {
+    of_day = of_day.wrapping_add(if minute <= LAST_MINUTE {
         (minute as i32).wrapping_mul(MINUTE_MS)
     } else {
         MINUTE_OVER_MS
     });
-    of_day = of_day.wrapping_add(if second < 60 {
+    of_day = of_day.wrapping_add(if second <= LAST_SECOND {
         (second as i32).wrapping_mul(SECOND_MS)
     } else {
         SECOND_OVER_MS
