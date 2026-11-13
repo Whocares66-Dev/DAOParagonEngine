@@ -448,6 +448,30 @@ mod tests {
         assert_eq!(set_cursor_name(&made), None);
     }
 
+    /// `GUI::StopDraggingMessage::CreateDefault` 0x00607F10 makes the message with its one bool false (0x00607F5B): made from its
+    /// bare name it is still a StopDragging message, its field the one bool, and a value that is not a bool or number reads as
+    /// that 0. Its handler (0x0060F5E0) never reads the bool, so the drag ends whatever the message holds.
+    #[test]
+    fn a_stop_dragging_message_made_without_values_holds_false() {
+        let made = from_values(&[Value::String("GUI.StopDraggingMessage".into())]).unwrap();
+        assert_eq!(made, "GUI.StopDraggingMessage");
+        let class = find(name_of(&made)).unwrap();
+        assert_eq!(class.name, "StopDraggingMessage");
+        assert_eq!(class.fields, Some(&[Field::Bool][..]));
+        assert_eq!(
+            from_values(&[Value::String("GUI.StopDragging".into()), Value::Other]).as_deref(),
+            Some("GUI.StopDragging 0")
+        );
+        assert_eq!(set_cursor_name(&made), None);
+
+        let mut drag = crate::views::ExternalDrag::default();
+        drag.start();
+        drag.stop();
+        assert!(!drag.active);
+        assert!(drag.ending);
+        assert!(!drag.beginning);
+    }
+
     #[test]
     fn a_binding_makes_only_the_callback_of_the_guis_own() {
         assert!(bindable("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet"));
