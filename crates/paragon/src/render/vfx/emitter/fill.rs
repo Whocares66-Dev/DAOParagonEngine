@@ -806,6 +806,56 @@ mod tests {
         assert_eq!(budget.percentage[1], POOL_QUADS[1] * 100 / (21 * 256));
     }
 
+    /// `Reset` 0x00562560 zeroes the used quads (+0x44, 0x00562562): a pool spent to its end grants from its start again.
+    #[test]
+    fn reset_lets_a_spent_pool_grant_its_whole_size_again() {
+        let mut budget = QuadBudget::default();
+        for _ in 0..19 {
+            assert_eq!(budget.allocate(1, 256), Some(256));
+        }
+        let rest = POOL_QUADS[1] - 19 * 256;
+        assert_eq!(budget.allocate(1, rest), Some(rest));
+        assert_eq!(budget.allocate(1, 1), None, "the pool is spent");
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100);
+        for _ in 0..19 {
+            assert_eq!(budget.allocate(1, 256), Some(256));
+        }
+        assert_eq!(budget.allocate(1, rest), Some(rest));
+        assert_eq!(budget.allocate(1, 1), None);
+    }
+
+    /// `Reset` zeroes the asked quads (+0x34, 0x00562565): the share after the next frame is from that frame's asks alone.
+    #[test]
+    fn reset_makes_the_next_share_from_the_next_frames_asks_alone() {
+        let mut budget = QuadBudget::default();
+        for _ in 0..20 {
+            budget.allocate(1, 256);
+        }
+        budget.next_frame();
+        assert!(budget.percentage[1] < 100);
+        // 4000 asked: within the pool alone, past it were the last frame's 5120 still counted.
+        for _ in 0..40 {
+            budget.allocate(1, 100);
+        }
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100);
+    }
+
+    /// `Reset` leaves the share (+0x38): the grants after it take the share `Unlock` set.
+    #[test]
+    fn reset_keeps_the_share_unlock_set() {
+        let mut budget = QuadBudget::default();
+        for _ in 0..20 {
+            budget.allocate(1, 256);
+        }
+        budget.next_frame();
+        let share = POOL_QUADS[1] * 100 / (20 * 256);
+        assert_eq!(budget.percentage[1], share);
+        assert_eq!(budget.allocate(1, 100), Some(100 * share / 100));
+        assert_eq!(budget.allocate(1, 200), Some(200 * share / 100));
+    }
+
     /// A newborn particle at `at`, moving with `velocity`, its angle `angle` and its node's turned unit x and y `axes`.
     fn newborn(at: Vec3, velocity: Vec3, angle: f32, axes: (Vec3, Vec3)) -> Particle {
         Particle {
