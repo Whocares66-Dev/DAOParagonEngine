@@ -900,6 +900,51 @@ mod tests {
         assert_eq!(number(0.0001), "0.0001");
     }
 
+    /// `Attribute<float>::GetTextInto` (0x005E60E0) writes String::FromFloat's text: plain from 1e-4 up to 1e6, and
+    /// outside that an exponent of a sign and three digits (`__cftoe2_l` 0x008EEA64). The six-digit rounding decides
+    /// the style.
+    #[test]
+    fn get_text_into_0x005e60e0_writes_an_exponent_only_outside_1e_4_to_1e6() {
+        assert_eq!(number(0.0001), "0.0001");
+        assert_eq!(number(123456.0), "123456");
+        assert_eq!(number(1_000_000.0), "1e+006");
+        assert_eq!(number(0.00001), "1e-005");
+        assert_eq!(number(1_234_567.0), "1.23457e+006");
+        assert_eq!(number(-2.5e-7), "-2.5e-007");
+        assert_eq!(number(1.0e20), "1e+020");
+        // 999999.6875 rounds to six digits as 1.00000e6, so it is written with the exponent.
+        assert_eq!(number(999_999.7), "1e+006");
+    }
+
+    /// 0x005E60E0 stores the getter's value as a float (FSTP float at 0x005E60E7) before FromFloat formats it, so the
+    /// text is the six-digit rounding of the f32, not of a wider value.
+    #[test]
+    fn get_text_into_0x005e60e0_formats_the_value_as_an_f32() {
+        assert_eq!(number(0.1), "0.1");
+        assert_eq!(number(0.3), "0.3");
+        assert_eq!(number(1.0 / 3.0), "0.333333");
+        assert_eq!(number(16_777_217.0), "1.67772e+007");
+    }
+
+    /// A non-finite float is written as the CRT writes it (0x009071FF): `1.#INF`, `1.#QNAN`, `1.#SNAN`, and `-1.#IND`
+    /// for the sign-set default NaN alone.
+    #[test]
+    fn get_text_into_0x005e60e0_writes_the_crt_text_for_a_non_finite_value() {
+        assert_eq!(number(f32::INFINITY), "1.#INF");
+        assert_eq!(number(f32::NEG_INFINITY), "-1.#INF");
+        assert_eq!(number(f32::from_bits(0xFFC0_0000)), "-1.#IND");
+        assert_eq!(number(f32::from_bits(0x7FC0_0000)), "1.#QNAN");
+        assert_eq!(number(f32::from_bits(0xFFC0_0001)), "-1.#QNAN");
+        assert_eq!(number(f32::from_bits(0x7F80_0001)), "1.#SNAN");
+    }
+
+    /// Zero is written "0", and negative zero keeps its sign: "-0".
+    #[test]
+    fn get_text_into_0x005e60e0_writes_zero_with_its_sign() {
+        assert_eq!(number(0.0), "0");
+        assert_eq!(number(-0.0), "-0");
+    }
+
     #[test]
     fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
         let effect = |ability, duration_type, kind| EffectData {
