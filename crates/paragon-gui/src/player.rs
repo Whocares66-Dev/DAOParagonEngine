@@ -1246,6 +1246,57 @@ mod observer_tests {
         assert_ne!(observers.legacy(None, "A.B"), observers.legacy(None, "A.B"));
     }
 
+    /// `GuiMovie::HasTokenObserver` 0x00519340: with no observers held (the map's size 0, 0x00519346) no label is held, so
+    /// `AddTokenObserver` makes a new observer.
+    #[test]
+    fn has_token_observer_0x00519340_holds_no_label_when_empty() {
+        let mut observers = Observers::default();
+        assert_eq!(observers.legacy(Some("cb".into()), "A.B"), 0x7FFF_FFFE);
+        assert_eq!(observers.list.len(), 1);
+    }
+
+    /// `GuiMovie::HasTokenObserver` 0x00519340: a label an observer was added under is held, so `AddTokenObserver` gives
+    /// that observer's id back and makes none.
+    #[test]
+    fn has_token_observer_0x00519340_holds_a_label_added() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("cb".into()), "A.B");
+        assert_eq!(observers.legacy(Some("cb".into()), "C.D"), a);
+        assert_eq!(observers.list.len(), 1);
+    }
+
+    /// `GuiMovie::HasTokenObserver` 0x00519340: a label nobody was added under is not held, though others are.
+    #[test]
+    fn has_token_observer_0x00519340_holds_no_other_label() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("cb".into()), "A.B");
+        let b = observers.legacy(Some("other".into()), "A.B");
+        assert_ne!(a, b);
+        assert_eq!(observers.list.len(), 2);
+    }
+
+    /// `GuiMovie::HasTokenObserver` 0x00519340: the map's key is a wstring matched exactly, so a label differing only in
+    /// letter case is not held.
+    #[test]
+    fn has_token_observer_0x00519340_matches_case_sensitively() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("cb".into()), "A.B");
+        let b = observers.legacy(Some("CB".into()), "A.B");
+        assert_ne!(a, b);
+        assert_eq!(observers.list.len(), 2);
+    }
+
+    /// `GuiMovie::HasTokenObserver` 0x00519340 looks in the one map `AddTokenObserverWithID` 0x0051A4A0 registers its
+    /// observers in, under "_cb" and the id (0x0051A550): that label is held, and `AddTokenObserver` gives the id back.
+    #[test]
+    fn has_token_observer_0x00519340_holds_a_batch_observers_label() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        assert_eq!(observers.legacy(Some(tokens::batch_label(5)), "C.D"), 5);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "A.B");
+    }
+
     fn observer(delay: f32, last: Option<&str>) -> Observer {
         Observer {
             label: None,
