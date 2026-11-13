@@ -607,4 +607,82 @@ mod tests {
         let (_, sprite) = born_once([1.0, 0.0, 0.0], "", quarter);
         assert_eq!(mesh, sprite);
     }
+
+    /// Fixture: a physics particle tagged by its inverse life (which a step leaves alone), dead when `dead`.
+    fn tagged(tag: f32, dead: bool) -> Particle {
+        Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age: if dead { -1.0 } else { 0.0 },
+            inv_life: tag,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::ZERO, Vec3::ZERO),
+        }
+    }
+
+    /// Fixture: one step of a physics emitter emitting nothing over `particles`; their tags after it, in slot order.
+    fn tags_after_a_step(particles: Vec<Particle>) -> Vec<f32> {
+        let emitter = Emitter {
+            life: LIFE,
+            is_physics_emitter: true,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = particles;
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            STEP,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        sim.particles.iter().map(|p| p.inv_life).collect()
+    }
+
+    /// `RemoveParticleSwapLast` 0x005521E0: a removed particle that is not the last has the last one copied whole into
+    /// its slot (0x0055221E), and the count drops by one (SetSize 0x00552180).
+    #[test]
+    fn remove_particle_swap_last_moves_the_last_into_the_slot() {
+        let tags = tags_after_a_step(vec![
+            tagged(0.01, false),
+            tagged(0.02, true),
+            tagged(0.03, false),
+            tagged(0.04, false),
+        ]);
+        assert_eq!(tags, vec![0.01, 0.04, 0.03]);
+    }
+
+    /// `RemoveParticleSwapLast` 0x005521E0: the particles other than the removed and the last keep their slots and
+    /// their values.
+    #[test]
+    fn remove_particle_swap_last_leaves_the_others_in_place() {
+        let tags = tags_after_a_step(vec![
+            tagged(0.01, true),
+            tagged(0.02, false),
+            tagged(0.03, false),
+            tagged(0.04, false),
+            tagged(0.05, false),
+        ]);
+        assert_eq!(tags, vec![0.05, 0.02, 0.03, 0.04]);
+    }
+
+    /// `RemoveParticleSwapLast` 0x005521E0: the last particle removed (the JZ at 0x00552202) is just dropped, the
+    /// others staying in order.
+    #[test]
+    fn remove_particle_swap_last_drops_the_last_alone() {
+        let tags = tags_after_a_step(vec![tagged(0.01, false), tagged(0.02, false), tagged(0.03, true)]);
+        assert_eq!(tags, vec![0.01, 0.02]);
+    }
 }
