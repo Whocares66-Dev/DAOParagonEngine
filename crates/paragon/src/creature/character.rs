@@ -194,7 +194,8 @@ pub fn model_file_for_level(
     if name.is_empty() || undrawn.contains(name, lod) {
         return None;
     }
-    let file = ORDER[lod.min(3)]
+    let file = ORDER
+        .get(lod)?
         .iter()
         .map(|k| format!("{name}_{k}"))
         .find(|file| has(&format!("{file}.mmh")))
