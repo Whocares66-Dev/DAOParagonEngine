@@ -47,6 +47,64 @@ pub(crate) mod tag {
     pub const REMOTE_FALLOFF: u32 = 34;
     pub const REMOTE_ALPHA: u32 = 35;
     pub const SPLAT_COLOUR_MULTIPLIER: u32 = 37;
+    /// The bounding box's lower corner (`MinBBox`: 0x0055D80C).
+    pub const MIN_BBOX: u32 = 2;
+    /// The bounding box's upper corner (`MaxBBox`: 0x0055D823).
+    pub const MAX_BBOX: u32 = 3;
+    /// The GOB's scale (`GOBScale`: 0x0055D7F5).
+    pub const GOB_SCALE: u32 = 26;
+    /// A material's colour (`MaterialColor`: 0x0055DABE).
+    pub const MATERIAL_COLOUR: u32 = 36;
+
+    /// GraphicsStructures::GetExportValueId (0x0055D770): the tag an export's value name stands for, in any case; none
+    /// (the exe's -1, 0x0055DAD9) for a name it does not know. Each name is tried in the exe's order, its tag the
+    /// `MOV EAX` of its branch.
+    pub fn get_export_value_id(name: &str) -> Option<u32> {
+        const NAMES: [(&str, u32); 38] = [
+            ("Rotation", ROTATION),                              // 0x0055D785
+            ("Translation", TRANSLATION),                        // 0x0055D799
+            ("Scale", SCALE),                                    // 0x0055D7B0
+            ("GOBRotation", GOB_ROTATION),                       // 0x0055D7C7
+            ("GOBTranslation", GOB_TRANSLATION),                 // 0x0055D7DE
+            ("GOBScale", GOB_SCALE),                             // 0x0055D7F5
+            ("MinBBox", MIN_BBOX),                               // 0x0055D80C
+            ("MaxBBox", MAX_BBOX),                               // 0x0055D823
+            ("Life", LIFE),                                      // 0x0055D83A
+            ("LifeRange", LIFE_RANGE),                           // 0x0055D851
+            ("Birthrate", BIRTH_RATE),                           // 0x0055D868
+            ("BirthrateRange", BIRTH_RATE_RANGE),                // 0x0055D87F
+            ("InitialSpeed", INITIAL_SPEED),                     // 0x0055D896
+            ("InitialSpeedRange", INITIAL_SPEED_RANGE),          // 0x0055D8AD
+            ("Acceleration", ACCELERATION),                      // 0x0055D8C4
+            ("GravityMultiplier", GRAVITY),                      // 0x0055D8DB
+            ("InitialRotationSpeed", ROTATION_SPEED),            // 0x0055D8F2
+            ("InitialRotationSpeedRange", ROTATION_SPEED_RANGE), // 0x0055D909
+            ("RotationalAcceleration", ROTATIONAL_ACCELERATION), // 0x0055D920
+            ("SpawnSpreadX", SPAWN_SPREAD_X),                    // 0x0055D937
+            ("SpawnSpreadY", SPAWN_SPREAD_Y),                    // 0x0055D94E
+            ("MovementSpreadX", MOVEMENT_SPREAD_X),              // 0x0055D965
+            ("MovementSpreadY", MOVEMENT_SPREAD_Y),              // 0x0055D97C
+            ("InvMovementSpreadUpdateDelay", MOVEMENT_DELAY),    // 0x0055D993
+            ("ScaleRange", SCALE_RANGE),                         // 0x0055D9AA
+            ("TargetAttraction", TARGET_ATTRACTION),             // 0x0055D9C1
+            ("TargetRadius", TARGET_RADIUS),                     // 0x0055D9D8
+            ("AgeMapColorMultiplier", COLOUR_MULTIPLIER),        // 0x0055D9EF
+            ("AgeMapScaleXMultiplier", SCALE_X_MULTIPLIER),      // 0x0055DA06
+            ("AgeMapScaleYMultiplier", SCALE_Y_MULTIPLIER),      // 0x0055DA1D
+            ("WorldAxisAcceleration", WORLD_AXIS_ACCELERATION),  // 0x0055DA34
+            ("Color", LIGHT_COLOUR),                             // 0x0055DA4B
+            ("Radius", LIGHT_RADIUS),                            // 0x0055DA62
+            ("RemoteMaterialTintColor", REMOTE_TINT),            // 0x0055DA79
+            ("RemoteMaterialFresnelFalloff", REMOTE_FALLOFF),    // 0x0055DA90
+            ("RemoteMaterialAlpha", REMOTE_ALPHA),               // 0x0055DAA7
+            ("MaterialColor", MATERIAL_COLOUR),                  // 0x0055DABE
+            ("SplatColorMultiplier", SPLAT_COLOUR_MULTIPLIER),   // 0x0055DAD6: 0x26 - 1
+        ];
+        NAMES
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|&(_, id)| id)
+    }
 }
 
 /// A phase's clip: its length, the channels bound to what they drive, its events' emitters.
@@ -370,9 +428,7 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
         // alpha (+0x26C) is 0 there (`FillSplats` 0x00540090 multiplies by it), so the channel is taken as bound by its
         // name, by which 0x0055D770 knows it: inferred.
         let bound = bound.or_else(|| {
-            channel
-                .what
-                .eq_ignore_ascii_case("splatcolormultiplier")
+            (tag::get_export_value_id(&channel.what) == Some(tag::SPLAT_COLOUR_MULTIPLIER))
                 .then(|| {
                     effect
                         .items
@@ -558,5 +614,184 @@ mod tests {
     fn channels_blend_by_weight() {
         let v = blend_value(tag::BIRTH_RATE, [10.0, 0.0, 0.0, 0.0], [0.0; 4], 0.75, 0.25);
         assert!((v[0] - 7.5).abs() < 1e-5);
+    }
+
+    fn ids(names: &[&str]) -> Vec<Option<u32>> {
+        names.iter().map(|n| tag::get_export_value_id(n)).collect()
+    }
+
+    #[test]
+    fn export_ids_of_the_node_and_its_box() {
+        assert_eq!(
+            ids(&[
+                "Rotation",
+                "Translation",
+                "Scale",
+                "GOBRotation",
+                "GOBTranslation",
+                "GOBScale",
+                "MinBBox",
+                "MaxBBox"
+            ]),
+            [
+                tag::ROTATION,
+                tag::TRANSLATION,
+                tag::SCALE,
+                tag::GOB_ROTATION,
+                tag::GOB_TRANSLATION,
+                tag::GOB_SCALE,
+                tag::MIN_BBOX,
+                tag::MAX_BBOX
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["Rotation", "Scale", "GOBScale", "MaxBBox"]),
+            [0, 27, 26, 3].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_of_life_birth_speed_and_rotation() {
+        assert_eq!(
+            ids(&[
+                "Life",
+                "LifeRange",
+                "Birthrate",
+                "BirthrateRange",
+                "InitialSpeed",
+                "InitialSpeedRange",
+                "Acceleration",
+                "GravityMultiplier",
+                "InitialRotationSpeed",
+                "InitialRotationSpeedRange",
+                "RotationalAcceleration",
+            ]),
+            [
+                tag::LIFE,
+                tag::LIFE_RANGE,
+                tag::BIRTH_RATE,
+                tag::BIRTH_RATE_RANGE,
+                tag::INITIAL_SPEED,
+                tag::INITIAL_SPEED_RANGE,
+                tag::ACCELERATION,
+                tag::GRAVITY,
+                tag::ROTATION_SPEED,
+                tag::ROTATION_SPEED_RANGE,
+                tag::ROTATIONAL_ACCELERATION,
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["Life", "InitialRotationSpeedRange", "RotationalAcceleration"]),
+            [6, 15, 31].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_of_spread_scale_range_and_target() {
+        assert_eq!(
+            ids(&[
+                "SpawnSpreadX",
+                "SpawnSpreadY",
+                "MovementSpreadX",
+                "MovementSpreadY",
+                "InvMovementSpreadUpdateDelay",
+                "ScaleRange",
+                "TargetAttraction",
+                "TargetRadius",
+            ]),
+            [
+                tag::SPAWN_SPREAD_X,
+                tag::SPAWN_SPREAD_Y,
+                tag::MOVEMENT_SPREAD_X,
+                tag::MOVEMENT_SPREAD_Y,
+                tag::MOVEMENT_DELAY,
+                tag::SCALE_RANGE,
+                tag::TARGET_ATTRACTION,
+                tag::TARGET_RADIUS,
+            ]
+            .map(Some)
+        );
+        assert_eq!(ids(&["SpawnSpreadX", "TargetRadius"]), [16, 23].map(Some));
+    }
+
+    #[test]
+    fn export_ids_of_age_map_world_axis_and_light() {
+        assert_eq!(
+            ids(&[
+                "AgeMapColorMultiplier",
+                "AgeMapScaleXMultiplier",
+                "AgeMapScaleYMultiplier",
+                "WorldAxisAcceleration",
+                "Color",
+                "Radius",
+            ]),
+            [
+                tag::COLOUR_MULTIPLIER,
+                tag::SCALE_X_MULTIPLIER,
+                tag::SCALE_Y_MULTIPLIER,
+                tag::WORLD_AXIS_ACCELERATION,
+                tag::LIGHT_COLOUR,
+                tag::LIGHT_RADIUS,
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["AgeMapColorMultiplier", "WorldAxisAcceleration", "Color", "Radius"]),
+            [28, 32, 24, 25].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_of_materials_and_splats() {
+        assert_eq!(
+            ids(&[
+                "RemoteMaterialTintColor",
+                "RemoteMaterialFresnelFalloff",
+                "RemoteMaterialAlpha",
+                "MaterialColor",
+                "SplatColorMultiplier",
+            ]),
+            [
+                tag::REMOTE_TINT,
+                tag::REMOTE_FALLOFF,
+                tag::REMOTE_ALPHA,
+                tag::MATERIAL_COLOUR,
+                tag::SPLAT_COLOUR_MULTIPLIER,
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["RemoteMaterialTintColor", "MaterialColor", "SplatColorMultiplier"]),
+            [33, 36, 37].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_ignore_case() {
+        assert_eq!(
+            tag::get_export_value_id("splatcolormultiplier"),
+            Some(tag::SPLAT_COLOUR_MULTIPLIER)
+        );
+        assert_eq!(tag::get_export_value_id("ROTATION"), Some(tag::ROTATION));
+        assert_eq!(tag::get_export_value_id("gobScale"), Some(tag::GOB_SCALE));
+        assert_eq!(tag::get_export_value_id("minbbox"), Some(tag::MIN_BBOX));
+    }
+
+    #[test]
+    fn export_ids_match_whole_names() {
+        assert_eq!(
+            ids(&["Rotations", "Rot", "ScaleRangeX", "Rotation ", " Scale"]),
+            [None; 5]
+        );
+        // A longer name is its own, not the shorter one it begins with.
+        assert_eq!(tag::get_export_value_id("ScaleRange"), Some(tag::SCALE_RANGE));
+        assert_eq!(tag::get_export_value_id("GOBRotation"), Some(tag::GOB_ROTATION));
+    }
+
+    #[test]
+    fn unknown_export_names_have_no_id() {
+        assert_eq!(ids(&["", "Opacity", "Colour", "SplatColor"]), [None; 4]);
     }
 }
