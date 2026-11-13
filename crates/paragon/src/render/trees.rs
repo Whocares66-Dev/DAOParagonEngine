@@ -1738,7 +1738,8 @@ mod tests {
         assert_eq!(billboard_weight(Vec3::new(1e-9, 0.0, 0.0), Vec3::X), 0.5);
     }
 
-    /// 0x0053100D..0x00531024, 0x00531055: the z of both directions are not read.
+    /// 0x0053100D..0x00531024, 0x00531055: the exe copies x and y of both directions with z set to 0 (FLDZ), and adds
+    /// 0 x 0 for the z term.
     #[test]
     fn the_billboard_weight_reads_only_x_and_y() {
         use super::billboard_weight;
