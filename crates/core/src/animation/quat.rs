@@ -523,4 +523,28 @@ mod tests {
         let _ = q.roll();
         assert_eq!(q, before);
     }
+
+    /// `Quaternion::FromTo` (0x004EDF80), its opposite case (0x004EE097-0x004EE104): from exactly +y a half turn about z,
+    /// else about y; otherwise the turn takes `from` onto `to`.
+    #[test]
+    fn from_to_opposite_is_a_half_turn_about_z_from_y_else_about_y() {
+        let xyzw = |q: Quat| [q.x, q.y, q.z, q.w];
+        assert_eq!(
+            xyzw(Quat::from_to([0.0, 1.0, 0.0], [0.0, -1.0, 0.0])),
+            [0.0, 0.0, 1.0, 0.0]
+        );
+        assert_eq!(
+            xyzw(Quat::from_to([0.0, 0.0, 1.0], [0.0, 0.0, -1.0])),
+            [0.0, 1.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            xyzw(Quat::from_to([0.0, 2.0, 0.0], [0.0, -1.0, 0.0])),
+            [0.0, 1.0, 0.0, 0.0]
+        );
+        let turned = Quat::from_to([1.0, 0.0, 0.0], [0.0, 3.0, 0.0]).rotate([1.0, 0.0, 0.0]);
+        assert!(
+            (turned[0]).abs() < 1e-6 && (turned[1] - 1.0).abs() < 1e-6 && turned[2].abs() < 1e-6,
+            "{turned:?}"
+        );
+    }
 }

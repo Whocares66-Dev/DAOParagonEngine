@@ -5,6 +5,7 @@ use crate::render::vfx::emitter::{Lcg, Live, Particle, WorldShape};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
+use paragon_core::particle_orientation::{Axes, Eye};
 
 /// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (lib-agent-2's emat2 note): on
 /// the surface `Physics::GetRandomPointAndNormalInShape`'s (0x0081D190), inside `Physics::GetRandomPointInShape`'s
@@ -377,6 +378,7 @@ pub(crate) fn birth(
     linked: bool,
     aim: Option<Vec3>,
     inherited: Vec3,
+    eye: &Eye,
     random: &mut Lcg,
 ) -> Particle {
     if linked {
@@ -392,7 +394,18 @@ pub(crate) fn birth(
             random,
         );
     }
-    object_node_emitter_sprite_spawn_particle(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random)
+    object_node_emitter_sprite_spawn_particle(
+        emitter,
+        live,
+        at,
+        placed,
+        now,
+        (x_axis, y_axis),
+        aim,
+        inherited,
+        eye,
+        random,
+    )
 }
 
 /// `GraphicsStructures::ObjectNodeEmitterSpriteLinked<GraphicsStructures.SpriteParticle>::SpawnParticle` (0x00584A90): a
@@ -438,7 +451,7 @@ fn object_node_emitter_sprite_linked_spawn_particle(
         spin,
         angle: 0.0,
         frame: 0.0,
-        axes: (Vec3::ZERO, Vec3::ZERO),
+        axes: Axes::default(),
     }
 }
 
@@ -466,6 +479,7 @@ fn object_node_emitter_sprite_spawn_particle(
     (x_axis, y_axis): (Vec3, Vec3),
     aim: Option<Vec3>,
     inherited: Vec3,
+    eye: &Eye,
     random: &mut Lcg,
 ) -> Particle {
     let drawn = |random: &mut Lcg, range: f32, base: f32| {
@@ -485,6 +499,20 @@ fn object_node_emitter_sprite_spawn_particle(
     let (position, velocity) =
         object_node_emitter_birth(emitter, live, at, placed, now, (x_axis, y_axis), aim, inherited, random);
     // The initial rotation last (`InitOrientation` 0x0057C520, after `Birth`).
+    let angle = sprite_particle_init_orientation(emitter, random);
+    // InitOrientation's axes; facing 1's are the node's turned x, y and z (GetXAxis, GetYAxis, GetZAxis of +0x490), the
+    // node's matrix `now` turning each, made unit, as the birth's x and y are.
+    let z_axis = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
+    let mut axes = Axes::default();
+    paragon_core::particle_orientation::sprite_particle_init_orientation(
+        emitter.orientation_behavior,
+        eye,
+        position.to_array(),
+        velocity.to_array(),
+        [x_axis.to_array(), y_axis.to_array(), z_axis.to_array()],
+        angle,
+        &mut axes,
+    );
     Particle {
         position,
         velocity,
@@ -493,9 +521,9 @@ fn object_node_emitter_sprite_spawn_particle(
         inv_life: 1.0 / life,
         size,
         spin,
-        angle: sprite_particle_init_orientation(emitter, random),
+        angle,
         frame,
-        axes: (x_axis, y_axis),
+        axes,
     }
 }
 
@@ -505,8 +533,8 @@ fn object_node_emitter_sprite_spawn_particle(
 /// (0x0057C550-0x0057C578). The blueprint's, not the live values: the caller pushes +0x310's floats (0x00552CAB-0x00552CD7).
 ///
 /// Its axes A (+0x40), B (+0x50) and normal (+0x60) by the facing (+0x334, OrientationBehavior), turned about the normal by
-/// the angle unless it is exactly 0, are the fill's to make from the angle (`axes_of` in `fill.rs`); the birth keeps for them
-/// only the node's turned unit x and y (BillboardToEmitterZ's `GetXAxis`, `GetYAxis` of +0x490, the particle's `axes`).
+/// the angle unless it is exactly 0, are [`paragon_core::particle_orientation::sprite_particle_init_orientation`]'s, which
+/// the spawn calls with this angle.
 fn sprite_particle_init_orientation(emitter: &Emitter, random: &mut Lcg) -> f32 {
     (f64::from(birth_signed(random)) * f64::from(emitter.initial_rotation_range) + f64::from(emitter.initial_rotation))
         as f32
@@ -1696,6 +1724,7 @@ mod tests {
             false,
             None,
             Vec3::ZERO,
+            &Eye::default(),
             &mut random,
         );
         let plain = random.0;
@@ -1712,6 +1741,7 @@ mod tests {
             false,
             None,
             Vec3::ZERO,
+            &Eye::default(),
             &mut random,
         );
         let mut stepped = Lcg(plain);
@@ -1742,6 +1772,7 @@ mod tests {
             false,
             None,
             Vec3::ZERO,
+            &Eye::default(),
             &mut random,
         );
         assert!((p.velocity.z - 6.0).abs() < 1e-5);
@@ -1767,6 +1798,7 @@ mod tests {
             false,
             None,
             Vec3::ZERO,
+            &Eye::default(),
             random,
         )
     }
@@ -1830,6 +1862,7 @@ mod tests {
             false,
             None,
             Vec3::ZERO,
+            &Eye::default(),
             &mut Lcg(seed),
         )
     }
@@ -2038,6 +2071,7 @@ mod tests {
             false,
             None,
             Vec3::ZERO,
+            &Eye::default(),
             random,
         )
     }
@@ -2284,6 +2318,7 @@ mod tests {
             true,
             None,
             Vec3::ZERO,
+            &Eye::default(),
             random,
         )
     }
@@ -2373,7 +2408,7 @@ mod tests {
         let seed = 0x0F0F_0F0F;
         let mut random = Lcg(seed);
         let p = joint(&emitter, None, &mut random);
-        assert_eq!((p.angle, p.frame, p.axes), (0.0, 0.0, (Vec3::ZERO, Vec3::ZERO)));
+        assert_eq!((p.angle, p.frame, p.axes), (0.0, 0.0, Axes::default()));
         let mut stepped = Lcg(seed);
         for _ in 0..3 {
             stepped.raw();

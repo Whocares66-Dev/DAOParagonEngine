@@ -11,7 +11,7 @@ pub(crate) mod step;
 use crate::render::material::DaoVfxMesh;
 use crate::render::render_path::PathCamera;
 use crate::render::vfx::asset::tag;
-use crate::render::vfx::emitter::fill::{Eye, QuadBudget, fill};
+use crate::render::vfx::emitter::fill::{QuadBudget, fill};
 use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;
 use crate::render::vfx::emitter::splats::{SplatRecord, draw_splats};
 use crate::render::vfx::emitter::step::{step_emitter, step_emitter_over};
@@ -24,6 +24,7 @@ use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
+use paragon_core::particle_orientation::{Axes, Eye};
 
 /// A bound shape in the level's space this frame: what PhysX's world getters give the sampler.
 #[derive(Clone, Copy, Debug)]
@@ -250,8 +251,9 @@ pub(crate) struct Particle {
     spin: f32,
     angle: f32,
     frame: f32,
-    /// Its axes where its facing fixes them at birth (BillboardToEmitterZ).
-    axes: (Vec3, Vec3),
+    /// Its axes A and B and their normal (+0x40, +0x50, +0x60): set at its birth (`InitOrientation` 0x0057C520) and each
+    /// step (`UpdateOrientation` 0x0057C7B0) by its facing; a mesh particle's A is its roll axis (`InitRoll` 0x005AC9A0).
+    axes: Axes,
 }
 
 /// An emitter as it runs: its particles, its live values, its place last step and now.
@@ -583,10 +585,10 @@ pub(crate) fn simulate_emitters(
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
     let eye = Eye {
-        at: eye_affine.translation.into(),
-        forward: eye_affine.transform_vector3(Vec3::NEG_Z).normalize_or_zero(),
-        up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero(),
-        right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero(),
+        at: Vec3::from(eye_affine.translation).to_array(),
+        forward: eye_affine.transform_vector3(Vec3::NEG_Z).normalize_or_zero().to_array(),
+        up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero().to_array(),
+        right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero().to_array(),
     };
     for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
@@ -746,7 +748,7 @@ pub(crate) fn simulate_emitters(
                 .copied()
                 .unwrap_or_default();
             sim.fade.update_distance_fade(real_step.min(MOST_STEP));
-            if at.distance_squared(eye.at) < reach * reach {
+            if at.distance_squared(Vec3::from_array(eye.at)) < reach * reach {
                 sim.fade.fade_in();
             } else {
                 sim.fade.fade_out();
@@ -772,7 +774,7 @@ pub(crate) fn simulate_emitters(
             // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
             // An emitter faded out is hidden until it is turned back in (node flag 0x400, UpdateDistanceFade 0x0053F070).
             let filled = if emit && !sim.fade.hidden && cut > 0.0 {
-                fill(sim, emitter, &eye, at, effect.scale, opacity, tangents, budget, meshes)
+                fill(sim, emitter, at, effect.scale, opacity, tangents, budget, meshes)
             } else {
                 None
             };
@@ -1003,6 +1005,7 @@ mod tests {
             b: Vec3::new(x, 0.0, 0.0),
             radius: 1.0,
             half: Vec3::ZERO,
+            axes: Mat3::IDENTITY,
             volume: 1.0,
         }
     }
@@ -1514,7 +1517,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
-            &crate::render::vfx::emitter::fill::Eye::default(),
+            &Eye::default(),
         );
         assert!(sim.armed);
         step_emitter(
@@ -1531,7 +1534,7 @@ mod tests {
             None,
             1.0,
             &mut Lcg::default(),
-            &crate::render::vfx::emitter::fill::Eye::default(),
+            &Eye::default(),
         );
         assert!(!sim.armed);
     }
@@ -1653,7 +1656,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: (Vec3::X, Vec3::Y),
+                axes: paragon_core::particle_orientation::WORLD_AXES,
             });
             let a = Affine3A::IDENTITY;
             presimulate_emitter(
@@ -1703,7 +1706,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: (Vec3::X, Vec3::Y),
+                axes: paragon_core::particle_orientation::WORLD_AXES,
             });
             let a = Affine3A::IDENTITY;
             presimulate_emitter(
@@ -1807,7 +1810,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::X, Vec3::Y),
+            axes: paragon_core::particle_orientation::WORLD_AXES,
         });
         let frame = UpdateInput {
             chunky: true,
@@ -2015,7 +2018,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: (Vec3::X, Vec3::Y),
+                axes: paragon_core::particle_orientation::WORLD_AXES,
             });
             let frame = UpdateInput {
                 seen,

@@ -59,6 +59,7 @@ pub mod movement;
 pub mod msvc_sort;
 pub mod multi_move;
 pub mod object_node;
+pub mod particle_orientation;
 pub mod particle_pull;
 mod party;
 pub mod performing;

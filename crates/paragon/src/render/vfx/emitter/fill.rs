@@ -63,15 +63,6 @@ impl QuadBudget {
     }
 }
 
-/// The camera in the level's space: its place, forward, up and right.
-#[derive(Default)]
-pub(crate) struct Eye {
-    pub(crate) at: Vec3,
-    pub(crate) forward: Vec3,
-    pub(crate) up: Vec3,
-    pub(crate) right: Vec3,
-}
-
 /// `EvaluateAgeMap` (0x005607C0): the age map at a share of life, linear between keys, flat beyond the ends. The first key
 /// whose time is past `t` (0x0056081A: `t < key.time`) is the upper one; none past `t` gives the last key (0x00560837),
 /// and the first key past `t` gives key 0 (0x0056082D). Between two keys the factor is `(t - lower.time) * upper.inverse_gap`
@@ -102,39 +93,10 @@ pub(crate) fn evaluate_age_map(keys: &[daolib_sys::AgeKey], t: f32) -> (Vec4, f3
     }
 }
 
-/// A particle's axes A and B by the emitter's facing (`OrientationBehaviour`, 0x0057C7B0). Facings 3 and 4 are
-/// UpdateOrientation's (0x0057C7B0) with no spin: -D crossed with P - eye, unturned. A newborn's own axes from
-/// InitOrientation (0x0057C641-0x0057C737: facing 3 crossed with the eye's forward, both turned by the angle) are not
-/// kept, so they are not drawn on the frame of its birth.
-pub(crate) fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
-    match emitter.orientation_behavior {
-        // Screen-aligned: A = -up, B = right, turned about -forward by the angle.
-        0 => {
-            let turn = Quat::from_axis_angle(-eye.forward, p.angle);
-            (turn * -eye.up, turn * eye.right)
-        }
-        // Flat to the emitter's Z at its birth, or the world's: spun about that Z (a ribbon's
-        // joint has no axes set at birth, so it has no width so).
-        1 | 2 => {
-            let (a, b) = if emitter.orientation_behavior == 1 || is_ribbon(emitter) {
-                p.axes
-            } else {
-                (Vec3::X, Vec3::Y)
-            };
-            let normal = a.cross(b).normalize_or(Vec3::Z);
-            let turn = Quat::from_axis_angle(normal, p.angle);
-            (turn * a, turn * b)
-        }
-        // Along its velocity, or the world's Z: A = -D, B = normalize(-D x (P - eye)).
-        _ => {
-            let d = if emitter.orientation_behavior == 3 {
-                p.velocity.normalize_or(Vec3::Z)
-            } else {
-                Vec3::Z
-            };
-            (-d, (-d).cross(p.position - eye.at).normalize_or(Vec3::X))
-        }
-    }
+/// A particle's axes A and B (+0x40, +0x50), as its birth and its steps left them (`InitOrientation` 0x0057C520,
+/// `UpdateOrientation` 0x0057C7B0).
+fn axes_of(p: &Particle) -> (Vec3, Vec3) {
+    (Vec3::from_array(p.axes.a), Vec3::from_array(p.axes.b))
 }
 
 /// An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age
@@ -146,7 +108,6 @@ pub(crate) fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3
 pub(crate) fn fill(
     sim: &EmitterSim,
     emitter: &Emitter,
-    eye: &Eye,
     emitter_at: Vec3,
     scale: f32,
     opacity: f32,
@@ -159,9 +120,9 @@ pub(crate) fn fill(
     }
     let mut mesh = meshes.get_mut(&sim.mesh)?;
     let mut quads = if is_ribbon(emitter) {
-        ribbon_quads(sim, emitter, eye, emitter_at, opacity)
+        ribbon_quads(sim, emitter, emitter_at, opacity)
     } else {
-        sprite_quads(sim, emitter, eye, scale, opacity, tangents)
+        sprite_quads(sim, emitter, scale, opacity, tangents)
     };
     // The pool's grant (0x00562570): the first so many particles; a refusal draws nothing this frame. A ribbon's are the
     // 32-byte pool's whatever its material (0x00585234).
@@ -229,14 +190,7 @@ struct Corner {
 ///
 /// A material with tangents takes the 68-byte fill (0x00550D80): no object's scale, TEXCOORD0.w 1.0 (0x00550EEE), and each
 /// vertex the particle's raw axes: TANGENT axis A (+0x40), BINORMAL axis B (+0x50), NORMAL the facing (+0x60).
-fn sprite_quads(
-    sim: &EmitterSim,
-    emitter: &Emitter,
-    eye: &Eye,
-    scale: f32,
-    opacity: f32,
-    tangents: bool,
-) -> Vec<[Corner; 4]> {
+fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f32, tangents: bool) -> Vec<[Corner; 4]> {
     let live = &sim.live;
     sim.particles
         .iter()
@@ -249,7 +203,7 @@ fn sprite_quads(
             // The object's scale twice, as read (0x00550B0A), for the 32-byte fill alone.
             let object = if tangents { 1.0 } else { scale * scale };
             let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
-            let (axis_a, axis_b) = axes_of(emitter, p, eye);
+            let (axis_a, axis_b) = axes_of(p);
             let (a, b) = (axis_a * sa, axis_b * sb);
             let pc = p.position;
             let normal = axis_a.cross(axis_b).normalize_or(Vec3::Z);
@@ -285,7 +239,7 @@ fn sprite_quads(
 /// colour is faded by the emitter and clamped; the later ones, which the engine leaves to wrap
 /// in their bytes above 1, are clamped here (a departure: the wrap is a fault). The object's
 /// scale isn't applied.
-fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3, opacity: f32) -> Vec<[Corner; 4]> {
+fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opacity: f32) -> Vec<[Corner; 4]> {
     let live = &sim.live;
     let count = sim.particles.len();
     let Some(ribbon) = sim.ribbon else {
@@ -305,7 +259,7 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
             sy * live.scale_y * p.size,
         )
     };
-    let axis_b = |p: &Particle| axes_of(emitter, p, eye).1;
+    let axis_b = |p: &Particle| axes_of(p).1;
     let first = &sim.particles[0];
     let (_, mut sy) = sample(first);
     let (raw, _, _) = evaluate_age_map(&emitter.age_map, life_share(first));
@@ -384,19 +338,9 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame,
-            axes: (Vec3::X, Vec3::Y),
+            axes: paragon_core::particle_orientation::WORLD_AXES,
         }
     }
-
-    fn eye() -> Eye {
-        Eye {
-            at: Vec3::new(0.0, 0.0, 10.0),
-            forward: Vec3::NEG_Z,
-            up: Vec3::Y,
-            right: Vec3::X,
-        }
-    }
-
     /// What the fill wrote: positions, uvs, frames (TEXCOORD0.zw) and colours, by vertex; None where it filled nothing.
     struct Filled {
         positions: Vec<[f32; 3]>,
@@ -426,17 +370,7 @@ mod tests {
         sim.live = Live::of(emitter);
         sim.mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
         sim.particles = particles;
-        fill(
-            &sim,
-            emitter,
-            &eye(),
-            Vec3::ZERO,
-            scale,
-            opacity,
-            tangents,
-            budget,
-            &mut meshes,
-        )?;
+        fill(&sim, emitter, Vec3::ZERO, scale, opacity, tangents, budget, &mut meshes)?;
         let mesh = meshes.get(&sim.mesh).unwrap();
         let read3 = |id| match mesh.attribute(id) {
             Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
@@ -593,7 +527,11 @@ mod tests {
     fn fill_quads_tangent_vertex_carries_the_particles_axes() {
         let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
         let mut p = particle(Vec3::ZERO, 1.0, 0.0);
-        p.axes = (Vec3::Y, Vec3::Z);
+        p.axes = paragon_core::particle_orientation::Axes {
+            a: Vec3::Y.to_array(),
+            b: Vec3::Z.to_array(),
+            normal: Vec3::Y.cross(Vec3::Z).to_array(),
+        };
         let filled = tangent_fill(&emitter, vec![p], 1.0, 1.0).unwrap();
         for t in filled.tangents {
             assert_eq!(t[..3], [0.0, 1.0, 0.0]);
@@ -856,7 +794,8 @@ mod tests {
         assert_eq!(budget.allocate(1, 200), Some(200 * share / 100));
     }
 
-    /// A newborn particle at `at`, moving with `velocity`, its angle `angle` and its node's turned unit x and y `axes`.
+    /// A newborn particle at `at`, moving with `velocity`, its angle `angle` and its node's turned unit x and y `axes`
+    /// (their cross the node's z), held in its A and B until InitOrientation sets them.
     fn newborn(at: Vec3, velocity: Vec3, angle: f32, axes: (Vec3, Vec3)) -> Particle {
         Particle {
             position: at,
@@ -868,8 +807,42 @@ mod tests {
             spin: 0.0,
             angle,
             frame: 0.0,
-            axes,
+            axes: paragon_core::particle_orientation::Axes {
+                a: axes.0.to_array(),
+                b: axes.1.to_array(),
+                normal: axes.0.cross(axes.1).to_array(),
+            },
         }
+    }
+
+    /// The camera in the level's space: its place, forward, up and right.
+    struct Eye {
+        at: Vec3,
+        forward: Vec3,
+        up: Vec3,
+        right: Vec3,
+    }
+
+    /// The A and B InitOrientation (0x0057C520) gives the newborn `p` by the emitter's facing.
+    fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
+        let eye = paragon_core::particle_orientation::Eye {
+            at: eye.at.to_array(),
+            forward: eye.forward.to_array(),
+            up: eye.up.to_array(),
+            right: eye.right.to_array(),
+        };
+        let node = [p.axes.a, p.axes.b, p.axes.normal];
+        let mut axes = p.axes;
+        paragon_core::particle_orientation::sprite_particle_init_orientation(
+            emitter.orientation_behavior,
+            &eye,
+            p.position.to_array(),
+            p.velocity.to_array(),
+            node,
+            p.angle,
+            &mut axes,
+        );
+        (Vec3::from_array(axes.a), Vec3::from_array(axes.b))
     }
 
     fn facing(orientation_behavior: u32) -> Emitter {
@@ -897,6 +870,11 @@ mod tests {
             axis.to_array(),
             angle,
         ))
+    }
+
+    /// `Vector3::NormalizedPair` (0x0057BDF0): each of the two scaled to unit length.
+    fn pair(a: Vec3, b: Vec3) -> (Vec3, Vec3) {
+        (a.normalize(), b.normalize())
     }
 
     fn assert_near(got: Vec3, want: Vec3, what: &str) {
@@ -932,6 +910,34 @@ mod tests {
         let (a, b) = axes_of(&facing(2), &p, &birth_eye());
         assert_near(a, turned(Vec3::X, Vec3::Z, -1.1), "A");
         assert_near(b, turned(Vec3::Y, Vec3::Z, -1.1), "B");
+    }
+
+    /// Facing 3 (0x0057C641-0x0057C737): (A, B) = NormalizedPair(-v, (-v) x forward (+0x10)), N = A x B, A and B turned
+    /// about N by the angle.
+    #[test]
+    fn a_velocity_facing_newborn_crosses_minus_its_velocity_with_the_forward() {
+        let e = birth_eye();
+        let v = Vec3::new(0.0, 0.0, 3.0);
+        // Off the eye's line: the forward, not the way to the eye, is what is crossed.
+        let p = newborn(Vec3::new(4.0, 2.0, 2.0), v, 0.6, (Vec3::ZERO, Vec3::ZERO));
+        let (a0, b0) = pair(-v, (-v).cross(e.forward));
+        let n = a0.cross(b0);
+        let (a, b) = axes_of(&facing(3), &p, &e);
+        assert_near(a, turned(a0, n, 0.6), "A");
+        assert_near(b, turned(b0, n, 0.6), "B");
+    }
+
+    /// Facing 4 (0x0057C6B2-0x0057C737): (A, B) = NormalizedPair(-Z, (-Z) x (P - eye)), N = A x B, A and B turned about N.
+    #[test]
+    fn a_world_z_axis_newborn_crosses_minus_z_with_the_way_from_the_eye() {
+        let e = birth_eye();
+        let at = Vec3::new(4.0, 2.0, 2.0);
+        let p = newborn(at, Vec3::X, 0.9, (Vec3::ZERO, Vec3::ZERO));
+        let (a0, b0) = pair(Vec3::NEG_Z, Vec3::NEG_Z.cross(at - e.at));
+        let n = a0.cross(b0);
+        let (a, b) = axes_of(&facing(4), &p, &e);
+        assert_near(a, turned(a0, n, 0.9), "A");
+        assert_near(b, turned(b0, n, 0.9), "B");
     }
 
     /// The turn is skipped only for an angle of exactly 0 (`TEST AH, 0x44` / `JNP` at 0x0057C748): a NaN turns, and

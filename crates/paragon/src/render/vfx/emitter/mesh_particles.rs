@@ -71,7 +71,7 @@ pub(crate) fn draw_mesh_particles(
         if let Some(mut m) = materials.get_mut(material) {
             m.params.external_colour = colour;
         }
-        let [x, y, z, w] = get_orientation(p.velocity.to_array(), up, p.axes.0.to_array(), p.angle).to_array();
+        let [x, y, z, w] = get_orientation(p.velocity.to_array(), up, p.axes.a, p.angle).to_array();
         let turn = Quat::from_xyzw(x, y, z, w);
         commands.entity(*slot).try_insert((
             Visibility::Inherited,

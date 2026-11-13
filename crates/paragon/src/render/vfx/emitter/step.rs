@@ -3,13 +3,14 @@
 //! spheres here (0x00554080, 0x00554220).
 
 use crate::render::vfx::emitter::birth::{birth, sample_shape};
-use crate::render::vfx::emitter::fill::{Eye, axes_of, evaluate_age_map};
+use crate::render::vfx::emitter::fill::evaluate_age_map;
 use crate::render::vfx::emitter::splats::{spawn_splat, update_splats};
 use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, life_share};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
 use paragon_core::emitter::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
+use paragon_core::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
 use paragon_core::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
@@ -185,6 +186,23 @@ pub(crate) fn step_emitter_over(
         0.0
     };
     let mut landed: Vec<Vec3> = Vec::new();
+    // A sprite's facing after its step (`UpdateOrientation` 0x0057C7B0, from the three sprite updates 0x005528E0,
+    // 0x005523E0 and 0x00584C20): after the spin and angle, by the step's turn 2 pi * spin * dt. A mesh particle's is its
+    // own (MeshParticle::Update 0x005AC5E0).
+    let sprite = emitter.mesh_particle_model.is_empty();
+    let orient = |p: &mut Particle| {
+        if sprite {
+            sprite_particle_update_orientation(
+                emitter.orientation_behavior,
+                eye,
+                p.position.to_array(),
+                p.velocity.to_array(),
+                p.angle,
+                p.spin * h * std::f32::consts::TAU,
+                &mut p.axes,
+            );
+        }
+    };
     let mut moving = |p: &mut Particle, random: &mut Lcg| {
         // A physics particle is a PhysX sphere of its own (the emitter's Update 0x005534C0; CreatePhysicsActor 0x00554080, from
         // 0x005525B0): each frame the
@@ -240,6 +258,7 @@ pub(crate) fn step_emitter_over(
             }
             p.spin += live.spin_acceleration * h;
             p.angle += p.spin * h * std::f32::consts::TAU;
+            orient(p);
             return;
         }
         // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
@@ -275,23 +294,19 @@ pub(crate) fn step_emitter_over(
         // The velocity turned now and then by the movement spread, first in UpdateOrientation (0x0057C7B0), for a spread
         // other than 0 (ApplyMovementSpread 0x0057C340; a mesh particle's, the same motion: MeshParticle::Update 0x005AC5E0,
         // ApplyMovementSpread 0x005ACB00, UpdateSpinAndMovementSpread 0x005ACCE0). It turns about the particle's axes as
-        // its last orientation left them (before this step's spin): A then B; for a facing along its velocity or the
-        // world's Z, the facing (A x B, the fill's normal) then B; for any other facing, zero axes (0x0057C3C4).
-        // The exe reads the axes it stored (+0x40, +0x50, +0x60), which the particle here does not keep: they are worked
-        // out as the fill does, from this frame's eye where the exe's are its last update's, and the facing as A x B
-        // now where the exe's +0x60 is A x B at the birth (InitOrientation 0x0057C520), turned only while it spins
-        // (0x0057C9E7-0x0057CA3D). Storing them is UpdateOrientation's port (0x0057C7B0).
+        // its last orientation left them (+0x40, +0x50, +0x60, before this step's spin): A then B; for a facing along its
+        // velocity or the world's Z, its normal then B; for any other facing, zero axes (0x0057C3C4).
         if live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0 {
-            let (a, b) = axes_of(emitter, p, eye);
+            let Axes { a, b, normal } = p.axes;
             let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {
                 Some(SpreadAxis::A) => (a, b),
-                Some(SpreadAxis::Facing) => (a.cross(b).normalize_or(Vec3::Z), b),
-                None => (Vec3::ZERO, Vec3::ZERO),
+                Some(SpreadAxis::Facing) => (normal, b),
+                None => ([0.0; 3], [0.0; 3]),
             };
             p.velocity = Vec3::from(apply_movement_spread(
                 p.velocity.to_array(),
-                first.to_array(),
-                second.to_array(),
+                first,
+                second,
                 live.movement_delay,
                 live.movement_spread.to_array(),
                 h,
@@ -300,6 +315,7 @@ pub(crate) fn step_emitter_over(
         }
         p.spin += live.spin_acceleration * h;
         p.angle += p.spin * h * std::f32::consts::TAU;
+        orient(p);
     };
     // The splats age before the particles move (UpdateSplats 0x005411B0, the first call of 0x005523E0 and 0x005528E0): one
     // a particle leaves this step is not aged in it.
@@ -460,12 +476,13 @@ pub(crate) fn step_emitter_over(
             linked,
             target.filter(|_| emitter.spawn_direction_tracks_target),
             inherited,
+            eye,
             random,
         );
         // A mesh particle's roll axis, turned by the emitter's rotation at its birth (`InitRoll` 0x005AC9A0).
         if mesh {
             let rotation = now.to_scale_rotation_translation().1;
-            p.axes.0 = rotation * Vec3::from_array(emitter.mesh_roll_axis);
+            p.axes.a = (rotation * Vec3::from_array(emitter.mesh_roll_axis)).to_array();
         }
         sim.particles.push(p);
     }
@@ -532,7 +549,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::X, Vec3::Y),
+            axes: paragon_core::particle_orientation::WORLD_AXES,
         };
         // max(2, 3) x 0.5 x 2: the scale once, not 3 x 0.5 x 4.
         assert_eq!(set_actor_radius(&emitter.age_map, &live, &p, 2.0), 3.0);
@@ -565,7 +582,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::X, Vec3::Y),
+            axes: paragon_core::particle_orientation::WORLD_AXES,
         };
         // max(2 x 3, 4 x 1), the object's scale of 5 not taken.
         assert_eq!(actor_radius_scale(true, 5.0), 1.0);
@@ -579,10 +596,10 @@ mod tests {
 
     /// Fixture: a camera at the origin looking along -y, z up.
     const EYE: Eye = Eye {
-        at: Vec3::ZERO,
-        forward: Vec3::NEG_Y,
-        up: Vec3::Z,
-        right: Vec3::X,
+        at: [0.0, 0.0, 0.0],
+        forward: [0.0, -1.0, 0.0],
+        up: [0.0, 0.0, 1.0],
+        right: [1.0, 0.0, 0.0],
     };
 
     #[test]
@@ -602,7 +619,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::ZERO, Vec3::ZERO),
+            axes: Axes::default(),
         };
         let mut sim = EmitterSim::bare(&emitter);
         // The middle one dies (0.6 of a 0.5 s life); the oldest, alive, goes with it.
@@ -764,7 +781,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::ZERO, Vec3::ZERO),
+            axes: Axes::default(),
         };
         let mut sim = EmitterSim::bare(&emitter);
         // 2 m from the target: pulled at 2 x (1 - 2/4) = 1 m/s; 5 m off: out of reach; 0.05 m off and moving
@@ -804,7 +821,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::X, Vec3::Y),
+            axes: paragon_core::particle_orientation::WORLD_AXES,
         }
     }
 
@@ -998,6 +1015,7 @@ mod tests {
                 b: Vec3::new(5.0, 5.0, 5.0),
                 radius: 0.0,
                 half: Vec3::ZERO,
+                axes: Mat3::IDENTITY,
                 volume,
             })
             .collect();
@@ -1682,12 +1700,16 @@ mod tests {
     #[test]
     fn init_roll_turns_the_roll_axis_by_the_emitters_rotation() {
         let (p, _) = born_once([1.0, 0.0, 0.0], "spark", Affine3A::IDENTITY);
-        assert_eq!(p.axes.0, Vec3::X);
+        assert_eq!(Vec3::from_array(p.axes.a), Vec3::X);
         let quarter = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let (p, _) = born_once([1.0, 0.0, 0.0], "spark", quarter);
-        assert!((p.axes.0 - Vec3::Y).length() < 1e-5, "{:?}", p.axes.0);
+        assert!((Vec3::from_array(p.axes.a) - Vec3::Y).length() < 1e-5, "{:?}", p.axes.a);
         let (p, _) = born_once([2.0, 0.0, 0.0], "spark", quarter);
-        assert!((p.axes.0 - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5, "{:?}", p.axes.0);
+        assert!(
+            (Vec3::from_array(p.axes.a) - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5,
+            "{:?}",
+            p.axes.a
+        );
     }
 
     /// `MeshParticle::InitRoll` 0x005AC9A0: turning the axis draws nothing; a mesh particle's birth takes the same draws
@@ -1712,7 +1734,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::ZERO, Vec3::ZERO),
+            axes: paragon_core::particle_orientation::Axes::default(),
         }
     }
 
@@ -2001,7 +2023,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::ZERO, Vec3::ZERO),
+            axes: paragon_core::particle_orientation::Axes::default(),
         };
         let a = Affine3A::IDENTITY;
         let run = |alive_count: usize| {
@@ -2059,7 +2081,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: (Vec3::ZERO, Vec3::ZERO),
+            axes: paragon_core::particle_orientation::Axes::default(),
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.armed = true;
@@ -2483,6 +2505,7 @@ mod tests {
             b: Vec3::new(x, 0.0, 0.0),
             radius: 0.0,
             half: Vec3::ZERO,
+            axes: Mat3::IDENTITY,
             volume,
         }
     }
@@ -2720,7 +2743,7 @@ mod tests {
     fn apply_movement_spread_turns_about_the_particles_axes_by_its_facing() {
         let mut flat = sprite(0.01, 0.0, 0.0);
         flat.velocity = Vec3::new(0.0, 0.0, 1.0);
-        flat.axes = (Vec3::X, Vec3::Y);
+        flat.axes = paragon_core::particle_orientation::WORLD_AXES;
         // Flat to its birth axes: A = X, B = Y.
         let (got, expected) = spread_against(&spreading(1), flat, Vec3::X, Vec3::Y);
         assert_eq!(got, expected);
@@ -2750,7 +2773,7 @@ mod tests {
     fn update_orientation_spreads_only_with_a_spread_and_before_the_spin() {
         let mut p = sprite(0.01, 0.0, 0.0);
         p.velocity = Vec3::new(0.0, 0.0, 1.0);
-        p.axes = (Vec3::X, Vec3::Y);
+        p.axes = paragon_core::particle_orientation::WORLD_AXES;
         let still = Emitter {
             movement_spread_x: 0.0,
             movement_spread_y: 0.0,
@@ -2922,7 +2945,7 @@ mod tests {
         };
         let mut older = sprite(0.01, 0.0, 0.0);
         older.velocity = Vec3::new(0.0, 0.0, 1.0);
-        older.axes = (Vec3::X, Vec3::Y);
+        older.axes = paragon_core::particle_orientation::WORLD_AXES;
         let mut younger = older;
         younger.inv_life = 0.02;
         younger.velocity = Vec3::new(1.0, 0.0, 0.0);
@@ -3016,5 +3039,138 @@ mod tests {
         );
         assert!(sim.particles.is_empty());
         assert_eq!(random.0, Lcg::default().0, "no draw");
+    }
+
+    /// One live sprite moving up along z, spinning `spin`, its axes the world's x, y and z.
+    fn spinner(spin: f32) -> Particle {
+        Particle {
+            position: Vec3::new(4.0, 2.0, 2.0),
+            velocity: Vec3::Z,
+            body: Vec3::Z,
+            age: 0.0,
+            inv_life: 0.1,
+            size: 1.0,
+            spin,
+            angle: 0.0,
+            frame: 0.0,
+            axes: Axes {
+                a: [1.0, 0.0, 0.0],
+                b: [0.0, 1.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+            },
+        }
+    }
+
+    /// One 0.1 s step of `emitter` (no births) over `p`: the particle after, and the stream.
+    fn one_step(emitter: &Emitter, p: Particle) -> (Particle, Lcg) {
+        let mut sim = EmitterSim::bare(emitter);
+        sim.particles = vec![p];
+        let a = Affine3A::IDENTITY;
+        let eye = Eye {
+            at: [1.0, -5.0, 2.0],
+            forward: [0.0, 1.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            right: [1.0, 0.0, 0.0],
+        };
+        let mut random = Lcg::default();
+        step_emitter(
+            &mut sim,
+            emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut random,
+            &eye,
+        );
+        (sim.particles[0], random)
+    }
+
+    /// UpdateOrientation calls ApplyMovementSpread (0x0057C340) only with a spread in x or y (0x0057C7D6-0x0057C7E8):
+    /// with both 0, however often the delay asks, nothing is drawn; with one, its draws are.
+    #[test]
+    fn the_movement_spread_runs_only_with_a_spread_in_x_or_y() {
+        let mut emitter = Emitter {
+            life: 10.0,
+            inv_movement_spread_update_delay: 1000.0,
+            ..Emitter::default()
+        };
+        let (p, random) = one_step(&emitter, spinner(0.0));
+        assert_eq!(random.0, Lcg::default().0, "no draw");
+        assert_eq!(p.velocity, Vec3::Z);
+        emitter.movement_spread_y = 30.0;
+        let (p, random) = one_step(&emitter, spinner(0.0));
+        assert_ne!(random.0, Lcg::default().0, "the spread draws");
+        assert_ne!(p.velocity, Vec3::Z);
+    }
+
+    /// The spread runs first (0x0057C7F2, before the facing at 0x0057C82D): facing 3's A is minus the velocity the spread
+    /// has turned.
+    #[test]
+    fn the_spread_turns_the_velocity_before_facing_3_reads_it() {
+        let emitter = Emitter {
+            life: 10.0,
+            orientation_behavior: 3,
+            inv_movement_spread_update_delay: 1000.0,
+            movement_spread_x: 60.0,
+            movement_spread_y: 60.0,
+            ..Emitter::default()
+        };
+        let (p, _) = one_step(&emitter, spinner(0.0));
+        assert!(p.velocity.distance(Vec3::Z) > 1e-3, "turned: {}", p.velocity);
+        let a = Vec3::from_array(p.axes.a);
+        assert!(a.distance(-p.velocity.normalize()) < 1e-5, "{a} against {}", p.velocity);
+    }
+
+    /// The spin grows by RotationalAcceleration * dt (0x0057C7FC-0x0057C80E), and the angle by 2 pi * the new spin * dt
+    /// (0x0057C811-0x0057C82A), for every facing, one above 4 too, whose axes are left.
+    #[test]
+    fn the_spin_takes_its_acceleration_before_the_angle_grows() {
+        for facing in [0, 2, 5] {
+            let emitter = Emitter {
+                life: 10.0,
+                orientation_behavior: facing,
+                rotational_acceleration: 2.0,
+                ..Emitter::default()
+            };
+            let (p, _) = one_step(&emitter, spinner(1.0));
+            assert!((p.spin - 1.2).abs() < 1e-6, "facing {facing}: {}", p.spin);
+            assert!(
+                (p.angle - 1.2 * 0.1 * std::f32::consts::TAU).abs() < 1e-5,
+                "facing {facing}: {}",
+                p.angle
+            );
+            if facing == 5 {
+                assert_eq!(p.axes, spinner(1.0).axes);
+            }
+        }
+        let still = Emitter {
+            life: 10.0,
+            ..Emitter::default()
+        };
+        let (p, _) = one_step(&still, spinner(1.0));
+        assert_eq!(p.spin, 1.0, "no acceleration, no change");
+    }
+
+    /// The step's turn is 2 pi * spin * dt about the normal set at birth (0x0057C916): facing 2's A after one step lies
+    /// that far round from +x.
+    #[test]
+    fn a_facing_2_sprite_turns_by_its_step_about_its_normal() {
+        let emitter = Emitter {
+            life: 10.0,
+            orientation_behavior: 2,
+            ..Emitter::default()
+        };
+        let (p, _) = one_step(&emitter, spinner(0.5));
+        let turn = 0.5 * 0.1 * std::f32::consts::TAU;
+        let a = Vec3::from_array(p.axes.a);
+        assert!(a.distance(Vec3::new(turn.cos(), turn.sin(), 0.0)) < 1e-5, "{a}");
+        assert_eq!(p.axes.normal, [0.0, 0.0, 1.0]);
     }
 }
