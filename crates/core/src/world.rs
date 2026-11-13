@@ -4800,6 +4800,52 @@ mod tests {
         assert!(!w.hostile(1, 2));
     }
 
+    /// `Stub::ClearByte_0x84` (0x007CD350), called by `GameMode::OnPausedChanged` (0x006946E0) on the module's tutorial
+    /// control (+0x498) as the game goes on, clears the control's +0x84: it no longer holds the pause.
+    #[test]
+    fn clear_byte_0x84_0x007cd350_clears_the_tutorial_controls_pause_on_an_unpause() {
+        let mut w = World::default();
+        w.set_paused(true);
+        w.interface.tutorials.paused = true;
+        assert!(w.set_paused(false));
+        assert!(!w.paused());
+        assert!(!w.interface.tutorials.paused);
+    }
+
+    /// The one byte +0x84 is written (0x007CD350) and nothing else of the control: its pages, `Enabled` (+0x74), the
+    /// `ShowTutorials` option and the training step it waits on are as they were.
+    #[test]
+    fn clear_byte_0x84_0x007cd350_writes_nothing_else_of_the_control() {
+        let mut w = World::default();
+        w.set_paused(true);
+        w.interface.tutorials.paused = true;
+        w.interface.tutorials.enabled = false;
+        w.interface.tutorials.show = false;
+        let entries = w.interface.tutorials.entries.len();
+        assert!(w.set_paused(false));
+        assert!(!w.interface.tutorials.paused);
+        assert!(!w.interface.tutorials.enabled);
+        assert!(!w.interface.tutorials.show);
+        assert_eq!(w.interface.tutorials.entries.len(), entries);
+        assert!(w.interface.tutorials.waiting.is_none());
+        assert_eq!(w.interface.training_mode, 0);
+    }
+
+    /// `GameMode::OnPausedChanged` (0x006946E0) reaches it only when `paused` is false: a pause leaves the byte set, and
+    /// an unpause `SetPaused` refuses in a training mode (0x005D6780..0x005D67AF) never reaches the mode, so leaves it too.
+    #[test]
+    fn clear_byte_0x84_0x007cd350_is_reached_only_on_an_unpause() {
+        let mut w = World::default();
+        w.interface.tutorials.paused = true;
+        assert!(w.set_paused(true));
+        assert!(w.paused());
+        assert!(w.interface.tutorials.paused);
+        w.interface.training_mode = 1;
+        assert!(!w.set_paused(false));
+        assert!(w.paused());
+        assert!(w.interface.tutorials.paused);
+    }
+
     /// `HostilityRow::Load` (0x0064BD20) takes the row's group from 0x4043 (0x0064BD53) and adds every group of the list
     /// 0x4044 to it (`AddHostileGroup` at 0x0064BD80): each is hostile to the row's group, either way round.
     #[test]
