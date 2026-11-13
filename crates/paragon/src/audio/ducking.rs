@@ -60,12 +60,12 @@ fn parse(name: &str) -> Option<Order> {
     })
 }
 
+/// A duck's stage (+0x40; the exe's idle stage 0 is not kept: a duck is made and started at once).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
     Attack,
+    /// Held at the gain; the hold is counted only once the event has stopped.
     Hold,
-    /// The event has stopped: the hold counted down.
-    After,
     Release,
     /// Released (the exe's stage 4): over until the event starts again.
     Finished,
@@ -76,7 +76,13 @@ enum Stage {
 struct Envelope {
     order: Order,
     stage: Stage,
+    /// The stage's timer (+0x34).
     t: f32,
+    /// The event has stopped (+0x44): set by `SoundDuck::OnStop` (0x005B6230, called from `SoundEventInstance::OnStop`
+    /// at 0x005B9295), cleared by `OnStart`.
+    stopped: bool,
+    /// The gain it gives now (+0x38).
+    gain: f32,
 }
 
 impl Envelope {
@@ -85,57 +91,77 @@ impl Envelope {
             order,
             stage: Stage::Attack,
             t: 0.0,
+            stopped: false,
+            gain: 1.0,
         }
     }
 
     /// `SoundDuck::OnStart` (0x005B6240): the stopped flag is cleared and the timer zeroed unless it is attacking (0x005B624A); a
     /// release or a finished duck goes to the attack (0x005B6254, 0x005B6258, 0x005B625D), a hold stays a hold.
     fn on_start(&mut self) {
+        self.stopped = false;
         if self.stage != Stage::Attack {
             self.t = 0.0;
         }
         self.stage = match self.stage {
-            Stage::Attack => Stage::Attack,
-            Stage::Hold | Stage::After => Stage::Hold,
-            Stage::Release | Stage::Finished => Stage::Attack,
+            Stage::Attack | Stage::Release | Stage::Finished => Stage::Attack,
+            Stage::Hold => Stage::Hold,
         };
     }
 
-    /// Steps it by dt with the event playing or not; its gain now, or none once released.
+    /// Steps it by dt with the event playing or not (not playing: `SoundDuck::OnStop` 0x005B6230 has set the stopped
+    /// flag); its gain now, or none once released.
     fn step(&mut self, dt: f32, playing: bool) -> Option<f32> {
+        if !playing {
+            self.stopped = true;
+        }
+        self.update(dt);
+        (self.stage != Stage::Finished).then_some(self.gain)
+    }
+
+    /// `SoundDuck::Update` (0x005B6270): one step of the stage's timer, at most one change of stage, the timer zeroed by
+    /// each; true as the release ends.
+    /// - the attack (0x005B6327): gain 1 - (1 - G)·t/A; past the attack (t > A, 0x005B6363) it holds at G from 0;
+    /// - the hold (0x005B62EE): its timer runs only once the event has stopped; at the hold (t >= H, 0x005B6311) the
+    ///   release begins from 0, the gain still G;
+    /// - the release (0x005B628A): gain G + (1 - G)·t/R; past the release (t > R, 0x005B62CF) it is over at gain 1
+    ///   (0x005B62D8);
+    /// - over: nothing.
+    fn update(&mut self, dt: f32) -> bool {
         let o = &self.order;
-        self.t += dt;
-        if !playing && matches!(self.stage, Stage::Attack | Stage::Hold) {
-            // The hold is counted only after the event has stopped (+0x44).
-            self.stage = Stage::After;
-            self.t = 0.0;
-        }
-        loop {
-            match self.stage {
-                Stage::Attack if self.t >= o.attack => {
-                    self.t -= o.attack;
+        match self.stage {
+            Stage::Attack => {
+                self.t += dt;
+                self.gain = 1.0 - self.t * (1.0 - o.gain) / o.attack;
+                if o.attack < self.t {
                     self.stage = Stage::Hold;
+                    self.gain = o.gain;
+                    self.t = 0.0;
                 }
-                Stage::After if self.t >= o.hold => {
-                    self.t -= o.hold;
-                    self.stage = Stage::Release;
-                }
-                Stage::Release if self.t >= o.release => {
-                    self.stage = Stage::Finished;
-                    return None;
-                }
-                _ => break,
+                false
             }
+            Stage::Hold => {
+                if self.stopped {
+                    self.t += dt;
+                    if o.hold <= self.t {
+                        self.stage = Stage::Release;
+                        self.t = 0.0;
+                    }
+                }
+                false
+            }
+            Stage::Release => {
+                self.t += dt;
+                self.gain = o.gain + self.t * (1.0 - o.gain) / o.release;
+                if o.release < self.t {
+                    self.stage = Stage::Finished;
+                    self.gain = 1.0;
+                    return true;
+                }
+                false
+            }
+            Stage::Finished => false,
         }
-        if self.stage == Stage::Finished {
-            return None;
-        }
-        Some(match self.stage {
-            Stage::Attack => 1.0 - (1.0 - o.gain) * self.t / o.attack.max(f32::EPSILON),
-            Stage::Hold | Stage::After => o.gain,
-            Stage::Release => o.gain + (1.0 - o.gain) * self.t / o.release.max(f32::EPSILON),
-            Stage::Finished => 1.0,
-        })
     }
 }
 
@@ -296,17 +322,166 @@ mod tests {
         assert!(parse("#music:bhm_mage_end").is_none());
     }
 
+    /// An envelope of attack A, hold H, release R (seconds) down to gain G.
+    fn envelope(attack: f32, hold: f32, release: f32, gain: f32) -> Envelope {
+        Envelope::new(Order {
+            category: "music".into(),
+            attack,
+            hold,
+            release,
+            gain,
+        })
+    }
+
+    /// An envelope taken to its release's start (timer 0) by its own updates.
+    fn released(attack: f32, hold: f32, release: f32, gain: f32) -> Envelope {
+        let mut e = envelope(attack, hold, release, gain);
+        e.step(attack + 1.0, false);
+        e.step(hold + 1.0, false);
+        assert_eq!((e.stage, e.t), (Stage::Release, 0.0));
+        e
+    }
+
+    // 0x005B6327..0x005B634D: t += dt, gain = 1 - t·(1 - G)/A.
     #[test]
-    fn a_duck_attacks_holds_while_playing_then_after_its_hold_releases() {
-        let mut e = Envelope::new(parse("#duck:music,1000,500,1000,-60").unwrap());
-        assert!((e.step(0.5, true).unwrap() - 0.5).abs() < 1e-5);
-        assert_eq!(e.step(1.0, true), Some(0.0));
-        assert_eq!(e.step(10.0, true), Some(0.0));
-        // Stopped: the hold counts from now, then the release.
-        assert_eq!(e.step(0.25, false), Some(0.0));
-        assert_eq!(e.step(0.25, false), Some(0.0));
-        assert!((e.step(0.5, false).unwrap() - 0.25).abs() < 1e-5);
-        assert_eq!(e.step(0.8, false), None);
+    fn the_attack_lowers_the_gain_from_1_by_its_timer() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(0.25, true), Some(0.875));
+        assert_eq!(e.step(0.25, true), Some(0.75));
+        assert_eq!((e.stage, e.t), (Stage::Attack, 0.5));
+    }
+
+    // 0x005B635F..0x005B6366: the attack ends only when the timer is strictly past it.
+    #[test]
+    fn the_attack_ends_only_strictly_past_its_length() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(1.0, true), Some(0.5));
+        assert_eq!((e.stage, e.t), (Stage::Attack, 1.0));
+        e.step(0.25, true);
+        assert_eq!(e.stage, Stage::Hold);
+    }
+
+    // 0x005B6368..0x005B6380: into the hold at exactly G, the timer zeroed, nothing carried over, no further stage.
+    #[test]
+    fn the_attack_ends_into_the_hold_at_the_gain_from_0() {
+        let mut e = envelope(1.0, 0.0, 2.0, 0.5);
+        e.stopped = true;
+        // Far past the attack and a zero hold: still only the hold on this update.
+        assert!(!e.update(5.0));
+        assert_eq!((e.stage, e.t, e.gain), (Stage::Hold, 0.0, 0.5));
+    }
+
+    // 0x005B62EE..0x005B62F2: with the stopped flag clear the hold does nothing.
+    #[test]
+    fn the_hold_waits_while_the_event_plays() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(2.0, true);
+        for _ in 0..4 {
+            assert_eq!(e.step(10.0, true), Some(0.5));
+        }
+        assert_eq!((e.stage, e.t), (Stage::Hold, 0.0));
+    }
+
+    // 0x005B62F8..0x005B6322: stopped, the hold counts; at t >= H (equality too) the release begins from 0, gain still G.
+    #[test]
+    fn the_hold_counts_once_stopped_and_releases_at_its_length() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(2.0, true);
+        assert_eq!(e.step(0.25, false), Some(0.5));
+        assert_eq!((e.stage, e.t), (Stage::Hold, 0.25));
+        assert_eq!(e.step(0.25, false), Some(0.5));
+        assert_eq!((e.stage, e.t), (Stage::Release, 0.0));
+    }
+
+    // 0x005B6327 reads no stopped flag: a stop in the attack lets it end, then the hold counts from 0.
+    #[test]
+    fn a_stop_in_the_attack_does_not_cut_it_short() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(0.5, false), Some(0.75));
+        assert_eq!(e.stage, Stage::Attack);
+        assert_eq!(e.step(0.75, false), Some(0.5));
+        assert_eq!((e.stage, e.t), (Stage::Hold, 0.0));
+        e.step(0.25, false);
+        assert_eq!((e.stage, e.t), (Stage::Hold, 0.25));
+        e.step(0.25, false);
+        assert_eq!(e.stage, Stage::Release);
+    }
+
+    // 0x005B628A..0x005B62B5: t += dt, gain = G + t·(1 - G)/R.
+    #[test]
+    fn the_release_raises_the_gain_from_g_by_its_timer() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert_eq!(e.step(0.5, false), Some(0.625));
+        assert_eq!(e.step(1.0, false), Some(0.875));
+        assert_eq!((e.stage, e.t), (Stage::Release, 1.5));
+    }
+
+    // 0x005B62C5..0x005B62EB: over only strictly past the release, at gain 1, and that update alone returns true.
+    #[test]
+    fn the_release_ends_strictly_past_its_length_at_gain_1_returning_true() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert!(!e.update(2.0));
+        assert_eq!((e.stage, e.gain), (Stage::Release, 1.0));
+        assert!(e.update(0.25));
+        assert_eq!((e.stage, e.gain), (Stage::Finished, 1.0));
+        assert_eq!(e.step(0.0, false), None);
+    }
+
+    // 0x005B6322, 0x005B6380: the attack's and the hold's ends, and every other update, return false.
+    #[test]
+    fn only_the_release_end_returns_true() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.stopped = true;
+        assert!(!e.update(0.5));
+        assert!(!e.update(1.0)); // into the hold
+        assert_eq!(e.stage, Stage::Hold);
+        assert!(!e.update(0.25));
+        assert!(!e.update(0.25)); // into the release
+        assert_eq!(e.stage, Stage::Release);
+        assert!(!e.update(1.0));
+        assert!(e.update(1.5));
+    }
+
+    // 0x005B6284 → 0x005B6380: a finished duck does nothing.
+    #[test]
+    fn a_finished_duck_does_nothing() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert!(e.update(3.0));
+        let t = e.t;
+        for _ in 0..3 {
+            assert!(!e.update(5.0));
+            assert_eq!((e.stage, e.t, e.gain), (Stage::Finished, t, 1.0));
+            assert_eq!(e.step(5.0, false), None);
+        }
+    }
+
+    // 0x005B6363 (t > A), 0x005B6311 (t >= H), 0x005B62CF (t > R) with zero lengths.
+    #[test]
+    fn zero_lengths_pass_on_the_next_update() {
+        let mut e = envelope(0.0, 0.0, 0.0, 0.5);
+        assert_eq!(e.step(0.01, true), Some(0.5));
+        assert_eq!(e.stage, Stage::Hold);
+        // A zero hold: the stopped update with dt 0 starts the release.
+        assert_eq!(e.step(0.0, false), Some(0.5));
+        assert_eq!(e.stage, Stage::Release);
+        assert!(e.update(0.01));
+        assert_eq!(e.stage, Stage::Finished);
+    }
+
+    // OnStart 0x005B6240 then Update: from the release or the end the attack runs again from 0.
+    #[test]
+    fn a_restart_from_the_release_attacks_again_from_1() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        e.step(1.0, false);
+        e.on_start();
+        assert_eq!(e.step(0.5, true), Some(0.75));
+        assert_eq!((e.stage, e.t, e.stopped), (Stage::Attack, 0.5, false));
+        // Finished, then started: the same.
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        e.step(3.0, false);
+        assert_eq!(e.stage, Stage::Finished);
+        e.on_start();
+        assert_eq!(e.step(0.5, true), Some(0.75));
     }
 
     // SoundDuck::OnStart 0x005B6240: 0x005B624A the timer is kept in the attack and zeroed otherwise; 0x005B6254 a release,
@@ -328,7 +503,7 @@ mod tests {
         assert_eq!(e.step(0.0, true), Some(0.0));
         // In the hold after it stopped (the stopped flag set): the flag is cleared, so it holds while the event plays.
         e.step(0.25, false);
-        assert_eq!(e.stage, Stage::After);
+        assert!(e.stage == Stage::Hold && e.stopped);
         e.on_start();
         assert_eq!((e.stage, e.t), (Stage::Hold, 0.0));
         // In the release: the timer is zeroed and the attack begins again.
@@ -337,7 +512,8 @@ mod tests {
         assert_eq!(e.stage, Stage::Release);
         e.on_start();
         assert_eq!((e.stage, e.t), (Stage::Attack, 0.0));
-        // Finished: the attack again.
+        // Finished: the attack again (the attack, the hold and the release each take an update).
+        e.step(10.0, false);
         e.step(10.0, false);
         assert_eq!(e.step(10.0, false), None);
         assert_eq!(e.stage, Stage::Finished);
