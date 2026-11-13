@@ -558,6 +558,20 @@ mod tests {
         assert_eq!(planes(&app, camera), (0.25, 4000.0));
     }
 
+    /// `SceneCamera::SetNearFar` (0x00537780) forwards both planes to the inner camera's `SetNearFar` (slot +0x18,
+    /// 0x00465670) in order, near first, far second (0x00537783-0x00537797), neither clamped nor swapped, even a near past
+    /// the far: the planes read back and the camera's projection are exactly those passed.
+    #[test]
+    fn scene_camera_set_near_far_forwards_both_planes_in_order() {
+        let (mut app, camera) = clip_app();
+        for (near, far) in [(0.5, 300.0), (300.0, 0.5), (0.0, 0.0)] {
+            set_near_far(&mut app, near, far);
+            app.update();
+            assert_eq!(*app.world().resource::<SceneClip>(), SceneClip { near, far });
+            assert_eq!(planes(&app, camera), (near, far));
+        }
+    }
+
     /// `ICameraInternal::GetNear` (0x00465750, FLD [ECX+0x130]) through `SceneClip`.
     fn get_near(app: &App) -> f32 {
         app.world().resource::<SceneClip>().near
