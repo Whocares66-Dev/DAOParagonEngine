@@ -174,30 +174,41 @@ impl Smoother {
 
 /// A sine oscillation of `n` values, a phase apart by 2 pi / n (`Oscillation::Fill` 0x00A562B0).
 #[derive(Clone, Debug, Default)]
-struct Oscillation {
-    phase: f32,
-    values: Vec<f32>,
+pub struct Oscillation {
+    /// +0x0: the phase, advanced by each fill.
+    pub phase: f32,
+    /// +0x4 and +0x8: the values and their count.
+    pub values: Vec<f32>,
 }
 
 /// The exe's constant 0x00B593A8 (a double, 2 pi cut to a float's bits).
 const FULL_TURN: f64 = 6.283_185_005_187_988;
 
 impl Oscillation {
-    fn new(n: usize) -> Self {
+    /// An oscillation of `n` values, all 0, at phase 0.
+    pub fn new(n: usize) -> Self {
         Self {
             phase: 0.0,
             values: vec![0.0; n],
         }
     }
 
-    fn fill(&mut self, p: &OscillationParameters, dt: f32, t: f32) {
-        let amplitude = (p.high_amplitude - p.low_amplitude) * t + p.low_amplitude;
-        let speed = (p.high_speed - p.low_speed) * t + p.low_speed;
-        self.phase += speed * dt;
+    /// `Oscillation::Fill` 0x00A562B0: the amplitude and speed are the low ones toward the high by `t`, each a float
+    /// (0x00A562D0, 0x00A562E3); the phase takes speed * dt (0x00A562F5); value `i` is the float sine of the float
+    /// i * (2 pi / n) + phase (0x00A5632D, 0x00A5633A) times the amplitude (0x00A56361). Sums and products are the FPU's,
+    /// cut to a float where the exe stores them.
+    pub fn fill(&mut self, p: &OscillationParameters, dt: f32, t: f32) {
+        let t = f64::from(t);
+        let amplitude =
+            ((f64::from(p.high_amplitude) - f64::from(p.low_amplitude)) * t + f64::from(p.low_amplitude)) as f32;
+        let speed = ((f64::from(p.high_speed) - f64::from(p.low_speed)) * t + f64::from(p.low_speed)) as f32;
+        self.phase = (f64::from(speed) * f64::from(dt) + f64::from(self.phase)) as f32;
         let n = self.values.len();
-        let step = (FULL_TURN / n as f64) as f32;
+        let step = f64::from((FULL_TURN / n as f64) as f32);
+        let phase = f64::from(self.phase);
         for (i, v) in self.values.iter_mut().enumerate() {
-            *v = (i as f32 * step + self.phase).sin() * amplitude;
+            let angle = (i as f64 * step + phase) as f32;
+            *v = (f64::from(angle).sin() as f32) * amplitude;
         }
     }
 }
@@ -980,14 +991,136 @@ mod tests {
         }
     }
 
+    /// Amplitudes 1 to 3 and speeds 2 to 6, as the exe holds them (+0x0 low, +0x4 high amplitude; +0x8 low, +0xC high
+    /// speed).
+    const OSCILLATION: OscillationParameters = OscillationParameters {
+        low_amplitude: 1.0,
+        high_amplitude: 3.0,
+        low_speed: 2.0,
+        high_speed: 6.0,
+    };
+
+    /// `Oscillation::Fill` 0x00A562B0's low-to-high by `t` (0x00A562B5 to 0x00A562E3), a float.
+    fn toward(low: f32, high: f32, t: f32) -> f32 {
+        ((f64::from(high) - f64::from(low)) * f64::from(t) + f64::from(low)) as f32
+    }
+
+    /// Value `i` (0x00A5631B to 0x00A56365): the float sine of the float i * step + phase, times the amplitude.
+    fn oscillation_value(i: usize, n: usize, phase: f32, amplitude: f32) -> f32 {
+        let step = f64::from((FULL_TURN / n as f64) as f32);
+        let angle = (i as f64 * step + f64::from(phase)) as f32;
+        (f64::from(angle).sin() as f32) * amplitude
+    }
+
+    /// 0x00A562B5 to 0x00A562D0: the amplitude is (high - low) * t + low, a float; at phase 0 a quarter of four values
+    /// is a sine of 1, so value 1 is the amplitude itself.
     #[test]
-    fn an_oscillation_is_n_phases_of_a_sine() {
+    fn oscillation_fill_takes_the_amplitude_from_low_toward_high() {
+        for t in [0.0_f32, 0.3, 1.0, 1.7] {
+            let mut o = Oscillation::new(4);
+            o.fill(&OSCILLATION, 0.0, t);
+            assert_eq!(o.values[1], toward(1.0, 3.0, t), "t {t}");
+        }
+    }
+
+    /// 0x00A562D4 to 0x00A562F5: the speed is (high - low) * t + low, a float, and the phase takes speed * dt.
+    #[test]
+    fn oscillation_fill_takes_the_speed_from_low_toward_high() {
         let mut o = Oscillation::new(4);
-        o.fill(&OscillationParameters::new(1.0, 1.0, 3.0, 1.0), 0.0, 0.5);
-        // Amplitude 2 at t = 0.5, phase 0: sin(0), sin(pi/2), sin(pi), sin(3 pi / 2).
-        let want = [0.0, 2.0, 0.0, -2.0];
-        for (v, w) in o.values.iter().zip(want) {
-            assert!((v - w).abs() < 1e-4, "{v} {w}");
+        o.fill(&OSCILLATION, 0.5, 0.3);
+        let speed = toward(2.0, 6.0, 0.3);
+        assert_eq!(o.phase, (f64::from(speed) * 0.5) as f32);
+        let mut o = Oscillation::new(4);
+        o.fill(&OSCILLATION, 0.25, 1.0);
+        assert_eq!(o.phase, 1.5);
+    }
+
+    /// 0x00A562E7 to 0x00A562F5: the phase advances once a call, from where the last left it, with values or without.
+    #[test]
+    fn oscillation_fill_advances_the_phase_once_a_call() {
+        for n in [0, 1, 6] {
+            let mut o = Oscillation::new(n);
+            o.fill(&OSCILLATION, 0.5, 0.0);
+            assert_eq!(o.phase, 1.0, "{n} values");
+            o.fill(&OSCILLATION, 0.25, 1.0);
+            assert_eq!(o.phase, 2.5, "{n} values");
+            o.fill(&OSCILLATION, 0.1, 0.5);
+            let speed = toward(2.0, 6.0, 0.5);
+            assert_eq!(o.phase, (f64::from(speed) * 0.1 + 2.5) as f32, "{n} values");
+        }
+        assert!(Oscillation::new(0).values.is_empty());
+    }
+
+    /// 0x00A562F7 to 0x00A5630D: the values are FULL_TURN (0x00B593A8) over their count apart, that step a float.
+    #[test]
+    fn oscillation_fill_spaces_the_values_a_turn_over_the_count_apart() {
+        let flat = OscillationParameters {
+            low_amplitude: 1.0,
+            high_amplitude: 1.0,
+            ..OSCILLATION
+        };
+        for n in [1, 3, 7] {
+            let mut o = Oscillation::new(n);
+            o.fill(&flat, 0.0, 0.0);
+            let step = (FULL_TURN / n as f64) as f32;
+            for (i, v) in o.values.iter().enumerate() {
+                let angle = (i as f64 * f64::from(step)) as f32;
+                assert_eq!(*v, f64::from(angle).sin() as f32, "value {i} of {n}");
+            }
+        }
+        // Four values: sin 0, sin pi/2, sin pi, sin 3 pi/2.
+        let mut o = Oscillation::new(4);
+        o.fill(&flat, 0.0, 0.0);
+        for (v, w) in o.values.iter().zip([0.0, 1.0, 0.0, -1.0]) {
+            assert!((v - w).abs() < 1e-6, "{v} {w}");
+        }
+    }
+
+    /// 0x00A5631B to 0x00A56365: value i is the float sine of the float i * step + the phase just advanced, times the
+    /// amplitude.
+    #[test]
+    fn oscillation_fill_gives_the_sine_at_the_advanced_phase_times_the_amplitude() {
+        let mut o = Oscillation::new(5);
+        o.fill(&OSCILLATION, 0.2, 0.4);
+        o.fill(&OSCILLATION, 0.3, 0.7);
+        let amplitude = toward(1.0, 3.0, 0.7);
+        for (i, v) in o.values.iter().enumerate() {
+            assert_eq!(*v, oscillation_value(i, 5, o.phase, amplitude), "value {i}");
+        }
+        assert_ne!(o.values[0], 0.0, "the phase is the advanced one, not 0");
+    }
+
+    /// 0x00A56313 to 0x00A56367: every value is written each call; none of the last call's stays.
+    #[test]
+    fn oscillation_fill_overwrites_every_value() {
+        let mut o = Oscillation::new(6);
+        o.fill(&OSCILLATION, 0.4, 1.0);
+        assert!(o.values.iter().any(|v| *v != 0.0));
+        let silent = OscillationParameters {
+            low_amplitude: 0.0,
+            high_amplitude: 0.0,
+            ..OSCILLATION
+        };
+        o.fill(&silent, 0.4, 1.0);
+        assert!(o.values.iter().all(|v| *v == 0.0), "{:?}", o.values);
+    }
+
+    /// `WindInstance::Advance` 0x00A56BC0 fills the leaf rocking with the interval and the strength raised to the leaf
+    /// exponent: at full strength the high amplitude and speed, one value for each leaf angle.
+    #[test]
+    fn advance_fills_the_rocking_by_the_interval_and_the_leaf_strength() {
+        let area = AreaWind::from_values(&[1.0, 0.0, 1.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let parameters = WindParameters {
+            leaf_rocking: OSCILLATION,
+            ..WindParameters::text_defaults(&area)
+        };
+        let leaves = parameters.leaf_angles;
+        let mut wind = Wind::new(parameters, area.direction);
+        wind.advance(0.5, &mut no_rand, None);
+        let rock = wind.rock_angles();
+        assert_eq!(rock.len(), leaves);
+        for (i, v) in rock.iter().enumerate() {
+            assert_eq!(*v, oscillation_value(i, leaves, 3.0, 3.0), "leaf {i}");
         }
     }
 
