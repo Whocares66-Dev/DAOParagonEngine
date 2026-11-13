@@ -2337,6 +2337,21 @@ mod tests {
         assert_eq!(after.message_ids, before.message_ids);
     }
 
+    /// 0x00764C7A: the debug text is created as symbol 5, its kind 6 less one, each kind's Init rule; no floaty of another
+    /// kind is created as symbol 5 (stats 0, message 1, icon 2, action bar 3, arrow 4).
+    #[test]
+    fn debug_world_space_text_floaty_init_0x00764c60_symbol_5_is_the_debug_texts_alone() {
+        let mut layer = FloatyLayer::default();
+        for kind in KINDS {
+            layer.add_floaty(1, kind);
+        }
+        assert_eq!(layer.batch.create_symbols, [0, 1, 2, 3, 4]);
+        assert!(!layer.batch.create_symbols.contains(&5));
+        for kind in KINDS {
+            assert_eq!(kind.symbol(), kind as i32 - 1);
+        }
+    }
+
     /// The icon floaties of an owner, in id order.
     fn icons_of(layer: &FloatyLayer, owner: u32) -> Vec<u32> {
         layer
