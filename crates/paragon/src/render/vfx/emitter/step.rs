@@ -273,6 +273,10 @@ pub(crate) fn step_emitter_over(
         // ApplyMovementSpread 0x005ACB00, UpdateSpinAndMovementSpread 0x005ACCE0). It turns about the particle's axes as
         // its last orientation left them (before this step's spin): A then B; for a facing along its velocity or the
         // world's Z, the facing (A x B, the fill's normal) then B; for any other facing, zero axes (0x0057C3C4).
+        // The exe reads the axes it stored (+0x40, +0x50, +0x60), which the particle here does not keep: they are worked
+        // out as the fill does, from this frame's eye where the exe's are its last update's, and the facing as A x B
+        // now where the exe's +0x60 is A x B at the birth (InitOrientation 0x0057C520), turned only while it spins
+        // (0x0057C9E7-0x0057CA3D). Storing them is UpdateOrientation's port (0x0057C7B0).
         if live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0 {
             let (a, b) = axes_of(emitter, p, eye);
             let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {

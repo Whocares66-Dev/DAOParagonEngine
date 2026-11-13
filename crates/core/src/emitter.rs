@@ -165,7 +165,8 @@ pub fn register_physics(is_physics_emitter: bool, bounciness: f32, friction: f32
 }
 
 /// `GraphicsStructures::SpriteParticle::ApplyMovementSpread` (0x0057C340): a particle's velocity turned now and then.
-/// Each update draws `unit` (0 to 1); unless the delay times the step (a float) is below it, the velocity is turned
+/// Each update draws `unit` (0 to 1); only with the delay times the step (a float) at or above it (a NaN is neither,
+/// and leaves the velocity: the `FCOMPP`'s C0 at 0x0057C397-0x0057C39E) is the velocity turned
 /// about the particle's `first` axis by `signed * spread[0]`, then about its `second` by `signed * spread[1]`
 /// ([`rotate_about_axis`](crate::angle::rotate_about_axis), the axes as they are), each turn and its draw made only for
 /// a spread other than 0 (NaN included, 0x0057C3E5-0x0057C3ED, 0x0057C45B-0x0057C463). Each angle is the draw times the
@@ -180,8 +181,10 @@ pub fn apply_movement_spread(
     draws: &mut impl SpawnDraws,
 ) -> [f32; 3] {
     let chance = draws.unit();
-    // 0x0057C389-0x0057C39E: the delay's share of the step below the draw leaves the velocity alone.
-    if ((f64::from(delay) * f64::from(dt)) as f32) < chance {
+    // 0x0057C389-0x0057C39E: the delay's share of the step below the draw, or unordered with it, leaves the velocity
+    // alone.
+    let share = (f64::from(delay) * f64::from(dt)) as f32;
+    if share.partial_cmp(&chance).is_none_or(std::cmp::Ordering::is_lt) {
         return velocity;
     }
     let mut v = velocity;
@@ -679,6 +682,51 @@ mod tests {
             [0.0, 0.0, 1.0],
             [1.0, 0.0, 0.0],
             1.0,
+            [1.0, 1.0],
+            0.25,
+            &mut draws,
+        );
+        assert_eq!(v, [1.0, 2.0, 3.0]);
+        assert_eq!((draws.unit_made, draws.signed_made), (1, 0));
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C34C-0x0057C385): one unit draw a call, whether it turns or not, and
+    /// with both spreads 0 no other.
+    #[test]
+    fn apply_movement_spread_makes_one_unit_draw_a_call() {
+        for (delay, spread) in [(0.0, [1.0, 1.0]), (1.0, [1.0, 1.0]), (1.0, [0.0, 0.0])] {
+            let mut draws = Draws {
+                unit: vec![0.5],
+                signed: vec![0.25, 0.25],
+                ..Draws::default()
+            };
+            apply_movement_spread(
+                [1.0, 2.0, 3.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                delay,
+                spread,
+                1.0,
+                &mut draws,
+            );
+            assert_eq!(draws.unit_made, 1, "{delay} {spread:?}");
+        }
+    }
+
+    /// `ApplyMovementSpread` 0x0057C340 (0x0057C397-0x0057C39E): a NaN delay times dt is unordered with the draw, the
+    /// `FCOMPP`'s C0 set: the velocity is left, with no other draw.
+    #[test]
+    fn apply_movement_spread_with_a_nan_delay_leaves_the_velocity() {
+        let mut draws = Draws {
+            unit: vec![0.0],
+            signed: vec![1.0, 1.0],
+            ..Draws::default()
+        };
+        let v = apply_movement_spread(
+            [1.0, 2.0, 3.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            f32::NAN,
             [1.0, 1.0],
             0.25,
             &mut draws,
