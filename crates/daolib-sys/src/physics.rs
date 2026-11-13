@@ -43,7 +43,11 @@ pub struct PhysicsShape {
 /// (`mmh` empty for none): the first of its actors' groups masks that is not 0, 0 for none or for bytes that are no
 /// `.phy`. Each model node makes one actor of the shapes under it, children before their node
 /// (`ObjectNode::CreatePhysicsActors` 0x0055E310), and an actor's mask is the OR of its shapes' bits0
-/// (`PhysicsActor::GetGroupsMask` 0x0081E6C0). What the engine keeps at a placeable's +0x6D8.
+/// (`PhysicsActor::GetGroupsMask` 0x0081E6C0). What the engine keeps at a placeable's +0x6D8. The rule is the shim's
+/// `PhysicsObjectGroupsMask`, which [`crate::Collision::prop_own_mask`] answers from too. Left: the array's start and
+/// count read again and tested on every pass (0x008390A0-0x008390B1) and the default actor taken for an index past
+/// the count (0x008390BA), which the loop's own test (0x008390CF-0x008390D1) never lets happen. Not read: where the
+/// actor of a `.phy` node the model has not stands; those are asked after the model's, in the file's order.
 pub fn physics_object_get_groups_mask(phy: &[u8], mmh: &[u8]) -> u32 {
     unsafe { ffi::dl_physics_object_groups_mask(phy.as_ptr(), phy.len(), mmh.as_ptr(), mmh.len()) }
 }

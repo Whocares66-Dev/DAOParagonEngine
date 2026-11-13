@@ -1401,7 +1401,7 @@ fn placeables_of_mixed_masks(index: &Index, wanted: usize) -> Vec<(String, Vec<u
             let shapes = daolib_sys::physics_shapes(&phy);
             let primitive = shapes.iter().all(|s| s.kind != daolib_sys::ShapeKind::Other);
             let mixed = shapes.iter().any(|s| s.mask != shapes[0].mask);
-            let one_node = shapes.iter().all(|s| s.node.eq_ignore_ascii_case(&shapes[0].node));
+            let one_node = shapes.iter().all(|s| s.node == shapes[0].node);
             (!shapes.is_empty() && primitive && mixed && one_node).then_some((name, phy, shapes))
         })
         .take(wanted)
@@ -1449,8 +1449,8 @@ fn physics_actor_get_groups_mask_changes_no_shape() {
     );
 }
 
-/// The door's use of `PhysicsActor::GetGroupsMask` 0x0081E6C0: the OR of the shapes' own masks is kept at the
-/// placeable's +0x6D8, so a mask written over every shape after (`PhysicsActor::SetGroupsMask` 0x0081E5F0, an open
+/// The door's use of `PhysicsActor::GetGroupsMask` 0x0081E6C0: the one actor's OR of its shapes' own masks is kept at
+/// the placeable's +0x6D8, so a mask written over every shape after (`PhysicsActor::SetGroupsMask` 0x0081E5F0, an open
 /// door's 1) leaves the kept OR as it was, and writing that OR back makes the shapes met by it again.
 #[test]
 fn physics_actor_get_groups_mask_is_kept_across_a_written_mask() {
@@ -1503,8 +1503,8 @@ fn actor_order(nodes: &[daolib_sys::Node]) -> Vec<usize> {
     out
 }
 
-/// Placeables of the install whose shapes are all primitives under nodes their model has: one actor per node holding
-/// shapes, its mask the OR of their bits0 (`PhysicsActor::GetGroupsMask` 0x0081E6C0), in [`actor_order`].
+/// Placeables of the install whose shapes are all primitives, each under the one node of its name their model has: one
+/// actor per node holding shapes, its mask the OR of their bits0 (`PhysicsActor::GetGroupsMask` 0x0081E6C0), in [`actor_order`].
 fn placeables_by_actor(index: &Index) -> Vec<ActorMasks> {
     let mut names: Vec<String> = index
         .names()
@@ -1521,10 +1521,10 @@ fn placeables_by_actor(index: &Index) -> Vec<ActorMasks> {
             }
             let mmh = index.read(&name.replace(".phy", ".mmh")).ok()?;
             let nodes = Model::parse(&mmh).ok()?.nodes();
-            let held = |node: &daolib_sys::Node| shapes.iter().any(|s| s.node.eq_ignore_ascii_case(&node.name));
+            let held = |node: &daolib_sys::Node| shapes.iter().any(|s| s.node == node.name);
             if !shapes
                 .iter()
-                .all(|s| nodes.iter().any(|n| n.name.eq_ignore_ascii_case(&s.node)))
+                .all(|s| nodes.iter().filter(|n| n.name == s.node).count() == 1)
             {
                 return None;
             }
@@ -1532,12 +1532,7 @@ fn placeables_by_actor(index: &Index) -> Vec<ActorMasks> {
                 .into_iter()
                 .map(|at| &nodes[at])
                 .filter(|node| held(*node))
-                .map(|node| {
-                    shapes
-                        .iter()
-                        .filter(|s| s.node.eq_ignore_ascii_case(&node.name))
-                        .fold(0, |m, s| m | s.mask)
-                })
+                .map(|node| shapes.iter().filter(|s| s.node == node.name).fold(0, |m, s| m | s.mask))
                 .collect();
             Some(ActorMasks { name, phy, mmh, actors })
         })
@@ -1600,6 +1595,32 @@ fn physics_object_get_groups_mask_skips_actors_of_mask_zero() {
             Some(at) => assert_eq!(mask, p.actors[at], "{}: past {at} actors of mask 0", p.name),
         }
     }
+}
+
+/// `PhysicsObject::GetGroupsMask` 0x00839080 answers one actor's own mask, the OR of the bits0 of the shapes under that
+/// actor's node alone (`PhysicsActor::GetGroupsMask` 0x0081E6C0): the answer is the OR of one node's shapes, and where
+/// the shapes under the other nodes have bits those lack, it is less than the OR of every shape of the model.
+#[test]
+fn physics_object_get_groups_mask_is_one_actors_shapes_alone() {
+    let Some(index) = index() else { return };
+    let mut less = 0;
+    for p in placeables_by_actor(index) {
+        let mask = daolib_sys::physics_object_get_groups_mask(&p.phy, &p.mmh);
+        if mask == 0 {
+            continue;
+        }
+        let shapes = daolib_sys::physics_shapes(&p.phy);
+        let of_node = |node: &str| shapes.iter().filter(|s| s.node == node).fold(0, |m, s| m | s.mask);
+        assert!(
+            shapes.iter().any(|s| of_node(&s.node) == mask),
+            "{}: {mask:#x} is no one node's shapes' OR",
+            p.name
+        );
+        if shapes.iter().fold(0, |m, s| m | s.mask) != mask {
+            less += 1;
+        }
+    }
+    assert!(less > 0, "the install has placeables whose nodes' masks differ");
 }
 
 /// `PhysicsObject::GetGroupsMask` 0x00839080 only reads: the scene's placeable keeps the object's mask as made (+0x6D8,
