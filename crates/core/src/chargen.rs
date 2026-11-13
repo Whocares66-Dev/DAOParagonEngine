@@ -879,6 +879,18 @@ mod tests {
         assert_eq!(select.events(), vec![vec![1, 0], vec![2, 1]]);
     }
 
+    /// GUICharGen registers its class handler (0x007369F0) for `CharGenSelectClassMessage`
+    /// (`RegisterHandler_CharGenSelectClassMessage` 0x00737B20): the message reaches the class's choice, which raises the
+    /// class's event for the old class (unselected) and then for the new one (selected).
+    #[test]
+    fn the_class_message_reaches_the_class_handler() {
+        assert_eq!(SelectKind::from_name("CharGenSelectClass"), Some(SelectKind::Class));
+        let select = Select::parse(SelectKind::Class, &["1", "1", "2", "0"]);
+        assert_eq!(select.kind.event(), CHARGEN_CLASS);
+        assert_eq!(select.new, 2);
+        assert_eq!(select.events(), vec![vec![1, 0], vec![2, 1]]);
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
