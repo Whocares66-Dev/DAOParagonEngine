@@ -121,10 +121,23 @@ fn main() {
     println!("cargo:rerun-if-env-changed=DAOLIB_DIR");
 }
 
+/// An exclusive lock on `path`, held until the file is dropped. The operating system lets go of it when the process
+/// ends, so a build killed mid-way leaves nothing for the next one to wait on.
+fn os_lock(path: &Path) -> std::fs::File {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .unwrap();
+    file.lock().unwrap();
+    file
+}
+
 /// A native library built once and linked by every build folder: native/prebuilt's `part`, installed in
 /// `native-build/<part>-<key>` beside the repositories. The key hashes the configure line, native/prebuilt's recipe and
 /// what names the part's source (the pin, physx.cmake), so a changed flag or source makes a new folder. The first build
-/// to need a folder makes it under a lock and writes `done` last; the others wait for `done`.
+/// to need a folder makes it under a lock and writes `done` last; the others wait on the lock, then find `done`.
 fn prebuilt(root: &Path, part: &str, configure: &[String], daolib: &Path, source: &[u8]) -> PathBuf {
     let native = root.join("native");
     let recipe = std::fs::read(native.join("prebuilt/CMakeLists.txt")).expect("native/prebuilt/CMakeLists.txt");
@@ -146,20 +159,10 @@ fn prebuilt(root: &Path, part: &str, configure: &[String], daolib: &Path, source
         return dir;
     }
     std::fs::create_dir_all(&dir).unwrap();
-    struct Lock(PathBuf);
-    impl Drop for Lock {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir(&self.0);
-        }
+    let _held = os_lock(&dir.join("build.lock"));
+    if done.exists() {
+        return dir; // another build made it while this one waited
     }
-    let lock = dir.join("lock");
-    while std::fs::create_dir(&lock).is_err() {
-        if done.exists() {
-            return dir;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
-    let _held = Lock(lock); // let go on a failed build too, so the next build tries again
     let build = dir.join("build");
     run(Command::new("cmake")
         .arg("-S")
@@ -193,13 +196,10 @@ fn pinned_worktree(root: &Path, pin: &str) -> PathBuf {
         return dir;
     }
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
-    // One build makes it; another started at the same time waits for it, looking again each second.
-    let lock = dir.with_extension("lock");
-    while std::fs::create_dir(&lock).is_err() {
-        if dir.join("src").exists() {
-            return dir;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+    // One build makes it; another started at the same time waits for it.
+    let _held = os_lock(&dir.with_extension("flock"));
+    if dir.join("src").exists() {
+        return dir;
     }
     let git = |args: &[&str]| {
         Command::new("git")
@@ -219,7 +219,6 @@ fn pinned_worktree(root: &Path, pin: &str) -> PathBuf {
         ]);
     }
     let made = git(&["worktree", "add", "-q", "--detach", &dir.display().to_string(), pin]);
-    let _ = std::fs::remove_dir(&lock);
     assert!(
         made,
         "could not make DAOLib {pin} at {} from {}: is the commit on DAOLib's pushed master?",
