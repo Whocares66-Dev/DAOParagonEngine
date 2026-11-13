@@ -2048,6 +2048,18 @@ pub(crate) fn has_ability_pre_requisites(tree: &Tree, data: &dyn paragon_core::D
     ))
 }
 
+/// The steps `FirstPrereqOf` gives `FindPrereqRoot` (`PUSH 0x14` at 0x00716029).
+const FIRST_PREREQ_OF_STEPS: i32 = 20;
+
+/// `GuiFSCommand::FirstPrereqOf` 0x00715F70, "<ability>": the base of the ability's line,
+/// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`paragon_core::prereq_root`]), the unsigned id the movie gets
+/// back as a number (0x0071603A..0x00716040). The id is read from a stream as an unsigned int (0x00716020): one that does
+/// not read keeps its 0 (0x00716018), so it answers 0's line.
+pub(crate) fn first_prereq_of(data: &dyn paragon_core::Data, args: &str) -> u32 {
+    let id = read_unsigned(&mut { args }).unwrap_or(0);
+    paragon_core::prereq_root(data, id, FIRST_PREREQ_OF_STEPS)
+}
+
 /// The engine's side of a movie.
 struct Hook {
     install: Arc<daolib_sys::Index>,
@@ -2206,17 +2218,10 @@ impl Host for Hook {
                 let open = has_ability_pre_requisites(&self.tree.lock().unwrap(), &data, args)?;
                 Some(ExternalValue::Bool(open).into())
             }
-            // "<ability>" (FirstPrereqOf 0x00715F70): `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20, the base of the
-            // ability's line, answered as a number (the id is read as an unsigned int, so none that parses answers 0's line).
+            // "<ability>" (FirstPrereqOf 0x00715F70): [`first_prereq_of`], answered as a number.
             "FirstPrereqOf" => {
-                let id = args
-                    .split_whitespace()
-                    .next()
-                    .and_then(|a| a.parse::<u32>().ok())
-                    .unwrap_or(0);
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
-                let root = paragon_core::prereq_root(&data, id, 20);
-                Some(ExternalValue::Number(f64::from(root)).into())
+                Some(ExternalValue::Number(f64::from(first_prereq_of(&data, args))).into())
             }
             // "<creature> <item>" (CreatureCanUseItem 0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0): requirements.rs.
             "CreatureCanUseItem" => {
@@ -6808,5 +6813,73 @@ mod tests {
             ..Tree::default()
         };
         assert_eq!(has_ability_pre_requisites(&t, &abi_base(), "9 10"), Some(true));
+    }
+
+    /// Fixture: one ability line, rows `from..=to` of abi_base each with a GUI record (GUIType 1, whose guitypes row has
+    /// CombatTraining), each row's PrereqAbility the one before it, `from` the root.
+    struct Line {
+        from: i32,
+        to: i32,
+    }
+
+    impl paragon_core::Data for Line {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            let held = (self.from..=self.to).contains(&row);
+            match (table, column) {
+                (1, "GUIType") if held => Some(1),
+                (1, "PrereqAbility") if held => Some(if row == self.from { 0 } else { row - 1 }),
+                (0x6F, "CombatTraining") if row == 1 => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x00715F70: the root of the ability's prerequisite line.
+    #[test]
+    fn first_prereq_of_0x00715f70_answers_the_root_of_the_line() {
+        let d = Line { from: 100, to: 103 };
+        assert_eq!(first_prereq_of(&d, "103"), 100);
+        assert_eq!(first_prereq_of(&d, "101"), 100);
+        assert_eq!(first_prereq_of(&d, "100"), 100);
+    }
+
+    /// 0x00716029: at most 20 steps up the line.
+    #[test]
+    fn first_prereq_of_0x00715f70_walks_at_most_twenty_steps() {
+        let d = Line { from: 100, to: 130 };
+        assert_eq!(first_prereq_of(&d, "130"), 130 - FIRST_PREREQ_OF_STEPS as u32);
+        assert_eq!(first_prereq_of(&d, "120"), 100);
+    }
+
+    /// 0x00716018: an id that does not read is 0, so 0's line is answered, whatever follows.
+    #[test]
+    fn first_prereq_of_0x00715f70_unread_id_answers_zeros_line() {
+        let d = Line { from: 0, to: 3 };
+        assert_eq!(first_prereq_of(&d, ""), 0);
+        assert_eq!(first_prereq_of(&d, "abc 3"), 0);
+        let d = Line { from: 100, to: 103 };
+        assert_eq!(first_prereq_of(&d, "abc 103"), 0);
+    }
+
+    /// 0x00454190: blanks skipped, the digits up to the first other character.
+    #[test]
+    fn first_prereq_of_0x00715f70_reads_the_id_as_a_stream() {
+        let d = Line { from: 100, to: 103 };
+        assert_eq!(first_prereq_of(&d, "  103"), 100);
+        assert_eq!(first_prereq_of(&d, "103xyz"), 100);
+    }
+
+    /// 0x0071603A..0x00716040: the answer is unsigned; an id past 2^31 (or "-1", read as 0xFFFFFFFF) is answered as it is.
+    #[test]
+    fn first_prereq_of_0x00715f70_answers_unsigned() {
+        let d = Line { from: 100, to: 103 };
+        assert_eq!(first_prereq_of(&d, "2147483648"), 2_147_483_648);
+        assert_eq!(first_prereq_of(&d, "-1"), u32::MAX);
     }
 }
