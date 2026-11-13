@@ -477,6 +477,29 @@ pub fn credits_file_name(name: &str, language: &str) -> String {
     format!("{name}_{language}.cre")
 }
 
+/// The carriage return a credits newline starts with, compared at 0x0071F8D0 (`CMP word ptr [ESI + ECX*0x2], 0xd`).
+pub const CREDITS_NEWLINE_CR: u16 = 0xD;
+
+/// The line feed a credits newline ends with, compared at 0x0071F8D7 (`CMP word ptr [ESI + ECX*0x2 + 0x2], 0xa`).
+pub const CREDITS_NEWLINE_LF: u16 = 0xA;
+
+/// The credits text's CR LF pairs (`GUI::GUICredits::CountNewlines` 0x0071F8B0, `GUICredits.CreditsNewlines`): each
+/// position below the last (0x0071F8CA, 0x0071F8E5) whose unit is a CR (0x0071F8D0) and whose next is an LF
+/// (0x0071F8D7), stepping one unit at a time (0x0071F8E2).
+///
+/// Left: the exe picks the text's inline or heap buffer by its capacity (0x0071F8B4), `std::wstring`'s storage, where
+/// this takes a slice; and for an empty text its `length - 1` wraps (0x0071F8CA, only a zero result skips the loop at
+/// 0x0071F8CD), so it scans memory past the text, which no slice can give: an empty text counts 0 here.
+pub fn count_newlines(units: &[u16]) -> usize {
+    // Each unit beside the one after it: the units below the last.
+    let next = units.split_first().map(|(_, rest)| rest).unwrap_or_default();
+    units
+        .iter()
+        .zip(next)
+        .filter(|&(&unit, &after)| unit == CREDITS_NEWLINE_CR && after == CREDITS_NEWLINE_LF)
+        .count()
+}
+
 /// The credits' first entry, the base game's (`RefreshCreditEntries` 0x0064D7A0 pushes `MakeCreditsFileName(L"dao")`, the
 /// literal `dao` at 0x00AEB428, pushed at 0x0064D868).
 pub const BASE_CREDITS_ENTRY: &str = "dao";
@@ -653,6 +676,52 @@ pub fn counted(count: &mut f32, key_frame: bool, dt: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn utf16(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    /// 0x0071F8D0, 0x0071F8D7, 0x0071F8DF: each CR followed by an LF counts one.
+    #[test]
+    fn count_newlines_counts_each_cr_lf_pair() {
+        let cr = CREDITS_NEWLINE_CR;
+        let lf = CREDITS_NEWLINE_LF;
+        let a = u16::from(b'a');
+        assert_eq!(count_newlines(&[a, cr, lf, a, a, cr, lf, a]), 2);
+        assert_eq!(count_newlines(&utf16("Producer\r\nDesigner\r\nWriter")), 2);
+    }
+
+    /// 0x0071F8D5, 0x0071F8DD: a lone CR, a lone LF and LF CR count nothing.
+    #[test]
+    fn count_newlines_counts_only_cr_then_lf() {
+        assert_eq!(count_newlines(&utf16("a\rb\nc\n\rd")), 0);
+    }
+
+    /// 0x0071F8CA, 0x0071F8E5: the last unit is never a pair's start, so a trailing CR counts nothing.
+    #[test]
+    fn count_newlines_ignores_a_trailing_cr() {
+        assert_eq!(count_newlines(&utf16("a\r\nb\r")), 1);
+    }
+
+    /// 0x0071F8CA SUB EDX,1 then 0x0071F8CD JZ: a text of one unit counts 0.
+    #[test]
+    fn count_newlines_of_one_unit_is_zero() {
+        assert_eq!(count_newlines(&[CREDITS_NEWLINE_CR]), 0);
+        assert_eq!(count_newlines(&[CREDITS_NEWLINE_LF]), 0);
+    }
+
+    /// 0x0071F8E2: the scan steps one unit at a time, so adjacent pairs each count, and a pair ending the text counts.
+    #[test]
+    fn count_newlines_counts_adjacent_pairs() {
+        assert_eq!(count_newlines(&utf16("\r\n\r\n")), 2);
+        assert_eq!(count_newlines(&utf16("\r\r\n\n")), 1);
+    }
+
+    /// 0x0071F8C6: the count starts at 0 and only a pair raises it.
+    #[test]
+    fn count_newlines_without_a_pair_is_zero() {
+        assert_eq!(count_newlines(&utf16("Dragon Age")), 0);
+    }
 
     /// `GameModeLoading::Enter` (0x006C5950, 0x006C59BB): only a load of kind 3 entered from the dialogue or the cutscene re-targets
     /// the camera.

@@ -52,7 +52,7 @@ fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String,
     let rest = bytes.strip_prefix(&[0xFF, 0xFE])?;
     let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
     let text = String::from_utf16_lossy(&units);
-    let newlines = units.windows(2).filter(|w| w == &[13, 10]).count();
+    let newlines = paragon_core::mode_effects::count_newlines(&units);
     Some((text, newlines))
 }
 
