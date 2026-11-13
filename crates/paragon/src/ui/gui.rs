@@ -4200,11 +4200,19 @@ fn chargen_message(
         "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
             // The message's three words as they are (+4, +8, +0xC), the movie's exit point among them.
             let end = paragon_core::chargen::CharGenEnd::parse(&tokens);
-            tree.front_end = 2;
-            tree.chargen_creature = None;
             drop(tree);
+            // The screen's steps at their turn: the loading mode asked for (`SetGameMode(9, ..)` at 0x007FCB35, only with a
+            // module and in mode 0) is the front end left for the game, and the token cleared last (0x007FCD5B).
+            let host = |step: &paragon_core::chargen::CharGenEndStep| {
+                let mut tree = shared.0.lock().unwrap();
+                match step {
+                    paragon_core::chargen::CharGenEndStep::SetGameModeLoading => tree.front_end = 2,
+                    paragon_core::chargen::CharGenEndStep::ClearCharGenCreature => tree.chargen_creature = None,
+                    _ => {}
+                }
+            };
             // Every choice was run as it was made: only the end is left.
-            match crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true) {
+            match crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true, host) {
                 Ok(_) => info!(
                     "front end: the hero made (race {}, class {}, background {}, exit {})",
                     state.race, state.class, state.background, end.exit
@@ -4479,18 +4487,27 @@ fn screen_message(
         // level-up's end, CHARGEN_END with the message's mode and exit point, and `CharGenCreature` cleared; the creation
         // screen is not up, so no paperdoll.
         "GUILevelUp.CharGenEnd" => {
-            if n.is_empty() {
-                return true;
-            }
             // The message's three words as they are (+4, +8, +0xC).
             let words: Vec<&str> = args.split_whitespace().collect();
             let end = paragon_core::chargen::CharGenEnd::parse(&words);
-            let paperdoll = {
-                let mut t = tree.0.lock().unwrap();
-                t.chargen_creature = None;
-                t.front_end == 1
+            let paperdoll = tree.0.lock().unwrap().front_end == 1;
+            // The token cleared at its turn, last (0x007FCD5B). The level-up movie ends in its own mode, never creation's 0,
+            // so no loading mode is asked for from here.
+            let host = |step: &paragon_core::chargen::CharGenEndStep| {
+                if *step == paragon_core::chargen::CharGenEndStep::ClearCharGenCreature {
+                    tree.0.lock().unwrap().chargen_creature = None;
+                }
             };
-            match crate::scripting::chargen::char_gen_end(world, install, cache, Some(talks), &end, paperdoll, |_| {}) {
+            match crate::scripting::chargen::char_gen_end(
+                world,
+                install,
+                cache,
+                Some(talks),
+                &end,
+                paperdoll,
+                |_| {},
+                host,
+            ) {
                 Ok(_) => info!("level-up: the end {end:?}"),
                 Err(e) => warn!("level-up: {e}"),
             }

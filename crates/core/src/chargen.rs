@@ -3954,6 +3954,12 @@ mod chargen_tests {
         assert_eq!(CharGenEnd::parse(&["130"]), msg(130, 0, 0));
         assert_eq!(CharGenEnd::parse(&["130", "x", "3"]), msg(130, 0, 3));
         assert_eq!(CharGenEnd::parse(&[]), msg(0, 0, 0));
+        // The creature is a dword passed on whole (0x007FCBD4): above i32's range, and a negative one as its bits.
+        assert_eq!(CharGenEnd::parse(&["4294967295", "1", "2"]), msg(u32::MAX, 1, 2));
+        assert_eq!(CharGenEnd::parse(&["-2", "0", "1"]), msg((-2i32) as u32, 0, 1));
+        let w = end_world();
+        let steps = end(&w, &CharGenEnd::parse(&["4294967295", "1", "2"]), false, false);
+        assert_eq!(end_event(&steps).objects, [u32::MAX]);
     }
 
     /// 0x007FCADE-0x007FCB35: creation's end (mode 0) asks for the loading mode first, and sends no telemetry, at either

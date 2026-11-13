@@ -99,12 +99,13 @@ pub fn finish_character(
         mode: 0,
         exit: c.exit_point(),
     };
-    log.extend(end_character(world, install, cache, talks, &end, false)?);
+    log.extend(end_character(world, install, cache, talks, &end, false, |_| {})?);
     Ok(log)
 }
 
 /// Creation's end (`CharGenEnd` in mode 0, 0x007FCA90, [`char_gen_end`]), and with its CHARGEN_END the hero joined to the
-/// party.
+/// party. `host` as [`char_gen_end`]'s.
+#[allow(clippy::too_many_arguments)]
 pub fn end_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -112,8 +113,9 @@ pub fn end_character(
     talks: Option<&crate::conversation::dialogue::Talks>,
     message: &CharGenEnd,
     paperdoll: bool,
+    host: impl FnMut(&CharGenEndStep),
 ) -> Result<Vec<String>, String> {
-    char_gen_end(world, install, cache, talks, message, paperdoll, |world| {
+    let after_event = |world: &mut ScriptWorld| {
         // The hero's join to the empty active party, its leader and selection. The exe makes it as the hero is made
         // (`RestoreState` 0x006A8AC0's SetFollowerState(hero, 1) after `CreateHero` 0x0069D910's template load), not at
         // creation's end: `CreateHeroFromChargen` 0x0069DF10, whose 0x0069E015 this was taken from, is an import's alone (its
@@ -123,16 +125,19 @@ pub fn end_character(
         let data = super::install_data::InstallData::new(install, talks);
         let hero = world.0.hero();
         paragon_core::set_party_hero(&mut world.0, Some(&data), hero);
-    })
+    };
+    char_gen_end(world, install, cache, talks, message, paperdoll, after_event, host)
 }
 
 /// `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90) on the script world: the steps of
 /// [`paragon_core::chargen::handle_message_char_gen_end_message`] run in order, `after_event` right after the CHARGEN_END
-/// event. `paperdoll` is whether the creation screen is up with its paperdoll. Left to others: the loading mode creation's
-/// end asks for is the host's load of the area its drained events ask for (`MODULE_CHARGEN_DONE`'s Campaign_ChargenDone,
-/// world/transition.rs `begin_loading(7)`); the online telemetry is the online service's; the story so far
-/// (`RecordStorySoFarLevelUp` 0x00646740), the paperdoll's portrait (0x007B2AF0) and the hero's stats file (0x007B8ED0) are
-/// not ported; the `CharGenCreature` token is the screen's tree, which the caller clears.
+/// event. `paperdoll` is whether the creation screen is up with its paperdoll. The event and the drain are run here; every
+/// other step is given to `host` at its turn, which has the screen's: the loading mode creation's end asks for (the front
+/// end left for the game; the area loaded is the one the drained events ask for, `MODULE_CHARGEN_DONE`'s
+/// Campaign_ChargenDone, world/transition.rs `begin_loading(7)`) and the `CharGenCreature` token (the tree's). Not ported,
+/// so nothing a host does: the online telemetry (the online service's), the story so far (`RecordStorySoFarLevelUp`
+/// 0x00646740), the paperdoll's portrait (0x007B2AF0) and the hero's stats file (0x007B8ED0). An event whose script fails
+/// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 #[allow(clippy::too_many_arguments)]
 pub fn char_gen_end(
     world: &mut ScriptWorld,
@@ -142,6 +147,7 @@ pub fn char_gen_end(
     message: &CharGenEnd,
     paperdoll: bool,
     after_event: impl FnOnce(&mut ScriptWorld),
+    mut host: impl FnMut(&CharGenEndStep),
 ) -> Result<Vec<String>, String> {
     // The exe tests its save-game object (app +0x14C, 0x007FCC29) only before the story's record, the portrait and the
     // stats (0x007FCC99 to 0x007FCD0D), and its drain at 0x007FCD12 is reached either way. Those three steps are not
@@ -150,15 +156,19 @@ pub fn char_gen_end(
     let steps = paragon_core::chargen::handle_message_char_gen_end_message(&world.0, message, save_game, paperdoll);
     let mut after_event = Some(after_event);
     let mut log = Vec::new();
+    let mut failed = None;
     for step in steps {
         match step {
             CharGenEndStep::DeliverNow(event) => {
                 let (kind, target) = (event.kind, event.target);
-                let ran =
-                    event_now(world, install, cache, talks, target, event).map_err(|e| format!("event {kind}: {e}"))?;
-                log.extend(ran);
-                if let Some(after) = after_event.take() {
-                    after(world);
+                match event_now(world, install, cache, talks, target, event) {
+                    Ok(ran) => {
+                        log.extend(ran);
+                        if let Some(after) = after_event.take() {
+                            after(world);
+                        }
+                    }
+                    Err(e) => failed = Some(format!("event {kind}: {e}")),
                 }
             }
             CharGenEndStep::AiMasterUpdate => {
@@ -169,13 +179,11 @@ pub fn char_gen_end(
                 let data = super::install_data::InstallData::new(install, talks);
                 log.extend(paragon_core::dispatch(&mut world.0, &mut scripts, Some(&data)).log);
             }
-            CharGenEndStep::SetGameModeLoading
-            | CharGenEndStep::SendOnlineTelemetry
-            | CharGenEndStep::RecordStorySoFarLevelUp
-            | CharGenEndStep::UpdateCharacterPortrait
-            | CharGenEndStep::WriteHeroStatsXml
-            | CharGenEndStep::ClearCharGenCreature => {}
+            other => host(&other),
         }
+    }
+    if let Some(e) = failed {
+        return Err(e);
     }
     Ok(log)
 }
