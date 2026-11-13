@@ -1188,6 +1188,18 @@ fn announce_selection_change(mut world: ResMut<ScriptWorld>, mut changed: Messag
     }
 }
 
+/// `GUI::DragonAgeGUISystem::HandleMessage_ShowContainerGUIMessage` 0x0060C670: OpenInventory's container message
+/// becomes a ShowInventoryGUIMessage with its container flag set (0x0060C6B3), so the inventory (scene 8) opens as the
+/// container's view. The panel gets the message's own canAdd byte (+8, copied to +0xC at 0x0060C6BC, which 0x0060C530
+/// hands scene 8's +0x24C) for any container, a creature or a store as well as a placeable, and not the placeable's
+/// +0x618. Here: the container OpenInventory opened, while it is still there, with that byte.
+pub(crate) fn handle_message_show_container_gui_message(w: &paragon_core::World) -> Option<(u32, bool)> {
+    w.interface
+        .open_container
+        .filter(|c| w.get(*c).is_some())
+        .map(|c| (c, w.interface.open_container_can_add))
+}
+
 fn refresh_tree(
     mut selection_changes: MessageReader<SelectionChanged>,
     tree: Res<SharedTree>,
@@ -1265,15 +1277,16 @@ fn refresh_tree(
     {
         debug!("gui: reply icons {:?}", c.responses);
     }
-    // The loot panel's container: what OpenInventory opened, while it is still there.
-    let open = w.interface.open_container.filter(|c| w.get(*c).is_some());
+    // The loot panel's container and its canAdd: what OpenInventory opened, while it is still there.
+    let shown = handle_message_show_container_gui_message(w);
+    let open = shown.map(|(c, _)| c);
     // A container opened anew: the movie's own write of GUIInventory.ShowContainer 0 at its last close (Container.as:88)
     // is the engine's to replace, as OpenInventory sets it again; kept, it hid every later container (the equipment page,
     // no Take All).
     if open.is_some() && tree.container.as_ref().map(|c| c.id) != open {
         tree.written.remove("GUIInventory.ShowContainer");
     }
-    tree.container = open.map(|c| {
+    tree.container = shown.map(|(c, can_add)| {
         let o = w.get(c);
         // GUIInventory's ContainerView is a FilteredGroupedItemView too (+0x21C): no tab's filter, the container's own
         // location's sort 0 (0x007FB570).
@@ -1307,7 +1320,7 @@ fn refresh_tree(
                 })
                 .unwrap_or_default(),
             items,
-            can_add: o.is_none_or(|o| o.state.get("cannot_add_items").copied().unwrap_or(0) == 0),
+            can_add,
         }
     });
     // PARAGON_GUI_FAKE_LOOT: a chest of two items and a backpack of two, for looking at the loot panel without a world.
@@ -5838,6 +5851,66 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// A world with the hero, a chest (placeable) and a store, none of them opened.
+    fn containers() -> (paragon_core::World, u32, u32, u32) {
+        let mut w = paragon_core::World::default();
+        let hero = w.hero();
+        let chest = w.add(paragon_core::ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
+        let store = w.add(paragon_core::ObjectType::Store, "store", "", 0, [0.0; 3]);
+        (w, hero, chest, store)
+    }
+
+    /// 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the view of the message's object.
+    #[test]
+    fn handle_message_show_container_gui_message_0x0060c670_shows_the_messages_container() {
+        let (mut w, _, chest, _) = containers();
+        assert_eq!(handle_message_show_container_gui_message(&w), None);
+        w.interface.open_container = Some(chest);
+        w.interface.open_container_can_add = true;
+        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
+    }
+
+    /// The panel's canAdd is the message's byte (+8 to +0xC, 0x0060C6BC) for a creature or a store too, not only a
+    /// placeable: a store or the hero opened read-only shows read-only.
+    #[test]
+    fn handle_message_show_container_gui_message_0x0060c670_hands_the_messages_can_add_for_any_container() {
+        let (mut w, hero, _, store) = containers();
+        for c in [store, hero] {
+            w.interface.open_container = Some(c);
+            w.interface.open_container_can_add = false;
+            assert_eq!(handle_message_show_container_gui_message(&w), Some((c, false)));
+            w.interface.open_container_can_add = true;
+            assert_eq!(handle_message_show_container_gui_message(&w), Some((c, true)));
+        }
+    }
+
+    /// The byte is the message's, not the placeable's +0x618: a chest marked cannot-add (a body bag's decay) opened with
+    /// canAdd 1 shows can-add, and one marked can-add opened with 0 shows read-only.
+    #[test]
+    fn handle_message_show_container_gui_message_0x0060c670_ignores_the_placeables_own_flag() {
+        let (mut w, _, chest, _) = containers();
+        w.get_mut(chest).unwrap().state.insert("cannot_add_items", 1);
+        w.interface.open_container = Some(chest);
+        w.interface.open_container_can_add = true;
+        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
+        w.get_mut(chest).unwrap().state.insert("cannot_add_items", 0);
+        w.interface.open_container_can_add = false;
+        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
+    }
+
+    /// A later message replaces the earlier one: the same container opened again with another canAdd shows the latest.
+    #[test]
+    fn handle_message_show_container_gui_message_0x0060c670_takes_the_latest_can_add() {
+        let (mut w, _, chest, store) = containers();
+        w.interface.open_container = Some(chest);
+        w.interface.open_container_can_add = true;
+        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, true)));
+        w.interface.open_container_can_add = false;
+        assert_eq!(handle_message_show_container_gui_message(&w), Some((chest, false)));
+        w.interface.open_container = Some(store);
+        assert_eq!(handle_message_show_container_gui_message(&w), Some((store, false)));
+    }
 
     /// `RegisterHandler_StartDraggingMessage` 0x0060F9A0: `StartDraggingMessage` is registered to
     /// `HandleMessage_StartDraggingMessage` 0x0060F3D0 (stored at 0x0060F9BF, registered at 0x0060FA25), so the message is
