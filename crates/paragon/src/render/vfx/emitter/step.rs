@@ -86,8 +86,12 @@ pub(crate) fn step_emitter(
     } else {
         live.world_acceleration
     };
-    let fps_step = emitter.flipbook_frames_per_second * h
-        / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32;
+    // A particle's flipbook moves on only with a flipbook type (0x00552400, 0x00552904): none leaves its frame.
+    let fps_step = if emitter.flipbook_type != 0 {
+        emitter.flipbook_frames_per_second * h / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32
+    } else {
+        0.0
+    };
     let mut landed: Vec<Vec3> = Vec::new();
     let mut moving = |p: &mut Particle, random: &mut Lcg| {
         // A physics particle is a PhysX sphere of its own (the emitter's Update 0x005534C0; CreatePhysicsActor 0x00554080, from
@@ -185,6 +189,12 @@ pub(crate) fn step_emitter(
             p.velocity = turn * p.velocity;
         }
     };
+    // The splats age before the particles move (UpdateSplats 0x005411B0, the first call of 0x005523E0 and 0x005528E0): one
+    // a particle leaves this step is not aged in it.
+    let splat = emitter.splat.as_ref().filter(|s| s.width > 0.0);
+    if let Some(splat) = splat {
+        update_splats(&mut sim.splats, splat, h);
+    }
     let dies = |p: &Particle| p.age < 0.0 || (p.inv_life >= 0.0 && p.age * p.inv_life >= 1.0);
     if linked {
         // In birth order; a death takes every older particle with it (popped from the head).
@@ -227,12 +237,11 @@ pub(crate) fn step_emitter(
         }
     }
 
-    // Those landed become splats (0x00552491, SpawnSplat 0x005405E0), and the splats age.
-    if let Some(splat) = emitter.splat.as_ref().filter(|s| s.width > 0.0) {
+    // Those landed become splats (0x00552491, SpawnSplat 0x005405E0).
+    if let Some(splat) = splat {
         for at in landed {
             spawn_splat(&mut sim.splats, splat, at, ground, random);
         }
-        update_splats(&mut sim.splats, splat, h);
     }
     // The emit bit (0x005530DC-0x005530EF, 0x005538BD-0x00553C69): clear, neither the spawn count nor the spawns, so a
     // burst stays armed, nor the fill: what is alive goes on ageing unseen (`simulate_emitters` hides it).
@@ -684,5 +693,135 @@ mod tests {
     fn remove_particle_swap_last_drops_the_last_alone() {
         let tags = tags_after_a_step(vec![tagged(0.01, false), tagged(0.02, false), tagged(0.03, true)]);
         assert_eq!(tags, vec![0.01, 0.02]);
+    }
+
+    /// Fixture: one step of `h` of the physics emitter `emitter`, emitting nothing, over `particles`.
+    fn physics_step(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
+        let mut sim = EmitterSim::bare(emitter);
+        sim.particles = particles;
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            emitter,
+            h,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        sim
+    }
+
+    /// Fixture: a physics emitter.
+    fn physics_emitter() -> Emitter {
+        Emitter {
+            life: LIFE,
+            is_physics_emitter: true,
+            ..Emitter::default()
+        }
+    }
+
+    /// `UpdateParticles` 0x005523E0 calls `UpdateSplats` 0x005411B0 first: the splats already there age by the step and go
+    /// past their life.
+    #[test]
+    fn update_particles_ages_the_splats() {
+        let emitter = Emitter {
+            splat: Some(daolib_sys::Splat {
+                width: 1.0,
+                height: 1.0,
+                samples_width: 2,
+                samples_height: 2,
+                life: 0.15,
+                ..daolib_sys::Splat::default()
+            }),
+            ..physics_emitter()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        spawn_splat(
+            &mut sim.splats,
+            emitter.splat.as_ref().unwrap(),
+            Vec3::ZERO,
+            None,
+            &mut Lcg::default(),
+        );
+        assert_eq!(sim.splats.len(), 1);
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        assert_eq!(sim.splats.len(), 1);
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, None, 1.0, &mut random);
+        assert!(sim.splats.is_empty());
+    }
+
+    /// `UpdateParticles` 0x005523E0 (0x00552472-0x00552483): an age of 0 or more grows by the step; a NaN age neither
+    /// grows nor kills (both tests unordered).
+    #[test]
+    fn update_particles_ages_a_particle_from_zero() {
+        let sim = physics_step(&physics_emitter(), vec![tagged(0.01, false)], 0.25);
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].age, 0.25);
+        let mut nan = tagged(0.01, false);
+        nan.age = f32::NAN;
+        let sim = physics_step(&physics_emitter(), vec![nan], 0.25);
+        assert_eq!(sim.particles.len(), 1);
+        assert!(sim.particles[0].age.is_nan());
+    }
+
+    /// `UpdateParticles` 0x005523E0 (0x005524A9-0x005524C4): age times inverse life reaching 1 removes the particle, and the
+    /// last, swapped into its slot, is aged in the same pass.
+    #[test]
+    fn update_particles_removes_at_the_end_of_life_and_updates_the_swapped_one() {
+        let mut ending = tagged(2.0, false);
+        ending.age = 0.25;
+        let mut last = tagged(0.01, false);
+        last.age = 0.5;
+        let sim = physics_step(&physics_emitter(), vec![ending, last], 0.25);
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].inv_life, 0.01);
+        assert_eq!(sim.particles[0].age, 0.75);
+    }
+
+    /// `UpdateParticles` 0x005523E0 (0x00552400-0x00552438, 0x005524F6): the frame moves on by fps * dt / (rows * columns)
+    /// with a flipbook type, and not at all with type 0.
+    #[test]
+    fn update_particles_moves_the_frame_only_with_a_flipbook_type() {
+        let flipbook = |flipbook_type: u32| Emitter {
+            flipbook_type,
+            flipbook_frames_per_second: 4.0,
+            flipbook_rows: 2,
+            flipbook_columns: 2,
+            ..physics_emitter()
+        };
+        let sim = physics_step(&flipbook(1), vec![tagged(0.01, false)], 0.25);
+        assert_eq!(sim.particles[0].frame, 0.25);
+        let sim = physics_step(&flipbook(0), vec![tagged(0.01, false)], 0.25);
+        assert_eq!(sim.particles[0].frame, 0.0);
+    }
+
+    /// `UpdateParticles` 0x005523E0: a survivor is moved by the physics (UpdateFromPhysics 0x00554220, the scene's gravity)
+    /// and then turned (UpdateOrientation 0x0057C7B0, its spin into its angle).
+    #[test]
+    fn update_particles_runs_the_physics_then_the_orientation() {
+        let emitter = Emitter {
+            gravity_multiplier: 1.0,
+            ..physics_emitter()
+        };
+        let mut p = tagged(0.01, false);
+        p.age = 1.0;
+        p.spin = 1.0;
+        let sim = physics_step(&emitter, vec![p], 0.25);
+        let p = sim.particles[0];
+        assert!(
+            (p.position.z + PARTICLE_GRAVITY * 0.25 * 0.25).abs() < 1e-5,
+            "{}",
+            p.position.z
+        );
+        assert!((p.body.z + PARTICLE_GRAVITY * 0.25).abs() < 1e-5, "{}", p.body.z);
+        assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
     }
 }
