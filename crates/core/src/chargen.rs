@@ -506,6 +506,14 @@ impl CharData {
     /// `WriteCharFile` (0x007BE490), what it puts in the file: nothing unless the paper creature, its stats, its appearance
     /// and the head's recipe are all there (`has_head`); the hero's choices; the picks (attributes in the id's order); the
     /// seven portrait floats; the preset the Preset slider stands on ([`preset_name`]).
+    ///
+    /// Not ported, the file itself: past the guard the exe first builds the head and queues it on the paper creature
+    /// (`BuildAndApplyHeadMorph(1)` 0x00809D50 at 0x007BE518), then makes a GFF4 `CHAR` `V0.1` file (0x007BE51D) whose
+    /// root holds the head's recipe (struct 0x3D0F4, from the paperdoll's +0x1E4), this record's values (struct 0x3D0F5)
+    /// and the preset's name, builds its image for `PC  ` (`BuildImage` 0x00A2BF50 at 0x007BFC07) and writes it to the
+    /// path with `fopen(path, "w")` (0x007BFC27; where that fails nothing is written), and last writes the hero's stats
+    /// (`WriteHeroStatsXml` 0x007B8ED0 at 0x007BFC58). Paragon's head recipe is DAOLib's `HeadPreset`, which gives back
+    /// only its models, and no GFF4 writer is ported, so no bytes are made here.
     pub fn for_writing(
         hero: Option<Hero>,
         has_head: bool,
@@ -711,13 +719,14 @@ pub fn load_head_from_char_file(
     }
 }
 
-/// The name the Preset slider stands on, for the file (`WriteCharFile`): the list's entry at the slider's value rounded to
-/// the nearest whole number (an even one on a tie, as the FPU's), and "" where the value is outside the list.
+/// The name the Preset slider stands on, for the file (`WriteCharFile` 0x007BE490, its field 0x3D0FD): the entry of the
+/// hero's race and gender's list (`CharGenMorphConfig`'s at `GetHeroRaceGenderIndex` + 1, 0x007BFB0F to 0x007BFB2D) at
+/// the slider's value (paperdoll +0x298) with its fraction cut off, not rounded: the FPU is set to chop for the one store
+/// (`OR EAX,0xC00` at 0x007BFB34, `FISTP qword` at 0x007BFB46). The index is the low dword of that whole number
+/// (0x007BFB4A), compared unsigned with the list's size (`JNC` at 0x007BFB6E), so a value in (-1, 0) is entry 0 and one
+/// at -1 or below, or at the size or past it, gives "" (the empty default at 0x007BFB81).
 pub fn preset_name(heads: &[String], slider: f32) -> &str {
-    let at = slider.round_ties_even();
-    if at < 0.0 {
-        return "";
-    }
+    let at = slider as i64 as u32;
     heads.get(at as usize).map_or("", String::as_str)
 }
 
@@ -1057,9 +1066,115 @@ mod tests {
         assert_eq!(preset_index(&heads, "B"), Some(1));
         assert_eq!(preset_index(&heads, "Z"), None);
         assert_eq!(preset_name(&heads, 1.0), "B");
-        assert_eq!(preset_name(&heads, 1.6), "C");
         assert_eq!(preset_name(&heads, 7.0), "");
+    }
+
+    /// A hero for the writer's tests.
+    fn written_hero() -> Hero {
+        Hero {
+            gender: 2,
+            race: 3,
+            class: 1,
+            background: 4,
+            name: "Tester".into(),
+        }
+    }
+
+    /// The written record's single values are the hero's own: the appearance's gender byte, the stats' race, class and
+    /// background, and the creature's name (0x007BF466 to 0x007BF5A4), and it has no file name of its own.
+    #[test]
+    fn the_written_record_carries_the_heros_values() {
+        let written = CharData::for_writing(
+            Some(written_hero()),
+            true,
+            &Picks::default(),
+            &PortraitRecord::default(),
+            "",
+        )
+        .unwrap();
+        assert_eq!(written.gender, 2);
+        assert_eq!(written.race, 3);
+        assert_eq!(written.class, 1);
+        assert_eq!(written.background, 4);
+        assert_eq!(written.name, "Tester");
+    }
+
+    /// The attributes are written by ascending id whatever order they were assigned in, each with its points, and the
+    /// abilities in the order they were taken (0x007BF6A4 to 0x007BF800, 0x007BF5A9 to 0x007BF637).
+    #[test]
+    fn the_written_picks_are_attributes_by_id_and_abilities_as_taken() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(5, 1);
+        picks.assign_attribute(2, 3);
+        picks.assign_attribute(4, 2);
+        picks.assign_ability(30);
+        picks.assign_ability(10);
+        picks.assign_ability(20);
+        let written =
+            CharData::for_writing(Some(written_hero()), true, &picks, &PortraitRecord::default(), "").unwrap();
+        assert_eq!(written.attribute_ids, [2, 4, 5]);
+        assert_eq!(written.attribute_points, [3, 2, 1]);
+        assert_eq!(written.abilities, [30, 10, 20]);
+    }
+
+    /// The portrait is written as seven floats: look up/down, turn, distance, move left/right, move up/down, background,
+    /// expression (the getters at 0x007BF81B to 0x007BFA43). Equal values are all written: only the reader drops them.
+    #[test]
+    fn the_written_portrait_is_seven_floats_in_the_files_order() {
+        let portrait = PortraitRecord {
+            pitch: 1.0,
+            yaw: 2.0,
+            distance: 3.0,
+            move_h: 4.0,
+            move_v: 5.0,
+            background: 6.0,
+            expression: 7.0,
+        };
+        let written = CharData::for_writing(Some(written_hero()), true, &Picks::default(), &portrait, "").unwrap();
+        assert_eq!(written.portrait, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]);
+        let flat = CharData::for_writing(
+            Some(written_hero()),
+            true,
+            &Picks::default(),
+            &PortraitRecord::default(),
+            "",
+        )
+        .unwrap();
+        assert_eq!(flat.portrait, [0.0; 7]);
+    }
+
+    /// The preset's name is the list's entry at the slider's value with its fraction cut off, not rounded (the FPU set
+    /// to chop at 0x007BFB34), and the written record carries that name as given.
+    #[test]
+    fn the_preset_slider_is_cut_to_a_whole_number_not_rounded() {
+        let heads: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        assert_eq!(preset_name(&heads, 1.6), "B");
+        assert_eq!(preset_name(&heads, 0.5), "A");
+        assert_eq!(preset_name(&heads, 1.5), "B");
+        assert_eq!(preset_name(&heads, 2.99), "C");
+        let name = preset_name(&heads, 1.6);
+        let written = CharData::for_writing(
+            Some(written_hero()),
+            true,
+            &Picks::default(),
+            &PortraitRecord::default(),
+            name,
+        )
+        .unwrap();
+        assert_eq!(written.preset, "B");
+    }
+
+    /// The cut index is compared unsigned with the list's size (`JNC` at 0x007BFB6E): just below zero is still entry 0,
+    /// -1 and below or the size and past it give the empty name, as does an empty list.
+    #[test]
+    fn a_preset_slider_outside_the_list_names_nothing() {
+        let heads: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        assert_eq!(preset_name(&heads, -0.7), "A");
         assert_eq!(preset_name(&heads, -1.0), "");
+        assert_eq!(preset_name(&heads, -2.5), "");
+        assert_eq!(preset_name(&heads, 3.0), "");
+        assert_eq!(preset_name(&heads, 2.0), "C");
+        assert_eq!(preset_name(&[], 0.0), "");
     }
 
     /// A character file `LoadHeadFromCharFile` takes: headed `GFF V4.0` and one byte longer than the header.
