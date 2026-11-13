@@ -14,7 +14,7 @@ use crate::render::vfx::asset::tag;
 use crate::render::vfx::emitter::fill::{Eye, QuadBudget, fill};
 use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;
 use crate::render::vfx::emitter::splats::{SplatRecord, draw_splats};
-use crate::render::vfx::emitter::step::step_emitter;
+use crate::render::vfx::emitter::step::{step_emitter, step_emitter_over};
 use crate::render::vfx::materials::VfxMaterial;
 use crate::render::vfx::playing::{MOST_STEP, VisualEffect, node_of};
 use crate::render::vfx::start::BoundShape;
@@ -358,7 +358,9 @@ fn motion_frames(
 /// emitter is presimulated with it (slot +0x88 with (1, -1.0), 0x0054839C): max(1, trunc(T / 0.0666)) steps of 0.0666 s
 /// where it is, with the blueprint's values, emitting, no clip and no vertices. A mesh emitter has no visibility, emit-bit
 /// or opacity gate on its update, so it ages and spawns culled or faded (0x00583F80), and its presimulation has no minimum
-/// step; an emitter updated only when seen is not run (not yet seen then).
+/// step and updates only the particles it had before its first step (`ObjectNodeEmitterMesh<MeshParticle>::Update`
+/// 0x00583F80, the count read at 0x005841D8), so what its steps bear is born and not aged by them; an emitter updated only
+/// when seen is not run (not yet seen then). The steps' count is `presimulate_steps`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn presimulate_emitter(
     sim: &mut EmitterSim,
@@ -380,10 +382,12 @@ pub(crate) fn presimulate_emitter(
     if !chunky && emitter.update_only_when_visible {
         return;
     }
-    let whole = (time / PRESIMULATE_STEP) as u32;
-    let steps = if chunky { whole } else { whole.max(1) };
+    let steps = paragon_core::emitter_update::presimulate_steps(time, !chunky);
+    // A mesh emitter's update reads the count of particles it updates once, before its steps (`+0x504` at 0x005841D8,
+    // the steps' loop coming back to 0x005841EA), less one for each death (0x005843CC).
+    let mut updated = sim.particles.len();
     for _ in 0..steps {
-        step_emitter(
+        step_emitter_over(
             sim,
             emitter,
             PRESIMULATE_STEP,
@@ -397,6 +401,7 @@ pub(crate) fn presimulate_emitter(
             ground,
             scale,
             random,
+            chunky.then_some(&mut updated),
         );
     }
 }
@@ -1723,6 +1728,86 @@ mod tests {
         assert_eq!(sim.particles.len(), 5);
         update(&mut sim, &emitter, unseen, None, 1.0, &mut Lcg::default());
         assert!((sim.particles[0].age - 0.5).abs() < 1e-6);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with (1, -1): a time below 0 is the blueprint's (+0xD0,
+    /// 0x00583FE1-0x00584000), which an effect's first update carries as its presimulate time: 1 s is 15 steps of
+    /// 0.0666 s, one birth each at 30 a second.
+    #[test]
+    fn object_node_emitter_mesh_update_presimulates_the_blueprints_time() {
+        let emitter = meshed(steady());
+        let mut sim = EmitterSim::bare(&emitter);
+        let frame = UpdateInput {
+            presimulate: 1.0,
+            chunky: true,
+            ..input(1.0, 0.0, at(0.0))
+        };
+        update(&mut sim, &emitter, frame, None, 1.0, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 15);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with presimulate 0 (0x00584045-0x0058407C): one step of the
+    /// frame's delta, which ages a particle by it once.
+    #[test]
+    fn object_node_emitter_mesh_update_is_one_step_of_the_frames_delta() {
+        let emitter = meshed(Emitter {
+            life: 100.0,
+            ..Emitter::default()
+        });
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.previous = Some((at(0.0), at(0.0)));
+        sim.particles.push(Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age: 0.5,
+            inv_life: 0.01,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::X, Vec3::Y),
+        });
+        let frame = UpdateInput {
+            chunky: true,
+            ..input(1.0, 0.25, at(0.0))
+        };
+        update(&mut sim, &emitter, frame, None, 1.0, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].age, 0.75);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the count of particles to update is read once before the
+    /// steps (+0x504 at 0x005841D8, the loop coming back to 0x005841EA), so what a mesh emitter's presimulation bears is
+    /// never aged by its later steps; the sprite's update ages every particle each step, so its first-born is 14 steps old
+    /// after 15.
+    #[test]
+    fn object_node_emitter_mesh_update_does_not_age_what_its_presimulation_bears() {
+        let run = |chunky: bool| {
+            let emitter = if chunky { meshed(steady()) } else { steady() };
+            let mut sim = EmitterSim::bare(&emitter);
+            let a = Affine3A::IDENTITY;
+            presimulate_emitter(
+                &mut sim,
+                &emitter,
+                1.0,
+                chunky,
+                a,
+                a,
+                Quat::IDENTITY,
+                None,
+                None,
+                1.0,
+                &mut Lcg::default(),
+            );
+            sim.particles.iter().map(|p| p.age).collect::<Vec<f32>>()
+        };
+        let mesh = run(true);
+        assert_eq!(mesh.len(), 15);
+        assert!(mesh.iter().all(|&age| age == 0.0), "{mesh:?}");
+        let sprite = run(false);
+        let oldest = sprite.iter().copied().fold(0.0, f32::max);
+        assert!((oldest - 14.0 * PRESIMULATE_STEP).abs() < 1e-5, "{sprite:?}");
     }
 
     fn at(x: f32) -> Affine3A {

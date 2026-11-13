@@ -57,6 +57,20 @@ pub fn update_runs(update_only_when_visible: bool, seen: bool, opacity: f32) -> 
     (seen || !update_only_when_visible) && opacity > 0.0
 }
 
+/// The double a presimulation's time is divided by for its steps (0x00AF8A40: `FDIV` at 0x00584008 in the mesh emitter's
+/// update, at 0x00552DC2 in the sprite's). The step itself is the float at 0x00AF8A3C.
+pub const PRESIMULATE_DIVISOR: f64 = 0.0666;
+
+/// The steps a presimulation of `time` seconds runs (`ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80 with
+/// presimulate set, 0x00584005-0x0058402C; the sprite's, 0x00552DBA-0x00552DF2): the float time over the double
+/// [`PRESIMULATE_DIVISOR`], truncated (the control word's rounding bits set, 0x00584017) to a 64-bit integer (`FISTP
+/// qword`, 0x00584024) whose low word is the count (0x00584028). A mesh emitter's has no minimum, so a time under one
+/// step runs none; the sprite's is at least one (`CMP EAX, ECX; JA` at 0x00552DE6-0x00552DF2, `at_least_one`).
+pub fn presimulate_steps(time: f32, at_least_one: bool) -> u32 {
+    let whole = (f64::from(time) / PRESIMULATE_DIVISOR) as i64 as u32;
+    if at_least_one { whole.max(1) } else { whole }
+}
+
 /// One bound record's share of a step's births (0x00553212-0x00553284): `count` (the spawn count, 0x0053EC80) times the
 /// shape's volume over the volume of all the bound shapes (+0x4D4, summed by `BindToPhysicsShapes` 0x005420F0) is added to
 /// the record's carry (+4), and only a carry above 1 (`FLD1; FCOMPP`, `TEST AH, 0x5; JP` at 0x00553253: exactly 1 waits)
@@ -191,6 +205,28 @@ mod tests {
         assert_eq!(create_physics_emitter(1.0, 2, 5, 3), Some(Some([3.0, 5.0, 15.0, 0.0])));
         assert_eq!(create_physics_emitter(1.0, 1, 0, 4), Some(Some([4.0, 0.0, 0.0, 0.0])));
         assert_eq!(create_physics_emitter(1.0, 1, 4, 0), Some(Some([0.0, 4.0, 0.0, 0.0])));
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584005-0x00584028: the time over the double 0.0666
+    /// (0x00AF8A40), truncated, with no minimum: a time under one step runs none.
+    #[test]
+    fn object_node_emitter_mesh_update_0x00583f80_presimulates_the_whole_steps_of_its_time() {
+        assert_eq!(presimulate_steps(0.01, false), 0);
+        assert_eq!(presimulate_steps(0.0667, false), 1);
+        // 0.2 / 0.0666 is 3.003, 0.13 / 0.0666 is 1.95: truncated, not rounded.
+        assert_eq!(presimulate_steps(0.2, false), 3);
+        assert_eq!(presimulate_steps(0.13, false), 1);
+        assert_eq!(presimulate_steps(1.0, false), 15);
+        assert_eq!(presimulate_steps(2.0, false), 30);
+    }
+
+    /// Update 0x00552CF0, 0x00552DE6-0x00552DF2 (`CMP EAX, ECX; JA`): the sprite's count is at least one, the mesh
+    /// emitter's (0x00584028) is not.
+    #[test]
+    fn a_sprite_presimulation_runs_at_least_one_step() {
+        assert_eq!(presimulate_steps(0.01, true), 1);
+        assert_eq!(presimulate_steps(0.2, true), 3);
+        assert_eq!(presimulate_steps(1.0, true), 15);
     }
 
     /// 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.

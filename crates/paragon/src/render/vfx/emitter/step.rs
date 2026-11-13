@@ -54,6 +54,15 @@ pub(crate) fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
 /// kill (0x00584340-0x005843D1), motion (0x005843EC, 0x0058440A), spawn count (0x00584451) and births, on the move at a
 /// draw over 32767 (0x00584610-0x005846B0) or on the bound shapes by volume (0x005844A3-0x005845EE), but with no world
 /// axis acceleration and its frame moved only with a flipbook type (below). Its emit bit and gate are the caller's.
+///
+/// Left of the mesh emitter's update: the one-time reset while +0x4DC is set (0x00583F91-0x00583FBF), the state an
+/// `EmitterSim` is made in; the unit and camera vectors gathered for `BuildUpdateContext` (0x00584082-0x005841D1), which
+/// the fill reads as its `Eye`; `SetCapacity(0x100)` (0x0058446E-0x00584477), storage only; `Stub::NoOp` on a dead slot
+/// (0x005843B8); its own seed (0x00C32230, 0x00584610), one shared `Lcg` giving the distributions, not the sequence; the
+/// first shape of each bound actor's list (0x005844DE-0x005844FE), a `WorldShape` being one shape; the time scale the
+/// frame's delta is multiplied by (0x0058404D-0x0058407C), which the caller's step carries; and the frame's scale, the
+/// graphics singleton's +0x3C (0x00584300) where this takes the step and rows times columns unguarded where this takes at
+/// least 1: no reader of a mesh particle's frame is read (`draw_mesh_particles`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step_emitter(
     sim: &mut EmitterSim,
@@ -69,6 +78,47 @@ pub(crate) fn step_emitter(
     ground: Option<&crate::movement::ground::Ground>,
     scale: f32,
     random: &mut Lcg,
+) {
+    step_emitter_over(
+        sim,
+        emitter,
+        h,
+        previous,
+        now,
+        previous_frame,
+        frame,
+        orientation,
+        target,
+        emit,
+        ground,
+        scale,
+        random,
+        None,
+    );
+}
+
+/// [`step_emitter`] that ages, kills and moves only the first `updated` particles, where it is given: the count the mesh
+/// emitter's update reads once before its steps (`ObjectNodeEmitterMesh<MeshParticle>::Update` 0x00583F80, `+0x504` at
+/// 0x005841D8), less one for each death (0x005843CC), written back for the call's next step, so across a presimulation's
+/// steps a particle born in one is not updated by the later ones. A dead one's slot takes the array's last particle, born
+/// in the call or not, which is then updated in its place (0x00584375-0x005843C9). Without it every particle is updated,
+/// as in a call of one step. Not a ribbon's (a mesh emitter is none, [`is_ribbon`]).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn step_emitter_over(
+    sim: &mut EmitterSim,
+    emitter: &Emitter,
+    h: f32,
+    previous: Affine3A,
+    now: Affine3A,
+    previous_frame: Affine3A,
+    frame: Affine3A,
+    orientation: Quat,
+    target: Option<Vec3>,
+    emit: bool,
+    ground: Option<&crate::movement::ground::Ground>,
+    scale: f32,
+    random: &mut Lcg,
+    updated: Option<&mut usize>,
 ) {
     if h <= 0.0 {
         return;
@@ -245,21 +295,28 @@ pub(crate) fn step_emitter(
             r.frame += fps_step;
         }
     } else {
+        let mut limit = updated
+            .as_deref()
+            .map_or(sim.particles.len(), |&n| n.min(sim.particles.len()));
         let mut i = 0;
-        while i < sim.particles.len() {
+        while i < limit {
             let p = &mut sim.particles[i];
             if p.age >= 0.0 {
                 p.age += h;
             }
             if dies(p) {
                 // The last particle takes a dead one's slot (0x005529A0; the physics emitter's own, RemoveParticleSwapLast
-                // 0x005521E0, which also frees its actor: none here).
+                // 0x005521E0, which also frees its actor: none here), and the count to update drops (0x005843CC).
                 sim.particles.swap_remove(i);
+                limit -= 1;
                 continue;
             }
             p.frame += fps_step;
             moving(p, random);
             i += 1;
+        }
+        if let Some(updated) = updated {
+            *updated = limit;
         }
     }
 
@@ -1168,6 +1225,144 @@ mod tests {
         mesh_step(&mut sim, &emitter, 0.1, a, a, &mut random);
         assert_eq!(sim.particles.len(), 8);
         assert_eq!(sim.shares, [0.0, 0.0]);
+    }
+
+    /// A particle at `age` with the inverse life `inv_life`, at rest at the origin.
+    fn living(age: f32, inv_life: f32) -> Particle {
+        Particle {
+            inv_life,
+            ..resting(age)
+        }
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584358-0x00584373: after the step's ageing a particle
+    /// dies once its age times its inverse life is 1 or more; below 1 (an inverse life of -1 always is) it lives.
+    #[test]
+    fn object_node_emitter_mesh_update_kills_at_the_whole_life() {
+        let emitter = mesh(Emitter::default());
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.particles = vec![living(0.5, 1.0), living(0.5, -1.0), living(0.25, 1.0)];
+        let a = Affine3A::IDENTITY;
+        mesh_step(&mut sim, &emitter, 0.5, a, a, &mut Lcg::default());
+        let mut lives: Vec<(f32, f32)> = sim.particles.iter().map(|p| (p.inv_life, p.age)).collect();
+        lives.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(lives, [(-1.0, 1.0), (1.0, 0.75)]);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584375-0x005843CC: a dead particle's slot takes the
+    /// array's last, which is updated there, and the count to update drops by one (0x005843CC), so the particle left
+    /// beyond the count is not updated.
+    #[test]
+    fn object_node_emitter_mesh_update_drops_its_count_at_a_death() {
+        let emitter = mesh(Emitter::default());
+        let mut sim = EmitterSim::bare(&emitter);
+        // Two to update of three: the first dies, the third (beyond the count) takes its slot.
+        sim.particles = vec![living(0.95, 1.0), living(0.0, 0.01), living(0.0, 0.02)];
+        let mut updated = 2;
+        let a = Affine3A::IDENTITY;
+        step_emitter_over(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Quat::IDENTITY,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+            Some(&mut updated),
+        );
+        assert_eq!(updated, 1);
+        assert_eq!(sim.particles.len(), 2);
+        assert_eq!(sim.particles[0].inv_life, 0.02);
+        assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
+        assert_eq!(sim.particles[1].inv_life, 0.01);
+        assert_eq!(sim.particles[1].age, 0.0);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584426-0x00584451: the spawn count takes the emitter's
+    /// move this step (+0x450 less +0x460): one a metre over 4 m is 4 births.
+    #[test]
+    fn object_node_emitter_mesh_update_counts_its_births_from_its_move() {
+        let emitter = mesh(Emitter {
+            birth_rate_per_meter: true,
+            birth_rate: 1.0,
+            ..Emitter::default()
+        });
+        let mut sim = EmitterSim::bare(&emitter);
+        let from = Affine3A::IDENTITY;
+        let to = Affine3A::from_translation(Vec3::new(4.0, 0.0, 0.0));
+        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 4);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584610-0x005846A8: with no attachment a mesh emitter is
+    /// born at a draw over 32767 of its move even linked and by the metre (the sprite's even spacing, 0x00553358, is not
+    /// in it).
+    #[test]
+    fn object_node_emitter_mesh_update_births_at_a_draw_though_linked_by_the_metre() {
+        let emitter = mesh(Emitter {
+            link_particles_together: true,
+            birth_rate_per_meter: true,
+            birth_rate: 1.0,
+            ..Emitter::default()
+        });
+        let mut sim = EmitterSim::bare(&emitter);
+        let from = Affine3A::IDENTITY;
+        let to = Affine3A::from_translation(Vec3::new(1.0, 0.0, 0.0));
+        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        // The spawn count's signed draw, then the place's.
+        let mut expected = Lcg::default();
+        expected.signed();
+        let u = expected.u();
+        assert_eq!(sim.particles.len(), 1);
+        assert_eq!(sim.particles[0].position.x, u);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584583-0x005845DE: a birth on a bound shape is placed
+    /// by the shape's sampler (here a point sphere, so its centre), not along the emitter's move.
+    #[test]
+    fn object_node_emitter_mesh_update_places_a_bound_birth_by_its_shape() {
+        let (emitter, mut sim) = on_shapes(&[1.0]);
+        let emitter = mesh(emitter);
+        let from = Affine3A::IDENTITY;
+        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        // 4 births of volume 1 over 1: a share of 4, all born.
+        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 4);
+        assert!(sim.particles.iter().all(|p| p.position == Vec3::new(5.0, 5.0, 5.0)));
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x005844A3-0x005844A5: a spawn count of 0 jumps past the
+    /// walk of the shape records (`TEST ESI, ESI; JBE 0x005846BD`), so no share is added to and each stays as it was.
+    #[test]
+    fn object_node_emitter_mesh_update_leaves_the_shares_at_a_count_of_zero() {
+        let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
+        let emitter = mesh(emitter);
+        sim.live.birth_rate = 0.0;
+        sim.shares = vec![0.5, 0.25];
+        let a = Affine3A::IDENTITY;
+        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
+        assert!(sim.particles.is_empty());
+        assert_eq!(sim.shares, [0.5, 0.25]);
+    }
+
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x0058447C: births go to the shape records only while
+    /// +0x4C0 is set, which the binding sets only as it adds a record (`BindToPhysicsShapes` 0x005420F0, 0x005422A0), so
+    /// an emitter bound to no shape is born on its move, the first at the draw of 41 over 32767.
+    #[test]
+    fn object_node_emitter_mesh_update_births_on_its_move_bound_to_no_shape() {
+        let (emitter, mut sim) = on_shapes(&[]);
+        let emitter = mesh(emitter);
+        let from = Affine3A::IDENTITY;
+        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        assert_eq!(sim.particles.len(), 4);
+        assert_eq!(sim.particles[0].position.x, 1000.0 * (41.0 / 32767.0));
     }
 
     #[test]
