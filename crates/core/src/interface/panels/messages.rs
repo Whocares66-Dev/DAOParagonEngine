@@ -1001,4 +1001,135 @@ mod tests {
         assert!(std::ptr::eq(first, again));
         assert_eq!(again, "StopDraggingMessage");
     }
+
+    /// `Messages::FromGFxValues` 0x00524D40 puts `Message` on a name without it (`EnsureMessageSuffix` 0x004D1FC0 at
+    /// 0x00524D9E): `GoToItem` makes GoToItemMessage, whose unsigned field reads the value.
+    #[test]
+    fn from_gfx_values_0x00524d40_puts_message_on_a_bare_name() {
+        assert_eq!(find("GUI.GoToItem").unwrap().name, "GoToItemMessage");
+        assert_eq!(
+            from_values(&[Value::String("GUI.GoToItem".into()), Value::Number(4.9)]).as_deref(),
+            Some("GUI.GoToItem 4")
+        );
+    }
+
+    /// 0x004D1FC0 appends `Message` only when the name's last seven characters differ from it (0x004C0E80): a name with it
+    /// makes the same class as the bare name, and one with it twice is no class.
+    #[test]
+    fn from_gfx_values_0x00524d40_does_not_double_the_suffix() {
+        let with = find("GUI.GoToQuestMessage").unwrap();
+        assert!(std::ptr::eq(with, find("GUI.GoToQuest").unwrap()));
+        assert_eq!(with.name, "GoToQuestMessage");
+        assert!(find("GUI.GoToQuestMessageMessage").is_none());
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.GoToQuestMessage".into()),
+                Value::String("q".into()),
+                Value::Bool(true)
+            ])
+            .as_deref(),
+            Some("GUI.GoToQuestMessage q 1")
+        );
+    }
+
+    /// The suffix test (`std::wstring::compare` via 0x004C0E80) and the hash (`Crc32Wide` 0x004CA9A0 over the UTF-16 bytes)
+    /// fold no case: a name in another case is no class, so its values are not read as that class's fields.
+    #[test]
+    fn from_gfx_values_0x00524d40_is_case_sensitive() {
+        for name in ["GUI.gotoitemmessage", "GUI.GoToItemmessage", "GUI.GOTOITEM", "goToItem"] {
+            assert!(find(name).is_none(), "{name}");
+        }
+        // GoToItemMessage's unsigned field would cut 3.5 to 3; no class reads it.
+        assert_eq!(
+            from_values(&[Value::String("GUI.gotoitemmessage".into()), Value::Number(3.5)]).as_deref(),
+            Some("GUI.gotoitemmessage 3.5")
+        );
+    }
+
+    /// The class is the one filed under the whole suffixed name's CRC-32 (0x00524DC7, `CreateByHash` 0x004D22B0 at
+    /// 0x00524DD2): a prefix of a class's name or a longer name is not that class.
+    #[test]
+    fn from_gfx_values_0x00524d40_matches_the_whole_name() {
+        for name in [
+            "GUI.GoToIte",
+            "GUI.GoToItemX",
+            "GUI.GoToItemMessageX",
+            "GUI.XGoToItem",
+            "GUI.Message",
+            "GUI.",
+        ] {
+            assert!(find(name).is_none(), "{name}");
+        }
+        assert_eq!(find("GUI.GoToItem").unwrap().name, "GoToItemMessage");
+    }
+
+    /// The made message reads the stream (its slot +0x14 at 0x00524DE9) from index 0 (0x005270D0, 0x0052708E): the first
+    /// value fills the first field, the second the second, each read as its field's kind.
+    #[test]
+    fn from_gfx_values_0x00524d40_reads_the_values_in_order_from_the_first() {
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.GoToGuiWithFollower".into()),
+                Value::String("char".into()),
+                Value::Number(2.9),
+            ])
+            .as_deref(),
+            Some("GUI.GoToGuiWithFollower char 2")
+        );
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.PrintToConsole".into()),
+                Value::String("hi".into()),
+                Value::Number(-1.5),
+                Value::Number(0.25),
+            ])
+            .as_deref(),
+            Some("GUI.PrintToConsole hi -1 0.25")
+        );
+    }
+
+    /// The stream holds exactly the count given (0x00527080 stores it at +8): fields past the last value are left at their
+    /// defaults (nothing written), and values past the message's fields are not read.
+    #[test]
+    fn from_gfx_values_0x00524d40_reads_only_the_values_given() {
+        assert_eq!(
+            from_values(&[Value::String("GUI.ShowContainerGUI".into()), Value::Number(7.0)]).as_deref(),
+            Some("GUI.ShowContainerGUI 7")
+        );
+        assert_eq!(
+            from_values(&[Value::String("GUI.ShowContainerGUI".into())]).as_deref(),
+            Some("GUI.ShowContainerGUI")
+        );
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.GoToItem".into()),
+                Value::Number(1.0),
+                Value::Number(2.0),
+                Value::String("x".into()),
+            ])
+            .as_deref(),
+            Some("GUI.GoToItem 1")
+        );
+        assert_eq!(
+            from_values(&[Value::String("GUI.HideJournalGUI".into()), Value::Number(5.0)]).as_deref(),
+            Some("GUI.HideJournalGUI")
+        );
+    }
+
+    /// With no class under the name `CreateByHash` returns 0 (0x004D2309) and no message reads the values (JZ 0x00524DEB):
+    /// no GUI class is found, and none of its fields' reads is applied.
+    #[test]
+    fn from_gfx_values_0x00524d40_reads_nothing_without_a_class() {
+        assert!(find("GUI.NoSuchThing").is_none());
+        assert!(find("GUI.NoSuchThingMessage").is_none());
+        assert_eq!(
+            from_values(&[
+                Value::String("GUI.NoSuchThing".into()),
+                Value::Number(2.5),
+                Value::Bool(true)
+            ])
+            .as_deref(),
+            Some("GUI.NoSuchThing 2.5 1")
+        );
+    }
 }
