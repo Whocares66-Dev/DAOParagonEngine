@@ -6571,9 +6571,10 @@ impl HeadPreset {
 /// The engine's `GUI::CharGenMorphConfig` (GOG): `Get` 0x008042D0 loads the file once into a global (`Load` 0x00802290, the
 /// parser's `StartElementCallback` 0x00802260 and `EndElementCallback` 0x007FFA60 over `HandleElement` 0x00800B20, which
 /// reads each `resource`'s `name` by `LookupKeyword` 0x007FFD70, a case-folded key search, and pops the element in
-/// `HandleEndElement` 0x007FF990), read here as it reads it ([`MorphConfig::parse`]). A hair's `cut` makes one entry per
-/// digit 0 to 4, a hair with an empty one one entry and no cut; after the load every list but the beards has at least one entry, an empty name (`Load`'s tail): [`list`]
-/// answers so. Its constructor and destructor (0x00802CD0, 0x007FFC10) are the lists' storage.
+/// `HandleEndElement` 0x007FF990), read here as it reads it ([`MorphConfig::load`]). A hair's `cut` makes one entry per
+/// digit 0 to 4, a hair with an empty one one entry and no cut; after the load every list but the beards has at least
+/// one entry, an empty name, and each race has a cut per hair (`Load`'s tail). Its constructor and destructor
+/// (0x00802CD0, 0x007FFC10) are the lists' storage.
 #[derive(Clone, Debug, Default)]
 pub struct MorphConfig {
     /// Each list's entries by its kind and its race and gender (core's RaceGender, 0 human male to 5
@@ -6611,16 +6612,28 @@ impl MorphConfig {
         "elf_female",
     ];
 
-    /// The file's text as `chargenmorphcfg.xml` is read (`Load` 0x00802290), its lists made as `HandleElement`
-    /// (0x00800B20) makes them for each opening tag and `HandleEndElement` (0x007FF990) unmakes them for each closing one.
-    /// No `morph_config` root read at all is an error (nothing to offer the sliders).
-    pub fn parse(text: &[u8]) -> Result<Self> {
+    /// `GUI::CharGenMorphConfig::Load` (0x00802290): `chargenmorphcfg.xml`'s bytes (none where the file is not found:
+    /// the parse is skipped at 0x008022E3) read into the lists, `HandleElement` (0x00800B20) making them for each
+    /// opening tag and `HandleEndElement` (0x007FF990) unmaking them for each closing one. The parser's answer is not
+    /// looked at (0x0080233B): where the text goes wrong, what was read before stays. Then each race's heads and hairs
+    /// and each list for all with no entry get one, an empty name (0x00802390, 0x008023DE, 0x008024B4 to 0x00802810),
+    /// and each race's cuts are made as many as its hairs, cut 0 added at the end (0x00802473); the beards are left.
+    pub fn load(text: &[u8]) -> Self {
         let text = morph_config_text(text);
         let mut reader = MorphConfigReader::default();
-        xml_elements(&text, &mut reader)?;
-        if !reader.rooted {
-            return Err(Error("no <morph_config> in the text".into()));
+        // The parser stops at its error; the elements handled before it are kept.
+        let _ = xml_elements(&text, &mut reader);
+        let one_empty = |names: &mut Vec<String>| {
+            if names.is_empty() {
+                names.push(String::new());
+            }
+        };
+        for r in 0..MorphConfig::RACES.len() {
+            one_empty(&mut reader.heads[r]);
+            one_empty(&mut reader.hairs[r]);
+            reader.cuts[r].resize(reader.hairs[r].len(), 0);
         }
+        reader.for_all.iter_mut().for_each(one_empty);
         let mut lists = Vec::new();
         for race_gender in 0..6u8 {
             let r = usize::from(race_gender);
@@ -6645,19 +6658,16 @@ impl MorphConfig {
         for (kind, names) in Self::FOR_ALL.into_iter().zip(reader.for_all) {
             lists.push((kind.to_owned(), None, names));
         }
-        Ok(Self { lists })
+        Self { lists }
     }
 
-    /// A list's entries: by its race and gender for heads, hairs and beards, else the list for all.
+    /// A list's entries: by its race and gender for heads, hairs, cuts and beards, else the list for all; none for a
+    /// kind the config has no list of.
     pub fn list(&self, kind: &str, race_gender: u8) -> &[String] {
-        // `Load` (0x00802290) gives every list an empty first entry where it has none, except the beards.
-        static NONE: [String; 1] = [String::new()];
         self.lists
             .iter()
             .find(|(k, g, _)| k == kind && g.is_none_or(|g| g == race_gender))
-            .map(|(_, _, names)| names.as_slice())
-            .filter(|names| !names.is_empty())
-            .unwrap_or(if kind == "beards" { &[] } else { &NONE })
+            .map_or(&[], |(_, _, names)| names.as_slice())
     }
 }
 
@@ -6688,7 +6698,6 @@ const MORPH_CUT_DIGITS: std::ops::RangeInclusive<char> = '0'..='4';
 #[derive(Default)]
 struct MorphConfigReader {
     stack: Vec<u32>,
-    rooted: bool,
     heads: [Vec<String>; 6],
     hairs: [Vec<String>; 6],
     cuts: [Vec<u32>; 6],
@@ -6737,7 +6746,6 @@ impl MorphConfigReader {
         }
         if is("morph_config") && self.stack.is_empty() {
             self.stack.push(MORPH_ROOT);
-            self.rooted = true;
         }
         if self.stack.len() == before {
             self.stack.push(MORPH_OTHER);
@@ -6950,7 +6958,7 @@ mod morph_config_tests {
     /// is taken only under the root, 6).
     #[test]
     fn a_closing_tag_returns_to_the_parent_element() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <heads>
                     <human_male><resource name="a"/></human_male>
@@ -6958,8 +6966,7 @@ mod morph_config_tests {
                 </heads>
                 <hair_colors><resource name="c"/></hair_colors>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "heads", 0), ["a"]);
         assert_eq!(entries(&config, "heads", 1), ["b"]);
         assert_eq!(entries(&config, "hair_colors", 0), ["c"]);
@@ -6970,7 +6977,7 @@ mod morph_config_tests {
     /// the open one. The resource after it is the list's, and the list after the list is read under the root.
     #[test]
     fn a_closing_tag_pops_only_the_innermost_element() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <heads>
                     <human_male>
@@ -6981,8 +6988,7 @@ mod morph_config_tests {
                 </heads>
                 <skins><resource name="s"/></skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
         assert_eq!(entries(&config, "skins", 0), ["s"]);
     }
@@ -6993,7 +6999,7 @@ mod morph_config_tests {
     /// it under the root.
     #[test]
     fn every_closing_tag_pops_one_element_whatever_it_closes() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <hairs>
                     <dwarf_male>
@@ -7006,8 +7012,7 @@ mod morph_config_tests {
                 </hairs>
                 <tattoos><resource name="t"/></tattoos>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "hairs", 2), ["a", "b", "c"]);
         assert_eq!(entries(&config, "hairs", 3), ["d"]);
         assert_eq!(entries(&config, "tattoos", 0), ["t"]);
@@ -7021,7 +7026,7 @@ mod morph_config_tests {
         let text = r#"<morph_config><heads><elf_male><resource name="&#x61;"/><other></other><resource name="b"/></elf_male></heads><skins><resource name="s"/></skins></morph_config>"#;
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
-        let config = MorphConfig::parse(&bytes).expect("a morph config");
+        let config = MorphConfig::load(&bytes);
         assert_eq!(entries(&config, "heads", 4), ["a", "b"]);
         assert_eq!(entries(&config, "skins", 0), ["s"]);
     }
@@ -7030,7 +7035,7 @@ mod morph_config_tests {
     /// 0x00851E00): `NAME` and `Name` give the entry as `name` does.
     #[test]
     fn a_resources_name_is_found_in_any_case() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <skins>
                     <resource name="a"/>
@@ -7038,8 +7043,7 @@ mod morph_config_tests {
                     <resource Name="c"/>
                 </skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "skins", 0), ["a", "b", "c"]);
     }
 
@@ -7047,15 +7051,14 @@ mod morph_config_tests {
     /// on one resource, the one written first gives the entry.
     #[test]
     fn the_first_attribute_of_the_name_gives_the_entry() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <skins>
                     <resource name="a" NAME="b"/>
                     <resource NAME="c" name="d"/>
                 </skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "skins", 0), ["a", "c"]);
     }
 
@@ -7063,7 +7066,7 @@ mod morph_config_tests {
     /// (0x00800B20) then adds nothing: a resource without a `name`, in any case, is no entry of its list.
     #[test]
     fn a_resource_without_a_name_adds_no_entry() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <heads>
                     <human_male>
@@ -7074,8 +7077,7 @@ mod morph_config_tests {
                     </human_male>
                 </heads>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
     }
 
@@ -7083,7 +7085,7 @@ mod morph_config_tests {
     /// as `cut` is, and of `cut` and `CUT` on one hair the one written first gives the cuts.
     #[test]
     fn a_hairs_cut_is_found_in_any_case_the_first_written() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <hairs>
                     <elf_female>
@@ -7092,8 +7094,7 @@ mod morph_config_tests {
                     </elf_female>
                 </hairs>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "hairs", 5), ["a", "a", "b"]);
         assert_eq!(entries(&config, "hair_cuts", 5), ["0", "1", "2"]);
     }
@@ -7102,13 +7103,12 @@ mod morph_config_tests {
     /// list, a race and a resource in capitals or mixed case read as their lower-case forms.
     #[test]
     fn element_names_are_matched_in_any_case() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<MORPH_CONFIG>
                 <Heads><Human_Male><RESOURCE name="a"/></Human_Male></Heads>
                 <SKINS><Resource name="s"/></SKINS>
             </MORPH_CONFIG>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "heads", 0), ["a"]);
         assert_eq!(entries(&config, "skins", 0), ["s"]);
     }
@@ -7118,7 +7118,7 @@ mod morph_config_tests {
     /// of what is inside either.
     #[test]
     fn a_list_is_read_only_directly_under_the_root() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <skins>
                     <tattoos><resource name="x"/></tattoos>
@@ -7128,8 +7128,7 @@ mod morph_config_tests {
                 </hair_colors>
                 <eyes_colors><resource name="e"/></eyes_colors>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "tattoos", 0), [""]);
         assert_eq!(entries(&config, "skins", 0), [""]);
         assert_eq!(entries(&config, "heads", 0), [""]);
@@ -7141,13 +7140,12 @@ mod morph_config_tests {
     /// not, and the resources inside it add nothing.
     #[test]
     fn a_race_is_read_only_under_a_list() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <human_male><resource name="x"/></human_male>
                 <heads><human_male><resource name="a"/></human_male></heads>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "heads", 0), ["a"]);
     }
 
@@ -7155,7 +7153,7 @@ mod morph_config_tests {
     /// resource, or straight under the root, adds nothing.
     #[test]
     fn a_resource_is_read_only_under_a_race_or_a_list() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <resource name="root"/>
                 <skins>
@@ -7163,8 +7161,7 @@ mod morph_config_tests {
                     <resource name="b"/>
                 </skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
     }
 
@@ -7172,7 +7169,7 @@ mod morph_config_tests {
     /// a list is no root, so a list inside it is pushed as 0x16 (0x00801BCD) and its resources add nothing, and its closing tag returns to the list around it.
     #[test]
     fn morph_config_is_the_root_only_when_nothing_is_open() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <skins>
                     <morph_config>
@@ -7182,8 +7179,7 @@ mod morph_config_tests {
                     <resource name="s"/>
                 </skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "tattoos", 0), [""]);
         assert_eq!(entries(&config, "skins", 0), ["s"]);
     }
@@ -7192,7 +7188,7 @@ mod morph_config_tests {
     /// inside it is pushed as 0x16 too and adds nothing to the list or the race around it, and so is a race inside it.
     #[test]
     fn what_is_inside_an_element_not_taken_is_not_read() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <skins>
                     <unknown><resource name="x"/></unknown>
@@ -7206,8 +7202,7 @@ mod morph_config_tests {
                     <unknown><human_female><resource name="z"/></human_female></unknown>
                 </heads>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "skins", 0), ["s"]);
         assert_eq!(entries(&config, "heads", 0), ["h"]);
         assert_eq!(entries(&config, "heads", 1), [""]);
@@ -7217,7 +7212,7 @@ mod morph_config_tests {
     /// the races numbered human_male 0, human_female 1, dwarf_male 2, dwarf_female 3, elf_male 4, elf_female 5.
     #[test]
     fn a_head_goes_to_its_races_list() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <heads>
                     <elf_female><resource name="ef"/></elf_female>
@@ -7228,8 +7223,7 @@ mod morph_config_tests {
                     <dwarf_male><resource name="dm"/></dwarf_male>
                 </heads>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         for (race_gender, name) in ["hm", "hf", "dm", "df", "em", "ef"].into_iter().enumerate() {
             assert_eq!(entries(&config, "heads", race_gender as u8), [name]);
         }
@@ -7239,15 +7233,14 @@ mod morph_config_tests {
     /// 0x10); the other races' beards stay empty (the one list `Load` gives no empty entry).
     #[test]
     fn a_beard_goes_to_its_races_list() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <beards>
                     <dwarf_male><resource name="b1"/><resource name="b2"/></dwarf_male>
                     <human_male><resource name="b3"/></human_male>
                 </beards>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "beards", 2), ["b1", "b2"]);
         assert_eq!(entries(&config, "beards", 0), ["b3"]);
         assert!(entries(&config, "beards", 4).is_empty());
@@ -7257,14 +7250,13 @@ mod morph_config_tests {
     /// is no case of `HandleElement`'s switch (0x00801C85).
     #[test]
     fn a_resource_under_a_list_by_race_with_no_race_adds_nothing() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <heads><resource name="h"/></heads>
                 <hairs><resource name="r" cut="0"/></hairs>
                 <beards><resource name="b"/></beards>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         for race_gender in 0..6u8 {
             assert_eq!(entries(&config, "heads", race_gender), [""]);
             assert_eq!(entries(&config, "hairs", race_gender), [""]);
@@ -7281,7 +7273,7 @@ mod morph_config_tests {
             text += &format!(r#"<{kind}><resource name="{kind}1"/><resource name="{kind}2"/></{kind}>"#);
         }
         text += "</morph_config>";
-        let config = MorphConfig::parse(text.as_bytes()).expect("a morph config");
+        let config = MorphConfig::load(text.as_bytes());
         for kind in MorphConfig::FOR_ALL {
             assert_eq!(entries(&config, kind, 0), [format!("{kind}1"), format!("{kind}2")]);
         }
@@ -7291,7 +7283,7 @@ mod morph_config_tests {
     /// grandparent (0xB to 0x15) is no list by race (0x00801CB3).
     #[test]
     fn a_race_inside_a_list_for_all_adds_nothing() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <skins>
                     <resource name="a"/>
@@ -7299,8 +7291,7 @@ mod morph_config_tests {
                     <resource name="b"/>
                 </skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
         assert_eq!(entries(&config, "heads", 0), [""]);
     }
@@ -7309,7 +7300,7 @@ mod morph_config_tests {
     /// cut of that digit, in the cut's order, a repeat again (0x00801DFD, 0x00801E14); any other character is skipped.
     #[test]
     fn each_cut_digit_makes_one_hair() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <hairs>
                     <elf_male>
@@ -7318,8 +7309,7 @@ mod morph_config_tests {
                     </elf_male>
                 </hairs>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "hairs", 4), ["a", "a", "b", "b"]);
         assert_eq!(entries(&config, "hair_cuts", 4), ["4", "0", "1", "1"]);
     }
@@ -7328,7 +7318,7 @@ mod morph_config_tests {
     /// for those digits).
     #[test]
     fn a_cut_with_no_digit_0_to_4_makes_no_hair() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <hairs>
                     <human_female>
@@ -7338,26 +7328,25 @@ mod morph_config_tests {
                     </human_female>
                 </hairs>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "hairs", 1), ["a", "c"]);
         assert_eq!(entries(&config, "hair_cuts", 1), ["1", "2"]);
     }
 
     /// A hair with an empty `cut` makes one hair of its name and no cut (0x00801D6A: the name alone pushed to the hairs,
-    /// nothing to the cuts at (race + 0xD) * 0x10).
+    /// nothing to the cuts at (race + 0xD) * 0x10); `Load` (0x00802473) then gives the race a cut per hair, so its cut
+    /// is 0.
     #[test]
-    fn an_empty_cut_makes_one_hair_and_no_cut() {
-        let config = MorphConfig::parse(
+    fn an_empty_cut_makes_one_hair_whose_cut_is_0() {
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <hairs>
                     <dwarf_female><resource name="a" cut=""/></dwarf_female>
                 </hairs>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "hairs", 3), ["a"]);
-        assert_eq!(entries(&config, "hair_cuts", 3), [""]);
+        assert_eq!(entries(&config, "hair_cuts", 3), ["0"]);
     }
 
     /// `StartElementCallback` (0x00802260) hands every opening tag to `HandleElement` (0x00800B20) once, in the text's
@@ -7365,7 +7354,7 @@ mod morph_config_tests {
     /// way each is written.
     #[test]
     fn every_opening_tag_is_handed_on_once_in_order() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <heads>
                     <dwarf_male>
@@ -7376,8 +7365,7 @@ mod morph_config_tests {
                     </dwarf_male>
                 </heads>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "heads", 2), ["a", "b", "c", "d"]);
     }
 
@@ -7385,15 +7373,14 @@ mod morph_config_tests {
     /// read and either quote taken: a resource's `name` is found after any other attributes, its value as written.
     #[test]
     fn the_name_is_found_after_other_attributes_its_references_read() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<morph_config>
                 <skins>
                     <resource label="x" cut = '1' name="a&amp;b"/>
                     <resource other='y' name = 'c&#100;&lt;'/>
                 </skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "skins", 0), ["a&b", "cd<"]);
     }
 
@@ -7402,7 +7389,7 @@ mod morph_config_tests {
     /// `name`, even where a doctype gives `name` a default.
     #[test]
     fn a_resource_with_no_attribute_written_adds_no_entry_whatever_the_doctype() {
-        let config = MorphConfig::parse(
+        let config = MorphConfig::load(
             br#"<!DOCTYPE morph_config [<!ATTLIST resource name CDATA "dflt">]>
             <morph_config>
                 <skins>
@@ -7411,8 +7398,7 @@ mod morph_config_tests {
                     <resource name="b"/>
                 </skins>
             </morph_config>"#,
-        )
-        .expect("a morph config");
+        );
         assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
     }
 
@@ -7421,7 +7407,7 @@ mod morph_config_tests {
     /// the earlier one's, in any list for any race and gender.
     #[test]
     fn a_config_read_after_another_holds_none_of_its_entries() {
-        let first = MorphConfig::parse(
+        let first = MorphConfig::load(
             br#"<morph_config>
                 <heads><human_male><resource name="old_head"/></human_male></heads>
                 <hairs><elf_female><resource name="old_hair" cut="0"/></elf_female></hairs>
@@ -7429,17 +7415,15 @@ mod morph_config_tests {
                 <skin_colors><resource name="old_skin"/></skin_colors>
                 <tattoos><resource name="old_tattoo"/></tattoos>
             </morph_config>"#,
-        )
-        .expect("the first morph config");
+        );
         assert_eq!(entries(&first, "heads", 0), ["old_head"]);
         drop(first);
-        let second = MorphConfig::parse(
+        let second = MorphConfig::load(
             br#"<morph_config>
                 <heads><human_male><resource name="new_head"/></human_male></heads>
                 <tattoos><resource name="new_tattoo"/></tattoos>
             </morph_config>"#,
-        )
-        .expect("the second morph config");
+        );
         assert_eq!(entries(&second, "heads", 0), ["new_head"]);
         assert_eq!(entries(&second, "tattoos", 0), ["new_tattoo"]);
         for kind in MorphConfig::BY_RACE.into_iter().chain(MorphConfig::FOR_ALL) {
@@ -7452,6 +7436,113 @@ mod morph_config_tests {
                 );
             }
         }
+    }
+
+    /// With no file `Load` (0x00802290) skips the parse (0x008022E3) but still fills the lists: every race's heads and
+    /// hairs and every list for all one empty name, every race's cuts one cut 0, the beards none.
+    #[test]
+    fn without_a_file_every_list_but_the_beards_holds_one_empty_entry() {
+        let config = MorphConfig::load(&[]);
+        for race_gender in 0..6u8 {
+            assert_eq!(entries(&config, "heads", race_gender), [""]);
+            assert_eq!(entries(&config, "hairs", race_gender), [""]);
+            assert_eq!(entries(&config, "hair_cuts", race_gender), ["0"]);
+            assert!(entries(&config, "beards", race_gender).is_empty());
+        }
+        for kind in MorphConfig::FOR_ALL {
+            assert_eq!(entries(&config, kind, 0), [""], "{kind}");
+        }
+    }
+
+    /// `Load` (0x00802390) gives a race's heads an empty name only where none was read: a race with heads keeps just its
+    /// own, the others get the one empty name.
+    #[test]
+    fn a_race_without_heads_gets_one_empty_head() {
+        let config = MorphConfig::load(
+            br#"<morph_config><heads><elf_male><resource name="a"/><resource name="b"/></elf_male></heads></morph_config>"#,
+        );
+        assert_eq!(entries(&config, "heads", 4), ["a", "b"]);
+        for race_gender in [0, 1, 2, 3, 5] {
+            assert_eq!(entries(&config, "heads", race_gender), [""]);
+        }
+    }
+
+    /// `Load` (0x008023DE) gives a race's hairs an empty name where none was read, and then that race's cuts are one cut
+    /// 0 (0x00802473); a race with hairs keeps its own hairs and cuts.
+    #[test]
+    fn a_race_without_hairs_gets_one_empty_hair_of_cut_0() {
+        let config = MorphConfig::load(
+            br#"<morph_config><hairs><human_female><resource name="a" cut="23"/></human_female></hairs></morph_config>"#,
+        );
+        assert_eq!(entries(&config, "hairs", 1), ["a", "a"]);
+        assert_eq!(entries(&config, "hair_cuts", 1), ["2", "3"]);
+        for race_gender in [0, 2, 3, 4, 5] {
+            assert_eq!(entries(&config, "hairs", race_gender), [""]);
+            assert_eq!(entries(&config, "hair_cuts", race_gender), ["0"]);
+        }
+    }
+
+    /// `Load` makes a race's cuts as many as its hairs (0x00802447, 0x00802473): the hairs with an empty cut made no cut,
+    /// so cut 0 is added at the end for each, the cuts read keeping their order and not their hairs' places.
+    #[test]
+    fn the_cuts_are_made_as_many_as_the_hairs_with_0_at_the_end() {
+        let config = MorphConfig::load(
+            br#"<morph_config>
+                <hairs>
+                    <dwarf_male>
+                        <resource name="a" cut=""/>
+                        <resource name="b" cut="3"/>
+                        <resource name="c" cut=""/>
+                        <resource name="d" cut="12"/>
+                    </dwarf_male>
+                </hairs>
+            </morph_config>"#,
+        );
+        assert_eq!(entries(&config, "hairs", 2), ["a", "b", "c", "d", "d"]);
+        assert_eq!(entries(&config, "hair_cuts", 2), ["3", "1", "2", "0", "0"]);
+    }
+
+    /// `Load` (0x008024B4 to 0x00802810) gives each of the eleven lists for all an empty name where none was read; a list
+    /// with entries keeps just its own.
+    #[test]
+    fn a_list_for_all_without_entries_gets_one_empty_entry() {
+        let config = MorphConfig::load(
+            br#"<morph_config><tattoos><resource name="t"/></tattoos><skin_colors><resource name="s"/></skin_colors></morph_config>"#,
+        );
+        for kind in MorphConfig::FOR_ALL {
+            let want: &[&str] = match kind {
+                "tattoos" => &["t"],
+                "skin_colors" => &["s"],
+                _ => &[""],
+            };
+            assert_eq!(entries(&config, kind, 0), want, "{kind}");
+        }
+    }
+
+    /// `Load` gives the beards no empty entry: a race with none read has none, one with beards keeps just its own.
+    #[test]
+    fn a_race_without_beards_has_none() {
+        let config = MorphConfig::load(
+            br#"<morph_config><beards><human_male><resource name="b"/></human_male></beards></morph_config>"#,
+        );
+        assert_eq!(entries(&config, "beards", 0), ["b"]);
+        for race_gender in 1..6u8 {
+            assert!(entries(&config, "beards", race_gender).is_empty());
+        }
+    }
+
+    /// `Load` does not look at the parser's answer (0x0080233B): a text with no `morph_config` root is still a config,
+    /// its lists filled; a text that goes wrong partway keeps what was read before the fault.
+    #[test]
+    fn a_text_without_a_root_or_gone_wrong_still_gives_the_lists() {
+        let rootless = MorphConfig::load(br#"<other><skins><resource name="x"/></skins></other>"#);
+        assert_eq!(entries(&rootless, "skins", 0), [""]);
+        assert_eq!(entries(&rootless, "heads", 0), [""]);
+        let broken =
+            MorphConfig::load(br#"<morph_config><skins><resource name="s"/></skins><tattoos><resource name="t"#);
+        assert_eq!(entries(&broken, "skins", 0), ["s"]);
+        assert_eq!(entries(&broken, "tattoos", 0), [""]);
+        assert!(entries(&broken, "beards", 0).is_empty());
     }
 }
 

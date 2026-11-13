@@ -3779,16 +3779,12 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
         return;
     }
     if state.morph_config.is_none() {
-        match install
-            .read("chargenmorphcfg.xml")
-            .and_then(|b| daolib_sys::MorphConfig::parse(&b))
-        {
-            Ok(c) => state.morph_config = Some(c),
-            Err(e) => {
-                warn!("character creation: chargenmorphcfg.xml: {e}");
-                return;
-            }
-        }
+        // `Load` (0x00802290) makes the lists whether or not the file is found: with none, each only its empty entry.
+        let bytes = install.read("chargenmorphcfg.xml").unwrap_or_else(|e| {
+            warn!("character creation: chargenmorphcfg.xml: {e}");
+            Vec::new()
+        });
+        state.morph_config = Some(daolib_sys::MorphConfig::load(&bytes));
     }
     let Some(config) = &state.morph_config else { return };
     let gender = if state.gender == 2 { 2 } else { 1 };
