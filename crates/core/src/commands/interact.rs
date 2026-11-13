@@ -53,7 +53,8 @@ pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
 /// `FromYawPitchRoll` 0x004EE200 with pitch and roll 0): x and y by the usual cos and sin, z kept.
 fn turned(v: [f32; 3], degrees: f32) -> [f32; 3] {
     let (s, c) = degrees.to_radians().sin_cos();
-    [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]]
+    let [x, y, z] = v;
+    [x * c - y * s, x * s + y * c, z]
 }
 
 /// The half turn the facing is taken from (`180.0 - AngleATK`: the double at 0x00AF7ED8, `FSUBR` at 0x005CA925).
@@ -65,11 +66,8 @@ pub const SYNC_FACING_TURN: f32 = 180.0;
 /// as it is, neither normalized nor flattened.
 pub fn compute_sync_placement(row: &SyncPlacement, position: [f32; 3], direction: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let to = turned(direction, -row.angle_targ);
-    let spot = [
-        position[0] + row.distance * to[0],
-        position[1] + row.distance * to[1],
-        position[2] + row.distance * to[2],
-    ];
+    let ([px, py, pz], [tx, ty, tz]) = (position, to);
+    let spot = [px + row.distance * tx, py + row.distance * ty, pz + row.distance * tz];
     (spot, turned(direction, SYNC_FACING_TURN - row.angle_atk))
 }
 
