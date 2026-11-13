@@ -248,6 +248,9 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
         .collect();
     properties.sort_unstable();
     properties.dedup();
+    // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them: its passives taken off for its weapon
+    // condition and put on for none.
+    let o = &paragon_core::save_to_struct(world, o);
     properties
         .into_iter()
         .map(|p| {
@@ -256,12 +259,7 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
             Stat {
                 property: p,
                 base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
-                modifier: paragon_core::saved_modifier(
-                    world,
-                    o.id,
-                    p,
-                    o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
-                ),
+                modifier: o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
                 // Each property's slot 0x44 (its WriteToSave) from `CreatureProperties::WriteToSaveList` 0x00796CD0.
                 current: paragon_core::saved_current(world, o, p), // CALL EDX at 0x00796E43
                 regen: regeneration.map(|r| r.0),
@@ -1792,6 +1790,17 @@ mod tests {
         assert_eq!(c.talents, [300, 100, 200]);
         assert_eq!(c.spells, [1000, 2000]);
         assert_eq!(c.skills, [600]);
+    }
+
+    /// `CCCreatureStats::SaveToStruct` writes the quickbars only for a creature with party data (+0x1B4 tested at 0x0071BCC7
+    /// before SaveQuickbars 0x0062B1E0): a creature that has none writes no slot.
+    #[test]
+    fn a_creature_without_party_data_writes_no_quickbar() {
+        let mut world = World::default();
+        let module = world.module();
+        let c = world.add(paragon_core::ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        assert!(!world.interface.quickbars.contains_key(&c));
+        assert!(quickslots_of(&world, c).is_empty());
     }
 
     /// A character's autosaves fill slots 1 to 4, then the oldest is taken (players.md "The slot and the gates"); another

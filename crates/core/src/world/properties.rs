@@ -244,7 +244,8 @@ pub fn restore_regeneration(world: &mut World, o: u32, property: i32, regen: Opt
 /// +0x5C as 0x3FAE with no test, `PUSH 0x3fae` at 0x0079CA92), the default where nothing set it; another kind's as stored.
 pub fn saved_current(world: &World, o: &Object, property: i32) -> Option<f32> {
     if regeneration_of(world, o, property).is_some() {
-        return Some(self::property(world, o.id, property, CURRENT));
+        let rows = world.property_rows.clone().unwrap_or_default();
+        return Some(get(&rows, o, property, CURRENT));
     }
     o.properties.get(&(property, CURRENT)).copied()
 }
@@ -679,9 +680,8 @@ impl Functions<'_> {
             let before = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
             self.update_property(creature, p, MODIFIER, v);
             let after = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
-            let full =
-                p == HEALTH && before != after && self.property(creature, HEALTH, CURRENT).map(|c| c as i32) == before;
-            if full {
+            let current = self.property(creature, HEALTH, CURRENT).map(|c| c as i32);
+            if health_follows_its_maximum(p, before, after, current) {
                 self.update_property(creature, p, CURRENT, v);
             }
         }
@@ -857,20 +857,47 @@ pub fn restore_passives(f: &mut Functions<'_>, creature: u32) {
     }
 }
 
-/// A property's modifier as the engine's save writes it: with the conditional passives off (it takes every passive off for the
-/// creature's condition and puts them on for 0xFF before writing the properties, `0x0071BA40` from `0x006B256D`), the
-/// unconditional ones on. `modifier` is the live one.
-pub fn saved_modifier(world: &World, creature: u32, property: i32, modifier: f32) -> f32 {
-    let Some(o) = world.get(creature) else {
-        return modifier;
-    };
-    o.creature
-        .conditional_passives
-        .iter()
-        .filter_map(|a| o.creature.passives.get(a))
-        .flatten()
-        .filter(|(p, _)| *p == property)
-        .fold(modifier, |m, (_, v)| m - v)
+/// `ApplyPassive`'s health rule for a put passive (0x0071B87D-0x0071B8C3): the property is Health, the creature's maximum
+/// (vtable +0x128, Health's TOTAL truncated) moved with the modifier, and the current after it, truncated, is the old maximum.
+/// Then the current moves by the row's modifier too.
+fn health_follows_its_maximum(property: i32, before: Option<i32>, after: Option<i32>, current: Option<i32>) -> bool {
+    property == HEALTH && before != after && current == before
+}
+
+/// `CCCreatureStats::SaveToStruct` (0x0071BA40, from `CCCreature::SaveToStruct` 0x006B2470 at 0x006B256D): the creature
+/// as its properties are written (`CreatureProperties::WriteToSave` 0x00797000, called at 0x0071BB75). Before the write each
+/// ability of its four lists (0x0071BAC6-0x0071BB56), in turn, has its passive taken off for the creature's weapon condition
+/// (`ApplyPassive(a, +0x1B8, 0)` 0x0071BB0D) and put on for 0xFF (`ApplyPassive(a, 0xFF, 1)` 0x0071BB3D), which gives a
+/// conditional passive nothing. So the modifiers written hold the unconditional passives and none of the conditional ones,
+/// and every current is as those modifier changes leave it: clamped by each take-off (`AddModifier` 0x0071B2D0 sets a
+/// depletable's current again), and Health's moved with its maximum by each put-on that keeps it at the maximum
+/// (`health_follows_its_maximum`), so a health one passive short of full is written full. After the write the engine
+/// puts it all back (0x0071BCD5-0x0071BD66) and sets Health's and property 8's current to what they were before
+/// (`SetCurrent(p, old, 1)` 0x0071BDE9 and 0x0071BE70, where they differ): the live creature is not touched here, the
+/// object answered is a copy. The other parts of the write (the ability lists, the modal abilities 0x4054, the
+/// quickbars 0x0062B1E0) are the save writer's.
+pub fn save_to_struct(world: &World, o: &Object) -> Object {
+    let rows = world.property_rows.clone().unwrap_or_default();
+    let mut saved = o.clone();
+    let maximum = |x: &Object| Some(get(&rows, x, HEALTH, TOTAL) as i32);
+    for ability in o.abilities.iter() {
+        let given = o.creature.passives.get(ability).map(Vec::as_slice).unwrap_or_default();
+        for &(p, v) in given {
+            update(&rows, &mut saved, p, MODIFIER, -v);
+        }
+        if o.creature.conditional_passives.contains(ability) {
+            continue;
+        }
+        for &(p, v) in given {
+            let before = maximum(&saved);
+            update(&rows, &mut saved, p, MODIFIER, v);
+            let current = Some(get(&rows, &saved, HEALTH, CURRENT) as i32);
+            if health_follows_its_maximum(p, before, maximum(&saved), current) {
+                update(&rows, &mut saved, p, CURRENT, v);
+            }
+        }
+    }
+    saved
 }
 
 /// The weapon condition of no hands that count (`0x0071A0C0`'s 0xFF).
@@ -1472,6 +1499,88 @@ mod tests {
                 ..Default::default()
             })
         }
+    }
+
+    /// A creature with the rows read, holding `abilities` whose passives gave `given` (the conditional ones marked), each
+    /// already on its modifiers, as `apply_passive` leaves them: the save's swap reads what was given.
+    fn holding_passives(given: &[(i32, bool, Vec<(i32, f32)>)]) -> (World, u32) {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let o = w.get_mut(c).unwrap();
+        for (ability, conditional, gave) in given {
+            o.abilities.add_ability(*ability);
+            o.creature.passives.insert(*ability, gave.clone());
+            if *conditional {
+                o.creature.conditional_passives.insert(*ability);
+            }
+        }
+        (w, c)
+    }
+
+    /// The save takes each passive off for the weapon condition and puts it on for 0xFF before WriteToSave (0x0071BB0D,
+    /// 0x0071BB3D, 0x0071BB75): a conditional passive on for the hands is not in the modifiers written, an unconditional one is.
+    #[test]
+    fn a_save_writes_the_unconditional_passives_and_not_the_conditional_ones() {
+        let (mut w, c) = holding_passives(&[(7000, true, vec![(9, 5.0)]), (90103, false, vec![(10, -10.0)])]);
+        let o = w.get_mut(c).unwrap();
+        set(&rows(), o, 9, MODIFIER, 11.0);
+        set(&rows(), o, 10, MODIFIER, -10.0);
+        let saved = save_to_struct(&w, w.get(c).unwrap());
+        assert_eq!(get(&rows(), &saved, 9, MODIFIER), 6.0);
+        assert_eq!(get(&rows(), &saved, 10, MODIFIER), -10.0);
+    }
+
+    /// A passive's take-off lowers its depletable's total and the modifier's set clamps the current to it (AddModifier
+    /// 0x0071B2D0 through `ApplyPassive(a, condition, 0)` at 0x0071BB0D); a conditional one is not put back for 0xFF, so the
+    /// current is written clamped.
+    #[test]
+    fn a_save_writes_a_depletables_current_clamped_by_a_passive_taken_off() {
+        let (mut w, c) = holding_passives(&[(7000, true, vec![(HEALTH, 20.0)])]);
+        let o = w.get_mut(c).unwrap();
+        set(&rows(), o, HEALTH, BASE, 100.0);
+        set(&rows(), o, HEALTH, MODIFIER, 20.0);
+        set(&rows(), o, HEALTH, CURRENT, 115.0);
+        let saved = save_to_struct(&w, w.get(c).unwrap());
+        assert_eq!(get(&rows(), &saved, HEALTH, TOTAL), 100.0);
+        assert_eq!(saved_current(&w, &saved, HEALTH), Some(100.0));
+    }
+
+    /// An unconditional Health passive taken off clamps the current to the lower maximum; put on again for 0xFF, the
+    /// maximum moves and the current, now the old maximum, follows by the modifier (0x0071B87D-0x0071B8C3): a health one
+    /// passive short of full is written full. One further down is written as it is.
+    #[test]
+    fn a_save_writes_a_health_within_one_passive_of_full_as_full() {
+        let at = |current| {
+            let (mut w, c) = holding_passives(&[(90200, false, vec![(HEALTH, 20.0)])]);
+            let o = w.get_mut(c).unwrap();
+            set(&rows(), o, HEALTH, BASE, 100.0);
+            set(&rows(), o, HEALTH, MODIFIER, 20.0);
+            set(&rows(), o, HEALTH, CURRENT, current);
+            let saved = save_to_struct(&w, w.get(c).unwrap());
+            (
+                get(&rows(), &saved, HEALTH, MODIFIER),
+                saved_current(&w, &saved, HEALTH),
+            )
+        };
+        assert_eq!(at(110.0), (20.0, Some(120.0)));
+        assert_eq!(at(50.0), (20.0, Some(50.0)));
+    }
+
+    /// The save puts every passive back after the write (0x0071BCD5-0x0071BD66) and sets Health's and property 8's
+    /// current to what they were (0x0071BDE9, 0x0071BE70): the live creature is as it was before.
+    #[test]
+    fn a_save_leaves_the_live_creature_as_it_was() {
+        let (mut w, c) = holding_passives(&[(7000, true, vec![(HEALTH, 20.0)]), (90200, false, vec![(HEALTH, 20.0)])]);
+        let o = w.get_mut(c).unwrap();
+        set(&rows(), o, HEALTH, BASE, 100.0);
+        set(&rows(), o, HEALTH, MODIFIER, 40.0);
+        set(&rows(), o, HEALTH, CURRENT, 130.0);
+        let before = w.get(c).unwrap().properties.clone();
+        let saved = save_to_struct(&w, w.get(c).unwrap());
+        assert_eq!(saved_current(&w, &saved, HEALTH), Some(120.0));
+        assert_eq!(w.get(c).unwrap().properties, before);
+        assert_eq!(get(&rows(), w.get(c).unwrap(), HEALTH, CURRENT), 130.0);
     }
 
     /// Runs a script function with the passives' tables; what it left.
