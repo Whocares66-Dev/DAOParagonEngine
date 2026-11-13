@@ -43,6 +43,18 @@ pub struct RecipeView {
 }
 
 impl RecipeView {
+    /// `GUI::Recipe::AddIngredient` (0x007273C0): a new ingredient of tag `tag` and Need `need`
+    /// ([`IngredientView::ingredient`], 0x00725E70) appended to the recipe's ingredients (+0xB0).
+    pub fn add_ingredient(
+        &mut self,
+        tag: &str,
+        need: i32,
+        read_display: impl FnOnce(&str) -> Option<(String, String)>,
+    ) {
+        self.ingredients
+            .push(IngredientView::ingredient(tag, need, read_display));
+    }
+
     /// HaveAllIngredients (0x007262D0): no ingredient's Have below its Need.
     pub fn have_all(&self) -> bool {
         self.ingredients.iter().all(|i| i.have >= i.need)
@@ -200,6 +212,41 @@ mod tests {
         let i = IngredientView::ingredient(&long, 1, display(&cut));
         assert_eq!(i.name, "Elfroot");
         assert_eq!(i.tag, long);
+    }
+
+    /// 0x007273C0 pushes one new Ingredient onto the recipe's list (+0xB0) per call.
+    #[test]
+    fn add_ingredient_adds_one_ingredient() {
+        let mut r = RecipeView::default();
+        r.add_ingredient("elfroot", 1, display("elfroot"));
+        assert_eq!(r.ingredients.len(), 1);
+        r.add_ingredient("flask", 2, display("elfroot"));
+        assert_eq!(r.ingredients.len(), 2);
+    }
+
+    /// 0x007273C0 appends (push_back 0x006F1340): the ingredients keep the order they were added in, after those there.
+    #[test]
+    fn add_ingredient_appends_at_the_end() {
+        let mut r = RecipeView::default();
+        r.add_ingredient("elfroot", 1, display("elfroot"));
+        r.add_ingredient("flask", 1, display("elfroot"));
+        r.add_ingredient("mushroom", 1, display("elfroot"));
+        let tags: Vec<&str> = r.ingredients.iter().map(|i| i.tag.as_str()).collect();
+        assert_eq!(tags, ["elfroot", "flask", "mushroom"]);
+    }
+
+    /// 0x007273C0 hands its tag and count unchanged to the ctor 0x00725E70: the added ingredient is that ctor's.
+    #[test]
+    fn add_ingredient_builds_it_from_the_tag_and_count_given() {
+        let mut r = RecipeView::default();
+        r.add_ingredient("ElfRoot", 3, display("elfroot"));
+        assert_eq!(
+            r.ingredients[0],
+            IngredientView::ingredient("ElfRoot", 3, display("elfroot"))
+        );
+        let i = &r.ingredients[0];
+        assert_eq!((i.tag.as_str(), i.need, i.have), ("ElfRoot", 3, 0));
+        assert_eq!((i.name.as_str(), i.icon.as_str()), ("Elfroot", "it_elfroot"));
     }
 
     /// 0x00725E70 builds Name and Icon empty; ReadDisplay writes nothing where no template loads.

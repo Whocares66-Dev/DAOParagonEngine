@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_core::crafting;
 
-pub use paragon_core::panels::crafting::{CraftingView, IngredientView, RecipeView, count, get};
+pub use paragon_core::panels::crafting::{CraftingView, RecipeView, count, get};
 
 /// The worksheet table of bitm_base, whose `DefaultIcon` `ReadDisplay` reads (the table id pushed at 0x00753402's lookup, 0x00A2CC40).
 const BITM_BASE_TABLE: i32 = 6;
@@ -100,7 +100,7 @@ fn build(
         .map(|row| {
             let (product_name, product_icon, product_description, product_ability) =
                 template(install, talks, &row.product);
-            RecipeView {
+            let mut recipe = RecipeView {
                 id: row.id,
                 name: crafting::recipe_name(data, &row),
                 kind: row.kind,
@@ -111,18 +111,19 @@ fn build(
                 product_icon,
                 product_description,
                 product_ability,
-                ingredients: row
-                    .ingredients
-                    .iter()
-                    .map(|(tag, need)| IngredientView {
-                        have: f.backpack_count(tag),
-                        ..IngredientView::ingredient(tag, *need, |resref| {
-                            let (name, icon, _, _) = template(install, talks, resref);
-                            Some((name, icon))
-                        })
-                    })
-                    .collect(),
+                ingredients: Vec::new(),
+            };
+            for (tag, need) in &row.ingredients {
+                recipe.add_ingredient(tag, *need, |resref| {
+                    let (name, icon, _, _) = template(install, talks, resref);
+                    Some((name, icon))
+                });
             }
+            // CountIngredientsMessage (0x007262D0): each ingredient's Have is the backpack's count of it.
+            for i in &mut recipe.ingredients {
+                i.have = f.backpack_count(&i.tag);
+            }
+            recipe
         })
         .collect();
     CraftingView { skill, recipes }
