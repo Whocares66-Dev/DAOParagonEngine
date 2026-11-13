@@ -770,7 +770,7 @@ mod tests {
     #[test]
     fn get_use_point_node_gives_the_node_at_an_index_in_the_list() {
         let points = TwoUsePoints.use_points(7);
-        assert_eq!(points.get(0), Some(&[1.0, 2.0, 3.0]));
+        assert_eq!(points.first(), Some(&[1.0, 2.0, 3.0]));
         assert_eq!(points.get(1), Some(&[4.0, 5.0, 6.0]));
     }
 
@@ -787,7 +787,7 @@ mod tests {
     #[test]
     fn get_use_point_node_gives_none_where_the_model_has_no_list() {
         let points = TwoUsePoints.use_points(8);
-        assert_eq!(points.get(0), None);
+        assert_eq!(points.first(), None);
         assert_eq!(points.get(1), None);
         assert!(HumanSpaces.use_points(7).is_empty());
     }
