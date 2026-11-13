@@ -1128,7 +1128,9 @@ fn update(
     for &owner in layer.stats.keys() {
         if let Some(o) = w.get(owner) {
             let name = crate::ui::map::object_name(w, o, &install.0, &talks, &mut names.templates);
-            frame.names.insert(owner, name);
+            frame
+                .names
+                .insert(owner, paragon_core::floaty_stats::stats_floaty_name(name, &o.tag));
         }
     }
     let batch = layer.pass(time.delta_secs(), &frame);

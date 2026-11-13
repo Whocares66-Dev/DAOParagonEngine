@@ -138,6 +138,13 @@ pub struct StatsNumbers {
     pub rank: i32,
 }
 
+/// `StatsFloaty::Update` (0x00764E40): the name a plate sends. The owner's localized name (its LocString +0xD4, read at
+/// 0x00764E81-0x00764E9B); where that is empty (the length tested at 0x00765025), the owner's tag (+0x78, assigned at
+/// 0x0076503C), for a creature and any other owner alike.
+pub fn stats_floaty_name(name: String, tag: &str) -> String {
+    if name.is_empty() { tag.to_owned() } else { name }
+}
+
 /// `CCCreatureStats::ClassHasMana` (0x0071A060, called by `StatsFloaty::Update` at 0x00764FC0): the stats' byte +0x6C, which
 /// `SetClassHasMana` (0x0071A070) sets to cla_ BUsesMana at the class, the creature's CurrentClass property (27,
 /// `GetClass` 0x0071B010) as its base.
@@ -291,6 +298,9 @@ mod tests {
         let id = creature(&mut world);
         let n = stats_floaty_numbers(&world, id, false, false);
         assert_eq!((n.current, n.total), (40, 50));
+        assert_eq!(n.rank, 0);
+        world.get_mut(id).unwrap().state.insert("rank", 3);
+        assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 3, "+0x4B0");
         let mut rows = crate::world::properties::Rows::new();
         rows.insert(
             8,
@@ -299,6 +309,41 @@ mod tests {
         world.property_rows = Some(std::sync::Arc::new(rows));
         let n = stats_floaty_numbers(&world, id, false, false);
         assert_eq!((n.current, n.total), (0, 0));
+    }
+
+    /// 0x00764F7E-0x00764F8F, 0x00764FF1-0x0076500D: hostile is the cached IsHostile byte as it stands, the groups'
+    /// hostility not worked out again: a clear byte is not hostile though the matrix says so, a set one is though it does not.
+    #[test]
+    fn stats_floaty_update_0x00764e40_hostile_is_the_cached_byte_as_it_stands() {
+        let mut world = World::default();
+        let id = creature(&mut world);
+        world.get_mut(id).unwrap().state.insert("group", 5);
+        world.set_hostile(crate::party::PARTY_GROUP, 5, true);
+        assert!(crate::combat::hostile_to_group(&world, crate::party::PARTY_GROUP, id));
+        assert_eq!(stats_floaty_numbers(&world, id, false, false).flags, STATS_NAME);
+        world.set_hostile(crate::party::PARTY_GROUP, 5, false);
+        world
+            .get_mut(id)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, 1);
+        assert_eq!(
+            stats_floaty_numbers(&world, id, false, false).flags,
+            STATS_NAME_AND_HEALTH + STATS_HOSTILE
+        );
+        assert_eq!(
+            stats_floaty_numbers(&world, id, true, false).flags,
+            STATS_NAME_AND_HEALTH + STATS_HOSTILE + STATS_IN_PARTY,
+            "a member's set byte counts too"
+        );
+    }
+
+    /// 0x00765025-0x0076503C: an empty name is the owner's tag; a name that is not empty is kept.
+    #[test]
+    fn stats_floaty_update_0x00764e40_an_empty_name_is_the_tag() {
+        assert_eq!(stats_floaty_name(String::new(), "gen_genlock"), "gen_genlock");
+        assert_eq!(stats_floaty_name("Genlock".into(), "gen_genlock"), "Genlock");
+        assert_eq!(stats_floaty_name(String::new(), ""), "");
     }
 
     /// 0x00765005-0x00765021: the rank is the creature's rank attribute; the flags read its cached bytes and combat word.
