@@ -201,8 +201,13 @@ const CONTACT_OFFSET: f64 = 0.01;
 /// `GraphicsStructures::PhysicsSpriteParticle::OnContact` (0x00554280): where a physics particle that touched something
 /// lands, which its splat is spawned at (SpawnSplat 0x005405E0 reads the particle's place alone). It is the contact
 /// point plus the reversed contact `normal` times 0.01, each product rounded to a float (0x005543DB-0x00554413). The
-/// particle is also marked to splat (+0x75) and turned to face the reversed normal, though it is removed before it is
-/// drawn again.
+/// point and the normal are the caller's (BeginUpdate 0x0046E040, a contact record's +0x08 and +0x14).
+///
+/// Left: the mark to splat (+0x75, 0x0055428D) is the caller's here (the app ages the particle out and keeps the
+/// landing). The turn of the particle's axes (+0x40, +0x50) and facing (+0x60) to the reversed normal
+/// (0x00554291-0x005543D3) is never seen: the next UpdateParticles splats and removes the marked particle
+/// (0x00552486-0x0055249A) before any fill. The w lane the `ADDPS` at 0x00554410 also sums has no reader. The actor's
+/// release (ReleasePhysicsActor 0x00553F60, 0x0055441A) has no actor to free: a physics particle here is a sweep.
 pub fn on_contact(point: [f32; 3], normal: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| point[i] + (f64::from(-normal[i]) * CONTACT_OFFSET) as f32)
 }

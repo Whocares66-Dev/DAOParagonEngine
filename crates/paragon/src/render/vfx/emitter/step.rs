@@ -462,8 +462,11 @@ pub(crate) fn step_emitter_over(
 }
 
 /// Where a physics particle of radius `radius` touching with its centre at `centre` lands (OnContact 0x00554280): its
-/// touch, the centre less the radius along the touch's `outward` normal, put off along the contact's reversed normal,
-/// the contact's normal taken as pointing into the surface, the touch's own reversed (`Ground::particle_sweep`).
+/// touch, the centre less the radius along the touch's `outward` normal, put off along the contact's reversed normal.
+/// The contact's point and normal are inferred: the exe's come from its physics scene's contact list (slot +0x84 at
+/// 0x0046E082, PhysX's own), which this scene, simulating nothing, has not. The point is taken on the surface and the
+/// normal as pointing into it, the touch's own reversed (`Ground::particle_sweep`), so the particle lands 0.01 clear
+/// of the surface.
 pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
     let contact = centre - outward * radius;
     Vec3::from(on_contact(contact.to_array(), (-outward).to_array()))
