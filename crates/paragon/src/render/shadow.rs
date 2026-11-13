@@ -675,6 +675,12 @@ mod tests {
     fn the_levels_geometry_never_casts_into_the_sun_maps() {
         assert!(!casts_into_sun_maps(CasterSource::Level, true));
         assert!(!casts_into_sun_maps(CasterSource::Level, false));
+    }
+
+    /// A model's mesh casts exactly when its own casts-shadow slot is set (`GetByte_0x48` 0x0055B450, the node's +0x48,
+    /// MMHMeshCastRuntimeShadow): the flag decides, and nothing else changes it.
+    #[test]
+    fn a_models_mesh_casts_exactly_when_its_casts_shadow_slot_is_set() {
         assert!(casts_into_sun_maps(CasterSource::Model, true));
         assert!(!casts_into_sun_maps(CasterSource::Model, false));
     }
