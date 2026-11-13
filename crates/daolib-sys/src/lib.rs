@@ -6794,6 +6794,223 @@ mod morph_config_tests {
         assert_eq!(entries(&config, "heads", 0), ["a", "b"]);
     }
 
+    /// `HandleElement` (0x00800B20) matches element names in any case (`String::EqualsNoCase` 0x00851E00): the root, a
+    /// list, a race and a resource in capitals or mixed case read as their lower-case forms.
+    #[test]
+    fn element_names_are_matched_in_any_case() {
+        let config = MorphConfig::parse(
+            br#"<MORPH_CONFIG>
+                <Heads><Human_Male><RESOURCE name="a"/></Human_Male></Heads>
+                <SKINS><Resource name="s"/></SKINS>
+            </MORPH_CONFIG>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "heads", 0), ["a"]);
+        assert_eq!(entries(&config, "skins", 0), ["s"]);
+    }
+
+    /// `HandleElement` (0x00800B20) takes a list (a list for all, heads, hairs, beards) only directly under the root
+    /// (`== 6`, 0x008012D6 and the like): one nested in another list reads nothing, and the list around it gets nothing
+    /// of what is inside either.
+    #[test]
+    fn a_list_is_read_only_directly_under_the_root() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <skins>
+                    <tattoos><resource name="x"/></tattoos>
+                </skins>
+                <hair_colors>
+                    <heads><human_male><resource name="y"/></human_male></heads>
+                </hair_colors>
+                <eyes_colors><resource name="e"/></eyes_colors>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "tattoos", 0), [""]);
+        assert_eq!(entries(&config, "skins", 0), [""]);
+        assert_eq!(entries(&config, "heads", 0), [""]);
+        assert_eq!(entries(&config, "hair_colors", 0), [""]);
+        assert_eq!(entries(&config, "eyes_colors", 0), ["e"]);
+    }
+
+    /// `HandleElement` (0x00800B20) takes a race element only under a list (8 to 0x15): straight under the root it is
+    /// not, and the resources inside it add nothing.
+    #[test]
+    fn a_race_is_read_only_under_a_list() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <human_male><resource name="x"/></human_male>
+                <heads><human_male><resource name="a"/></human_male></heads>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "heads", 0), ["a"]);
+    }
+
+    /// `HandleElement` (0x00800B20) takes a `resource` only under a race (0 to 5) or a list (8 to 0x15): one inside a
+    /// resource, or straight under the root, adds nothing.
+    #[test]
+    fn a_resource_is_read_only_under_a_race_or_a_list() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <resource name="root"/>
+                <skins>
+                    <resource name="a"><resource name="inner"/></resource>
+                    <resource name="b"/>
+                </skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
+    }
+
+    /// `HandleElement` (0x00800B20) puts a resource under a race under `heads` in that race's list ((race + 1) * 0x10),
+    /// the races numbered human_male 0, human_female 1, dwarf_male 2, dwarf_female 3, elf_male 4, elf_female 5.
+    #[test]
+    fn a_head_goes_to_its_races_list() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <heads>
+                    <elf_female><resource name="ef"/></elf_female>
+                    <human_male><resource name="hm"/></human_male>
+                    <dwarf_female><resource name="df"/></dwarf_female>
+                    <human_female><resource name="hf"/></human_female>
+                    <elf_male><resource name="em"/></elf_male>
+                    <dwarf_male><resource name="dm"/></dwarf_male>
+                </heads>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        for (race_gender, name) in ["hm", "hf", "dm", "df", "em", "ef"].into_iter().enumerate() {
+            assert_eq!(entries(&config, "heads", race_gender as u8), [name]);
+        }
+    }
+
+    /// `HandleElement` (0x00800B20) puts a resource under a race under `beards` in that race's beards ((race + 0x13) *
+    /// 0x10); the other races' beards stay empty (the one list `Load` gives no empty entry).
+    #[test]
+    fn a_beard_goes_to_its_races_list() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <beards>
+                    <dwarf_male><resource name="b1"/><resource name="b2"/></dwarf_male>
+                    <human_male><resource name="b3"/></human_male>
+                </beards>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "beards", 2), ["b1", "b2"]);
+        assert_eq!(entries(&config, "beards", 0), ["b3"]);
+        assert!(entries(&config, "beards", 4).is_empty());
+    }
+
+    /// A resource straight under `heads`, `hairs` or `beards`, with no race between, adds nothing: its parent (8 to 10)
+    /// is no case of `HandleElement`'s switch (0x00801C85).
+    #[test]
+    fn a_resource_under_a_list_by_race_with_no_race_adds_nothing() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <heads><resource name="h"/></heads>
+                <hairs><resource name="r" cut="0"/></hairs>
+                <beards><resource name="b"/></beards>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        for race_gender in 0..6u8 {
+            assert_eq!(entries(&config, "heads", race_gender), [""]);
+            assert_eq!(entries(&config, "hairs", race_gender), [""]);
+            assert!(entries(&config, "beards", race_gender).is_empty());
+        }
+    }
+
+    /// `HandleElement` (0x00800B20) puts a resource straight under a list for all in that list (+0x190 + (kind - 0xB) *
+    /// 0x10), in the file's order: each of the eleven its own.
+    #[test]
+    fn a_resource_under_a_list_for_all_goes_to_that_list() {
+        let mut text = String::from("<morph_config>");
+        for kind in MorphConfig::FOR_ALL {
+            text += &format!(r#"<{kind}><resource name="{kind}1"/><resource name="{kind}2"/></{kind}>"#);
+        }
+        text += "</morph_config>";
+        let config = MorphConfig::parse(text.as_bytes()).expect("a morph config");
+        for kind in MorphConfig::FOR_ALL {
+            assert_eq!(entries(&config, kind, 0), [format!("{kind}1"), format!("{kind}2")]);
+        }
+    }
+
+    /// A race inside a list for all is taken (it is under a list), but the resources under it add nothing: their
+    /// grandparent (0xB to 0x15) is no list by race (0x00801CB3).
+    #[test]
+    fn a_race_inside_a_list_for_all_adds_nothing() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <skins>
+                    <resource name="a"/>
+                    <human_male><resource name="x"/></human_male>
+                    <resource name="b"/>
+                </skins>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "skins", 0), ["a", "b"]);
+        assert_eq!(entries(&config, "heads", 0), [""]);
+    }
+
+    /// Under a race under `hairs`, each character '0' to '4' of the resource's `cut` makes one hair of its name and one
+    /// cut of that digit, in the cut's order, a repeat again (0x00801DFD, 0x00801E14); any other character is skipped.
+    #[test]
+    fn each_cut_digit_makes_one_hair() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <hairs>
+                    <elf_male>
+                        <resource name="a" cut="4x05"/>
+                        <resource name="b" cut="11"/>
+                    </elf_male>
+                </hairs>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "hairs", 4), ["a", "a", "b", "b"]);
+        assert_eq!(entries(&config, "hair_cuts", 4), ["4", "0", "1", "1"]);
+    }
+
+    /// A hair whose `cut` has characters but none '0' to '4' makes no hair at all (the loop at 0x00801DF0 pushes only
+    /// for those digits).
+    #[test]
+    fn a_cut_with_no_digit_0_to_4_makes_no_hair() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <hairs>
+                    <human_female>
+                        <resource name="a" cut="1"/>
+                        <resource name="b" cut="59z"/>
+                        <resource name="c" cut="2"/>
+                    </human_female>
+                </hairs>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "hairs", 1), ["a", "c"]);
+        assert_eq!(entries(&config, "hair_cuts", 1), ["1", "2"]);
+    }
+
+    /// A hair with an empty `cut` makes one hair of its name and no cut (0x00801D6A: the name alone pushed to the hairs,
+    /// nothing to the cuts at (race + 0xD) * 0x10).
+    #[test]
+    fn an_empty_cut_makes_one_hair_and_no_cut() {
+        let config = MorphConfig::parse(
+            br#"<morph_config>
+                <hairs>
+                    <dwarf_female><resource name="a" cut=""/></dwarf_female>
+                </hairs>
+            </morph_config>"#,
+        )
+        .expect("a morph config");
+        assert_eq!(entries(&config, "hairs", 3), ["a"]);
+        assert_eq!(entries(&config, "hair_cuts", 3), [""]);
+    }
+
     /// `~CharGenMorphConfig` (0x007FFC10) releases every list the config holds: the lists for all and each race's and
     /// gender's heads, hairs and beards. A config read after one is gone holds its own file's entries alone, none of
     /// the earlier one's, in any list for any race and gender.
