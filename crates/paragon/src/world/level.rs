@@ -545,6 +545,23 @@ impl MaterialObject {
     }
 }
 
+/// Which nodes of a placed room model, one bool a node in list order, are told its `EnvModelInstanceID` as their
+/// texture variant. `ApplyLightmapsOrTextureVariant` (0x00573380) gives the id to the model's new object only when the
+/// model has no atlas records and the id is not empty (0x005733A6); the object, whose variant is empty until then, tells
+/// its mesh nodes (`Object::SetTextureVariant` 0x005459E0, `set_texture_variant`).
+fn variant_told(placed: &daolib_sys::Placed, nodes: &[daolib_sys::Node]) -> Vec<bool> {
+    let mut told = vec![false; nodes.len()];
+    if placed.parts.is_empty() && !placed.instance_id.is_empty() {
+        let mesh_nodes: Vec<bool> = nodes.iter().map(|n| n.mesh.is_some()).collect();
+        // The new object's variant, empty (`Object::Object` 0x0054F990, 0x0054FB9B).
+        let mut variant = String::new();
+        for at in paragon_core::scene_object::set_texture_variant(&mut variant, &placed.instance_id, &mesh_nodes) {
+            told[at] = true;
+        }
+    }
+    told
+}
+
 /// The lightmap a room model's mesh node takes: `ApplyLightmapsOrTextureVariant` (0x00573380, DAOLib dev/MATERIALS.md,
 /// "The atlas against the variant"). A model whose atlas list is not empty takes the atlas, whatever its variant: the
 /// first record naming the node (`Object::ApplyLightmapRecords` 0x00548860), the record's file on `mml_tLightmap` with
@@ -1482,9 +1499,15 @@ impl Loader<'_> {
         self.object(&key).is_none_or(|o| o.drawn)
     }
 
-    /// The lightmap of a room model's mesh node ([`choose_lightmap`]).
-    fn room_lightmap(&mut self, placed: &daolib_sys::Placed, mesh: &daolib_sys::MeshRef) -> Option<LightmapPart> {
-        let object = if !placed.parts.is_empty() || !placed.instance_id.is_empty() {
+    /// The lightmap of a room model's mesh node ([`choose_lightmap`]). `told`: the node was told the model's texture
+    /// variant ([`variant_told`]); with no atlas records its material is looked at only then.
+    fn room_lightmap(
+        &mut self,
+        placed: &daolib_sys::Placed,
+        mesh: &daolib_sys::MeshRef,
+        told: bool,
+    ) -> Option<LightmapPart> {
+        let object = if !placed.parts.is_empty() || told {
             let lower = mesh.material.to_ascii_lowercase();
             let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
             self.object(&key)
@@ -3551,7 +3574,8 @@ pub fn spawn_level(
             let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
             // Each node's place in the level, its parents' composed, for the lamps it is given.
             let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
-            for (node, cut_away) in nodes.iter().zip(&cut_aways) {
+            let told = variant_told(&placed, &nodes);
+            for ((node, cut_away), &variant_told) in nodes.iter().zip(&cut_aways).zip(&told) {
                 // The mesh node's cut-away byte, after the override.
                 let cut_away = *cut_away == Some(true);
                 let local = Mat4::from_scale_rotation_translation(
@@ -3620,7 +3644,9 @@ pub fn spawn_level(
                     // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
                     // in order); a mesh with none keeps its own material. Over the install's 154499 lookups in 6027
                     // rooms the exact and the case-blind find never differ (examples/lightmap_case.rs).
-                    let part = lightmaps.then(|| loader.room_lightmap(&placed, mesh)).flatten();
+                    let part = lightmaps
+                        .then(|| loader.room_lightmap(&placed, mesh, variant_told))
+                        .flatten();
                     drop(lighting_phase);
                     let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
                     let spawned = loader.is_drawn(&mesh.material);
@@ -3994,7 +4020,8 @@ pub(crate) fn spawn_stage_set(
             let (mesh_file, nodes) = (model.mesh_file(), model.nodes());
             let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
             let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
-            for node in &nodes {
+            let told = variant_told(&placed, &nodes);
+            for (node, &variant_told) in nodes.iter().zip(&told) {
                 let local = Mat4::from_scale_rotation_translation(
                     Vec3::splat(node.scale),
                     quat(node.rotation),
@@ -4036,7 +4063,9 @@ pub(crate) fn spawn_stage_set(
                         probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                         owner_prop: false,
                     };
-                    let part = lightmaps.then(|| loader.room_lightmap(&placed, mesh)).flatten();
+                    let part = lightmaps
+                        .then(|| loader.room_lightmap(&placed, mesh, variant_told))
+                        .flatten();
                     let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
                     if loader.is_drawn(&mesh.material) {
                         entity.insert((Mesh3d(handle), materials));

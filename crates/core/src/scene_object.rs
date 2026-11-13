@@ -243,6 +243,33 @@ pub fn set_uniform_scale(held: &mut f32, scale: f32, model_box: ([f32; 4], [f32;
     Some((least, greatest))
 }
 
+/// `GraphicsStructures::Object::SetTextureVariant` (0x005459E0): the object is given the name of its texture variant.
+/// `variant` is the name the object holds (the wide string at +0x158 from the `this` the function is given, which
+/// `Object::Object` 0x0054F990 makes empty, 0x0054FB9B), `mesh_nodes` the object's node list in order (+0x5C), true
+/// for a node whose kind (its slot +0x1C) is a mesh's, 1 (0x00545A48).
+///
+/// A name equal to the one held changes nothing and tells no node (`FUN_004c0e50`, the strings' exact compare, case
+/// included; the `JZ` at 0x005459F9). Else the name is held first (0x00545A02), and the answer is the nodes then told
+/// of it, by their index in the list, first to last and each once (the loop 0x00545A20 to 0x00545A84): every mesh node,
+/// each to run `ObjectNodeMesh::ApplyTextureVariant` 0x0055AB10 with the new name. Any other node is passed over
+/// (the `JNZ` at 0x00545A4B). A name is held even when no node is a mesh's.
+///
+/// Left to the vector's accessor: its out-of-range default (0x00545A3A, and 0x00545A65 for the second read of the same
+/// element), which a loop up to the vector's own size (0x00545A12) never takes. Left as the compiler's: the null test
+/// and the move of the node pointer back to its `ObjectNodeMesh` base (0x00545A6C, 0x00545A70), and the loop's signed
+/// compares (0x00545A1E, 0x00545A84), which differ from unsigned ones only past 2^31 nodes.
+pub fn set_texture_variant(variant: &mut String, name: &str, mesh_nodes: &[bool]) -> Vec<usize> {
+    if *variant == name {
+        return Vec::new();
+    }
+    name.clone_into(variant);
+    mesh_nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(at, &mesh)| mesh.then_some(at))
+        .collect()
+}
+
 /// `GraphicsStructures::Object::RemoveRemoteMaterial` (0x00546490): an effect takes its remote material off the object,
 /// if it is the one laid. `laid` is the object's remote material (+0x2F0 from the `this` the function is given, with
 /// its "one is laid" byte at +0x2F4; `ApplyRemoteMaterial` 0x00546350 sets both), `effects` the remote material of the
@@ -1315,6 +1342,68 @@ mod tests {
         assert!(held.is_nan());
         assert!(made.0[0].is_nan() && made.1[0].is_nan());
         assert!(set_uniform_scale(&mut held, f32::NAN, MODEL_BOX).is_some());
+    }
+
+    /// 0x005459F9: a name equal to the one held leaves it as it was and tells no node, mesh or not.
+    #[test]
+    fn set_texture_variant_0x005459e0_an_equal_name_changes_nothing() {
+        let mut variant = "Inst_0".to_owned();
+        assert!(set_texture_variant(&mut variant, "Inst_0", &[true, false, true]).is_empty());
+        assert_eq!(variant, "Inst_0");
+    }
+
+    /// 0x0054FB9B: a new object's variant is empty, so an empty name tells no node and any other is a change.
+    #[test]
+    fn set_texture_variant_0x005459e0_on_a_new_object() {
+        let mut variant = String::new();
+        assert!(set_texture_variant(&mut variant, "", &[true, true]).is_empty());
+        assert_eq!(variant, "");
+        assert_eq!(set_texture_variant(&mut variant, "Inst_0", &[true, true]), [0, 1]);
+        assert_eq!(variant, "Inst_0");
+    }
+
+    /// FUN_004c0e50 at 0x005459F2 compares exactly: a name of another case is a change.
+    #[test]
+    fn set_texture_variant_0x005459e0_compares_with_case() {
+        let mut variant = "Inst_0".to_owned();
+        assert_eq!(set_texture_variant(&mut variant, "inst_0", &[true]), [0]);
+        assert_eq!(variant, "inst_0");
+    }
+
+    /// 0x00545A02: a changed name is held, so the same name again is no change; an empty name after one is a change.
+    #[test]
+    fn set_texture_variant_0x005459e0_holds_a_changed_name() {
+        let mut variant = String::new();
+        assert_eq!(set_texture_variant(&mut variant, "a", &[true]), [0]);
+        assert_eq!(variant, "a");
+        assert!(set_texture_variant(&mut variant, "a", &[true]).is_empty());
+        assert_eq!(set_texture_variant(&mut variant, "b", &[true]), [0]);
+        assert_eq!(variant, "b");
+        assert_eq!(set_texture_variant(&mut variant, "", &[true]), [0]);
+        assert_eq!(variant, "");
+    }
+
+    /// 0x00545A4B: only mesh nodes are told; the name is held even with no mesh node (or no node, 0x00545A1E).
+    #[test]
+    fn set_texture_variant_0x005459e0_tells_mesh_nodes_only() {
+        let mut variant = String::new();
+        assert_eq!(
+            set_texture_variant(&mut variant, "a", &[false, true, false, true]),
+            [1, 3]
+        );
+        let mut variant = String::new();
+        assert!(set_texture_variant(&mut variant, "b", &[false, false]).is_empty());
+        assert_eq!(variant, "b");
+        let mut variant = String::new();
+        assert!(set_texture_variant(&mut variant, "c", &[]).is_empty());
+        assert_eq!(variant, "c");
+    }
+
+    /// 0x00545A20 to 0x00545A84: the mesh nodes are told first to last, each once.
+    #[test]
+    fn set_texture_variant_0x005459e0_tells_in_list_order_once_each() {
+        let mut variant = String::new();
+        assert_eq!(set_texture_variant(&mut variant, "a", &[true; 4]), [0, 1, 2, 3]);
     }
 
     /// A zero scale is a scale like another: the box closes on the object's origin, its corners' w still 1.
