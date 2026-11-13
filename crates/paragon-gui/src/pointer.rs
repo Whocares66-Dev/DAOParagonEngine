@@ -10,6 +10,7 @@
 //! - `DeliverAllTokens` 0x00511CA0, `GuiMovie::DeliverTokens` 0x00519B00 and `MovieRecord::Step` 0x0051ADA0: [`runs_in_load`].
 //! - `HasViewportChanged` 0x00523A80: [`ViewportCache::changed`].
 //! - `MessageRegistry::DeliverPosted` 0x004D8380: [`next_posted`].
+//! - `GUIScene::OnNotified` 0x00A55A70: [`gui_scene_on_notified`].
 //!
 //! Containers: the hit list (+0x80), the drag list (+0x90) and the capture (+0xA0) are vectors of movie records in the exe; here
 //! they hold the host's movie indexes. The hit list's order is seen (the walk is front to back and the front is the last), so
@@ -364,4 +365,108 @@ impl ViewportCache {
 pub fn next_posted<T>(queue: &Mutex<Vec<T>>) -> Option<T> {
     let mut queue = queue.lock().unwrap();
     if queue.is_empty() { None } else { Some(queue.remove(0)) }
+}
+
+/// What `GUIScene::OnNotified` 0x00A55A70 asks of the scene's GUI system (scene +0xB8) with the scene's id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SceneCache {
+    /// `GUISystem::CacheScene` 0x00524140, the system's slot 0x50 (the call at 0x00A55AAB).
+    Cache(i32),
+    /// `GUISystem::UncacheScene` 0x00524070, the system's slot 0x54 (the call at 0x00A55AB6).
+    Uncache(i32),
+}
+
+/// `GUI::GUIScene::OnNotified` 0x00A55A70: a scene told that one of the attributes it observes changed. `own_cached` is
+/// whether the attribute is the scene's own "Cached" (scene +0xA8, the compare at 0x00A55A7A): any other is left alone,
+/// with no lookup. For "Cached" the scene's id is asked of the GUI system by the scene's name (`scene_id_by_name`: slot
+/// 0x30, `SceneIdByName` 0x00523ED0, the call at 0x00A55A90), once and before the attribute is read (`cached`: its byte
+/// at +0xC, 0x00A55A96), and the system is to cache the scene when the attribute is set and to uncache it when it is
+/// clear. The id goes on as the lookup gave it, the -1 of a name the system does not know with the rest (the callee
+/// tests it, not this).
+///
+/// The host applies neither call: both decide only when a movie's definition is read and let go, and the host holds
+/// every definition for the run (`CONVERTED` in `paragon/src/ui/gui.rs`, whose doc gives the reason).
+pub fn gui_scene_on_notified(
+    own_cached: bool,
+    cached: impl FnOnce() -> bool,
+    scene_id_by_name: impl FnOnce() -> i32,
+) -> Option<SceneCache> {
+    if !own_cached {
+        return None;
+    }
+    let id = scene_id_by_name();
+    Some(if cached() {
+        SceneCache::Cache(id)
+    } else {
+        SceneCache::Uncache(id)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// 0x00A55A70, the JNZ at 0x00A55A7E taken: an attribute that is not the scene's "Cached" brings no lookup, no read
+    /// of the attribute and no call.
+    #[test]
+    fn gui_scene_on_notified_0x00a55a70_leaves_another_attribute_alone() {
+        let asked = RefCell::new(Vec::new());
+        let call = gui_scene_on_notified(
+            false,
+            || {
+                asked.borrow_mut().push("cached");
+                true
+            },
+            || {
+                asked.borrow_mut().push("id");
+                7
+            },
+        );
+        assert_eq!(call, None);
+        assert!(asked.borrow().is_empty());
+    }
+
+    /// 0x00A55A70: the id is asked for once (the call at 0x00A55A90) and before the attribute's value is read (the call
+    /// at 0x00A55A96), which is read once.
+    #[test]
+    fn gui_scene_on_notified_0x00a55a70_looks_the_id_up_once_before_reading_cached() {
+        for value in [true, false] {
+            let asked = RefCell::new(Vec::new());
+            gui_scene_on_notified(
+                true,
+                || {
+                    asked.borrow_mut().push("cached");
+                    value
+                },
+                || {
+                    asked.borrow_mut().push("id");
+                    7
+                },
+            );
+            assert_eq!(*asked.borrow(), ["id", "cached"]);
+        }
+    }
+
+    /// 0x00A55A70, the JZ at 0x00A55AA6 not taken: "Cached" set calls slot 0x50, CacheScene, with the id the lookup gave
+    /// (pushed at 0x00A55AA5, which the decompile drops), the -1 of an unknown name too.
+    #[test]
+    fn gui_scene_on_notified_0x00a55a70_caches_a_scene_whose_cached_is_set() {
+        assert_eq!(gui_scene_on_notified(true, || true, || 7), Some(SceneCache::Cache(7)));
+        assert_eq!(gui_scene_on_notified(true, || true, || -1), Some(SceneCache::Cache(-1)));
+    }
+
+    /// 0x00A55A70, the JZ at 0x00A55AA6 taken: "Cached" clear calls slot 0x54, UncacheScene, with the id the lookup gave,
+    /// the -1 of an unknown name too.
+    #[test]
+    fn gui_scene_on_notified_0x00a55a70_uncaches_a_scene_whose_cached_is_clear() {
+        assert_eq!(
+            gui_scene_on_notified(true, || false, || 7),
+            Some(SceneCache::Uncache(7))
+        );
+        assert_eq!(
+            gui_scene_on_notified(true, || false, || -1),
+            Some(SceneCache::Uncache(-1))
+        );
+    }
 }

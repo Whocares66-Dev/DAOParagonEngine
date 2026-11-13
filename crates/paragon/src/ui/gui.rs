@@ -201,6 +201,18 @@ type Converted = Result<Arc<Vec<u8>>, String>;
 /// Each movie made plain SWF once a run (issue #93: every open converted it again, about 0.15 s a movie and 6 s for the
 /// crafting screen's, #216, on the main thread), by its file name. The conversion is a function of the install's files
 /// alone (the movie and the atlases' pictures its tags name), so the copy is the same as a conversion at the open.
+///
+/// This is the exe's map of movie definitions (`ScaleformManager` +0x18, filled by `GetMovieDef` 0x005146E0), kept for the
+/// whole run where the exe lets a definition go. Left unported, for that reason, is the exe's choice of when one goes:
+/// `GUIScene::OnNotified` 0x00A55A70, on a change of the scene's "Cached" attribute (scene +0xA8), asks the GUI system
+/// for the scene's id by its name (slot 0x30, `SceneIdByName` 0x00523ED0) and has it `CacheScene` (slot 0x50,
+/// 0x00524140: the id joins the list at system +0x6C and the definition is loaded ahead) when the attribute is set, or
+/// `UncacheScene` (slot 0x54, 0x00524070: the id leaves the list and the definition is erased unless the movie is up)
+/// when it is clear; the list's one reader, `CloseScreen` 0x00523FF0, erases a closed scene's definition unless its id
+/// is listed (`RemoveMovie` 0x005151C0). A scene opened makes its view anew from the definition either way
+/// (`CreateMovieView` 0x00514940), and a definition erased is read again from the same file, so the attribute decides
+/// only when the file is read: here every definition is held, as though every scene were cached, and no scene has the
+/// attribute.
 static CONVERTED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Arc<std::sync::OnceLock<Converted>>>>> =
     std::sync::LazyLock::new(Default::default);
 
