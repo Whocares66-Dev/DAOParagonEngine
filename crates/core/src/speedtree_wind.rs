@@ -130,6 +130,10 @@ const MAX_WIND_MATRICES: usize = 7;
 /// count (FSUB at 0x0052D081), so a fraction of exactly 1 picks the last instance.
 const FRACTION_BIAS: f64 = 1e-5;
 
+/// The float at 0x00AE7110: how far the world's time must be past the last advance's before `SpeedTreeWorld::Update`
+/// 0x0052E5A0 advances the wind again (FCOMP at 0x0052E5C5).
+const WORLD_UPDATE_STEP: f32 = 0.001;
+
 /// The float at 0x00AE7530: the max bend angle `CSpeedTreeWind::CSpeedTreeWind` stores (+0x4, 0x00A574BB).
 const CONSTRUCTED_MAX_BEND_ANGLE: f32 = 35.0;
 /// The float at 0x00B169EC: the response the constructor stores (+0x8, 0x00A574CA).
@@ -522,6 +526,32 @@ impl Wind {
         winds.get(qword as u32 as usize)
     }
 
+    /// `SpeedTreeWorld::Update` 0x0052E5A0: the world's wind (`winds`, the instances at +0x4, none when `SetWind`
+    /// 0x005329C0 stored none) advanced to the world's time (`g_debugSpeedTreeWorldTime` 0x00C31668), only when that
+    /// is more than [`WORLD_UPDATE_STEP`] past the last advance's (`last_time`, +0x8: the float difference compared at
+    /// 0x0052E5C5, a NaN not past) and there is a wind (0x0052E5D2). Every instance is advanced
+    /// (`CSpeedTreeWind::Advance` 0x00A57270, the vtable's +0xC) with the camera's position (`CSpeedTreeRT::GetCamera`
+    /// 0x0090A440's first vector) given as the leaf matrices' direction (both flags true), and `last_time` becomes the
+    /// world's time (0x0052E621). Nothing in the exe writes the world's time, so in the game this never advances.
+    pub fn update(
+        winds: Option<&mut [Self]>,
+        last_time: &mut f32,
+        time: f32,
+        camera: [f32; 3],
+        rand: &mut dyn FnMut() -> u32,
+    ) {
+        if !(time - *last_time > WORLD_UPDATE_STEP) {
+            return;
+        }
+        let Some(winds) = winds else {
+            return;
+        };
+        for wind in winds {
+            wind.advance(time, rand, Some(camera));
+        }
+        *last_time = time;
+    }
+
     /// `WindInstance::WindInstance` 0x00A572E0 with its counts set: everything 0, the matrices [`DEFAULT_MATRIX`].
     fn at_rest(parameters: WindParameters) -> Self {
         // `SetMatrixAndLeafAngleCounts` 0x00A56B10 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: 1 to 7 matrices, at least one leaf angle.
@@ -778,6 +808,119 @@ mod tests {
 
     fn no_rand() -> u32 {
         32767
+    }
+
+    /// A world's wind of two instances, as `LoadWnd` leaves them: the area's strength and direction, at rest.
+    fn world_winds() -> Vec<Wind> {
+        let area = AreaWind::from_values(&[0.5, 1.0, 0.0, 0.0, 0.25, 1.0, 0.0, 2.0, 5.0]);
+        let p = WindParameters::text_defaults(&area);
+        vec![Wind::new(p.clone(), area.direction), Wind::new(p, area.direction)]
+    }
+
+    fn matrices(wind: &Wind) -> ([f32; 16], [f32; 16]) {
+        (
+            *wind.get_wind_matrix(0).unwrap(),
+            *wind.get_leaf_angle_matrix(0).unwrap(),
+        )
+    }
+
+    /// 0x0052E5BA to 0x0052E5D0: the wind advances only when the world's time is more than 0.001 past the last
+    /// advance's; exactly 0.001, less, or a time gone back leaves it and the last time as they were.
+    #[test]
+    fn update_advances_only_when_the_time_is_past_the_step() {
+        let mut winds = world_winds();
+        let rest = matrices(&winds[0]);
+        let mut last = 2.0;
+        for time in [2.0, 2.0 + WORLD_UPDATE_STEP / 2.0, 1.0] {
+            Wind::update(Some(&mut winds), &mut last, time, [1.0, 0.0, 0.0], &mut no_rand);
+            assert_eq!(last, 2.0);
+            assert_eq!(matrices(&winds[0]), rest);
+        }
+        let mut last = 0.0;
+        Wind::update(
+            Some(&mut winds),
+            &mut last,
+            WORLD_UPDATE_STEP,
+            [1.0, 0.0, 0.0],
+            &mut no_rand,
+        );
+        assert_eq!(last, 0.0);
+        assert_eq!(matrices(&winds[0]), rest);
+        Wind::update(Some(&mut winds), &mut last, 0.5, [1.0, 0.0, 0.0], &mut no_rand);
+        assert_eq!(last, 0.5);
+        assert_ne!(matrices(&winds[0]), rest);
+    }
+
+    /// TEST AH, 0x41 at 0x0052E5CD: an unordered compare sets C0 and C3, so a NaN time is not past the step.
+    #[test]
+    fn update_does_not_advance_at_a_nan_time() {
+        let mut winds = world_winds();
+        let rest = matrices(&winds[0]);
+        let mut last = 0.0;
+        Wind::update(Some(&mut winds), &mut last, f32::NAN, [1.0, 0.0, 0.0], &mut no_rand);
+        assert_eq!(last, 0.0);
+        assert_eq!(matrices(&winds[0]), rest);
+    }
+
+    /// 0x0052E5D2 to 0x0052E5D6: with no wind nothing is advanced and the last time stays.
+    #[test]
+    fn update_without_a_wind_keeps_the_last_time() {
+        let mut last = 0.0;
+        Wind::update(None, &mut last, 1.0, [1.0, 0.0, 0.0], &mut no_rand);
+        assert_eq!(last, 0.0);
+    }
+
+    /// 0x0052E5D8 to 0x0052E621: every instance is advanced to the world's time (`CSpeedTreeWind::Advance` 0x00A57270),
+    /// given the camera's position for the leaf matrices, and the time becomes the last advance's, so the next advance
+    /// waits for the time to pass it by more than 0.001.
+    #[test]
+    fn update_advances_every_instance_to_the_time_and_keeps_it() {
+        let camera = [0.0, 0.6, 0.8];
+        let mut winds = world_winds();
+        let mut expected = world_winds();
+        for wind in &mut expected {
+            wind.advance(1.0, &mut no_rand, Some(camera));
+        }
+        let mut last = 0.0;
+        Wind::update(Some(&mut winds), &mut last, 1.0, camera, &mut no_rand);
+        assert_eq!(last, 1.0);
+        for (wind, expected) in winds.iter().zip(&expected) {
+            assert_eq!(matrices(wind), matrices(expected));
+            assert_eq!(wind.get_elapsed_time(), expected.get_elapsed_time());
+        }
+        let advanced = matrices(&winds[1]);
+        Wind::update(
+            Some(&mut winds),
+            &mut last,
+            1.0 + WORLD_UPDATE_STEP / 2.0,
+            camera,
+            &mut no_rand,
+        );
+        assert_eq!(last, 1.0);
+        assert_eq!(matrices(&winds[1]), advanced);
+        Wind::update(Some(&mut winds), &mut last, 1.5, camera, &mut no_rand);
+        assert_eq!(last, 1.5);
+        for wind in &mut expected {
+            wind.advance(1.5, &mut no_rand, Some(camera));
+        }
+        assert_eq!(matrices(&winds[1]), matrices(&expected[1]));
+    }
+
+    /// Nothing in the exe writes `g_debugSpeedTreeWorldTime` (0x00C31668): a world time that never grows never
+    /// advances the wind, so each instance keeps the file's strength and direction, as the cloth samples them.
+    #[test]
+    fn update_at_a_time_that_never_grows_keeps_the_files_wind() {
+        let mut winds = world_winds();
+        let rest = matrices(&winds[0]);
+        let mut last = 0.0;
+        for _ in 0..10 {
+            Wind::update(Some(&mut winds), &mut last, 0.0, [1.0, 0.0, 0.0], &mut no_rand);
+        }
+        for wind in &winds {
+            assert_eq!(wind.strength_and_direction(), (0.5, [1.0, 0.0, 0.0]));
+            assert_eq!(matrices(wind), rest);
+        }
+        assert_eq!(last, 0.0);
     }
 
     /// `LoadWinds` 0x005369C0's text: 6 matrices and 8 leaf angles, response 0.4 and limit 0.01, bend 35, exponents 2,
