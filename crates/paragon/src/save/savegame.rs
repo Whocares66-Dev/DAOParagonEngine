@@ -2803,6 +2803,126 @@ mod tests {
         assert_eq!(t.reverb, "");
     }
 
+    /// The file's sounds region (`reverb_hall` at the origin, preset "file_preset", one sound "file_region_sound") and a
+    /// whole save holding `region` in its place.
+    fn sounds_region_loaded(region: SavedTrigger) -> crate::world::area::Trigger {
+        use paragon_core::area_rules::SOUNDS_REGION;
+        let mut area = file_area();
+        area.triggers[2].kind = SOUNDS_REGION;
+        area.triggers[2].reverb = "file_preset".into();
+        area.triggers[2].sounds = vec![daolib_sys::AreaSound {
+            event: "file_region_sound".into(),
+            ..Default::default()
+        }];
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            triggers: vec![SavedTrigger {
+                trigger_type: Some(SOUNDS_REGION),
+                ..region
+            }],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        assert_eq!(area.triggers.len(), 1, "the save's region alone");
+        area.triggers.remove(0)
+    }
+
+    fn saved_sound(event: &str, at: [f32; 3]) -> daolib_sys::save::SavedSound {
+        daolib_sys::save::SavedSound {
+            event: event.into(),
+            position: at,
+            ..Default::default()
+        }
+    }
+
+    /// `CCTriggerAudioVolume::LoadFromStruct` (0x0079AB40) first loads the reverb region's struct (CALL 0x0079A9D0 at
+    /// 0x0079AB4E), which in turn loads the plain trigger's (0x0079A7E0): a saved sounds region takes its tag, place,
+    /// Active flag and points from the save.
+    #[test]
+    fn a_saved_sounds_region_takes_a_triggers_fields_from_its_struct() {
+        let t = sounds_region_loaded(SavedTrigger {
+            active: false,
+            geometry: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]],
+            ..saved_trigger_of("sounds_room", [5.0, 6.0, 0.0])
+        });
+        assert_eq!(t.kind, paragon_core::area_rules::SOUNDS_REGION);
+        assert_eq!(t.placed.tag, "sounds_room");
+        assert_eq!(t.placed.at, Vec3::new(5.0, 6.0, 0.0));
+        assert!(!t.placed.active);
+        assert_eq!(
+            t.outline,
+            [Vec2::new(5.0, 6.0), Vec2::new(7.0, 6.0), Vec2::new(5.0, 8.0)]
+        );
+    }
+
+    /// Through the reverb load (0x0079A9D0), a sounds region's preset is the struct's 16108, not the file's. When the
+    /// struct holds none, the preset is GetStringById's default L"" (0x00ADEF14).
+    #[test]
+    fn a_saved_sounds_regions_preset_is_the_saves_or_empty() {
+        let t = sounds_region_loaded(SavedTrigger {
+            reverb: Some("cave".into()),
+            ..saved_trigger_of("sounds_room", [0.0, 0.0, 0.0])
+        });
+        assert_eq!(t.reverb, "cave");
+        let t = sounds_region_loaded(saved_trigger_of("sounds_room", [0.0, 0.0, 0.0]));
+        assert_eq!(t.reverb, "");
+    }
+
+    /// After the reverb load, the sound list is rebuilt from the save (CALL 0x0079A620 at 0x0079AB56). There is one
+    /// object for each saved sound, in the saved order, and each is put at the region's position (SetPosition at
+    /// 0x0079A708), not where the sound was saved. The file's sounds are not kept.
+    #[test]
+    fn a_saved_sounds_regions_sounds_are_the_saves_at_the_region() {
+        let t = sounds_region_loaded(SavedTrigger {
+            reverb: Some("cave".into()),
+            sounds: vec![
+                saved_sound("first", [1.0, 2.0, 3.0]),
+                saved_sound("second", [7.0, 8.0, 9.0]),
+            ],
+            ..saved_trigger_of("sounds_room", [5.0, 6.0, 0.0])
+        });
+        let sounds: Vec<(&str, [f32; 3])> = t.sounds.iter().map(|s| (s.event.as_str(), s.at)).collect();
+        assert_eq!(sounds, [("first", [5.0, 6.0, 0.0]), ("second", [5.0, 6.0, 0.0])]);
+        assert_eq!(
+            t.reverb, "cave",
+            "the sound list's load leaves the preset the reverb's load set"
+        );
+    }
+
+    /// A saved list with no sounds resizes the region's list to 0 (FixedArray Resize at 0x0079A67D): the region has no
+    /// sounds, and the file's sounds are not kept.
+    #[test]
+    fn a_saved_sounds_region_with_no_sounds_has_none() {
+        let t = sounds_region_loaded(saved_trigger_of("sounds_room", [0.0, 0.0, 0.0]));
+        assert!(t.sounds.is_empty());
+    }
+
+    /// When there is no struct (CMP/JZ at 0x0079AB46/0x0079AB4B), nothing loads and the region keeps what it had. In
+    /// Paragon this is a sounds region that an older save of Paragon's holds no record of: the file's region stays as
+    /// it is, with its preset and its sounds.
+    #[test]
+    fn a_sounds_region_without_a_struct_keeps_its_own() {
+        let mut area = file_area();
+        area.triggers[2].reverb = "file_preset".into();
+        area.triggers[2].sounds = vec![daolib_sys::AreaSound {
+            event: "file_region_sound".into(),
+            ..Default::default()
+        }];
+        let saved = daolib_sys::save::SavedArea {
+            triggers: vec![saved_trigger_of("trig_first", [1.0, 1.0, 0.0])],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        let t = area
+            .triggers
+            .iter()
+            .find(|t| t.placed.tag == "reverb_hall")
+            .expect("the file's region");
+        assert_eq!(t.reverb, "file_preset");
+        let events: Vec<&str> = t.sounds.iter().map(|s| s.event.as_str()).collect();
+        assert_eq!(events, ["file_region_sound"]);
+    }
+
     /// A save of Paragon's from before its lists were whole kept every trigger its script world had but no reverb or sounds
     /// region: the file's regions stand in, and a file trigger the save does not keep (destroyed) is not made again.
     #[test]
