@@ -4800,6 +4800,80 @@ mod tests {
         assert!(!w.hostile(1, 2));
     }
 
+    /// `EC::WorldTimer::DayNumber` (0x00A35C40) as `SetDateTime` (0x00A35E80) counts it: the date at midnight, in days.
+    fn day_number(year: u32, month: u32, day: u32) -> i64 {
+        let ms = date_time_ms(year, month, day, 0, 0, 0, 0);
+        assert_eq!(ms % DAY_MS, 0, "midnight is a whole day");
+        ms / DAY_MS
+    }
+
+    /// A year up to 32,000 counts 336 days (the IMUL by 0x150 at 0x00A35C4B, the bound at 0x00A35C44).
+    #[test]
+    fn day_number_0x00a35c40_counts_336_days_a_year_up_to_32000() {
+        assert_eq!(day_number(0, 1, 1), 0);
+        assert_eq!(day_number(1, 1, 1), 336);
+        assert_eq!(day_number(1340, 1, 1), 450_240);
+        assert_eq!(day_number(32_000, 1, 1), 10_752_000);
+    }
+
+    /// A year above 32,000 counts 0x6DEC0 days, year 1340's (0x00A35C53).
+    #[test]
+    fn day_number_0x00a35c40_counts_a_year_above_32000_as_1340() {
+        assert_eq!(day_number(32_001, 1, 1), 450_240);
+        assert_eq!(day_number(100_000, 1, 1), 450_240);
+        assert_eq!(day_number(u32::MAX, 1, 1), 450_240);
+    }
+
+    /// A month 1 to 12 adds 28 days for each before it (0x00A35C64..0x00A35C70).
+    #[test]
+    fn day_number_0x00a35c40_adds_28_days_a_month() {
+        assert_eq!(day_number(0, 1, 1), 0);
+        assert_eq!(day_number(0, 2, 1), 28);
+        assert_eq!(day_number(0, 6, 1), 140);
+        assert_eq!(day_number(0, 12, 1), 308);
+    }
+
+    /// A month outside 1 to 12, 0 included (its month - 1 wraps past the bound at 0x00A35C62), adds 0x8C days, month 6's
+    /// (0x00A35C75).
+    #[test]
+    fn day_number_0x00a35c40_counts_a_month_outside_1_to_12_as_6() {
+        for month in [0, 13, 99, u32::MAX] {
+            assert_eq!(day_number(0, month, 1), 140, "month {month}");
+            assert_eq!(day_number(2, month, 3), 2 * 336 + 140 + 2, "month {month}");
+        }
+    }
+
+    /// A day 1 to 28 adds day - 1 (0x00A35C86).
+    #[test]
+    fn day_number_0x00a35c40_adds_the_day_less_one() {
+        assert_eq!(day_number(0, 1, 1), 0);
+        assert_eq!(day_number(0, 1, 2), 1);
+        assert_eq!(day_number(0, 1, 28), 27);
+    }
+
+    /// A day outside 1 to 28, 0 included (its day - 1 wraps), adds nothing (0x00A35C84 to the RET): the date counts as the
+    /// month's first.
+    #[test]
+    fn day_number_0x00a35c40_adds_nothing_for_a_day_outside_1_to_28() {
+        for day in [0, 29, 31, u32::MAX] {
+            assert_eq!(day_number(0, 3, day), 56, "day {day}");
+            assert_eq!(day_number(5, 3, day), day_number(5, 3, 1), "day {day}");
+        }
+    }
+
+    /// The year's days, the month's and the day's add up, and `SetDateTime` (0x00A35E80) takes the sum as whole days
+    /// before the time of day.
+    #[test]
+    fn day_number_0x00a35c40_adds_the_three_parts() {
+        assert_eq!(day_number(1340, 6, 1), 450_380);
+        assert_eq!(day_number(3, 4, 5), 3 * 336 + 3 * 28 + 4);
+        assert_eq!(day_number(40_000, 0, 0), 450_240 + 140);
+        assert_eq!(
+            date_time_ms(3, 4, 5, 1, 0, 0, 7),
+            (3 * 336 + 3 * 28 + 4) * DAY_MS + 300_000 + 7
+        );
+    }
+
     /// `Stub::ClearByte_0x84` (0x007CD350), called by `GameMode::OnPausedChanged` (0x006946E0) on the module's tutorial
     /// control (+0x498) as the game goes on, clears the control's +0x84: it no longer holds the pause.
     #[test]
