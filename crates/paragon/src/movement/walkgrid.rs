@@ -29,7 +29,7 @@ use crate::movement::ground::Ground;
 use bevy::prelude::*;
 use daolib_sys::{Grid, GridLevel};
 use paragon_core::random::Randoms;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 mod stamps;
@@ -1345,12 +1345,64 @@ impl WalkGrid {
     /// An entrance's parent super node (DAOLib #215, FUN_00A49D10 and FUN_00A49F00): the second level's block over the
     /// block, and the parent byte. None on a grid of one level.
     fn super_node(&self, node: (u32, u8)) -> Option<(u32, u8)> {
+        let parent = self
+            .levels
+            .first()?
+            .blocks
+            .get(node.0 as usize)?
+            .get(node.1 as usize)?
+            .parent;
+        let block = self.parent_block(node.0)?;
+        (parent >= 0).then_some((block, parent as u8))
+    }
+
+    /// A first-level block's parent block (`MapAbstraction::ParentBlock` 0x00A49D10): none on a grid of one level.
+    fn parent_block(&self, block: u32) -> Option<u32> {
         let (first, second) = (self.levels.first()?, self.levels.get(1)?);
-        let parent = first.blocks.get(node.0 as usize)?.get(node.1 as usize)?.parent;
-        let (column, row) = (node.0 as i32 % first.columns, node.0 as i32 / first.columns);
+        let (column, row) = (block as i32 % first.columns, block as i32 / first.columns);
         // (col >> 1) + ((columns + 1) / 2) * (row >> 1) (0x00A49D34-0x00A49D63): the second level's columns.
-        let block = (column >> 1) + second.columns * (row >> 1);
-        (parent >= 0).then_some((block as u32, parent as u8))
+        Some(((column >> 1) + second.columns * (row >> 1)) as u32)
+    }
+
+    /// `MapAbstractionSearchEnvironment::SetRouteMask` (0x00A464D0): a word for each super block, the bit
+    /// `entrance & 31` set for each super node of the route (the SHL's count is taken mod 32, 0x00A46560).
+    pub fn set_route_mask(route: &[(u32, u8)]) -> HashMap<u32, u32> {
+        let mut mask = HashMap::new();
+        for &(block, entrance) in route {
+            *mask.entry(block).or_insert(0u32) |= 1u32.wrapping_shl(u32::from(entrance));
+        }
+        mask
+    }
+
+    /// `MapAbstractionSearchEnvironment::GetSuccessors` (0x00A45F20): the first level's neighbours of `node`, its
+    /// entrance's edges in their order (`MapAbstraction::Neighbours` 0x00A4AB80). With a route mask on a grid of two
+    /// levels (the mask's words and the parent level both there, 0x00A45F9F-0x00A45FD7), a neighbour is kept only when
+    /// its parent block's word has the bit of its parent entrance (`ParentEntrance` 0x00A49F00, the parent byte; the
+    /// shift's count mod 32, 0x00A4606E); a block with no word has none. Else every neighbour is kept.
+    pub fn get_successors(&self, node: (u32, u8), mask: Option<&HashMap<u32, u32>>) -> Vec<(u32, u8)> {
+        let Some(level) = self.levels.first() else {
+            return Vec::new();
+        };
+        let edges = level.blocks[node.0 as usize][node.1 as usize].edges.iter().copied();
+        let Some(mask) = mask.filter(|_| self.levels.get(1).is_some()) else {
+            return edges.collect();
+        };
+        edges
+            .filter(|&(block, entrance)| {
+                let Some(parent_block) = self.parent_block(block) else {
+                    return true;
+                };
+                // The parent byte (0x00A49F00 reads it as a byte): DAOLib's -1 is its 0xFF.
+                let parent = level
+                    .blocks
+                    .get(block as usize)
+                    .and_then(|b| b.get(entrance as usize))
+                    .map(|e| e.parent as u8);
+                parent.is_some_and(|p| {
+                    mask.get(&parent_block).copied().unwrap_or(0) & 1u32.wrapping_shl(u32::from(p)) != 0
+                })
+            })
+            .collect()
     }
 
     /// The octile distance in cells the coarse levels share, a diagonal costing `diagonal`.
@@ -1486,8 +1538,9 @@ impl WalkGrid {
 
     /// The first level's A* (0x00A53440 over MapAbstractionSearchEnvironment) between two nodes, `from_cell` and
     /// `to_cell` the cells the engine has overwritten their places with for the search (0x00A4A840, undone by
-    /// 0x00A4A260; a node not overwritten is at its entrance's own cell), `mask` the super nodes it keeps to (the
-    /// successor function, 0x00A45F20, drops a neighbour whose parent entrance is not in it). A step costs the octile
+    /// 0x00A4A260; a node not overwritten is at its entrance's own cell), `mask` the route mask's words it keeps to
+    /// ([`Self::set_route_mask`]; the successor function, [`Self::get_successors`], drops a neighbour whose parent
+    /// entrance's bit is not set). A step costs the octile
     /// distance between the two nodes' cells (a diagonal the square root of two, the estimate the same) and, onto a node
     /// that is not the goal (the cost, slot 2 0x00A457E0): 1 more if its block has regions other than one, and
     /// [`Self::coarse_penalty`]. The route's nodes, the start first.
@@ -1497,7 +1550,7 @@ impl WalkGrid {
         to: (u32, u8),
         from_cell: (i32, i32),
         to_cell: (i32, i32),
-        mask: Option<&HashSet<(u32, u8)>>,
+        mask: Option<&HashMap<u32, u32>>,
         m: Mover,
     ) -> Option<Vec<(u32, u8)>> {
         let level = self.levels.first()?;
@@ -1514,15 +1567,7 @@ impl WalkGrid {
         coarse_astar(
             from,
             to,
-            |n| {
-                level.blocks[n.0 as usize][n.1 as usize]
-                    .edges
-                    .iter()
-                    .copied()
-                    // 0x00A45F20: a neighbour only if mask[its parent block] has the bit of its parent entrance.
-                    .filter(|&next| mask.is_none_or(|m| self.super_node(next).is_some_and(|p| m.contains(&p))))
-                    .collect()
-            },
+            |n| self.get_successors(n, mask),
             |a, b| {
                 let mut cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
                 if b != to && cost != 0.0 {
@@ -1602,8 +1647,7 @@ impl WalkGrid {
         supers: &[(u32, u8)],
         m: Mover,
     ) -> Option<Vec<(u32, u8)>> {
-        let mask: Option<HashSet<(u32, u8)>> =
-            (supers.len() > SUPER_MASK_OVER).then(|| supers.iter().copied().collect());
+        let mask = (supers.len() > SUPER_MASK_OVER).then(|| Self::set_route_mask(supers));
         let (to, from_cell, to_cell) = if supers.len() >= SUPER_MIDPOINT_AT {
             // The engine's route is goal-first: its index n / 2 is, in the start-first order kept here, n - 1 - n / 2.
             let middle = self.find_child_entrance(supers[supers.len() - 1 - supers.len() / ROUTE_HALVES], to.0)?;
@@ -1638,10 +1682,9 @@ impl WalkGrid {
             return true;
         };
         // The super route in the order the engine keeps it, goal-first, up to the tail's parent; ours is start-first.
-        let corridor: HashSet<(u32, u8)> = match self.super_node(tail).and_then(|s| supers.iter().position(|n| *n == s))
-        {
-            Some(k) => supers[k..].iter().copied().collect(),
-            None => supers.iter().copied().collect(),
+        let corridor = match self.super_node(tail).and_then(|s| supers.iter().position(|n| *n == s)) {
+            Some(k) => Self::set_route_mask(&supers[k..]),
+            None => Self::set_route_mask(supers),
         };
         let to = (gb, gr as u8);
         if let Some(rest) = self.first_level_route(tail, to, self.node_cell(tail), goal, Some(&corridor), m) {
@@ -4361,6 +4404,126 @@ pub(crate) mod tests {
             },
         ]);
         g
+    }
+
+    /// Fixture: a grid of two levels, the first 4 blocks by 2 (super blocks 2 by 1: blocks 0, 1, 4 and 5 under super
+    /// block 0, 2, 3, 6 and 7 under 1). Block 0's entrance 0 has edges to `edges`; each block's entrances have the
+    /// parent bytes `parents[block]`.
+    fn successors_grid(edges: Vec<(u32, u8)>, parents: [&[i32]; 8]) -> WalkGrid {
+        let mut g = make(vec![0u8; 256], 16);
+        let entrance = |parent: i32, edges: Vec<(u32, u8)>| daolib_sys::Entrance {
+            column: 1,
+            row: 1,
+            edges,
+            parent,
+        };
+        let mut first: Vec<Vec<daolib_sys::Entrance>> = parents
+            .iter()
+            .map(|ps| ps.iter().map(|&p| entrance(p, Vec::new())).collect())
+            .collect();
+        first[0].insert(0, entrance(0, edges));
+        g.levels = Arc::new(vec![
+            GridLevel {
+                block_cells: 4,
+                columns: 4,
+                rows: 2,
+                blocks: first,
+            },
+            GridLevel {
+                block_cells: 8,
+                columns: 2,
+                rows: 1,
+                blocks: vec![vec![entrance(-1, Vec::new()); 2]; 2],
+            },
+        ]);
+        g
+    }
+
+    /// `GetSuccessors` (0x00A45F20): with no route mask every neighbour is a successor, in the order of the entrance's
+    /// edges (0x00A45FA4, 0x00A460DF on).
+    #[test]
+    fn get_successors_0x00a45f20_without_a_mask_keeps_every_neighbour_in_order() {
+        let edges = vec![(5, 1), (1, 0), (2, 0), (4, 0)];
+        let g = successors_grid(edges.clone(), [&[], &[3], &[7], &[], &[9], &[0, 4], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), edges);
+    }
+
+    /// 0x00A45F20: on a grid of one level (no parents, 0x00A45FD7) a mask filters nothing.
+    #[test]
+    fn get_successors_0x00a45f20_on_one_level_ignores_the_mask() {
+        let edges = vec![(1, 0), (2, 0)];
+        let mut g = successors_grid(edges.clone(), [&[], &[0], &[0], &[], &[], &[], &[], &[]]);
+        g.levels = Arc::new(vec![g.levels[0].clone()]);
+        assert_eq!(g.get_successors((0, 0), Some(&HashMap::new())), edges);
+    }
+
+    /// 0x00A45F20: with a mask on two levels a neighbour is kept only when its parent block's word has its parent
+    /// entrance's bit (0x00A46070); a super block with no bits keeps none.
+    #[test]
+    fn get_successors_0x00a45f20_keeps_a_neighbour_whose_parent_bit_is_set() {
+        let g = successors_grid(
+            vec![(1, 0), (1, 1), (2, 0)],
+            [&[], &[0, 1], &[1], &[], &[], &[], &[], &[]],
+        );
+        // Super block 0, entrance 1: (1, 1) is kept, (1, 0) under entrance 0 is not; (2, 0) is under super block 1,
+        // which has no word.
+        let mask = HashMap::from([(0, 1 << 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 1)]);
+        // Super block 1 with entrance 1's bit as well: (2, 0) too.
+        let mask = HashMap::from([(0, 1 << 1), (1, 1 << 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 1), (2, 0)]);
+        // An empty mask on two levels keeps nothing.
+        assert_eq!(g.get_successors((0, 0), Some(&HashMap::new())), Vec::<(u32, u8)>::new());
+    }
+
+    /// 0x00A45F20 shifts 1 by the parent byte with SHL (0x00A4606E), the count taken mod 32: parents 1 and 33 share a
+    /// bit, and the byte 0xFF (DAOLib's -1) tests bit 31.
+    #[test]
+    fn get_successors_0x00a45f20_takes_the_parent_entrance_mod_32() {
+        let g = successors_grid(
+            vec![(1, 0), (1, 1), (1, 2)],
+            [&[], &[33, -1, 2], &[], &[], &[], &[], &[], &[]],
+        );
+        let mask = HashMap::from([(0, (1 << 1) | (1 << 31))]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0), (1, 1)]);
+    }
+
+    /// 0x00A45F20 over `ParentBlock` (0x00A49D10): the four first-level blocks under a super block, (column / 2) +
+    /// ((columns + 1) / 2) (row / 2), share its word; the blocks beside them are another's.
+    #[test]
+    fn get_successors_0x00a45f20_reads_the_word_of_the_block_under_its_parent() {
+        let g = successors_grid(
+            vec![(1, 0), (4, 0), (5, 0), (2, 0), (3, 0), (6, 0)],
+            [&[], &[0], &[0], &[0], &[0], &[0], &[0], &[]],
+        );
+        let mask = HashMap::from([(0, 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0), (4, 0), (5, 0)]);
+        let mask = HashMap::from([(1, 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(2, 0), (3, 0), (6, 0)]);
+    }
+
+    /// 0x00A45F20 appends the kept neighbours in the order of the edges, the dropped ones leaving no gap.
+    #[test]
+    fn get_successors_0x00a45f20_keeps_the_edges_order_among_the_kept() {
+        let g = successors_grid(
+            vec![(5, 0), (2, 0), (1, 0), (3, 0), (4, 0)],
+            [&[], &[0], &[0], &[0], &[0], &[0], &[], &[]],
+        );
+        let mask = HashMap::from([(0, 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(5, 0), (1, 0), (4, 0)]);
+    }
+
+    /// `SetRouteMask` (0x00A464D0) with 0x00A45F20: the route's super nodes set the bit `entrance & 31` of their
+    /// block's word, so a route through super entrance 33 lets in a neighbour whose parent entrance is 1.
+    #[test]
+    fn set_route_mask_0x00a464d0_sets_the_bits_get_successors_tests() {
+        assert_eq!(
+            WalkGrid::set_route_mask(&[(0, 33), (0, 2), (1, 0)]),
+            HashMap::from([(0, 0b110), (1, 1)])
+        );
+        let g = successors_grid(vec![(1, 0), (1, 1)], [&[], &[1, 3], &[], &[], &[], &[], &[], &[]]);
+        let mask = WalkGrid::set_route_mask(&[(0, 33)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0)]);
     }
 
     #[test]
