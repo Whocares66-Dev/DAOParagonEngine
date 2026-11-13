@@ -311,6 +311,16 @@ const IDENTITY: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
+/// `Matrix4x4f::Matrix4x4f` 0x00A55F00, what a new matrix holds: not the identity but diag(1, 1, 1.1, 1), the third
+/// element the float at 0x00B38438 (0x00A55F25). `Matrix4x4fArray::Resize` 0x00A567F0 makes each new matrix so.
+#[rustfmt::skip]
+const DEFAULT_MATRIX: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0,
+    0.0, 1.0, 0.0, 0.0,
+    0.0, 0.0, LEAF_MATRIX_SCALE, 0.0,
+    0.0, 0.0, 0.0, 1.0,
+];
+
 /// One wind, advanced in time (`CSpeedTreeWind::WindInstance`, constructed at 0x00A572E0).
 #[derive(Clone, Debug)]
 pub struct Wind {
@@ -335,8 +345,10 @@ pub struct Wind {
 }
 
 impl Wind {
-    /// A wind at rest, its strength and direction set by [`Wind::set_strength_and_direction`] with `all`, as `LoadWnd`
-    /// 0x00A57680 sets them (0x00A57807).
+    /// A wind at rest (`WindInstance::WindInstance` 0x00A572E0: its time, gust, oscillation phases and values, smoothers,
+    /// bend and phase accumulator 0, its matrices [`DEFAULT_MATRIX`]), its counts set as `SetNumWindMatricesAndLeafAngles`
+    /// 0x00A571F0 sets them after, and its strength and direction set by [`Wind::set_strength_and_direction`] with
+    /// `all`, as `LoadWnd` 0x00A57680 sets them (0x00A57807).
     pub fn new(parameters: WindParameters, direction: [f32; 3]) -> Self {
         // `SetMatrixAndLeafAngleCounts` 0x00A56B10 and `SetNumWindMatricesAndLeafAngles` 0x00A571F0: 1 to 7 matrices, at least one leaf angle.
         let n = parameters.matrices.clamp(1, 7);
@@ -353,9 +365,9 @@ impl Wind {
             rocking: Oscillation::new(leaves),
             rustling: Oscillation::new(leaves),
             bend: 0.0,
-            matrices: vec![IDENTITY; n],
+            matrices: vec![DEFAULT_MATRIX; n],
             phase: 0.0,
-            leaf_matrices: vec![IDENTITY; leaves],
+            leaf_matrices: vec![DEFAULT_MATRIX; leaves],
             parameters,
         };
         wind.set_strength_and_direction(strength, direction, true);
@@ -664,7 +676,11 @@ mod tests {
         };
         let mut wind = Wind::new(parameters, area.direction);
         wind.advance(1.0, &mut no_rand, None);
-        assert_eq!(wind.get_leaf_angle_matrix(0), Some(&IDENTITY));
+        assert_eq!(
+            wind.get_leaf_angle_matrix(0),
+            Some(&DEFAULT_MATRIX),
+            "as the constructor made it (0x00A55F00)"
+        );
         // The camera looking along +x: azimuth 0, elevation 0; the leaves here do not rustle or rock.
         wind.advance(2.0, &mut no_rand, Some([1.0, 0.0, 0.0]));
         let m = wind.get_leaf_angle_matrix(0).unwrap();
@@ -1415,6 +1431,146 @@ mod tests {
         assert_eq!(after, rock);
     }
 
+    /// `WindInstance::WindInstance` 0x00A572E0, 0x00A57308 to 0x00A5731A: the time of the last advance, the gust and
+    /// its end are 0, so the first advance's interval is its whole time (the phase 6 * 0.5 = 3 at full strength) and a
+    /// gust may begin at once (three draws: the chance, its strength and its duration).
+    #[test]
+    fn a_new_wind_starts_at_time_0_with_no_gust() {
+        let mut wind = rustling_wind();
+        wind.advance(0.5, &mut no_rand, None);
+        let mut out = [0.0; 3];
+        assert!(wind.get_rock_angles(&mut out));
+        for (i, v) in out.iter().enumerate() {
+            assert_eq!(*v, oscillation_value(i, 3, 3.0, 30.0), "angle {i}");
+        }
+        let mut wind = settable_wind(1.0, 2.0);
+        wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
+        let mut draws = 0;
+        wind.advance(
+            1.0,
+            &mut || {
+                draws += 1;
+                32767
+            },
+            None,
+        );
+        assert_eq!(draws, 3);
+        assert_eq!(wind.strength_and_direction().0, 0.5, "0.25 and a full gust of 0.25");
+    }
+
+    /// 0x00A57322 to 0x00A57361: the oscillations' phases are 0, so the first fill's phase is speed * interval alone,
+    /// for the rustling as for the rocking.
+    #[test]
+    fn a_new_winds_oscillations_start_at_phase_0() {
+        let mut wind = rustling_wind();
+        let (mut rock, mut rustle) = ([9.0; 3], [9.0; 3]);
+        assert!(wind.get_rock_angles(&mut rock) && wind.get_rustle_angles(&mut rustle));
+        assert_eq!((rock, rustle), ([0.0; 3], [0.0; 3]));
+        wind.advance(0.25, &mut no_rand, None);
+        assert!(wind.get_rock_angles(&mut rock) && wind.get_rustle_angles(&mut rustle));
+        for i in 0..3 {
+            assert_eq!(rock[i], oscillation_value(i, 3, 1.5, 30.0), "rock {i}");
+            assert_eq!(rustle[i], oscillation_value(i, 3, 1.5, 3.0), "rustle {i}");
+        }
+    }
+
+    /// 0x00A57379 to 0x00A57391 (`VectorUA4f::VectorUA4f` 0x0095BA40): the smoothers' last step and interval are 0, so
+    /// the first step is the plain one even where the acceleration limit would cut it: response 0.5 over 1 second
+    /// goes half way, with a limit of 0.01.
+    #[test]
+    fn a_new_winds_first_smoothed_step_is_not_limited() {
+        let area = AreaWind::from_values(&[1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 5.0]);
+        let parameters = WindParameters {
+            response: 0.5,
+            limit: 0.01,
+            ..WindParameters::text_defaults(&area)
+        };
+        let mut wind = Wind::new(parameters, area.direction);
+        wind.set_strength_and_direction(0.5, [0.0, 1.0, 0.0], false);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction(), (0.75, [0.5, 0.5, 0.0]));
+    }
+
+    /// 0x00A573C1: the phase accumulator (+0x98) is 0, and stays 0 through an advance whose strength takes no step.
+    #[test]
+    fn a_new_winds_phase_accumulator_is_0() {
+        let mut wind = settable_wind(1.0, 0.0);
+        assert_eq!(wind.get_elapsed_time(), 0.0);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), 0.0);
+    }
+
+    /// 0x00A573D0, `SetMatrixAndLeafAngleCounts` 0x00A56B10 with `Matrix4x4fArray::Resize` 0x00A567F0: every wind and
+    /// leaf angle matrix is new, `Matrix4x4f::Matrix4x4f` 0x00A55F00's diag(1, 1, 1.1, 1), not the identity; an advance
+    /// writes the wind matrices, and the leaf angle matrices only with a camera direction.
+    #[test]
+    fn a_new_winds_matrices_are_the_default_matrix() {
+        assert_eq!(DEFAULT_MATRIX[10], LEAF_MATRIX_SCALE);
+        assert_ne!(DEFAULT_MATRIX, IDENTITY);
+        // Six wind matrices and three leaf angles.
+        let mut wind = rustling_wind();
+        for i in 0..6 {
+            assert_eq!(wind.get_wind_matrix(i), Some(&DEFAULT_MATRIX), "wind matrix {i}");
+        }
+        for i in 0..3 {
+            assert_eq!(wind.get_leaf_angle_matrix(i), Some(&DEFAULT_MATRIX), "leaf matrix {i}");
+        }
+        wind.advance(0.5, &mut no_rand, None);
+        for i in 0..6 {
+            assert_ne!(wind.get_wind_matrix(i), Some(&DEFAULT_MATRIX), "wind matrix {i}");
+        }
+        for i in 0..3 {
+            assert_eq!(wind.get_leaf_angle_matrix(i), Some(&DEFAULT_MATRIX), "leaf matrix {i}");
+        }
+    }
+
+    /// `SetMatrixAndLeafAngleCounts` 0x00A56B10 (0x00A56B18 to 0x00A56B39): the counts are 1 to 7 wind matrices and
+    /// at least one leaf angle, each matrix the default one.
+    #[test]
+    fn a_new_wind_has_1_to_7_matrices_and_at_least_one_leaf_angle() {
+        let area = AreaWind::from_values(&[1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 5.0]);
+        for (matrices, kept) in [(0, 1), (1, 1), (7, 7), (9, 7)] {
+            let parameters = WindParameters {
+                matrices,
+                leaf_angles: 0,
+                ..WindParameters::text_defaults(&area)
+            };
+            let wind = Wind::new(parameters, area.direction);
+            assert_eq!(
+                wind.get_wind_matrix(kept - 1),
+                Some(&DEFAULT_MATRIX),
+                "{matrices} matrices"
+            );
+            assert!(wind.get_wind_matrix(kept).is_none(), "{matrices} matrices");
+            let mut one = [9.0];
+            assert!(wind.get_rock_angles(&mut one) && wind.get_rustle_angles(&mut one));
+        }
+    }
+
+    /// 0x00A5731D: the instance keeps its owner, whose parameters each advance reads: the same wind with a gust
+    /// frequency of 0 draws once and keeps its strength, with 2 draws three times and gusts.
+    #[test]
+    fn a_new_wind_advances_by_its_owners_parameters() {
+        for (frequency, draws_made, strength) in [(0.0, 1, 0.25), (2.0, 3, 0.5)] {
+            let mut wind = settable_wind(1.0, frequency);
+            wind.set_strength_and_direction(0.25, [1.0, 0.0, 0.0], true);
+            let mut draws = 0;
+            wind.advance(
+                1.0,
+                &mut || {
+                    draws += 1;
+                    32767
+                },
+                None,
+            );
+            assert_eq!(
+                (draws, wind.strength_and_direction().0),
+                (draws_made, strength),
+                "frequency {frequency}"
+            );
+        }
+    }
+
     /// `WindInstance::Advance` 0x00A56BC0 fills the leaf rocking with the interval and the strength raised to the leaf
     /// exponent: at full strength the high amplitude and speed, one value for each leaf angle.
     #[test]
@@ -1492,15 +1648,15 @@ mod tests {
         assert!(wind.get_wind_matrix(usize::MAX).is_none());
     }
 
-    /// 0x00A56380 to 0x00A56399 only reads: the matrix is the one stored, as the last advance left it (the identity
-    /// before any), the same storage each call.
+    /// 0x00A56380 to 0x00A56399 only reads: the matrix is the one stored, as the last advance left it (before any, as
+    /// `Matrix4x4f::Matrix4x4f` 0x00A55F00 made it: diag(1, 1, 1.1, 1)), the same storage each call.
     #[test]
     fn get_wind_matrix_gives_the_stored_matrix() {
         let (mut wind, _) = swaying_wind();
-        assert_eq!(wind.get_wind_matrix(2), Some(&IDENTITY));
+        assert_eq!(wind.get_wind_matrix(2), Some(&DEFAULT_MATRIX));
         wind.advance(0.5, &mut no_rand, None);
         let first = *wind.get_wind_matrix(2).unwrap();
-        assert_ne!(first, IDENTITY);
+        assert_ne!(first, DEFAULT_MATRIX);
         assert!(std::ptr::eq(
             wind.get_wind_matrix(2).unwrap(),
             wind.get_wind_matrix(2).unwrap()
