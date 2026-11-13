@@ -81,6 +81,9 @@ const RAY2_HITS: usize = SOUND_RAY_HITS;
 /// The height WalkSegment (0x00685790) asks GroundHeight about above the segment's end: twice its lift of 0.5.
 const WALK_PROBE_RAISE: f32 = 1.0;
 const REACH: f32 = 100_000.0;
+/// The squared length a segment must pass for `RaycastAllSegment` to cast it (the float at 0x00B26DD8, compared at
+/// 0x0082E4B7).
+const SEGMENT_MIN_SQUARED: f32 = 1e-6;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
 
@@ -709,7 +712,7 @@ impl Ground {
         };
         let owners = self.0.owners.lock().ok();
         let mut out: Vec<(f32, u32)> = Vec::new();
-        for hit in c.cast_all(from, to, mask, OBJECT_IDS_HITS) {
+        for hit in raycast_all_segment(&c, from, to, mask, OBJECT_IDS_HITS) {
             let owner = hit
                 .prop
                 .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
@@ -752,7 +755,8 @@ impl Ground {
     /// AreaGridClearance (grid +0x34 through 0x0067C950 and 0x00A46830; 1.0 with no grid). The segment is then cast
     /// through `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420, from 0x006851D0) under the groups filter AND 0x24
     /// (0x00828400), the level's static geometry and the placeables (a shut door's shapes; an open one's are Items only,
-    /// DAOLib dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it. One cast a line: with no hit the
+    /// DAOLib dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it, and a segment too short to cast
+    /// ([`raycast_all_segment`]) meets nothing. One cast a line: with no hit the
     /// segment's end is its target, so 0x00685790's done test holds after the first pass, answering 1.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
         const LIFT: f32 = 0.5;
@@ -773,7 +777,10 @@ impl Ground {
             if start < end && clearance < end - start {
                 end = start + clearance;
             }
-            self.clear([a.x, a.y, start], [b.x, b.y, end])
+            self.0
+                .collision
+                .read()
+                .is_ok_and(|c| raycast_all_segment(&c, [a.x, a.y, start], [b.x, b.y, end], SIGHT_MASK, 1).is_empty())
         })
     }
 
@@ -980,6 +987,24 @@ impl Ground {
 
 /// `IAreaLayout::RoomAt`'s choice (0x005D1E00) among the ray's candidate hits' room ids, in order: the first the area's room
 /// list holds (`known`'s keys; an empty list holds every hit's, see [`Ground::room_at`]), else the layout chunk.
+/// `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420): every shape under `mask` the segment from `from` to `to` meets,
+/// cast from `from` along the segment's unit direction as far as its length (0x0082E4FD-0x0082E5CE), nearest first and
+/// at most `capacity`. A segment whose squared length is [`SEGMENT_MIN_SQUARED`] or less casts nothing and meets
+/// nothing (0x0082E4BD-0x0082E4C4); its length's own test against the same float (0x0082E4E4) then always passes.
+fn raycast_all_segment(
+    c: &Collision,
+    from: [f32; 3],
+    to: [f32; 3],
+    mask: u32,
+    capacity: usize,
+) -> Vec<daolib_sys::Hit> {
+    let [x, y, z]: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+    if z * z + x * x + y * y <= SEGMENT_MIN_SQUARED {
+        return Vec::new();
+    }
+    c.cast_all(from, to, mask, capacity)
+}
+
 fn room_from_hits(hits: &[i32], known: &HashMap<i32, Vec<i32>>) -> i32 {
     hits.iter()
         .copied()
@@ -2262,6 +2287,77 @@ mod tests {
         )
         .expect("a prop");
         g.trigger_overlaps(CAPSULE, feet, &|_| true)
+    }
+
+    /// The group a `.phy` shape's Placeables flag puts it in: bit 2 (`shr edx, 2; test dl, 1` at 0x005D1F13).
+    const PLACEABLES_GROUP: u32 = 0x4;
+
+    /// A scene holding, for each `(owner, at)`, a placeable of one box of half-extent `HALF` centred at `at`.
+    fn boxes_at(placed: &[(u32, [f32; 3])]) -> Ground {
+        let g = scene(&[]);
+        for &(owner, at) in placed {
+            g.add_placeable(
+                owner,
+                &phy_of_actors(&[[0.0; 3]]),
+                &[],
+                at,
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                true,
+            )
+            .expect("a prop");
+        }
+        g
+    }
+
+    /// `RaycastAllSegment` 0x0082E420: a segment whose squared length is 1e-6 (0x00B26DD8) or less is not cast
+    /// (0x0082E4BD-0x0082E4C4) and meets nothing, even across a box's face; one just longer meets the box.
+    #[test]
+    fn raycast_all_segment_casts_no_segment_of_squared_length_1e_6_or_less() {
+        let g = boxes_at(&[(OWNER, [0.0; 3])]);
+        let face = HALF;
+        // 0.0008 m across the face: squared 6.4e-7.
+        assert!(
+            g.object_ids([face + 0.0004, 0.0, 0.0], [face - 0.0004, 0.0, 0.0], SIGHT_MASK)
+                .is_empty()
+        );
+        assert!(
+            g.object_ids([face, 0.0, 0.0], [face, 0.0, 0.0], SIGHT_MASK).is_empty(),
+            "no length"
+        );
+        // 0.002 m across it: squared 4e-6.
+        let met = g.object_ids([face + 0.001, 0.0, 0.0], [face - 0.001, 0.0, 0.0], SIGHT_MASK);
+        assert_eq!(met.iter().map(|(_, id)| *id).collect::<Vec<_>>(), [OWNER]);
+    }
+
+    /// 0x0082E420 casts from the start along the unit direction (0x004D47E0 by the length) as far as the length (pushed at
+    /// 0x0082E5BA): a box between the ends is met at its distance from the start, one beyond the end is not, and a segment
+    /// stopping short of a box meets nothing.
+    #[test]
+    fn raycast_all_segment_meets_what_lies_between_its_ends_and_nothing_beyond() {
+        let g = boxes_at(&[(1, [0.0; 3]), (2, [5.0, 0.0, 0.0])]);
+        let met = g.object_ids([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0], SIGHT_MASK);
+        assert_eq!(met.len(), 1, "{met:?}");
+        assert_eq!(met[0].1, 1);
+        assert!((met[0].0 - (3.0 - HALF)).abs() < 1e-3, "met at {}", met[0].0);
+        assert!(
+            g.object_ids([-3.0, 0.0, 0.0], [-1.0, 0.0, 0.0], SIGHT_MASK).is_empty(),
+            "short of the box"
+        );
+        let both = g.object_ids([-3.0, 0.0, 0.0], [8.0, 0.0, 0.0], SIGHT_MASK);
+        let mut ids: Vec<u32> = both.iter().map(|(_, id)| *id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2], "a longer segment reaches the second");
+    }
+
+    /// 0x0082E594: the mask is the groups filter of the scene's raycast (0x0082E5CE): a placeable's box on the segment is met
+    /// under a mask holding its group, and not under one without it.
+    #[test]
+    fn raycast_all_segment_meets_only_shapes_in_the_mask() {
+        let g = boxes_at(&[(OWNER, [0.0; 3])]);
+        let (from, to) = ([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
+        assert_eq!(g.object_ids(from, to, PLACEABLES_GROUP).len(), 1);
+        assert!(g.object_ids(from, to, SIGHT_MASK & !PLACEABLES_GROUP).is_empty());
     }
 
     /// `PhysicsObject::CreateTriggerShapes` 0x00839140: every actor of the object (the array at +0xC..+0x10, the loop
