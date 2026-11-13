@@ -325,6 +325,24 @@ pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Opt
         .position(|name| name.eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
 }
 
+/// `GraphicsStructures::CrustHookMap::HasSameNodeCounts` (0x00562E50): whether `CrustHookMap::AttachObject` (0x00562FE0,
+/// CALL 0x00563025) may pair this map's crust nodes with the other's. `own` is the hook id of each crust node this map
+/// holds and `other` of each the other map holds, one entry per node, as `CrustHookMap::AddNode` (0x00563450) files a
+/// node in the vector of its id. Every id of `own` is walked (0x00562E6F-0x00562FB9); one the other map does not hold
+/// is not compared (0x00562F52-0x00562F58), and one both hold must have as many nodes in each (0x00562F80), the first
+/// that does not answering false (0x00562FCB). A map with no id answers true (0x00562E69). The other map's ids this one
+/// does not hold are never looked at.
+///
+/// Left: the `_invalid_parameter_noinfo` calls (0x008E11F2) are the checked iterators' traps, and finding each key again
+/// in its own map (CALL 0x00562EC8) is how the walk reads its value. A vector held with no storage counts as none
+/// (0x00562F61, 0x00562F74), which a list of nodes cannot hold: `AddNode` makes an id's vector only to push a node.
+pub fn has_same_node_counts<T: PartialEq>(own: &[T], other: &[T]) -> bool {
+    own.iter().all(|id| {
+        let theirs = other.iter().filter(|o| *o == id).count();
+        theirs == 0 || theirs == own.iter().filter(|o| *o == id).count()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +381,48 @@ mod tests {
         assert_eq!(attach_effect_object(["root", "spine", "GOBX"]), None);
         assert_eq!(attach_effect_object(std::iter::empty()), None);
         assert_eq!(attach_effect_object([""]), None);
+    }
+
+    /// 0x00562E58-0x00562E69: a map that holds no id answers true, whatever the other holds.
+    #[test]
+    fn has_same_node_counts_passes_a_map_with_no_id() {
+        assert!(has_same_node_counts::<u32>(&[], &[]));
+        assert!(has_same_node_counts(&[], &[4u32, 4, 9]));
+    }
+
+    /// 0x00562F80 falls through for every id, 0x00562FC1: each id this map holds has as many nodes in the other, in
+    /// whatever order the nodes were filed.
+    #[test]
+    fn has_same_node_counts_passes_equal_counts_of_every_id() {
+        assert!(has_same_node_counts(&[4u32], &[4]));
+        assert!(has_same_node_counts(&[4u32, 9, 4, 9, 9], &[9, 9, 4, 9, 4]));
+    }
+
+    /// 0x00562F80-0x00562F82, 0x00562FCE: one id both hold with different counts answers false, more or fewer, even
+    /// where every other id agrees.
+    #[test]
+    fn has_same_node_counts_refuses_an_id_held_by_both_with_different_counts() {
+        assert!(!has_same_node_counts(&[4u32, 4], &[4]));
+        assert!(!has_same_node_counts(&[4u32], &[4, 4]));
+        assert!(!has_same_node_counts(&[4u32, 9, 9, 7], &[4, 9, 7]));
+        assert!(!has_same_node_counts(&[7u32, 4, 9, 9], &[4, 9, 7]));
+    }
+
+    /// 0x00562F52-0x00562F58: an id this map holds and the other does not is not compared.
+    #[test]
+    fn has_same_node_counts_skips_an_id_the_other_map_lacks() {
+        assert!(has_same_node_counts(&[4u32, 4, 4], &[]));
+        assert!(has_same_node_counts(&[4u32, 9, 9], &[4]));
+        assert!(!has_same_node_counts(&[4u32, 4, 9, 9], &[4]));
+    }
+
+    /// 0x00562E6F-0x00562FB9 walks this map's ids only: an id only the other map holds, with any count, is never
+    /// looked at, so the answer depends on which map asks.
+    #[test]
+    fn has_same_node_counts_walks_only_its_own_ids() {
+        assert!(has_same_node_counts(&[4u32], &[4, 9, 9, 9]));
+        assert!(has_same_node_counts(&[4u32], &[9, 9]));
+        assert!(has_same_node_counts(&[9u32, 9], &[4]));
     }
 
     /// A shown object's nodes are drawn; either hiding it or flagging it suppressed takes them off, and a change that

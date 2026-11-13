@@ -214,7 +214,8 @@ pub(crate) fn bind_emitters_to_followed_actor_shapes(
 }
 
 /// By item and then by copy, the bone a crust effect's type-4 emitters are born on (0x0054B760): the parent of the owner's
-/// hook node that the copy is paired with (the copy's own, as [`spawn_effect`] pairs them), by its name in lower case.
+/// hook node that the copy is paired with (the copy's own, as [`spawn_effect`] pairs them), by its name in lower case;
+/// none where the pairing was refused ([`hooks_pair`]: no copy has an attach dependency to read the hook from).
 fn hook_bones(
     asset: &EffectAsset,
     owner_hooks: &[(u8, Entity)],
@@ -223,11 +224,13 @@ fn hook_bones(
 ) -> Vec<Vec<Option<String>>> {
     let items = &asset.effect.items;
     let counts = copy_counts(items, asset.row.crust, |id| hooks_of(owner_hooks, id).count());
+    let paired = hooks_pair(items, asset.row.crust, &counts, owner_hooks);
     items
         .iter()
         .enumerate()
         .map(|(at, item)| {
-            let type4 = asset.row.crust
+            let type4 = paired
+                && asset.row.crust
                 && item
                     .emitter
                     .as_ref()
@@ -286,11 +289,27 @@ fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<Item = Entity
     owner_hooks.iter().filter(move |h| h.0 == id).map(|h| h.1)
 }
 
+/// Whether a crust effect's hook copies are paired with the owner's hooks: `CrustHookMap::AttachObject` (0x00562FE0)
+/// pairs none where `HasSameNodeCounts` (0x00562E50, [`paragon_core::scene_object::has_same_node_counts`]) refuses, the
+/// effect's map asked about the owner's (0x00543C10-0x00543C27). The effect's map holds every copy made of every hook
+/// item, under the item's id (`ObjectNodeCrustBlueprint::InstantiateHook` 0x005B3180 files each copy with
+/// `Object::AddCrustNode` 0x0054EA50; the node `Instantiate` 0x005B3080 hangs the copies on is filed nowhere), so two
+/// hook items of one id hold twice the owner's hooks of it and the whole pairing is refused, every id's.
+fn hooks_pair(items: &[daolib_sys::EffectItem], crust: bool, counts: &[usize], owner_hooks: &[(u8, Entity)]) -> bool {
+    let own: Vec<u8> = items
+        .iter()
+        .zip(counts)
+        .filter_map(|(item, &copies)| item.crust_hook.filter(|_| crust).map(|id| (id, copies)))
+        .flat_map(|(id, copies)| std::iter::repeat(id).take(copies))
+        .collect();
+    let other: Vec<u8> = owner_hooks.iter().map(|hook| hook.0).collect();
+    paragon_core::scene_object::has_same_node_counts(&own, &other)
+}
+
 /// By item, how many copies of it the effect makes: a crust hook's subtree is made once per hook of its id on the owner
 /// (`ObjectNodeCrustBlueprint::Instantiate` 0x005B3080: one copy per `CrustHookMap::GetNodeCount`, 0x00562E10), so none
 /// where the owner has no hook of the id; any other node, one. A copy pairs with the owner's hook of its own index
-/// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, refused by `HasSameNodeCounts`
-/// 0x00562E50 where an id both maps hold has different counts, which the copies' counts rule out by construction;
+/// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, unless [`hooks_pair`] refuses;
 /// `DetachObject` 0x00563270 and `Tidy` 0x005633C0 are the entities' despawn).
 fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8) -> usize) -> Vec<usize> {
     items
@@ -903,7 +922,10 @@ pub(crate) fn start_paperdoll_effects(
 /// An effect's nodes spawned on its owner: the whole at the owner (a crust-attached one's is then moved to
 /// the owner's GOB, [`attach_effect_object`] 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
 /// taking their place (`NodeAttachDependency`, 0x0079D690); and each sprite emitter's drawing
-/// under the level's root. `scale` is the model's (its size's ratio, 0x007E9C40).
+/// under the level's root. `scale` is the model's (its size's ratio, 0x007E9C40). Where the pairing is refused
+/// ([`hooks_pair`]) no copy is given a dependency (0x0056302C skips them all), and each stays in the effect where
+/// `Instantiate` (0x005B3080) made it: under its item's parent, below the crust node that holds the copies, which
+/// carries the item's transform as each copy does (`InitNode` 0x00572230 at 0x005B30E0 and 0x005B31BF), so twice.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_effect(
     commands: &mut Commands,
@@ -926,6 +948,7 @@ pub(crate) fn spawn_effect(
         .id();
     let crust = asset.row.crust;
     let counts = copy_counts(&asset.effect.items, crust, |id| hooks_of(owner_hooks, id).count());
+    let paired = hooks_pair(&asset.effect.items, crust, &counts, owner_hooks);
     let mut nodes: Vec<Entity> = Vec::with_capacity(asset.effect.items.len());
     let mut extra_nodes: Vec<(usize, usize, Entity)> = Vec::new();
     let mut rest = Vec::with_capacity(asset.effect.items.len());
@@ -940,6 +963,10 @@ pub(crate) fn spawn_effect(
         // indices; nothing is drawn from it.
         for copy in 0..counts[at].max(1) {
             let (parent, transform) = match hook_id {
+                Some(_) if !paired => (
+                    item.parent.and_then(|p| nodes.get(p).copied()).unwrap_or(root),
+                    own * own,
+                ),
                 Some(id) => match hooks_of(owner_hooks, id).nth(copy) {
                     Some(hook) => (hook, Transform::from_scale(Vec3::splat(scale))),
                     None => (root, own),
@@ -1597,14 +1624,14 @@ mod tests {
     }
 
     /// `HasSameNodeCounts` (0x00562E50) refuses AttachObject's pairing where an id both maps hold has different counts
-    /// (0x00562F80). The effect's copies of each id, a hook nested under another's included, number the owner's hooks of
-    /// it, so every id agrees and every owner hook is paired with one copy of each item of its id.
+    /// (0x00562F80). An effect with one hook item of each id makes as many copies of it as the owner has hooks of it
+    /// (0x005B3080), so every id agrees and every owner hook is paired with one copy of the item of its id.
     #[test]
-    fn has_same_node_counts_holds_for_every_crust_copy() {
+    fn has_same_node_counts_holds_for_one_hook_item_of_each_id() {
         let items = vec![
             item(None, None),
             item(Some(0), Some(HOOK)),
-            item(Some(1), Some(OTHER_HOOK)),
+            item(Some(0), Some(OTHER_HOOK)),
         ];
         let ids = [HOOK, OTHER_HOOK, HOOK, OTHER_HOOK, OTHER_HOOK];
         let counts = copy_counts(&items, true, |id| ids.iter().filter(|&&i| i == id).count());
@@ -1624,6 +1651,46 @@ mod tests {
             owned.sort();
             assert_eq!(paired, owned);
         }
+    }
+
+    /// Two hook items of one id file twice the owner's hooks of it in the effect's map (each copy by `InstantiateHook`
+    /// 0x005B3180 through `AddCrustNode` 0x0054EA50), so `HasSameNodeCounts` answers false (0x00562F82) and
+    /// `AttachObject` pairs nothing (0x0056302C), the id that agrees included: every copy stays in the effect under
+    /// its item's parent, none on a hook of the owner.
+    #[test]
+    fn has_same_node_counts_refusing_leaves_every_copy_in_the_effect() {
+        let items = vec![
+            item(None, None),
+            item(Some(0), Some(HOOK)),
+            item(Some(0), Some(HOOK)),
+            item(Some(0), Some(OTHER_HOOK)),
+        ];
+        let (ecs, made, _, hooks) = attach(items, true, &[HOOK, OTHER_HOOK]);
+        assert!(made.extra_nodes.is_empty());
+        for at in 1..4 {
+            assert_eq!(parent(&ecs, made.nodes[at]), made.nodes[0]);
+            assert!(!hooks.contains(&parent(&ecs, made.nodes[at])));
+        }
+    }
+
+    /// A copy left unpaired keeps its place in the effect: the crust node `Instantiate` hangs the copies on and the copy
+    /// itself both carry the item's transform (`InitNode` 0x00572230 at 0x005B30E0 and 0x005B31BF), so it is applied
+    /// twice, where a paired copy takes its hook's place instead.
+    #[test]
+    fn has_same_node_counts_refusing_leaves_a_copy_its_own_transform_twice() {
+        let mut moved = item(Some(0), Some(HOOK));
+        moved.translation = [1.0, 2.0, 3.0];
+        moved.rotation = [0.0, 0.0, 0.0, 1.0];
+        moved.scale = 1.0;
+        let items = vec![item(None, None), moved.clone(), item(Some(0), Some(HOOK))];
+        let (ecs, made, _, _) = attach(items, true, &[HOOK]);
+        assert_eq!(
+            ecs.get::<Transform>(made.nodes[1]).unwrap().translation,
+            Vec3::new(2.0, 4.0, 6.0)
+        );
+        let (ecs, made, _, hooks) = attach(vec![item(None, None), moved], true, &[HOOK]);
+        assert_eq!(parent(&ecs, made.nodes[1]), hooks[0]);
+        assert_eq!(ecs.get::<Transform>(made.nodes[1]).unwrap().translation, Vec3::ZERO);
     }
 
     /// An id the effect holds and the owner does not is not compared (0x00562F52-0x00562F58): it does not stop the
