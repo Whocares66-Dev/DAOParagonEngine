@@ -502,6 +502,10 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                 // Bound above, as the file is read.
                 FrameEffectInstruction::TextureFromResource { .. } => {}
                 FrameEffectInstruction::Bind { subject, slot, .. } => match subject {
+                    // FBParseBind 0x00460CE0: `bind backbuffer` makes FBIBindBackBuffer 0x0045E820, which is given no
+                    // slot (0x0046101C) and binds the main target when run (0x0045E9D0), so an `at N` read with it
+                    // changes nothing.
+                    BindSubject::BackBuffer => bound = Surface::BackBuffer,
                     // Slot 1 is the second target (`bind null at 1`), which Paragon's depth buffer stands in for.
                     _ if *slot != 0 => {}
                     BindSubject::Resource(name) => {
@@ -509,7 +513,6 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                             bound = surface;
                         }
                     }
-                    BindSubject::BackBuffer => bound = Surface::BackBuffer,
                     BindSubject::Unbind => {}
                 },
                 FrameEffectInstruction::Copy {
@@ -2574,6 +2577,178 @@ mod tests {
             assert!(copies(line).is_empty(), "{line}");
         }
         assert!(the_copy("copy bAcKbUfFeR to B").3);
+    }
+
+    /// The binds `line` adds to its filter, as (subject, slot, viewport mode): FBParseBind 0x00460CE0 adds one, or
+    /// nothing on a line it refuses.
+    fn binds(line: &str) -> Vec<(BindSubject, i32, i32)> {
+        read_frame_effects(copy_file(line).as_bytes())
+            .expect("read")
+            .iter()
+            .flat_map(|e| &e.stages)
+            .flat_map(|s| &s.filters)
+            .flat_map(|f| &f.instructions)
+            .filter_map(|i| match i {
+                FrameEffectInstruction::Bind {
+                    subject,
+                    slot,
+                    viewport,
+                } => Some((subject.clone(), *slot, *viewport)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The one bind `line` adds.
+    fn the_bind(line: &str) -> (BindSubject, i32, i32) {
+        match binds(line).as_slice() {
+            [one] => one.clone(),
+            other => panic!("{line}: one bind, not {other:?}"),
+        }
+    }
+
+    fn resource(name: &str) -> BindSubject {
+        BindSubject::Resource(name.to_owned())
+    }
+
+    /// The surfaces the draws of a DABloom filter of `copy_file`'s effect holding `lines` go into.
+    fn drawn_into(lines: &str) -> Vec<Surface> {
+        let text = copy_file(lines).replace(r#"<filter id="f">"#, r#"<filter id="f" material="DABloom">"#);
+        program(&text)
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Draw(d) => Some(d.into.clone()),
+                Step::Copy { .. } => None,
+            })
+            .collect()
+    }
+
+    /// FBParseBind 0x00460CE0: `bind A` of a render target (kind 0, 0x00460D8C) adds a bind of A at slot 0 with viewport
+    /// mode 0 (FBIBindTarget 0x0045E190 at 0x00460FAA), and the filter's draws after it go into A.
+    #[test]
+    fn fb_parse_bind_0x00460ce0_binds_a_target_at_slot_0() {
+        assert_eq!(the_bind("bind A"), (resource("A"), 0, 0));
+        assert_eq!(
+            drawn_into("run semantic GenerateAppliedLightMask\nbind A\nrun semantic GenerateAppliedLightMask"),
+            vec![Surface::BackBuffer, Surface::Target("A".into())]
+        );
+    }
+
+    /// FBParseBind 0x00460CE0: `at N` after a target sets the slot to _wtoi(N) (0x00460E6D), so a word that is no number
+    /// is slot 0; "at" matches in any case (0x00460E31), and an `at` after the slot is not read (state 3 reads only
+    /// "viewport", 0x00460E81).
+    #[test]
+    fn fb_parse_bind_0x00460ce0_reads_the_slot_after_at() {
+        for (line, slot) in [
+            ("bind A at 3", 3),
+            ("bind A AT 2", 2),
+            ("bind A at x", 0),
+            ("bind A at 2 at 4", 2),
+        ] {
+            assert_eq!(the_bind(line), (resource("A"), slot, 0), "{line}");
+        }
+    }
+
+    /// FBParseBind 0x00460CE0: a back buffer resource (kind 1) binds at its own index (+0x2C, 0x00460DA2), here 1, and
+    /// goes to state 3 (0x00460DA5): an `at N` after it is not read, a viewport after it is.
+    #[test]
+    fn fb_parse_bind_0x00460ce0_binds_a_back_buffer_resource_at_its_own_index() {
+        assert_eq!(the_bind("bind Depth"), (resource("Depth"), 1, 0));
+        assert_eq!(the_bind("bind Depth at 0"), (resource("Depth"), 1, 0));
+        assert_eq!(the_bind("bind Depth viewport stored"), (resource("Depth"), 1, 2));
+    }
+
+    /// FBParseBind 0x00460CE0: a first resource of another kind (a float here) ends the line with nothing added
+    /// (0x00460D93 to 0x00460F64), whatever follows.
+    #[test]
+    fn fb_parse_bind_0x00460ce0_binds_no_other_kind_of_resource() {
+        for line in ["bind F", "bind F at 0", "bind F A"] {
+            assert!(binds(line).is_empty(), "{line}");
+        }
+    }
+
+    /// FBParseBind 0x00460CE0: `bind backbuffer` adds a back buffer bind with the line's viewport mode and no slot
+    /// (FBIBindBackBuffer 0x0045E820 at 0x0046101C): whatever `at N` says, the draws after it go into the back buffer.
+    #[test]
+    fn fb_parse_bind_0x00460ce0_binds_the_back_buffer_whatever_the_slot() {
+        assert_eq!(the_bind("bind BACKBUFFER").0, BindSubject::BackBuffer);
+        let (subject, _, viewport) = the_bind("bind backbuffer at 0 viewport recalculate");
+        assert_eq!((subject, viewport), (BindSubject::BackBuffer, 1));
+        for rebind in ["bind BACKBUFFER", "bind BACKBUFFER at 0", "bind BACKBUFFER at 1"] {
+            assert_eq!(
+                drawn_into(&format!(
+                    "bind A\nrun semantic GenerateAppliedLightMask\n{rebind}\nrun semantic GenerateAppliedLightMask"
+                )),
+                vec![Surface::Target("A".into()), Surface::BackBuffer],
+                "{rebind}"
+            );
+        }
+    }
+
+    /// FBParseBind 0x00460CE0: `bind null [at N]` adds an unbind of slot N, or 0 (FBIBindTarget with no target,
+    /// 0x00460FED-0x00460FF4), with viewport mode 0 whatever the line says (PUSH 0x0 at 0x00460FED).
+    #[test]
+    fn fb_parse_bind_0x00460ce0_unbinds_a_slot_for_null() {
+        assert_eq!(the_bind("bind null"), (BindSubject::Unbind, 0, 0));
+        assert_eq!(the_bind("bind NULL at 1"), (BindSubject::Unbind, 1, 0));
+        assert_eq!(the_bind("bind null at 1 viewport stored"), (BindSubject::Unbind, 1, 0));
+    }
+
+    /// FBParseBind 0x00460CE0: a line naming no resource, and neither backbuffer nor null, adds nothing (0x00460FCD).
+    #[test]
+    fn fb_parse_bind_0x00460ce0_binds_nothing_without_a_subject() {
+        for line in [
+            "bind",
+            "bind Missing",
+            "bind Missing at 0",
+            "bind at 1",
+            "bind viewport viewport stored",
+        ] {
+            assert!(binds(line).is_empty(), "{line}");
+        }
+    }
+
+    /// FBParseBind 0x00460CE0: before the subject, a word that is neither a resource nor a keyword is passed over (state
+    /// 0 stays 0, 0x00460E04).
+    #[test]
+    fn fb_parse_bind_0x00460ce0_passes_over_unknown_words_before_the_subject() {
+        assert_eq!(the_bind("bind Missing A at 1"), (resource("A"), 1, 0));
+        assert_eq!(the_bind("bind to the backbuffer").0, BindSubject::BackBuffer);
+    }
+
+    /// FBParseBind 0x00460CE0: `viewport original|recalculate|stored` give modes 0, 1 and 2 (0x00460EAF-0x00460EF5), any
+    /// other word 0, and the reading stops after the mode's word (state 8, 0x00460EFD). After `at N` one "viewport"
+    /// leads to the mode (0x00460E93); after a target's name, or before any resource, a first "viewport" leads only to
+    /// state 6 (0x00460E5B, 0x00460DD3), which needs another before the mode is read (0x00460EAA).
+    #[test]
+    fn fb_parse_bind_0x00460ce0_reads_the_viewport_mode() {
+        for (line, mode) in [
+            ("bind A at 0 viewport original", 0),
+            ("bind A at 0 viewport recalculate", 1),
+            ("bind A at 0 viewport stored", 2),
+            ("bind A at 0 VIEWPORT Stored", 2),
+            ("bind A at 0 viewport bogus", 0),
+            ("bind A at 0 viewport recalculate viewport stored", 1),
+            ("bind A viewport stored", 0),
+            ("bind A viewport viewport stored", 2),
+        ] {
+            assert_eq!(the_bind(line), (resource("A"), 0, mode), "{line}");
+        }
+        assert_eq!(
+            the_bind("bind backbuffer viewport viewport stored"),
+            (BindSubject::BackBuffer, 0, 2)
+        );
+    }
+
+    /// FBParseBind 0x00460CE0: resource names are matched exactly (FindResource 0x004602D0 at 0x00460D7E), the keywords
+    /// in any case (_wcsicmp 0x008E687B).
+    #[test]
+    fn fb_parse_bind_0x00460ce0_names_resources_exactly() {
+        assert!(binds("bind a").is_empty());
+        assert_eq!(the_bind("bind BackBuffer").0, BindSubject::BackBuffer);
+        assert_eq!(the_bind("bind Null").0, BindSubject::Unbind);
+        assert_eq!(the_bind("bind A At 1").1, 1);
     }
 
     /// BindTargetToFilter 0x0045D2F0: an unbound texture parameter is bound to the named target (0x0045D396-0x0045D39D),
