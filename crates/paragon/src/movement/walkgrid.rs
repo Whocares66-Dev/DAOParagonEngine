@@ -809,22 +809,15 @@ impl WalkGrid {
             )
             + Vec2::splat(MARGIN);
         let centre = (lo + hi) * 0.5;
-        if local_user.cmpge(lo).all() && local_user.cmple(hi).all() {
-            return Some(user);
-        }
-        // The slab walk of the segment from the user to the centre: where it enters the rectangle.
-        let to_centre = centre - local_user;
-        let mut enter = 0.0f32;
-        for axis in 0..2 {
-            if to_centre[axis].abs() > 1e-6 {
-                let (t0, t1) = (
-                    (lo[axis] - local_user[axis]) / to_centre[axis],
-                    (hi[axis] - local_user[axis]) / to_centre[axis],
-                );
-                enter = enter.max(t0.min(t1));
-            }
-        }
-        let edge = local_user + to_centre * enter.clamp(0.0, 1.0);
+        // The segment from the centre to the user against the rectangle's edges, from its first corner through
+        // (lo.x, hi.y), the last corner and (hi.x, lo.y) back to the first (0x0074E286, 0x0074E2AA, 0x0074E2CE, 0x0074E2F2): the first edge it meets.
+        let corners = [lo, Vec2::new(lo.x, hi.y), hi, Vec2::new(hi.x, lo.y)];
+        let hit = (0..4).find_map(|i| segment_intersection_2d(centre, local_user, corners[i], corners[(i + 1) % 4]));
+        let Some(edge) = hit else {
+            // A user it meets no edge of is inside: it stays where it is (-1) when nearer the centre than the first
+            // corner. Else the engine answers 0, a ring about the placeable 0x0074F240 makes, not made here.
+            return (local_user.distance_squared(centre) < lo.distance_squared(centre)).then_some(user);
+        };
         let out = (edge - centre).extend(dz).normalize_or_zero();
         let (long, short) = {
             let (c, r) = (patch.columns as f32, patch.rows as f32);
@@ -2048,6 +2041,30 @@ fn point_within_radius_2d(a: Vec2, b: Vec2, r: f32) -> bool {
     let d = a - b;
     let squared = (f64::from(d.y) * f64::from(d.y) + f64::from(d.x) * f64::from(d.x)) as f32;
     f64::from(squared) <= f64::from(r) * f64::from(r)
+}
+
+/// `Geometry::SegmentIntersection2D` (0x0074BBC0): where the segment `p0`-`p1` meets the segment `q0`-`q1` in x and y.
+/// The cross product of the two directions is rounded to a float (0x0074BBEF) and a zero one (parallel segments) meets
+/// nothing. The two parameters, `t` along p and `u` along q, are each a numerator rounded to a float over that cross
+/// product, rounded to a float (0x0074BC34, 0x0074BC4E); either outside 0 to 1 meets nothing (not a number passes, as
+/// the x87 compares do). The point is `p0 + t (p1 - p0)`, each axis rounded to a float. The x87's extended intermediates
+/// are f64 here.
+pub fn segment_intersection_2d(p0: Vec2, p1: Vec2, q0: Vec2, q1: Vec2) -> Option<Vec2> {
+    let f = |v: f32| f64::from(v);
+    let (dpx, dpy) = (f(p1.x) - f(p0.x), f(p1.y) - f(p0.y));
+    let (dqx, dqy) = (f(q1.x) - f(q0.x), f(q1.y) - f(q0.y));
+    let cross = (dpx * dqy - dqx * dpy) as f32;
+    if cross == 0.0 {
+        return None;
+    }
+    let (e, g) = (f(p0.y) - f(q0.y), f(p0.x) - f(q0.x));
+    let t = (f((e * dqx - g * dqy) as f32) / f(cross)) as f32;
+    let u = (f((e * dpx - g * dpy) as f32) / f(cross)) as f32;
+    if t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0 {
+        return None;
+    }
+    let t = f(t);
+    Some(Vec2::new((f(p0.x) + dpx * t) as f32, (dpy * t + f(p0.y)) as f32))
 }
 
 /// What one call of the search's driver answers (`Pathfinding::Pathfinder::Step` 0x00A4E1B0).
@@ -3755,6 +3772,215 @@ pub(crate) mod tests {
             padding: 0.25,
             cells: vec![1],
         }
+    }
+
+    /// `Geometry::SegmentIntersection2D` (0x0074BBC0): two segments crossing inside both answer the crossing,
+    /// p0 + t (p1 - p0) (0x0074BC86-0x0074BCA2).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_crossing_segments_meet_at_the_crossing() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(0.0, 2.0),
+            Vec2::new(2.0, 0.0),
+        );
+        assert_eq!(hit, Some(Vec2::new(1.0, 1.0)));
+        let hit = segment_intersection_2d(
+            Vec2::new(-1.0, 3.0),
+            Vec2::new(3.0, 3.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(2.0, 5.0),
+        );
+        assert_eq!(hit, Some(Vec2::new(2.0, 3.0)));
+    }
+
+    /// 0x0074BBC0: a zero cross product (parallel segments, collinear ones that overlap too) meets nothing
+    /// (0x0074BBF3-0x0074BC11).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_parallel_and_collinear_segments_meet_nothing() {
+        let parallel = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(1.0, 1.0),
+        );
+        assert_eq!(parallel, None);
+        let overlapping = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(3.0, 0.0),
+        );
+        assert_eq!(overlapping, None);
+    }
+
+    /// 0x0074BBC0: q's line meeting p's before p0 (t < 0) is no hit (0x0074BC58-0x0074BC5F).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_before_p0_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(-1.0, 1.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: q's line meeting p's past p1 (t > 1) is no hit (0x0074BC61-0x0074BC6A).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_past_p1_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(2.0, -1.0),
+            Vec2::new(2.0, 1.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: p's line meeting q's before q0 (u < 0) is no hit (0x0074BC6C-0x0074BC79).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_before_q0_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 2.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: p's line meeting q's past q1 (u > 1) is no hit (0x0074BC7B-0x0074BC84).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_past_q1_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(1.0, -2.0),
+            Vec2::new(1.0, -1.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: the range tests are strict (FCOM's less-than alone fails them), so a crossing at an end of either
+    /// segment, t or u 0 or 1, is a hit at that end.
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_the_ends_are_inclusive() {
+        let end = Vec2::new(1.0, 0.0);
+        // t = 1: at p1.
+        assert_eq!(
+            segment_intersection_2d(Vec2::new(0.0, 0.0), end, Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0)),
+            Some(end)
+        );
+        // t = 0: at p0.
+        assert_eq!(
+            segment_intersection_2d(end, Vec2::new(2.0, 0.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0)),
+            Some(end)
+        );
+        // u = 0: at q0.
+        assert_eq!(
+            segment_intersection_2d(Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), end, Vec2::new(1.0, 1.0)),
+            Some(end)
+        );
+        // u = 1: at q1.
+        assert_eq!(
+            segment_intersection_2d(Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(1.0, 1.0), end),
+            Some(end)
+        );
+    }
+
+    /// 0x0074BBC0 reads and writes x and y alone (nothing past offset 4): points differing only in z meet at the same
+    /// place.
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_reads_x_and_y_alone() {
+        let low = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+        ];
+        let high = [
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::new(2.0, 2.0, -3.0),
+            Vec3::new(0.0, 2.0, 9.0),
+            Vec3::new(2.0, 0.0, 1.0),
+        ];
+        let meet =
+            |v: [Vec3; 4]| segment_intersection_2d(v[0].truncate(), v[1].truncate(), v[2].truncate(), v[3].truncate());
+        assert_eq!(meet(low), Some(Vec2::new(1.0, 1.0)));
+        assert_eq!(meet(high), meet(low));
+    }
+
+    /// 0x0074BBC0 stores t as a float (0x0074BC34) and makes the point from that float: from (0, 0) to (29, 0) against
+    /// x = 15, t = 15/29 rounds down by a third of its last bit, and 29 t is then 15 less one of its last bit, not 15.
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_the_point_is_made_from_t_rounded_to_a_float() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(29.0, 0.0),
+            Vec2::new(15.0, -1.0),
+            Vec2::new(15.0, 1.0),
+        )
+        .expect("the segments cross");
+        assert_eq!(hit, Vec2::new(14.999999, 0.0));
+        assert_ne!(hit.x, 15.0);
+    }
+
+    /// `CCPlaceable::GetPatchUseSpot` (0x0074DFB0) over 0x0074BBC0: the segment from the patch's centre to a user
+    /// outside it meets the edge facing the user, and the spot is that point pushed out by PersonalSpace.
+    #[test]
+    fn use_spot_pushes_out_from_the_edge_the_centre_to_user_segment_meets() {
+        let g = make(vec![0u8; 400], 20);
+        let ring = UseRing {
+            personal_space: 0.5,
+            interact: 0.0,
+            door: false,
+            area_transition: false,
+            retry: false,
+        };
+        // The facing +y leaves the patch unturned: its rectangle is (4.75, 4.75)-(5.75, 5.75), its centre (5.25, 5.25).
+        let at = Vec2::new(5.0, 5.0);
+        let user = Vec2::new(8.25, 5.25);
+        let spot = g
+            .use_spot(
+                &one_cell_patch(),
+                at,
+                Vec2::Y,
+                user,
+                0.0,
+                ring,
+                Mover::default(),
+                &|_| true,
+            )
+            .expect("a free spot");
+        // The east edge x = 5.75, then 0.5 on.
+        assert!((spot - Vec2::new(6.25, 5.25)).length() < 1e-5, "{spot:?}");
+    }
+
+    /// 0x0074DFB0 over 0x0074BBC0: a user inside the patch's rectangle meets no edge, is nearer the centre than its
+    /// first corner and stays where it is (the answer -1).
+    #[test]
+    fn use_spot_leaves_a_user_inside_the_rectangle_where_it_is() {
+        let g = make(vec![0u8; 400], 20);
+        let ring = UseRing {
+            personal_space: 0.5,
+            interact: 0.0,
+            door: false,
+            area_transition: false,
+            retry: false,
+        };
+        let user = Vec2::new(5.4, 5.3);
+        let spot = g.use_spot(
+            &one_cell_patch(),
+            Vec2::new(5.0, 5.0),
+            Vec2::Y,
+            user,
+            0.0,
+            ring,
+            Mover::default(),
+            &|_| true,
+        );
+        assert_eq!(spot, Some(user));
     }
 
     /// A detected trap counts its patch's cells into bits 4-5 and undetecting clears them (0x00A490B0, 0x00A49110); the
