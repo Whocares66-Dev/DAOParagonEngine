@@ -407,7 +407,6 @@ mod tests {
         assert!((first.dot(first) - 1.0).abs() < 1e-5, "{first:?}");
     }
 
-
     /// One step: the position, velocity and age after.
     #[allow(clippy::too_many_arguments)]
     fn step(

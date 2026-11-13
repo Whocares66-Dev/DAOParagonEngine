@@ -164,8 +164,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0051D620,ExpandDesignerTag,changed,True,False,b1-1113-132805-18144,3.79,12.2
 0x0051EAE0,GuiFSCommand::GetTlkString,changed,True,True,b1-1113-145257-18144,1.73,7.7
 0x0051EC60,GuiExternal::GetValue,changed,True,True,b1-1113-145257-18144,1.02,7.0
+0x0051EE00,GuiExternal::GetString,changed,False,True,b1-1113-153023-18144,0.81,3.5
+0x0051EE10,GuiExternal::GetCurrentModuleName,changed,True,True,b1-1113-153023-18144,1.36,5.6
 0x0051F110,ReplaceDesignerTags,changed,True,False,b4-1113-021828-40724,1.73,3.3
+0x0051F2F0,GuiExternal::ReplaceDesignerTags,changed,True,False,b1-1113-153023-18144,3.68,9.0
+0x0051F410,GuiFSCommand::ReplaceDesignerTags,changed,False,True,b1-1113-153023-18144,1.05,3.0
 0x0051F550,Core::VectorIndexOf<std::wstring>,changed,False,True,b5-1113-025718-28440,0.6,2.5
+0x0051F6E0,GuiFSCommand::SetValueUnicode,changed,True,False,b1-1113-153023-18144,4.34,10.9
 0x0051F910,GuiFSCommand::EraseVectorRange<std::wstring>,changed,False,True,b5-1113-025718-28440,0.61,2.4
 0x0051FA40,GuiFSCommand::PopContext,changed,True,True,b5-1113-025718-28440,1.96,6.1
 0x00522DC0,GUI::GUIManager::StopGUISound,cannot,True,False,b1-1113-012715-46964,2.19,7.1

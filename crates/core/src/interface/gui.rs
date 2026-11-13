@@ -551,6 +551,43 @@ mod tests {
         assert_eq!(gui_fs_command_set_value("GUI.X\t1"), ("GUI.X\t1", "GUI.X\t1"));
     }
 
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 cuts its argument as SetValue does: at the first space (`find(" ", 0, 1)`,
+    /// 0x0051F76E), the path before it (`substr(0, pos)`, 0x0051F780), the value all after (`substr(pos + 1)`, 0x0051F79C),
+    /// later spaces and all; a second space starts the value; nothing is trimmed.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_cuts_at_the_first_space() {
+        assert_eq!(
+            gui_fs_command_set_value("GUI.Name Two Words "),
+            ("GUI.Name", "Two Words ")
+        );
+        assert_eq!(gui_fs_command_set_value("GUI.X  1"), ("GUI.X", " 1"));
+        assert_eq!(gui_fs_command_set_value(" GUI.X 1"), ("", "GUI.X 1"));
+        assert_eq!(gui_fs_command_set_value("GUI.X "), ("GUI.X", ""));
+    }
+
+    /// 0x0051F6E0 with no space: find answers npos, the path is `substr(0, npos)` and npos + 1 wraps to 0, so both are the
+    /// whole argument; a tab is not the cut.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_with_no_space_both_are_the_whole_argument() {
+        assert_eq!(gui_fs_command_set_value("GUI.X"), ("GUI.X", "GUI.X"));
+        assert_eq!(gui_fs_command_set_value("GUI.X\t1"), ("GUI.X\t1", "GUI.X\t1"));
+        assert_eq!(gui_fs_command_set_value(""), ("", ""));
+    }
+
+    /// 0x0051F6E0 cuts the UTF-8 bytes before the value is decoded (0x0090ED00 at 0x0051F811): a non-ASCII character
+    /// is never split, and the value keeps it whole; a no-break space is not the cut.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_keeps_non_ascii_characters_whole() {
+        assert_eq!(
+            gui_fs_command_set_value("GUI.Name Ça ß \u{1F600}"),
+            ("GUI.Name", "Ça ß \u{1F600}")
+        );
+        assert_eq!(
+            gui_fs_command_set_value("GUI.A\u{A0}b"),
+            ("GUI.A\u{A0}b", "GUI.A\u{A0}b")
+        );
+    }
+
     /// The argument is not trimmed: a leading space is the first space (position 0), so the path is empty and the value
     /// the rest.
     #[test]

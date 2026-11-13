@@ -6187,6 +6187,39 @@ mod tests {
         assert!(t.written.is_empty());
     }
 
+    /// `GuiFSCommand::SetValueUnicode` 0x0051F6E0 sets the attribute the path names (slot +0x28, 0x0051F872) from the value
+    /// decoded from UTF-8 whole (GetLength 0x0090EDA0, DecodeString 0x0090ED00, length -1): its non-ASCII characters
+    /// reach the attribute intact.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_sets_the_decoded_value() {
+        let mut t = Tree::default();
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.Name Ça ß \u{1F600}"), None);
+        assert_eq!(t.get("GUI.Name").as_deref(), Some("Ça ß \u{1F600}"));
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.X"), None);
+        assert_eq!(t.get("GUI.X").as_deref(), Some("GUI.X"));
+    }
+
+    /// 0x0051F6E0: a path naming no attribute (`Find` null or `g_nullAttribute`, 0x0051F857 to 0x0051F861) takes nothing.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_a_missing_attribute_takes_nothing() {
+        let mut t = Tree::default();
+        let before = t.journal_scene.clone();
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUIJournal.NoSuch Ça"), None);
+        assert_eq!(t.journal_scene, before);
+        assert_eq!(t.get("GUIJournal.NoSuch"), None);
+        assert!(t.written.is_empty());
+    }
+
+    /// 0x0051F6E0 sets no return value: nothing is answered, and only the attribute named changes.
+    #[test]
+    fn set_value_unicode_0x0051f6e0_answers_nothing_and_touches_nothing_else() {
+        let mut t = Tree::default();
+        t.written.insert("GUI.Y".into(), "2".into());
+        assert_eq!(gui_fs_command_set_value(&mut t, "GUI.X é"), None);
+        assert_eq!(t.written.len(), 2);
+        assert_eq!(t.get("GUI.Y").as_deref(), Some("2"));
+    }
+
     /// SetValue answers nothing and touches only the attribute named: no other attribute changes.
     #[test]
     fn set_value_0x0051bd40_answers_nothing_and_touches_nothing_else() {
