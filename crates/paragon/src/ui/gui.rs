@@ -5796,6 +5796,63 @@ mod tests {
         assert!(!keeps_world_map_up(false, true, TRAVEL_STATE_EVENT), "another kind");
     }
 
+    /// The front end run for one frame on a StartCharGen level-up request (mode 1) for `creature`, with the creature's
+    /// auto level-up as `auto` (none: never set): the screen up and the creature it works on after. None without the install.
+    fn level_up_request(creature: u32, auto: Option<i32>) -> Option<(Screen, u32)> {
+        let install = crate::test_support::install()?;
+        let mut world = paragon_core::World::default();
+        world.interface.start_chargen = Some((creature, 1));
+        if let Some(a) = auto {
+            world.interface.auto_level_up.insert(creature, a);
+        }
+        let tree = SharedTree::default();
+        // Past the start menu (0 lists the heroes) and not waiting on creation (3).
+        tree.0.lock().unwrap().front_end = 2;
+        let mut app = App::new();
+        app.insert_resource(tree.clone())
+            .insert_resource(ScriptWorld(world))
+            .insert_resource(crate::world::level::Install(install))
+            .init_resource::<crate::world::level::ModuleLoaded>()
+            .init_resource::<crate::ui::video::Movies>()
+            .init_resource::<Talks>()
+            .init_resource::<CharGenState>()
+            .init_resource::<crate::scripting::ScriptCache>()
+            .add_systems(Update, front_end);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ScriptWorld>().0.interface.start_chargen,
+            None,
+            "the request is taken"
+        );
+        let t = tree.0.lock().unwrap();
+        Some((t.screen, t.levelup))
+    }
+
+    /// `General::Token::GetValue` 0x00650F70, as STARTCHARGEN (0x0066B0E0) uses it: a level-up of a creature with auto
+    /// level-up on resolves the name "GUILevelUp" to the level-up screen's object and sends it AutoLevelUpMessage, whose
+    /// handler (0x007FCF60) raises the chargen event on the module; the level-up screen is not shown for it.
+    #[test]
+    fn get_value_0x00650f70_sends_the_auto_level_up_to_the_level_up_screens_handler() {
+        let Some((screen, levelup)) = level_up_request(7, Some(1)) else {
+            return;
+        };
+        assert_ne!(screen, Screen::LevelUp);
+        assert_ne!(levelup, 7);
+    }
+
+    /// STARTCHARGEN (0x0066B0E0) takes the GetValue path only with auto level-up on (`GetAutoLevelUp` not 0): with it off,
+    /// or never set, the level-up screen is shown on the creature instead.
+    #[test]
+    fn get_value_0x00650f70_is_not_reached_with_auto_level_up_off() {
+        for auto in [Some(0), None] {
+            let Some((screen, levelup)) = level_up_request(7, auto) else {
+                return;
+            };
+            assert_eq!(screen, Screen::LevelUp, "auto {auto:?}");
+            assert_eq!(levelup, 7, "auto {auto:?}");
+        }
+    }
+
     type Cell = (Option<f64>, Option<&'static str>);
 
     /// A worksheet fixture: (table, row, column) to the cell's number or text.
