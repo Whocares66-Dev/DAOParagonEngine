@@ -1406,6 +1406,113 @@ mod tests {
         }
     }
 
+    /// `HandleMessage_CharGenSelectBackgroundMessage` (0x00736C80): a nonzero old background (+8, 0x00736CD5) raises
+    /// CHARGEN_BACKGROUND (0x37, 0x00736D11) with int 0 the old background (0x00736D18) and int 1 = 0, unselected
+    /// (0x00736D25).
+    #[test]
+    fn an_old_background_is_raised_as_unselected() {
+        assert_eq!(CHARGEN_BACKGROUND, 0x37);
+        let steps = Select::parse(SelectKind::Background, &["130", "4", "0", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, CHARGEN_BACKGROUND);
+        assert_eq!(events[0].ints, [4, 0]);
+    }
+
+    /// 0x00736C80: a nonzero new background (+0xC, 0x00736D46) raises CHARGEN_BACKGROUND (0x00736D8B) with int 0 the new
+    /// background (0x00736D92) and int 1 = 1, selected (0x00736D9F).
+    #[test]
+    fn a_new_background_is_raised_as_selected() {
+        let steps = Select::parse(SelectKind::Background, &["130", "0", "5", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, CHARGEN_BACKGROUND);
+        assert_eq!(events[0].ints, [5, 1]);
+    }
+
+    /// 0x00736C80: a zero old background raises no unselect event, and a zero new one no select event (0x00736CD8,
+    /// 0x00736D4A). Both zero, no event at all.
+    #[test]
+    fn a_zero_background_raises_nothing_for_it() {
+        assert!(
+            Select::parse(SelectKind::Background, &["130", "0", "0", "0"])
+                .handle_message(9, true)
+                .is_empty()
+        );
+        assert!(
+            delivered(&Select::parse(SelectKind::Background, &["130", "0", "0", "1"]).handle_message(9, true))
+                .is_empty()
+        );
+    }
+
+    /// 0x00736C80: the old background's unselect comes before the new one's select (0x00736D41, then 0x00736DBB), and the
+    /// same background as old and new still raises both.
+    #[test]
+    fn the_old_background_is_unselected_before_the_new_is_selected() {
+        let ints = |tokens: &[&str]| -> Vec<Vec<i32>> {
+            delivered(&Select::parse(SelectKind::Background, tokens).handle_message(9, true))
+                .iter()
+                .map(|e| e.ints.clone())
+                .collect()
+        };
+        assert_eq!(ints(&["130", "4", "5", "0"]), vec![vec![4, 0], vec![5, 1]]);
+        assert_eq!(ints(&["130", "5", "5", "0"]), vec![vec![5, 0], vec![5, 1]]);
+    }
+
+    /// 0x00736C80: each background event's object 0 is the message's creature (+4, 0x00736CFC and 0x00736D76), and each
+    /// goes at once to the module as its creator and target (`DeliverNow(module, module, 10, …)` at 0x00736D41 and
+    /// 0x00736DBB).
+    #[test]
+    fn both_background_events_are_for_the_creature_on_the_module() {
+        let steps = Select::parse(SelectKind::Background, &["130", "4", "5", "0"]).handle_message(9, true);
+        let events = delivered(&steps);
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|e| e.objects == [130]));
+        assert!(events.iter().all(|e| e.creator == 9 && e.target == 9));
+    }
+
+    /// 0x00736C80: the creature id is passed on as a dword, untested (`MOV EAX,[EBX+4]` 0x00736CFC to `SetObject`
+    /// 0x00736D0C), so a negative one reaches both events as its bits.
+    #[test]
+    fn a_negative_background_creature_reaches_the_events_as_its_bits() {
+        let steps = Select::parse(SelectKind::Background, &["-1", "4", "5", "0"]).handle_message(9, true);
+        assert!(delivered(&steps).iter().all(|e| e.objects == [u32::MAX]));
+    }
+
+    /// 0x00736C80: only a nonzero update flag (+0x10, 0x00736DC0), after both events, rebuilds the paper creature for a
+    /// background (kind 3, 0x00736DCA) and then loads the head's first preset if there is a paperdoll (0x00736DD9,
+    /// 0x00736DE7). The update happens even with no event.
+    #[test]
+    fn the_background_update_rebuilds_after_the_events() {
+        assert_eq!(SelectKind::Background.paper_kind(), 3);
+        let steps = Select::parse(SelectKind::Background, &["130", "4", "5", "1"]).handle_message(9, true);
+        assert_eq!(steps.len(), 4);
+        assert!(matches!(&steps[0], SelectStep::DeliverNow(_)));
+        assert!(matches!(&steps[1], SelectStep::DeliverNow(_)));
+        assert_eq!(steps[2], SelectStep::RebuildPaperCreature(3));
+        assert_eq!(steps[3], SelectStep::LoadHeadPreset);
+        assert_eq!(
+            Select::parse(SelectKind::Background, &["130", "0", "0", "1"]).handle_message(9, false),
+            vec![SelectStep::RebuildPaperCreature(3)]
+        );
+        let steps = Select::parse(SelectKind::Background, &["130", "4", "5", "0"]).handle_message(9, true);
+        assert!(steps.iter().all(|s| matches!(s, SelectStep::DeliverNow(_))));
+    }
+
+    /// 0x00736C80: every background message is handled (AL = 1 at 0x00736DEC), even one that raises nothing.
+    #[test]
+    fn every_background_message_is_handled() {
+        assert_eq!(
+            SelectKind::from_name("CharGenSelectBackground"),
+            Some(SelectKind::Background)
+        );
+        for tokens in [&[][..], &["x"][..], &["130", "0", "0", "0"][..]] {
+            let s = Select::parse(SelectKind::Background, tokens);
+            assert_eq!(s.kind, SelectKind::Background);
+            assert!(s.handle_message(9, true).is_empty());
+        }
+    }
+
     /// Creation's reset (`ResetForCharGen` 0x0069E120) leaves a game with only a fresh hero: the old hero (0x0069E141 not
     /// taken), the pool's followers and what they own (`DestroyParty` 0x0069DDA0: a pool id with no creature, the hero
     /// already deleted, is passed over, 0x0069DE55; each follower's own areas of effect deleted before it, 0x0069DE70,
