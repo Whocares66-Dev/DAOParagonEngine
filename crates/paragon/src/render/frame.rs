@@ -1812,6 +1812,29 @@ mod tests {
         assert_eq!((list[0].get("A"), list[0].get("B"), list[0].get("C")), (5.0, 2.0, 7.0));
     }
 
+    /// Only a float blends (slot +0x10 at 0x0045F993 starts a ramp only in FBFloat32Resource::BlendFrom 0x0045EDC0; a
+    /// vector, 0x3C bytes at 0x00461A6C, holds no ramp): a vector apart from the other's stays this effect's own, while
+    /// the float beside it ramps.
+    #[test]
+    fn a_blend_leaves_a_vector_as_it_is() {
+        let program = Arc::new(Program {
+            vectors: vec![("Tint".to_owned(), Vec4::splat(1.0))],
+            ..(*named("x", 0, 0, false)).clone()
+        });
+        let mut this = Instance::new(program.clone(), Owner::Game);
+        let mut other = Instance::new(program, Owner::Game);
+        this.vectors[0] = Vec4::new(1.0, 2.0, 3.0, 4.0);
+        other.vectors[0] = Vec4::new(5.0, 6.0, 7.0, 8.0);
+        this.set_value("Value", 3.0);
+        other.set_value("Value", 1.0);
+        let mut list = vec![this];
+        let other = [other];
+        blend_values_from(&mut list, &other, 2.0);
+        assert_eq!(list[0].vectors[0], Vec4::new(1.0, 2.0, 3.0, 4.0));
+        assert_eq!(other[0].vectors[0], Vec4::new(5.0, 6.0, 7.0, 8.0));
+        assert_eq!(list[0].floats[0].ramp.map(|r| (r.from, r.duration)), Some((1.0, 2.0)));
+    }
+
     /// A blend leaves this float's own value (+0x2C): the ramp ends at it.
     #[test]
     fn a_blend_keeps_this_ones_own_value() {
