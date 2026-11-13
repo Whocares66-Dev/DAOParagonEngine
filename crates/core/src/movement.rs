@@ -109,13 +109,22 @@ pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignmen
     }
 }
 
+/// The step length a frame's blend counts in (`AdvanceAlongPath` 0x00A63F40, the double at 0x00AF70B8, divided into the step
+/// at 0x00A63FDA).
+pub const BLEND_STEP: f64 = 0.075;
+
+/// What is kept of the last heading per [`BLEND_STEP`] of the step (`AdvanceAlongPath` 0x00A63F40, the float at 0x00AF91D0,
+/// raised to the count by `std::_Pow_int<float>` at 0x00A6400B).
+pub const BLEND_KEEP: f32 = 0.9;
+
 /// The weight of a frame's new heading in the follower's move direction (`AdvanceAlongPath` 0x00A63F40):
-/// `1 - 0.9^ceil(step / 0.075)` (0xAF91D0 and the double 0xAF70B8; `s_blendAdvanceStep`, 1, switches it on, else 1). The
-/// heading of a path is a moving average of the directions to its waypoints with a time constant of a few frames.
+/// `1 - 0.9^ceil(step / 0.075)` ([`BLEND_KEEP`], [`BLEND_STEP`]; `s_blendAdvanceStep`, 1, switches it on, else 1). The
+/// quotient is the float step over the double, rounded to a float (0x00A63FE0), then `ceil` and `_ftol2_sse`'s truncation;
+/// `_Pow_int` squares and multiplies in floats as `powi` does. The heading of a path is a moving average of the directions to
+/// its waypoints with a time constant of a few frames.
 pub fn heading_blend(step: f32) -> f32 {
-    // 0x00A63F40: the step over the double [0x00AF70B8] (0.075), the base [0x00AF91D0] (0.9f).
-    let n = (step / 0.075_f32).ceil() as i32;
-    1.0 - 0.9_f32.powi(n)
+    let n = ((f64::from(step) / BLEND_STEP) as f32).ceil() as i32;
+    1.0 - BLEND_KEEP.powi(n)
 }
 
 /// How near a waypoint that is not the last the follower looks past it, at the next one (`AdvanceAlongPath` 0x00A63F40 tests
@@ -145,9 +154,10 @@ pub fn advance_waypoint(next: usize, len: usize) -> Option<usize> {
     (len > 0 && next + 1 < len).then_some(next + 1)
 }
 
-fn unit(v: [f32; 2]) -> [f32; 2] {
-    let l = v[0].hypot(v[1]);
-    if l > 0.0 { [v[0] / l, v[1] / l] } else { [0.0, 0.0] }
+/// `Vector3::Normalized` (0x00451A30) of a ground vector: (1, 0) for one whose squared length is not above 1e-6.
+fn normalized_2d(v: [f32; 2]) -> [f32; 2] {
+    let [x, y, _] = crate::angle::normalized([v[0], v[1], 0.0]);
+    [x, y]
 }
 
 /// What a frame of the path follower did (`MovementController::AdvanceAlongPath` 0x00A63F40, from `FollowPath` 0x00A64350,
@@ -177,8 +187,15 @@ pub struct Advance {
 ///   0x00A632D0), and the 0xA0-byte object is `operator new`'d without a clear, so the callers pass 0: the first branch,
 ///   always.
 ///
-/// Distances are across the ground: the exe's are three-dimensional with the path's points on the creature's ground
-/// (DistanceToEnd 0x00A63E80), which Paragon's grid heights are not.
+/// - A waypoint farther than the step but at no distance (a step below 0) is neither stepped toward nor passed: the creature
+///   stays and the aim is `previous` (0x00A641FB, `0 < distance` failing, to 0x00A642D9).
+/// - `next` past the last waypoint steps nothing and aims at `previous`; the path is done only at exactly one past it
+///   (0x00A63F99: `NextWaypoint == count`), or when it has no points (0x00A63F84).
+///
+/// The distance is the squared ground length rounded to a float and its root (0x00A640B9 to 0x00A640F9), and every
+/// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::angle::NO_DIRECTION_SQUARED`]). Distances
+/// and the aims past a waypoint are across the ground: the exe's aims are three-dimensional with the path's points on the
+/// creature's ground (DistanceToEnd 0x00A63E80), which Paragon's grid heights are not.
 pub fn aim_along_path(
     here: [f32; 2],
     path: &[[f32; 2]],
@@ -193,14 +210,15 @@ pub fn aim_along_path(
             position: here,
             direction: previous,
             passed: false,
-            done: true,
+            done: n == 0 || next == n,
         };
     }
     let wp = path[next];
     let to = [wp[0] - here[0], wp[1] - here[1]];
-    let distance = to[0].hypot(to[1]);
+    let squared = f64::from(to[0]) * f64::from(to[0]) + f64::from(to[1]) * f64::from(to[1]);
+    let distance = (squared as f32).sqrt();
     let last = next == n - 1;
-    let toward = |p: [f32; 2]| unit([p[0] - here[0], p[1] - here[1]]);
+    let toward = |p: [f32; 2]| normalized_2d([p[0] - here[0], p[1] - here[1]]);
     if last && stop_radius > distance {
         return Advance {
             position: wp,
@@ -209,21 +227,31 @@ pub fn aim_along_path(
             done: true,
         };
     }
-    if distance <= step {
-        let after = path[(next + 1).min(n - 1)];
+    // 0x00A641EB: `step < distance` failing (a NaN step too) takes the waypoint.
+    if !(step < distance) {
+        let advanced = advance_waypoint(next, n);
         return Advance {
             position: wp,
-            direction: toward(after),
+            direction: toward(path[advanced.unwrap_or(next)]),
             passed: true,
-            done: last,
+            done: advanced.is_none(),
         };
     }
-    let k = step.max(0.0) / distance;
-    let position = [here[0] + to[0] * k, here[1] + to[1] * k];
-    let aim = if distance >= LOOK_PAST || last {
-        wp
-    } else {
+    if !(distance > 0.0) {
+        return Advance {
+            position: here,
+            direction: previous,
+            passed: false,
+            done: false,
+        };
+    }
+    // 0x00A6420A..0x00A64247: the unit direction (`Normalized`) scaled by the step (`Scale3` 0x008D8B00), added.
+    let way = normalized_2d(to);
+    let position = [here[0] + way[0] * step, here[1] + way[1] * step];
+    let aim = if distance < LOOK_PAST && !last {
         path[next + 1]
+    } else {
+        wp
     };
     Advance {
         position,
@@ -235,7 +263,11 @@ pub fn aim_along_path(
 
 /// [`aim_along_path`] with its heading blended into the controller's last one (`previous`, +0x7C): the move direction is
 /// `normalize((1 - a) previous + a aim)` for `a` = [`heading_blend`] of the step, or 1 on the first call of a path
-/// (`fresh`: `NextWaypoint` 0 with the flag at +8 clear, which skips the start point and takes the aim whole).
+/// (`fresh`: `NextWaypoint` 0 with the flag at +8 clear, which skips the start point and takes the aim whole). On that first
+/// call the aim `aim_along_path` keeps where it neither steps nor looks on (the stop radius, a step below 0) is not
+/// `previous` but `Normalized(waypoint - previous)` (0x00A64064..0x00A6409E: the controller's direction taken from the
+/// waypoint as though it were a position). A path with no points writes no direction (0x00A63F84 returns before the blend):
+/// `previous` comes back as it is.
 pub fn advance_along_path(
     here: [f32; 2],
     path: &[[f32; 2]],
@@ -245,10 +277,19 @@ pub fn advance_along_path(
     previous: [f32; 2],
     fresh: bool,
 ) -> Advance {
-    let mut advance = aim_along_path(here, path, next, stop_radius, step, previous);
-    let a = if fresh { 1.0 } else { heading_blend(step) };
+    let fresh_point = path.get(next).filter(|_| fresh);
+    let held = fresh_point.map_or(previous, |wp| normalized_2d([wp[0] - previous[0], wp[1] - previous[1]]));
+    let mut advance = aim_along_path(here, path, next, stop_radius, step, held);
+    if path.is_empty() {
+        return advance;
+    }
+    let a = if fresh_point.is_some() {
+        1.0
+    } else {
+        heading_blend(step)
+    };
     let aim = advance.direction;
-    advance.direction = unit([
+    advance.direction = normalized_2d([
         (1.0 - a) * previous[0] + a * aim[0],
         (1.0 - a) * previous[1] + a * aim[1],
     ]);
@@ -1015,18 +1056,69 @@ mod tests {
         assert!((eased_speed(3.5, 0.0, dt) - 3.42).abs() < 1e-5);
     }
 
-    /// The follower's step: a waypoint within the step is the target and passed, a farther one is stepped toward.
+    /// 0x00A63F84: a path with no points answers done and writes neither the position nor the direction.
     #[test]
-    fn the_follower_passes_a_near_waypoint_and_steps_toward_a_far_one() {
+    fn a_path_with_no_points_is_done_and_writes_nothing() {
+        let a = advance_along_path([1.0, 2.0], &[], 0, 0.0, 0.1, [0.3, 0.2], false);
+        assert!(a.done && !a.passed);
+        assert_eq!(a.position, [1.0, 2.0]);
+        assert_eq!(a.direction, [0.3, 0.2], "not normalised: no direction is written");
+    }
+
+    /// 0x00A63F99, 0x00A64034: an index at the count or past it steps nothing and blends the old direction with itself; done
+    /// only at the count exactly.
+    #[test]
+    fn an_index_past_the_path_steps_nothing_and_is_done_only_at_the_count() {
+        let path = [[0.0, 0.0], [1.0, 0.0]];
+        let at = advance_along_path([0.5, 0.5], &path, 2, 0.0, 0.1, [0.0, 2.0], false);
+        assert!(at.done && !at.passed);
+        assert_eq!(at.position, [0.5, 0.5]);
+        assert!(
+            at.direction[0] == 0.0 && (at.direction[1] - 1.0).abs() < 1e-6,
+            "the old direction, normalised"
+        );
+        let past = advance_along_path([0.5, 0.5], &path, 3, 0.0, 0.1, [0.0, 2.0], false);
+        assert!(!past.done && !past.passed);
+        assert_eq!(past.position, [0.5, 0.5]);
+        assert!(past.direction[0] == 0.0 && (past.direction[1] - 1.0).abs() < 1e-6);
+    }
+
+    /// 0x00A642E8..0x00A6433F: a waypoint no farther than the step is taken: the position on it, the index moved on, the aim
+    /// at the next waypoint from the old position; at the last, `AdvanceWaypoint` refuses, the aim is at it and the path done.
+    #[test]
+    fn a_waypoint_within_the_step_is_taken_and_aimed_past() {
         let path = [[0.0, 0.0], [1.1, 1.0], [5.0, 1.0]];
-        // A waypoint within the step is the target and passed; the aim is at the one after.
         let near = aim_along_path([1.0, 1.0], &path, 1, 0.0, 0.2, [0.0, 1.0]);
         assert_eq!(near.position, [1.1, 1.0]);
         assert!(near.passed && !near.done);
-        assert!((near.direction[0] - 1.0).abs() < 1e-6 && near.direction[1].abs() < 1e-6);
+        assert_eq!(near.direction, [1.0, 0.0]);
+        // A step exactly the distance takes it (`step < distance` fails).
+        let exact = aim_along_path(
+            [0.0, 0.0],
+            &[[0.0, 0.0], [3.0, 4.0], [3.0, 5.0]],
+            1,
+            0.0,
+            5.0,
+            [1.0, 0.0],
+        );
+        assert!(exact.passed && !exact.done);
+        assert_eq!(exact.position, [3.0, 4.0]);
+        let last = aim_along_path([0.95, 0.05], &[[0.0, 0.0], [1.0, 0.0]], 1, 0.0, 0.1, [0.0, 1.0]);
+        assert_eq!(last.position, [1.0, 0.0]);
+        assert!(last.passed && last.done);
+        let [x, y, _] = crate::angle::normalized([1.0 - 0.95, 0.0 - 0.05, 0.0]);
+        assert_eq!(last.direction, [x, y], "at the last the aim is at the waypoint itself");
+    }
+
+    /// 0x00A6420A..0x00A64247: a farther waypoint is stepped toward by the step along its unit ground direction; the index
+    /// does not move and the path is not done.
+    #[test]
+    fn a_farther_waypoint_is_stepped_toward_by_the_step() {
         let far = aim_along_path([0.0, 0.0], &[[0.0, 0.0], [3.0, 4.0]], 1, 0.0, 1.0, [0.0, 1.0]);
-        assert!(!far.passed && (far.position[0] - 0.6).abs() < 1e-6 && (far.position[1] - 0.8).abs() < 1e-6);
-        assert!((far.direction[0] - 0.6).abs() < 1e-6 && (far.direction[1] - 0.8).abs() < 1e-6);
+        assert!(!far.passed && !far.done);
+        let [x, y, _] = crate::angle::normalized([3.0, 4.0, 0.0]);
+        assert_eq!(far.position, [x * 1.0, y * 1.0]);
+        assert_eq!(far.direction, [x, y]);
     }
 
     /// 0x00A63F40: within half a metre of a waypoint that is not the last, the aim is at the one after (the step still goes
@@ -1046,42 +1138,105 @@ mod tests {
         assert_eq!(far.direction, [1.0, 0.0]);
         let last = aim_along_path([0.4, 4.8], &path, 2, 0.0, 0.05, [1.0, 0.0]);
         assert_eq!(last.direction, [0.0, 1.0]);
+        // At exactly [`LOOK_PAST`] the aim stays on the waypoint (the test is strictly under, 0x00A6424E).
+        let edge = [[0.0, 0.0], [LOOK_PAST, 0.0], [LOOK_PAST, 5.0]];
+        let at_edge = aim_along_path([0.0, 0.0], &edge, 1, 0.0, 0.05, [0.0, 1.0]);
+        assert_eq!(at_edge.direction, [1.0, 0.0]);
     }
 
-    /// 0x00A63F40: the last waypoint under the path's stop radius is taken at once (the creature set on it, the path done);
-    /// with radius 0 (the only value the exe is known to have) it never is.
+    /// 0x00A64128..0x00A64157: at the last waypoint a stop radius above the distance takes it at once: the creature set on
+    /// it, the path done, the aim the kept one. Not at a radius equal to the distance, nor at a waypoint that is not the last.
     #[test]
     fn the_stop_radius_takes_the_last_waypoint_early() {
         let path = [[0.0, 0.0], [3.0, 0.0]];
-        let early = aim_along_path([2.8, 0.0], &path, 1, 0.5, 0.01, [1.0, 0.0]);
+        let early = aim_along_path([2.8, 0.0], &path, 1, 0.5, 0.01, [0.0, 1.0]);
         assert_eq!(early.position, [3.0, 0.0]);
         assert!(early.passed && early.done);
-        assert_eq!(early.direction, [1.0, 0.0]);
+        assert_eq!(early.direction, [0.0, 1.0], "the kept aim, not toward the waypoint");
         let none = aim_along_path([2.8, 0.0], &path, 1, 0.0, 0.01, [1.0, 0.0]);
         assert!(!none.passed && !none.done);
-        let reached = aim_along_path([2.995, 0.0], &path, 1, 0.0, 0.01, [1.0, 0.0]);
-        assert!(reached.passed && reached.done);
+        let equal = aim_along_path([2.5, 0.0], &path, 1, 0.5, 0.01, [0.0, 1.0]);
+        assert!(!equal.passed && !equal.done);
+        let not_last = aim_along_path(
+            [2.8, 0.0],
+            &[[0.0, 0.0], [3.0, 0.0], [6.0, 0.0]],
+            1,
+            0.5,
+            0.01,
+            [0.0, 1.0],
+        );
+        assert!(!not_last.passed && !not_last.done);
     }
 
-    /// 0x00A63F40: the move direction is the heading blended in at `1 - 0.9^ceil(step / 0.075)`, or whole on a path's first call.
+    /// 0x00A641FB, 0x00A642D9: a step below 0 with the waypoint at no distance neither steps nor takes it: the creature stays
+    /// and the aim is the kept one. With the waypoint away, a step below 0 goes backward along its direction.
+    #[test]
+    fn a_negative_step_at_the_waypoint_stays_and_keeps_the_aim() {
+        let path = [[0.0, 0.0], [1.0, 1.0], [2.0, 1.0]];
+        let on = aim_along_path([1.0, 1.0], &path, 1, 0.0, -0.1, [0.0, 1.0]);
+        assert_eq!(on.position, [1.0, 1.0]);
+        assert_eq!(on.direction, [0.0, 1.0]);
+        assert!(!on.passed && !on.done);
+        let away = aim_along_path([0.0, 0.0], &[[0.0, 0.0], [2.0, 0.0]], 1, 0.0, -0.1, [0.0, 1.0]);
+        assert_eq!(away.position, [-0.1, 0.0]);
+        assert!(!away.passed && !away.done);
+    }
+
+    /// 0x00A640B9..0x00A640F9: the distance is the root of the squared ground length rounded to a float; a step of exactly it
+    /// takes the waypoint, a step one float under it steps toward it.
+    #[test]
+    fn the_distance_is_the_root_of_the_float_squared_ground_length() {
+        let to = [0.1_f32, 0.2_f32];
+        let d = ((f64::from(to[0]) * f64::from(to[0]) + f64::from(to[1]) * f64::from(to[1])) as f32).sqrt();
+        let path = [[0.0, 0.0], to, [1.0, 1.0]];
+        assert!(aim_along_path([0.0, 0.0], &path, 1, 0.0, d, [1.0, 0.0]).passed);
+        let under = f32::from_bits(d.to_bits() - 1);
+        assert!(!aim_along_path([0.0, 0.0], &path, 1, 0.0, under, [1.0, 0.0]).passed);
+    }
+
+    /// 0x00A63FD7..0x00A6401E, 0x00A64161..0x00A641E0: the move direction is `Normalized((1 - a) old + a aim)`, `a` being
+    /// `1 - 0.9^ceil(step / 0.075)`.
     #[test]
     fn the_heading_is_blended_into_the_last_one() {
-        // A step of 0.05 is one unit: a = 0.1. At 60 Hz running (3.5 m/s) the step is 0.058 m: still one.
-        assert!((heading_blend(0.05) - 0.1).abs() < 1e-6);
-        assert!((heading_blend(0.0583) - 0.1).abs() < 1e-6);
-        // 0.1 m is two units: 1 - 0.81.
-        assert!((heading_blend(0.1) - 0.19).abs() < 1e-6);
+        // A step of 0.05 is one unit, 0.1 two, 0 none.
+        assert_eq!(heading_blend(0.05), 1.0 - BLEND_KEEP);
+        assert_eq!(heading_blend(0.075), 1.0 - BLEND_KEEP);
+        assert_eq!(heading_blend(0.1), 1.0 - BLEND_KEEP * BLEND_KEEP);
         assert_eq!(heading_blend(0.0), 0.0);
         let path = [[0.0, 0.0], [0.0, 10.0]];
         let blended = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false);
-        // 0.9 along +x and 0.1 along +y, normalised: it has turned a little toward the waypoint.
-        let angle = blended.direction[1].atan2(blended.direction[0]);
-        assert!((angle - (0.1_f32).atan2(0.9)).abs() < 1e-5, "{angle}");
-        let fresh = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], true);
-        assert_eq!(fresh.direction, [0.0, 1.0]);
+        let a = heading_blend(0.05);
+        let [x, y, _] = crate::angle::normalized([(1.0 - a) * 1.0 + a * 0.0, (1.0 - a) * 0.0 + a * 1.0, 0.0]);
+        assert_eq!(blended.direction, [x, y]);
         // A direction already along the aim stays.
         let held = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [0.0, 1.0], false);
-        assert!((held.direction[1] - 1.0).abs() < 1e-6);
+        assert!((held.direction[1] - 1.0).abs() < 1e-6 && held.direction[0].abs() < 1e-6);
+    }
+
+    /// 0x00A64045..0x00A6409E: a path's first call takes the aim whole, and the aim kept for the branches that neither step
+    /// nor look on is `Normalized(waypoint - old direction)`.
+    #[test]
+    fn a_paths_first_call_takes_the_aim_whole() {
+        let path = [[0.0, 0.0], [0.0, 10.0]];
+        let fresh = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], true);
+        assert_eq!(fresh.direction, [0.0, 1.0]);
+        let stop = [[0.0, 0.0], [3.0, 0.0]];
+        let early = advance_along_path([2.8, 0.0], &stop, 1, 0.5, 0.01, [0.0, 1.0], true);
+        assert!(early.done);
+        let kept = crate::angle::normalized([3.0 - 0.0, 0.0 - 1.0, 0.0]);
+        let [x, y, _] = crate::angle::normalized(kept);
+        assert_eq!(early.direction, [x, y]);
+    }
+
+    /// 0x00451A30 through the follower: a direction too short is (1, 0): standing on the last waypoint aims along x, and a
+    /// blend that sums to nothing (no old direction, no weight on the aim) is x.
+    #[test]
+    fn a_direction_too_short_is_along_x() {
+        let on = aim_along_path([1.0, 1.0], &[[0.0, 0.0], [1.0, 1.0]], 1, 0.0, 0.1, [0.0, 1.0]);
+        assert!(on.done);
+        assert_eq!(on.direction, [1.0, 0.0]);
+        let none = advance_along_path([0.0, 0.0], &[[0.0, 0.0], [0.0, 5.0]], 1, 0.0, 0.0, [0.0, 0.0], false);
+        assert_eq!(none.direction, [1.0, 0.0]);
     }
 
     /// 0x00A635D0: a start clip gives the target at once; a ramp takes `ms` x 0.008 m/s of speed, up or down, and does not pass
