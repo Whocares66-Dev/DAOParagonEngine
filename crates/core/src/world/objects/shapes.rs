@@ -128,8 +128,8 @@ pub fn in_cone_2d(q: [f32; 3], space: f32, apex: [f32; 3], orientation: [f32; 3]
     let heading = crate::angle::to_angle(orientation);
     let half = (f64::from(angle) * CONE_HALF) as f32;
     let edge = |a: f32| {
-        let d = direction(a);
-        [p[0] + length * d[0], p[1] + length * d[1], p[2] + length * d[2]]
+        let ([px, py, pz], [dx, dy, dz]) = (p, direction(a));
+        [px + length * dx, py + length * dy, pz + length * dz]
     };
     // The edges by get_nearest.md's names: Lft at the angle plus the half, Rgt minus.
     let (left, right) = (edge(half + heading), edge(heading - half));
@@ -165,8 +165,9 @@ fn touches_edge(p: [f32; 3], end: [f32; 3], q: [f32; 3], radius: f32) -> bool {
 /// product (0x004EAFDC to 0x004EAFE5) and the dot product at most the whole (`FCOMPP`, 0x004EAFE7 to 0x004EAFEE): a NaN is
 /// off it.
 pub(crate) fn foot_on_segment(q: [f32; 3], p: [f32; 3], end: [f32; 3]) -> (bool, f32) {
-    let [dx, dy, dz] = [end[0] - p[0], end[1] - p[1], end[2] - p[2]];
-    let [wx, wy, wz] = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    let ([px, py, pz], [ex, ey, ez], [qx, qy, qz]) = (p, end, q);
+    let [dx, dy, dz] = [ex - px, ey - py, ez - pz];
+    let [wx, wy, wz] = [qx - px, qy - py, qz - pz];
     let wide = |a: f32, b: f32| f64::from(a) * f64::from(b);
     let whole = (wide(dy, dy) + wide(dx, dx)) as f32;
     let along = (wide(wy, dy) + wide(wx, dx) + wide(dz, wz)) as f32;
