@@ -339,6 +339,10 @@ fn arity(command: u16) -> Option<u8> {
     })
 }
 
+/// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>` by
+/// `resize(index + 1)` (0x0063D330, called at 0x00A5B9CF), which value-initialises the new slots to 0, not OBJECT_INVALID.
+pub const EVENT_OBJECT_FILL: u32 = 0;
+
 /// AddCommand's behaviour when the call carries none: the handler's local starts at -1 (0x0066E165 path).
 const BEHAVIOUR_UNSET: i32 = -1;
 
@@ -963,7 +967,7 @@ impl Host for Functions<'_> {
                 match (command, m.pop()?) {
                     (114, Value::Int(v)) => put(&mut e.ints, index, 0, v),
                     (116, Value::Float(v)) => put(&mut e.floats, index, 0.0, v),
-                    (118, Value::Object(v)) => put(&mut e.objects, index, OBJECT_INVALID, v),
+                    (118, Value::Object(v)) => put(&mut e.objects, index, EVENT_OBJECT_FILL, v),
                     (120, Value::String(v)) => put(&mut e.strings, index, String::new(), v.to_string()),
                     (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
                 }
@@ -1327,6 +1331,111 @@ mod tests {
     #[test]
     fn is_package_loaded_0x006657b0_a_non_string_fails() {
         assert!(is_package_loaded(&["alpha"], vec![Op::Const(Value::Int(1))], 1).is_err());
+    }
+
+    /// Runs `SetEventObject(start, index, value)` and answers the event it pushes back.
+    fn set_event_object(start: EventData, index: i32, value: u32) -> EventData {
+        let mut world = World::default();
+        let id = world.keep(EngineData::Event(start));
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Object(value)),
+                Op::Const(Value::Int(index)),
+                Op::Const(Value::Engine(Engine { kind: EVENT, id })),
+                Op::Action {
+                    command: SET_EVENT_OBJECT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        let [Value::Engine(Engine { id, .. })] = machine.stack() else {
+            panic!("one event pushed: {:?}", machine.stack());
+        };
+        match world.engine(*id) {
+            Some(EngineData::Event(e)) => e.clone(),
+            other => panic!("no event: {other:?}"),
+        }
+    }
+
+    fn with_objects(objects: &[u32]) -> EventData {
+        let mut e = EventData::new(5);
+        e.objects = objects.to_vec();
+        e
+    }
+
+    /// CDataArrays::SetObject 0x00A5B950: an index inside the list overwrites its slot, the length kept (0x00A5B9C9).
+    #[test]
+    fn set_object_0x00a5b950_overwrites_a_slot_inside() {
+        let e = set_event_object(with_objects(&[10, 11, 12]), 1, 99);
+        assert_eq!(e.objects, [10, 99, 12]);
+    }
+
+    /// An index at or past the end grows the list to index + 1 (resize at 0x00A5B9CF) and stores the value there.
+    #[test]
+    fn set_object_0x00a5b950_grows_to_the_index() {
+        let e = set_event_object(with_objects(&[10, 11]), 2, 99);
+        assert_eq!(e.objects, [10, 11, 99]);
+    }
+
+    /// The slots the growth adds before the index hold 0 (`resize` value-initialises), not OBJECT_INVALID.
+    #[test]
+    fn set_object_0x00a5b950_fills_the_gap_with_0() {
+        let e = set_event_object(with_objects(&[10]), 4, 99);
+        assert_eq!(
+            e.objects,
+            [10, EVENT_OBJECT_FILL, EVENT_OBJECT_FILL, EVENT_OBJECT_FILL, 99]
+        );
+        assert_eq!(EVENT_OBJECT_FILL, 0);
+        assert_ne!(e.objects[1], OBJECT_INVALID);
+    }
+
+    /// An event with no object list (+0x10 null, 0x00A5B975) gets one: index 0 gives a one-entry list.
+    #[test]
+    fn set_object_0x00a5b950_makes_the_list_of_an_empty_event() {
+        let e = set_event_object(EventData::new(5), 0, 42);
+        assert_eq!(e.objects, [42]);
+    }
+
+    /// The id is stored as given, unchecked (0x00A5B9F8): OBJECT_INVALID and an id of no object alike.
+    #[test]
+    fn set_object_0x00a5b950_stores_the_id_as_given() {
+        assert_eq!(
+            set_event_object(EventData::new(5), 0, OBJECT_INVALID).objects,
+            [OBJECT_INVALID]
+        );
+        assert_eq!(
+            set_event_object(EventData::new(5), 0, 0x1234_5678).objects,
+            [0x1234_5678]
+        );
+    }
+
+    /// Index -1 resizes to 0, emptying the list, and the value goes to the static dummy (0x00A5B9EF).
+    #[test]
+    fn set_object_0x00a5b950_index_minus_one_empties_the_list() {
+        let e = set_event_object(with_objects(&[10, 11, 12]), -1, 99);
+        assert!(e.objects.is_empty());
+    }
+
+    /// Only the object list is written: the event's kind, creator, target and other lists stay.
+    #[test]
+    fn set_object_0x00a5b950_touches_only_the_object_list() {
+        let mut start = with_objects(&[10]);
+        start.ints = vec![1, 2];
+        start.floats = vec![0.5];
+        start.strings = vec!["s".into()];
+        start.creator = 7;
+        start.target = 8;
+        let e = set_event_object(start.clone(), 3, 99);
+        assert_eq!(e.kind, start.kind);
+        assert_eq!(e.creator, start.creator);
+        assert_eq!(e.target, start.target);
+        assert_eq!(e.ints, start.ints);
+        assert_eq!(e.floats, start.floats);
+        assert_eq!(e.strings, start.strings);
     }
 
     #[test]
