@@ -273,9 +273,10 @@ pub fn fb_eclipse_resource_set_attribute(attributes: &[(String, String)]) -> Opt
 /// A float usage's id as MaterialInternalParamTemp::SetUsage 0x00509870 gives it: `FlipbookCoord`.
 pub const USAGE_FLIPBOOK_COORD: i32 = 0xF;
 /// The usage whose value is the render context's current shader parameter (+0x144), a frame effect's float resource
-/// (Graphics::ProvideFloatParameter 0x004F88C0: its switch takes the usage less 0xF (0x004F88C4) through the case bytes
-/// at 0x004F8950 to the case at 0x004F8904, which reads it by FBFloat32Resource::GetValue 0x0045EDB0).
-pub const USAGE_FRAME_EFFECT_FLOAT: i32 = 0x13;
+/// (Graphics::ProvideFloatParameter 0x004F88C0, which reads it by FBFloat32Resource::GetValue 0x0045EDB0). No instruction
+/// holds the id: the switch indexes its case bytes at 0x004F8950 by the usage less FlipbookCoord's 0xF (0x004F88C4), and
+/// entry 4 of them leads to the case at 0x004F8904 (the decompile's `case 0x13`, read from that table).
+pub const USAGE_FRAME_EFFECT_FLOAT: i32 = USAGE_FLIPBOOK_COORD + 4;
 /// `ApplicationTime`'s usage (SetUsage 0x00509870).
 pub const USAGE_APPLICATION_TIME: i32 = 0x29;
 /// `FocalPlane`'s usage (SetUsage 0x00509870).
