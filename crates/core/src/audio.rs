@@ -455,9 +455,11 @@ impl ReverbGroups {
 }
 
 /// One numeric field of a preset mid-fade (`ReverbChannelGroup_BlendFloat` 0x005BFC40): `start + (target - start) *
-/// progress`. The integer fields are [`blend_int`] (`BlendInt` 0x005BFC00).
+/// progress`, worked on the x87 stack at double precision and rounded to a float once as it is stored (0x005BFC60).
+/// The integer fields are [`blend_int`] (`BlendInt` 0x005BFC00).
 pub fn blend(start: f32, target: f32, progress: f32) -> f32 {
-    start + (target - start) * progress
+    let start = f64::from(start);
+    (start + (f64::from(target) - start) * f64::from(progress)) as f32
 }
 
 /// `ReverbChannelGroup_BlendInt` (0x005BFC00): `start + (target - start) * progress`, truncated toward zero (`_ftol2_sse`
@@ -1149,6 +1151,51 @@ mod tests {
     #[test]
     fn blend_int_rounds_the_blend_to_a_float_once() {
         assert_eq!(blend_int(1, 1 + 3 * (1 << 23), 2.0 / 3.0), 16_777_218);
+    }
+
+    // ReverbChannelGroup_BlendFloat 0x005BFC40: with the fade just started (+0x198 at 1, progress 0) the field is the start.
+    #[test]
+    fn blend_is_the_start_as_the_fade_starts() {
+        assert_eq!(blend(2.5, 7.0, 0.0), 2.5);
+        assert_eq!(blend(0.1, 1000.0, 0.0), 0.1);
+    }
+
+    // With the fade done (+0x198 at 0, progress 1) the field is the target exactly.
+    #[test]
+    fn blend_is_the_target_exactly_when_the_fade_is_done() {
+        assert_eq!(blend(2.5, 7.0, 1.0), 7.0);
+        assert_eq!(blend(0.1, 0.3, 1.0), 0.3);
+        assert_eq!(blend(1000.0, 0.001, 1.0), 0.001);
+    }
+
+    // In between, start + (target - start) * progress: linear in the progress.
+    #[test]
+    fn blend_runs_linearly_from_the_start_to_the_target() {
+        assert_eq!(blend(2.0, 6.0, 0.5), 4.0);
+        assert_eq!(blend(2.0, 6.0, 0.25), 3.0);
+        assert_eq!(blend(2.0, 6.0, 0.75), 5.0);
+    }
+
+    // No clamp and no abs: a target below the start and negative values blend the same way.
+    #[test]
+    fn blend_runs_down_and_through_negative_values() {
+        assert_eq!(blend(6.0, 2.0, 0.25), 5.0);
+        assert_eq!(blend(-4.0, 4.0, 0.5), 0.0);
+        assert_eq!(blend(-1.0, -5.0, 0.75), -4.0);
+    }
+
+    // The progress is 1 less the group's fade still to run (+0x198), as update_fade hands it on: half the fade run is
+    // halfway, the whole fade is the target.
+    #[test]
+    fn blend_takes_the_progress_of_the_groups_fade() {
+        let mut g = ReverbGroups::default();
+        assert_eq!(g.set_reverb_channel_group_preset(2, "x", -1.0), Some(ReverbApply::Fade));
+        let half = g.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(half, vec![(2, 0.5)]);
+        assert_eq!(blend(1.0, 3.0, half[0].1), 2.0);
+        let done = g.update_fade(REVERB_BLEND_S / 2.0);
+        assert_eq!(done, vec![(2, 1.0)]);
+        assert_eq!(blend(1.0, 0.3, done[0].1), 0.3);
     }
 
     // 0x005C1B40: audio_cat events keep their sends, gui/music/master events are dry, every other event is wet into one
