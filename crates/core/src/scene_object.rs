@@ -30,9 +30,14 @@ pub const PROXY_ONLY: u32 = 0x4000;
 /// The object's flag 0x80000: new or swapped, which `TakeNewOrSwappedFlag` tests (0x00542A81) and takes off (0x00542A88,
 /// the mask 0xFFF7FFFF).
 pub const NEW_OR_SWAPPED: u32 = 0x8_0000;
-/// The object's flag 0x100: the bit `ISceneInstance::ObjectLacksFlag0x100` (0x00537F90) tests, bit 0 of the word's
-/// second byte (the `SHR EAX, 0x8` at 0x00537F9E, then `AND AL, 0x1` at 0x00537FA3). What sets it is not read.
-pub const FLAG_0X100: u32 = 0x100;
+/// How far `ISceneInstance::ObjectLacksFlag0x100` (0x00537F90) shifts the flag word down: the `SHR EAX, 0x8` at
+/// 0x00537F9E.
+const FLAG_0X100_SHIFT: u32 = 8;
+/// The bit of the shifted word it keeps: the `AND AL, 0x1` at 0x00537FA3.
+const FLAG_0X100_LOW_BIT: u32 = 1;
+/// The object's flag 0x100: the bit `ObjectLacksFlag0x100` (0x00537F90) tests, the word's bit 8 (its shift at 0x00537F9E
+/// and mask at 0x00537FA3).
+pub const FLAG_0X100: u32 = FLAG_0X100_LOW_BIT << FLAG_0X100_SHIFT;
 /// A renderable node's own flag word's bit 0x200: hidden (the object's flags 1 and 2 decide it).
 pub const NODE_HIDDEN: u32 = 0x200;
 
@@ -91,9 +96,10 @@ impl ObjectFlags {
 
     /// `Graphics::ISceneInstance::ObjectLacksFlag0x100` (0x00537F90): whether the flag word (`GetFlags`, slot 0xA4 of the
     /// object, the call at 0x00537F9C) lacks [`FLAG_0X100`]; no other bit counts. `PlaceModelObject` (0x0053A510) asks
-    /// it of the model it places. The blueprint it is also given is not read.
+    /// it of the model it places, with the placement as its second argument; the function loads only its first
+    /// (`MOV ECX, [ESP + 0x4]` at 0x00537F90) and pops both (`RET 0x8` at 0x00537FA5), so the answer is the word's alone.
     pub const fn object_lacks_flag_0x100(&self) -> bool {
-        self.get_flags() & FLAG_0X100 == 0
+        (self.get_flags() >> FLAG_0X100_SHIFT) & FLAG_0X100_LOW_BIT == 0
     }
 
     /// `SetFlagBits` (0x00549640): the bits on, and what to do (always asked, as the exe calls it whether or not the word
