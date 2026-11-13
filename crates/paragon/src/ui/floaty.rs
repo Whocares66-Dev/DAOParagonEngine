@@ -2301,6 +2301,38 @@ mod tests {
         );
     }
 
+    /// 0x00764606-0x00764609: a message has the style it was set with, so a description message is the owner's
+    /// description and a second one is refused.
+    #[test]
+    fn message_floaty_has_style_0x00764600_a_message_has_its_own_style() {
+        let mut layer = FloatyLayer::default();
+        for (owner, style) in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT, STYLE_DESCRIPTION]
+            .into_iter()
+            .enumerate()
+        {
+            let id = layer
+                .add_message_floaty(owner as u32 + 1, "a", style, WHITE, 0.5, None)
+                .unwrap();
+            assert_eq!(layer.floaties[&id].style, style);
+        }
+        assert!(has_description_floaty(&mut layer, 5));
+    }
+
+    /// 0x00764609: a message has no style but its own: an owner's messages of every other style are no description, and
+    /// a description is still taken.
+    #[test]
+    fn message_floaty_has_style_0x00764600_a_message_has_no_other_style() {
+        let mut layer = FloatyLayer::default();
+        for style in [0, STYLE_HIT, STYLE_CRITICAL, STYLE_AMBIENT] {
+            layer.add_message_floaty(1, "a", style, WHITE, 0.5, None).unwrap();
+        }
+        assert!(
+            layer
+                .add_message_floaty(1, "d", STYLE_DESCRIPTION, WHITE, 0.5, None)
+                .is_some()
+        );
+    }
+
     /// A world with `n` creatures in area 1, their ids.
     fn area_creatures(w: &mut paragon_core::World, n: usize) -> Vec<u32> {
         (0..n)
