@@ -226,7 +226,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
             let newest = Some(saves_of(install, &name, true, talks).into_iter().next()?);
             let at = newest.as_ref().map_or(0, |e| e.at);
             // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
-            // 0xB22D0123 at 16805; `ReadMetaGender` 0x006CC570, genders' (92) `Name` at 16804; `ReadMetaClass` 0x006CC300,
+            // 0xB22D0123 at 16805; `ReadMetaClass` 0x006CC300,
             // classes' `NameStrRef` 0x3273F70D at 16803): empty where the table has no such row or cell.
             let row_name = |table: i32, row: i32, column: &str| -> String {
                 install
@@ -272,7 +272,16 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
             }
             let hero = HeroEntry {
                 race: row_name(5, meta.race, "Name"),
-                gender: row_name(92, meta.gender, "Name"),
+                // `ReadMetaGender` (0x006CC570): the genders' `Name` at the `.das.met`'s gender (16804), by the table's
+                // getter by row ID and column hash.
+                gender: paragon_core::views::read_meta_gender(
+                    meta.gender,
+                    |table, row, column| {
+                        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+                        cell.number().map(|n| n as u32)
+                    },
+                    |id| talks.string(id),
+                ),
                 // The background's name is in the column of the race's Label, as the hero list's 0x006CC6A0 reads it
                 // (table 5's Label of the .met's race, then that column of background_names, 210).
                 background: install

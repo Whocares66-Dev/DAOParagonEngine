@@ -508,6 +508,37 @@ pub fn read_meta_name(character: &str, folder: &str) -> String {
     if character.is_empty() { folder } else { character }.to_owned()
 }
 
+/// The genders' table (m2da_base 92), the one `HeroInfo::ReadMetaGender` asks `GdaStore::FindTable` for (`PUSH 0x5c` at
+/// 0x006CC630).
+pub const GENDERS_TABLE: i32 = 0x5C;
+
+/// The hash of the name of the genders' `Name` column, the immediate `HeroInfo::ReadMetaGender` hands the table's getter
+/// (`PUSH 0xb22d0123` at 0x006CC647).
+pub const GENDER_NAME_HASH: u32 = 0xB22D_0123;
+
+/// `HeroInfo::ReadMetaGender` (0x006CC570): a hero's `Gender` is the text of the string the genders' table
+/// ([`GENDERS_TABLE`]) names in its `Name` column ([`GENDER_NAME_HASH`]) at the row whose ID is the `.das.met`'s gender
+/// (its field 0x41A4, read as a dword with 0 as the default, 0x006CC5EA to 0x006CC622), `gender` here. The gender is
+/// first made the empty string (0x006CC599 to 0x006CC5DA) and stays so where the install has no such table (`JZ` at
+/// 0x006CC63B) or the table's int getter by row ID and column hash (its slot +0x28, `CALL EDX` at 0x006CC64F) answers
+/// false, no such row or cell (`JZ` at 0x006CC653); else it is the string of the id the getter wrote (0x006CC655 to
+/// 0x006CC66E). `name`: that getter, by table, row ID and column hash; `string`: the talk table's text of an id.
+///
+/// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
+/// the hero list here holds the text itself, the empty string where the talk table has none. The field is read from
+/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by the native `Meta::parse`. The table
+/// store's global (0x00C1D090) and `FindTable` loading a worksheet on first use (0x004DF580) are the host's tables.
+/// The SEH frame, the security cookie and the temporaries' destructors (0x004C0DB0) are the compiler's.
+pub fn read_meta_gender(
+    gender: i32,
+    name: impl Fn(i32, i32, u32) -> Option<u32>,
+    string: impl Fn(u32) -> Option<String>,
+) -> String {
+    name(GENDERS_TABLE, gender, GENDER_NAME_HASH)
+        .and_then(string)
+        .unwrap_or_default()
+}
+
 impl HeroEntry {
     pub fn field(&self, rest: &[&str]) -> Option<String> {
         Some(match rest {
@@ -1182,6 +1213,62 @@ mod tests {
     fn read_meta_name_0x006cc090_leaves_an_absent_name_to_the_folder() {
         assert_eq!(read_meta_name("", "Lyna"), "Lyna");
         assert_eq!(read_meta_name("", ""), "");
+    }
+
+    /// A genders' table of one row, ID 2, whose `Name` is string 700, as the table's int getter by row ID and column
+    /// hash answers it; any other table, row or column has no cell.
+    fn gender_name(table: i32, row: i32, column: u32) -> Option<u32> {
+        (table == GENDERS_TABLE && row == 2 && column == GENDER_NAME_HASH).then_some(700)
+    }
+
+    /// A talk table of string 700 alone.
+    fn gender_text(id: u32) -> Option<String> {
+        (id == 700).then(|| "Female".to_owned())
+    }
+
+    /// `HeroInfo::ReadMetaGender` (0x006CC570) asks the genders' table (92, 0x006CC630) for the row whose ID is the
+    /// `.das.met`'s gender (0x006CC64C) in the column of hash 0xB22D0123 (0x006CC647), once.
+    #[test]
+    fn read_meta_gender_0x006cc570_asks_the_genders_table_for_the_metas_row_and_the_name_column() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        read_meta_gender(
+            2,
+            |table, row, column| {
+                asked.borrow_mut().push((table, row, column));
+                None
+            },
+            |_| None,
+        );
+        assert_eq!(*asked.borrow(), [(92, 2, 0xB22D_0123)]);
+        assert_eq!((GENDERS_TABLE, GENDER_NAME_HASH), (92, 0xB22D_0123));
+    }
+
+    /// The id the getter writes becomes the hero's gender's string (0x006CC655 to 0x006CC66E): the list shows its text.
+    #[test]
+    fn read_meta_gender_0x006cc570_is_the_string_the_tables_name_cell_names() {
+        assert_eq!(read_meta_gender(2, gender_name, gender_text), "Female");
+        let entry = HeroEntry {
+            gender: read_meta_gender(2, gender_name, gender_text),
+            ..Default::default()
+        };
+        assert_eq!(entry.field(&["Gender"]).as_deref(), Some("Female"));
+    }
+
+    /// With no genders' table (`JZ` at 0x006CC63B) or no such row or cell (`JZ` at 0x006CC653) the gender stays the empty
+    /// string it was first made (0x006CC599), and no string is looked up.
+    #[test]
+    fn read_meta_gender_0x006cc570_is_empty_where_the_table_has_no_such_cell() {
+        let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
+        assert_eq!(read_meta_gender(3, gender_name, no_string), "");
+        assert_eq!(read_meta_gender(2, |_, _, _| None, no_string), "");
+        // A `.das.met` without the field reads 0 (0x006CC5FB), a row like any other.
+        assert_eq!(read_meta_gender(0, gender_name, no_string), "");
+    }
+
+    /// An id the talk table has no text for gives a string with no text: the gender is empty.
+    #[test]
+    fn read_meta_gender_0x006cc570_is_empty_where_the_string_has_no_text() {
+        assert_eq!(read_meta_gender(2, |_, _, _| Some(701), gender_text), "");
     }
 
     /// The name read is assigned over the destination (wstring operator= at 0x006CC0EB): the Name is the meta's text alone,
