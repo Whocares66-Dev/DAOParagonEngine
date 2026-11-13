@@ -64,6 +64,7 @@ mod party;
 pub mod performing;
 pub mod physics_actor;
 pub mod random;
+pub mod remote_material;
 pub mod reverb;
 pub use items::runes;
 pub use items::{clear_newly_acquired, get_inventory_size};

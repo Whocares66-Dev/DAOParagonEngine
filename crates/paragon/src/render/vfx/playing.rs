@@ -415,11 +415,12 @@ pub(crate) fn advance_effects(
                     }
                 }
                 tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
-                    if let Some(r) = effect.remote.as_mut() {
-                        match parameter {
-                            tag::REMOTE_TINT => r.tint = value,
-                            tag::REMOTE_FALLOFF => r.falloff = value[0],
-                            _ => r.alpha = value[0],
+                    use paragon_core::remote_material::{RemoteMaterialField, get_remote_material_field};
+                    if let Some((r, field)) = get_remote_material_field(effect.remote.as_mut(), parameter) {
+                        match field {
+                            RemoteMaterialField::Tint => r.tint = value,
+                            RemoteMaterialField::FresnelFalloff => r.falloff = value[0],
+                            RemoteMaterialField::Alpha => r.alpha = value[0],
                         }
                     }
                 }

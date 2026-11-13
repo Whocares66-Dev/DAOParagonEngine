@@ -43,9 +43,9 @@ pub(crate) mod tag {
     pub const SCALE: u32 = 27;
     pub const ROTATIONAL_ACCELERATION: u32 = 31;
     pub const WORLD_AXIS_ACCELERATION: u32 = 32;
-    pub const REMOTE_TINT: u32 = 33;
-    pub const REMOTE_FALLOFF: u32 = 34;
-    pub const REMOTE_ALPHA: u32 = 35;
+    pub const REMOTE_TINT: u32 = paragon_core::remote_material::REMOTE_TINT_CHANNEL;
+    pub const REMOTE_FALLOFF: u32 = paragon_core::remote_material::REMOTE_FALLOFF_CHANNEL;
+    pub const REMOTE_ALPHA: u32 = paragon_core::remote_material::REMOTE_ALPHA_CHANNEL;
     pub const SPLAT_COLOUR_MULTIPLIER: u32 = 37;
     /// The bounding box's lower corner (`MinBBox`: 0x0055D80C).
     pub const MIN_BBOX: u32 = 2;
