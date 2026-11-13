@@ -9,7 +9,7 @@
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
-use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_forward, flat_right, orbit_direction};
+use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_forward, flat_right, from_spherical};
 use crate::coords::to_bevy;
 use crate::input::{KeyMessage, NumberedInput};
 use crate::scripting::install_data::InstallData;
@@ -422,7 +422,7 @@ pub(crate) fn place(
     {
         game.yaw = paragon_core::camera::trail_yaw(previous, pivot.into(), turned);
     }
-    let raw = pivot + radius * orbit_direction(game.yaw, pitch);
+    let raw = pivot + from_spherical(radius, game.yaw, pitch);
     game.orbit_place = Some(raw.into());
     let eye = Vec3::from(game.pull_in(ground.sweeps(), raw.into(), pivot.into(), dt));
     pose.set_explore(

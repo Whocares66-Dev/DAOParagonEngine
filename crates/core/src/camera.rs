@@ -170,10 +170,19 @@ pub fn flat_right(yaw: f32) -> [f32; 2] {
     [forward[1], -forward[0]]
 }
 
-/// The direction from the pivot to the camera on the orbit, the game's axes: the pitch from straight above, the yaw from +x
-/// toward +y.
-pub fn orbit_direction(yaw: f32, pitch: f32) -> [f32; 3] {
-    [pitch.sin() * yaw.cos(), pitch.sin() * yaw.sin(), pitch.cos()]
+/// `Vector3::FromSpherical` (0x004D4990): the point at `radius` from the origin, `yaw` from +x toward +y and `pitch` from
+/// straight above (+z), the game's axes: r (sin p cos y, sin p sin y, cos p), multiplied in the exe's order (x is
+/// r cos y then by sin p, 0x004D49E9 and 0x004D49F1; y is sin y by r then by sin p, 0x004D49FB and 0x004D49FD; z is
+/// r cos p, 0x004D4A04). The orbit's place about its pivot. The exe writes it through the caller's Vector3 (0x004D49E3);
+/// here it is returned.
+pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> [f32; 3] {
+    let (sin_yaw, cos_yaw) = yaw.sin_cos();
+    let (sin_pitch, cos_pitch) = pitch.sin_cos();
+    [
+        radius * cos_yaw * sin_pitch,
+        sin_yaw * radius * sin_pitch,
+        radius * cos_pitch,
+    ]
 }
 
 /// The double the frame's substep length is compared with and taken off by (0x00B10818: `CameraRig::Update` 0x006C4CDB).
@@ -746,7 +755,7 @@ impl Camera {
             return true;
         }
         let pivot = add(focus, [0.0, 0.0, self.get_pivot_offset()]);
-        let place = add(pivot, scale(orbit_direction(self.yaw, self.pitch), FAR_RADIUS));
+        let place = add(pivot, from_spherical(FAR_RADIUS, self.yaw, self.pitch));
         let radius = if wide { WIDE_SCALE * PULL_RADIUS } else { PULL_RADIUS };
         scene.sphere_clear(place, radius, PULL_MASK) && (!wide || scene.ray_clear(place, pivot, TACTICAL_RAY_MASK))
     }
@@ -1154,7 +1163,7 @@ impl View {
     /// moved instead: the same picture.
     pub fn camera(&self, focus: [f32; 2]) -> Frame {
         let pivot = add(extend(focus, self.focus_z), [0.0, 0.0, self.height]);
-        let eye = add(pivot, scale(orbit_direction(self.yaw, self.pitch), self.radius));
+        let eye = add(pivot, from_spherical(self.radius, self.yaw, self.pitch));
         Frame::looking_at(eye, pivot)
     }
 
@@ -1549,43 +1558,92 @@ mod tests {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
     }
 
-    /// `Vector3::FromSpherical` (0x004D4990): no angle from straight above is straight up, whatever the yaw (z = r cos p,
-    /// x and y each carrying sin p).
+    /// A radius, a yaw and a pitch the compiler cannot fold, so both sides of an exact comparison take their sines and
+    /// cosines at run time.
+    fn opaque(radius: f32, yaw: f32, pitch: f32) -> (f32, f32, f32) {
+        std::hint::black_box((radius, yaw, pitch))
+    }
+
+    /// `Vector3::FromSpherical` (0x004D4990): x is the radius times cos(yaw) (0x004D49E9), then times sin(pitch)
+    /// (0x004D49F1), to the bit.
     #[test]
-    fn from_spherical_at_no_angle_from_above_is_straight_up() {
-        for yaw in [0.0, 1.0, 2.5, -3.0] {
-            let at = super::scale(super::orbit_direction(yaw, 0.0), 7.0);
-            assert!(near(at, [0.0, 0.0, 7.0]), "{yaw}: {at:?}");
+    fn from_spherical_x_is_r_cos_yaw_then_sin_pitch() {
+        for (r, yaw, pitch) in [(3.0, 0.4, 1.1), (7.3, 2.9, 0.37), (11.7, -1.3, 2.2), (0.83, 5.1, 1.9)] {
+            let (r, yaw, pitch) = opaque(r, yaw, pitch);
+            let x = super::from_spherical(r, yaw, pitch)[0];
+            assert_eq!(x, r * yaw.cos() * pitch.sin(), "{r} {yaw} {pitch}");
         }
     }
 
-    /// `Vector3::FromSpherical` (0x004D4990): a quarter turn from above at no yaw lies on +x at the radius.
+    /// `Vector3::FromSpherical` (0x004D4990): y is sin(yaw) times the radius (0x004D49FB), then times sin(pitch)
+    /// (0x004D49FD), to the bit.
     #[test]
-    fn from_spherical_at_a_quarter_turn_and_no_yaw_is_on_plus_x() {
-        let at = super::scale(super::orbit_direction(0.0, std::f32::consts::FRAC_PI_2), 3.0);
-        assert!(near(at, [3.0, 0.0, 0.0]), "{at:?}");
+    fn from_spherical_y_is_sin_yaw_r_then_sin_pitch() {
+        for (r, yaw, pitch) in [(3.0, 0.4, 1.1), (7.3, 2.9, 0.37), (11.7, -1.3, 2.2), (0.83, 5.1, 1.9)] {
+            let (r, yaw, pitch) = opaque(r, yaw, pitch);
+            let y = super::from_spherical(r, yaw, pitch)[1];
+            assert_eq!(y, yaw.sin() * r * pitch.sin(), "{r} {yaw} {pitch}");
+        }
     }
 
-    /// `Vector3::FromSpherical` (0x004D4990): the yaw turns the place from +x toward +y.
+    /// `Vector3::FromSpherical` (0x004D4990): z is the radius times cos(pitch) (0x004D4A04), the same at every yaw.
     #[test]
-    fn from_spherical_yaw_turns_from_plus_x_toward_plus_y() {
-        let q = std::f32::consts::FRAC_PI_2;
-        let at = super::scale(super::orbit_direction(q, q), 3.0);
-        assert!(near(at, [0.0, 3.0, 0.0]), "{at:?}");
+    fn from_spherical_z_is_r_cos_pitch_whatever_the_yaw() {
+        for yaw in [0.0, 1.0, 2.5, -2.0] {
+            let (r, yaw, pitch) = opaque(2.0, yaw, 0.7);
+            let z = super::from_spherical(r, yaw, pitch)[2];
+            assert_eq!(z, r * pitch.cos(), "yaw {yaw}");
+        }
     }
 
-    /// `Vector3::FromSpherical` (0x004D4990): r (sin p cos y, sin p sin y, cos p), its length the radius.
+    /// `Vector3::FromSpherical` (0x004D4990): the pitch is from straight above, the yaw from +x toward +y.
     #[test]
-    fn from_spherical_is_r_times_the_unit_direction() {
-        let (yaw, pitch, r) = (0.7f32, 1.1f32, 5.0f32);
-        let at = super::scale(super::orbit_direction(yaw, pitch), r);
-        let want = [
-            r * pitch.sin() * yaw.cos(),
-            r * pitch.sin() * yaw.sin(),
-            r * pitch.cos(),
-        ];
-        assert!(near(at, want), "{at:?} {want:?}");
-        assert!((super::length(at) - r).abs() < 1e-5, "{at:?}");
+    fn from_spherical_pitch_is_from_above_and_yaw_from_x_toward_y() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        for yaw in [0.0, 1.0, 2.5, -3.0] {
+            let at = super::from_spherical(5.0, yaw, 0.0);
+            assert!(near(at, [0.0, 0.0, 5.0]), "yaw {yaw}: {at:?}");
+        }
+        assert!(near(super::from_spherical(5.0, 0.0, FRAC_PI_2), [5.0, 0.0, 0.0]));
+        assert!(near(super::from_spherical(5.0, FRAC_PI_2, FRAC_PI_2), [0.0, 5.0, 0.0]));
+        assert!(near(super::from_spherical(5.0, PI, FRAC_PI_2), [-5.0, 0.0, 0.0]));
+        assert!(near(super::from_spherical(5.0, 0.0, PI), [0.0, 0.0, -5.0]));
+    }
+
+    /// `Vector3::FromSpherical` (0x004D4990): the point scales with the radius (loaded once at 0x004D49E0 for all three
+    /// products): none gives the origin, a negative one the point mirrored through it, and the length is the radius.
+    #[test]
+    fn from_spherical_scales_with_the_radius() {
+        let (yaw, pitch) = (0.9, 0.6);
+        assert_eq!(super::from_spherical(0.0, yaw, pitch).map(f32::abs), [0.0; 3]);
+        let one = super::from_spherical(1.0, yaw, pitch);
+        assert!((super::length(one) - 1.0).abs() < 1e-5, "{one:?}");
+        assert!(near(super::from_spherical(4.0, yaw, pitch), one.map(|v| v * 4.0)));
+        assert!(near(super::from_spherical(-2.0, yaw, pitch), one.map(|v| v * -2.0)));
+        assert!((super::length(super::from_spherical(4.0, yaw, pitch)) - 4.0).abs() < 1e-5);
+    }
+
+    /// `View::camera` puts the eye at the pivot plus `FromSpherical` (0x004D4990) of its radius, yaw and pitch: the eye is
+    /// the camera's own origin, and the pivot is straight ahead of it, the radius away.
+    #[test]
+    fn the_views_eye_is_the_pivot_plus_from_spherical() {
+        let view = super::View {
+            at: [0.0; 3],
+            height: 1.5,
+            radius: 6.0,
+            pitch: 1.0,
+            yaw: 0.5,
+            fov: 1.0,
+            near: 0.1,
+            size: [800.0, 600.0],
+            focus_z: 2.0,
+            space: 0.5,
+        };
+        let place = super::from_spherical(6.0, 0.5, 1.0);
+        let eye = [3.0 + place[0], -1.0 + place[1], 3.5 + place[2]];
+        let frame = view.camera([3.0, -1.0]);
+        assert!(near(frame.to_camera(eye), [0.0; 3]), "{:?}", frame.to_camera(eye));
+        assert!(near(frame.to_camera([3.0, -1.0, 3.5]), [0.0, 0.0, -6.0]));
     }
 
     /// `CameraRig::ClearPullIn` (0x006C2350) zeroes the pull and its release speed.

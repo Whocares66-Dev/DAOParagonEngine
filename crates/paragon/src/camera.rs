@@ -124,9 +124,9 @@ pub(crate) fn flat_right(yaw: f32) -> Vec2 {
     paragon_core::camera::flat_right(yaw).into()
 }
 
-/// The direction from the pivot to the camera on the orbit, the game's axes.
-pub(crate) fn orbit_direction(yaw: f32, pitch: f32) -> Vec3 {
-    paragon_core::camera::orbit_direction(yaw, pitch).into()
+/// The camera's place about the pivot on the orbit, the game's axes (`Vector3::FromSpherical` 0x004D4990).
+pub(crate) fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
+    paragon_core::camera::from_spherical(radius, yaw, pitch).into()
 }
 
 /// What the player's controlled creature did to the camera's target, sent by the follow (`mark_controlled`) and the double
