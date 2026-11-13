@@ -1928,6 +1928,70 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// A world with a hero in an area, its world timer set to (`day`, `ms`) at `now` 10 and then run to `now` 10 + `run`.
+    fn timer_world(day: i32, ms: i32, run: f64) -> World {
+        let mut world = World::default();
+        world.now = 10.0;
+        world.set_clocks(day, ms, 0.0);
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        world.hero();
+        savegame::adopt_party(&mut world, area);
+        world.now = 10.0 + run;
+        world
+    }
+
+    /// The world timer a capture saves (`WorldTimer::Save` 0x00A35FD0's 16701 and 16702).
+    fn saved_timer(world: &World) -> (i32, i32) {
+        let tree = savegame::SaveTree::default();
+        capture(world, None, &tree, &Default::default(), &|_, _| None)
+            .expect("capture")
+            .world_timer
+    }
+
+    /// `WorldTimer::Save` (0x00A35FD0) writes the day `WorldTime` reads at the save (16701): the day the timer has run
+    /// into, not the one it was set at.
+    #[test]
+    fn save_0x00a35fd0_writes_the_timers_day() {
+        let day_ms = paragon_core::DAY_MS as i32;
+        assert_eq!(saved_timer(&timer_world(450_280, 1_000, 2.0)).0, 450_280);
+        assert_eq!(saved_timer(&timer_world(450_280, day_ms - 1_000, 2.0)).0, 450_281);
+        assert_eq!(saved_timer(&timer_world(7, 0, 3.0 * 7_200.0)).0, 10);
+    }
+
+    /// `WorldTimer::Save` (0x00A35FD0) writes the milliseconds into the day `WorldTime` reads at the save (16702), below a
+    /// day.
+    #[test]
+    fn save_0x00a35fd0_writes_the_timers_milliseconds_into_the_day() {
+        let day_ms = paragon_core::DAY_MS as i32;
+        assert_eq!(saved_timer(&timer_world(450_280, 1_000, 2.5)).1, 3_500);
+        assert_eq!(saved_timer(&timer_world(450_280, day_ms - 1_000, 2.0)).1, 1_000);
+        assert_eq!(saved_timer(&timer_world(450_280, 0, 0.0)).1, 0);
+    }
+
+    /// `WorldTimer::Save` (0x00A35FD0) writes what `WorldTime` reads, so a held (frozen) timer saves the reading it was frozen
+    /// at, however long the world has been held.
+    #[test]
+    fn save_0x00a35fd0_writes_a_frozen_timers_kept_reading() {
+        let mut world = timer_world(450_280, 1_000, 2.0);
+        world.set_held(true);
+        world.tick(world.now + 50.0);
+        assert_eq!(saved_timer(&world), (450_280, 3_000));
+    }
+
+    /// The pair `WorldTimer::Save` (0x00A35FD0) writes is what `WorldTimer::Load` (0x00A36010) sets: a world loaded from it at
+    /// any clock saves the same pair, and goes on from it.
+    #[test]
+    fn save_0x00a35fd0_writes_the_pair_a_load_goes_on_from() {
+        let saved = saved_timer(&timer_world(450_280, 5_610_030, 2.0));
+        assert_eq!(saved, (450_280, 5_612_030));
+        let mut loaded = timer_world(saved.0, saved.1, 0.0);
+        loaded.now = 900.0;
+        loaded.set_clocks(saved.0, saved.1, 0.0);
+        assert_eq!(saved_timer(&loaded), saved);
+        loaded.now = 905.0;
+        assert_eq!(saved_timer(&loaded), (450_280, 5_617_030));
+    }
+
     /// Commands, tactics, queued events and the clocks go into a save of Paragon's own and come back: a world restored
     /// from what another captured captures the same (save, load, save).
     #[test]
