@@ -1089,6 +1089,49 @@ mod tests {
         assert!(original.show_contents && original.show_black);
     }
 
+    /// `GUIBookback::Clone` (0x007174A0, copy constructor 0x00717240): the copy carries both attributes, ShowContents (+0xC0)
+    /// and ShowBlack (+0xD0), as the original holds them.
+    #[test]
+    fn a_cloned_bookback_carries_both_attributes() {
+        for (contents, black) in [(false, false), (true, false), (false, true), (true, true)] {
+            let b = BookBack {
+                show_contents: contents,
+                show_black: black,
+                ..BookBack::default()
+            };
+            #[allow(clippy::clone_on_copy)]
+            let c = b.clone();
+            assert_eq!((c.show_contents, c.show_black), (contents, black));
+        }
+    }
+
+    /// `GUIBookback::Clone` (0x007174A0) makes a new object: setting either attribute on one leaves the other as it was.
+    #[test]
+    fn a_cloned_bookback_is_its_own_object() {
+        let b = BookBack {
+            show_contents: true,
+            show_black: false,
+            ..BookBack::default()
+        };
+        #[allow(clippy::clone_on_copy)]
+        let mut c = b.clone();
+        c.show_contents = false;
+        c.show_black = true;
+        assert_eq!((c.show_contents, c.show_black), (false, true));
+        assert_eq!((b.show_contents, b.show_black), (true, false));
+        let mut d = BookBack {
+            show_contents: true,
+            show_black: true,
+            ..BookBack::default()
+        };
+        #[allow(clippy::clone_on_copy)]
+        let e = d.clone();
+        d.show_contents = false;
+        d.show_black = false;
+        assert!(!d.show_contents && !d.show_black);
+        assert_eq!((e.show_contents, e.show_black), (true, true));
+    }
+
     /// A drag ends by telling the movie it began over (0x0060F5E0), whether or not the pointer is over it still, and a drag
     /// that began with no movie up and ends with none tells no one.
     #[test]
