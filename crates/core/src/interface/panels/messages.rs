@@ -209,6 +209,16 @@ mod tests {
         assert_eq!(set_cursor_name("GUI.StartDragging 1 2"), None);
     }
 
+    /// `SetCursorMessage::SetCursorMessage` 0x00525440 builds its name (+4) as an empty string: a movie that sends the message
+    /// with no value, or with a non-string one, asks for the empty name, the interface's own cursor.
+    #[test]
+    fn a_set_cursor_message_made_without_a_name_carries_the_empty_one() {
+        let sent = from_values(&[Value::String("GUI.SetCursorMessage".into())]).unwrap();
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some(""));
+        let sent = from_values(&[Value::String("GUI.SetCursorMessage".into()), Value::Number(3.0)]).unwrap();
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some(""));
+    }
+
     /// `GFxValueDataStream::ReadBool` 0x005270F0 copies the payload's first byte: a number sent for a bool field is its bits' low byte.
     #[test]
     fn a_bool_field_takes_the_first_payload_byte_of_a_number() {
