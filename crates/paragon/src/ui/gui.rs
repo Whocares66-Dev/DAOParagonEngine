@@ -4244,6 +4244,23 @@ pub(crate) fn world_map_refused(asked: Option<Screen>, up: Screen, gui_status: i
     asked == Some(Screen::WorldMap) && up != Screen::WorldMap && gui_status == 0
 }
 
+/// `DragonAgeGUISystem::HandleMessage_HideGUIScreenMessage` (0x0060FAF0): a name that is no scene does nothing (the id -1,
+/// 0x0060FB04); else `HideAndUnstack` (0x0060FAC0): the scene closed and taken off the full-screen stack. The screen on top
+/// is closed through `closing` (its `FinishScene` first, then the pop); one under it is taken out at once. The GUI mode's
+/// finish when the stack is left empty (`GameModeGUI::SetFinished` 0x00717BA0, at 0x0060FB35) is `screen_pause`'s leave.
+pub(crate) fn handle_message_hide_gui_screen_message(tree: &mut Tree, name: &str) {
+    if let Some(screen) = Screen::named(name) {
+        if tree.top() == screen {
+            tree.closing = true;
+        } else {
+            tree.pushed.retain(|s| *s != screen);
+            if tree.screen == screen {
+                tree.screen = Screen::None;
+            }
+        }
+    }
+}
+
 /// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the inventory's
 /// equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
 fn screen_message(
@@ -4368,17 +4385,7 @@ fn screen_message(
         // (0x0060F270) is the stack's top popped, and the mode finished (`FinishFullScreenGUIForMode`) when the stack is empty
         // (screen_keys' Escape).
         "GameModeController.HideGUIScreen" | "HideGuiScene" | "HideGUIScreen" => {
-            let mut tree = tree.0.lock().unwrap();
-            if let Some(screen) = Screen::named(args) {
-                if tree.top() == screen {
-                    tree.closing = true;
-                } else {
-                    tree.pushed.retain(|s| *s != screen);
-                    if tree.screen == screen {
-                        tree.screen = Screen::None;
-                    }
-                }
-            }
+            handle_message_hide_gui_screen_message(&mut tree.0.lock().unwrap(), args);
         }
         // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
         // show it, and takes the pointer and the keys until a button is pressed (`HandleMessage_ShowDialogBoxMessage` 0x0060BB60:
@@ -6387,6 +6394,114 @@ mod tests {
         }
         assert!(lend.with(|_| ()).is_none());
         assert_eq!(world.0.hero(), hero);
+    }
+
+    /// A game past the start menu with these screens up, its GUI mode entered (`screen_pause`, GameModeGUI's enter
+    /// 0x007187D0), the app that runs the mode's enter and leave.
+    fn screens_up(screen: Screen, pushed: &[Screen]) -> (SharedTree, App) {
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.front_end = 2;
+            t.screen = screen;
+            t.pushed = pushed.to_vec();
+        }
+        let mut app = App::new();
+        app.insert_resource(tree.clone())
+            .insert_resource(ScriptWorld::default())
+            .init_resource::<Time<Virtual>>()
+            .add_systems(Update, screen_pause);
+        app.update();
+        assert_eq!(
+            app.world().resource::<ScriptWorld>().0.interface.game_mode,
+            GameMode::Gui
+        );
+        (tree, app)
+    }
+
+    /// The hide of a name, as the message gives it.
+    fn hide(tree: &SharedTree, name: &str) {
+        handle_message_hide_gui_screen_message(&mut tree.0.lock().unwrap(), name);
+    }
+
+    fn mode(app: &App) -> GameMode {
+        app.world().resource::<ScriptWorld>().0.interface.game_mode
+    }
+
+    /// A name that is no scene (`SceneIdByName` -1, 0x0060FB04) comes to nothing: no screen closed or taken off, and the GUI
+    /// mode stays.
+    #[test]
+    fn handle_message_hide_gui_screen_message_0x0060faf0_a_name_that_is_no_scene_does_nothing() {
+        let (tree, mut app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad]);
+        hide(&tree, "NoSuchScene");
+        hide(&tree, "");
+        {
+            let t = tree.0.lock().unwrap();
+            assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::SaveLoad]));
+            assert!(!t.closing);
+        }
+        app.update();
+        assert_eq!(mode(&app), GameMode::Gui);
+    }
+
+    /// The scene on top is closed (`HideAndUnstack` 0x0060FAC0: the GUI's slot 0x38): told its `FinishScene` as it goes, then
+    /// taken off, the one under it on top again.
+    #[test]
+    fn handle_message_hide_gui_screen_message_0x0060faf0_closes_the_scene_on_top() {
+        let (tree, _app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad]);
+        hide(&tree, Screen::SaveLoad.name());
+        let mut t = tree.0.lock().unwrap();
+        assert!(t.closing, "the top screen is closed");
+        assert_eq!(t.top(), Screen::SaveLoad, "told its FinishScene before it goes");
+        // Its movie told, the frame's pop (`actions`): what was under it is on top.
+        t.pushed.pop();
+        t.closing = false;
+        assert_eq!(t.top(), Screen::MainMenu);
+    }
+
+    /// A scene under the top is taken off the stack wherever it is (`Core::VectorRemoveValue` on +0x1E4, 0x0060FADC); the
+    /// screen on top stays up and is not closed.
+    #[test]
+    fn handle_message_hide_gui_screen_message_0x0060faf0_takes_a_scene_below_the_top_off() {
+        let (tree, _app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad, Screen::Options]);
+        hide(&tree, Screen::SaveLoad.name());
+        {
+            let t = tree.0.lock().unwrap();
+            assert_eq!((t.screen, t.pushed.clone()), (Screen::MainMenu, vec![Screen::Options]));
+            assert!(!t.closing);
+        }
+        hide(&tree, Screen::MainMenu.name());
+        let t = tree.0.lock().unwrap();
+        assert!(!t.up(Screen::MainMenu));
+        assert_eq!(t.top(), Screen::Options);
+        assert!(!t.closing);
+    }
+
+    /// A hide that leaves the full-screen stack empty finishes GameModeGUI (0x0060FB17 the stack's empty test, 0x0060FB35
+    /// `SetFinished`): the game leaves the GUI mode.
+    #[test]
+    fn handle_message_hide_gui_screen_message_0x0060faf0_an_empty_stack_finishes_the_gui_mode() {
+        let (tree, mut app) = screens_up(Screen::Inventory, &[]);
+        hide(&tree, Screen::Inventory.name());
+        assert!(tree.0.lock().unwrap().closing);
+        // Its movie told, the frame's pop (`actions`): nothing is left on the stack.
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.screen = Screen::None;
+            t.closing = false;
+        }
+        app.update();
+        assert_ne!(mode(&app), GameMode::Gui);
+    }
+
+    /// While a scene is still on the stack after the hide, GameModeGUI is not finished (0x0060FB1E jumps past `SetFinished`).
+    #[test]
+    fn handle_message_hide_gui_screen_message_0x0060faf0_a_scene_left_keeps_the_gui_mode() {
+        let (tree, mut app) = screens_up(Screen::MainMenu, &[Screen::SaveLoad]);
+        hide(&tree, Screen::MainMenu.name());
+        assert!(tree.0.lock().unwrap().any_screen());
+        app.update();
+        assert_eq!(mode(&app), GameMode::Gui);
     }
 
     /// A fresh tree, shared as the book's messages are given it.
