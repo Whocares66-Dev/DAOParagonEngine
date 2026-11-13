@@ -88,6 +88,44 @@ fn spawn_volume_sphere_sample(
     (n * r, as_direction(n))
 }
 
+/// The draw's scale to [0, 2] before the cylinder's height is centred (the double 2/32767 at 0x00AF7EB8, `FMUL` at 0x0053E580).
+const CYLINDER_SIGNED_SCALE: f64 = 2.0 / 32767.0;
+/// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586).
+const CYLINDER_SIGNED_SHIFT: f64 = 1.0;
+/// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
+const CYLINDER_HALF: f64 = 0.5;
+/// A draw's scale to [0, 1] (the double 1/32767 at 0x00AF7EB0, loaded at 0x0053E5A1).
+const CYLINDER_UNIT_SCALE: f64 = 1.0 / 32767.0;
+/// Pi as a float, held as a double (0x00AF14C8, `FMUL` at 0x0053E60A): the turn about the axis is 2u times it.
+const CYLINDER_PI: f64 = 3.141_592_741_012_573_2;
+
+/// `GraphicsStructures::SpawnVolumeCylinder::Sample` (0x0053E540): a height h = (u * 2 - 1) * length (+0x8) * 0.5 along the
+/// axis (+0x10, unnormalised, so its length scales the height too); the radius (+0x4), times a second draw within; then unit z
+/// x axis, normalised ((1, 0, 0) for an axis along z: `Vector3::Normalized` 0x00451A30), turned about the axis as it is (not
+/// normalised: `Quaternion::FromAxisAngle` 0x004CBC40, `RotateVector` 0x004CB6D0) by 2u * pi, and normalised again, is the
+/// side's normal n. The point is axis * h + n * r; the normal is n, its negation when inverted, or unit z without
+/// NormalsAsDirection.
+fn spawn_volume_cylinder_sample(
+    v: &daolib_sys::SpawnVolume,
+    random: &mut Lcg,
+    as_direction: impl Fn(Vec3) -> Vec3,
+) -> (Vec3, Vec3) {
+    use paragon_core::angle;
+    let axis = v.cylinder_axis;
+    let s = (f64::from(random.raw()) * CYLINDER_SIGNED_SCALE - CYLINDER_SIGNED_SHIFT) as f32;
+    let h = (f64::from(s) * f64::from(v.cylinder_length) * CYLINDER_HALF) as f32;
+    let mut r = v.radius;
+    if v.within {
+        r *= (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
+    }
+    let u = (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
+    let theta = (f64::from(u) * 2.0 * CYLINDER_PI) as f32;
+    let across = angle::normalized(angle::cross(angle::UNIT_Z, axis));
+    let turn = paragon_core::animation::quat::Quat::from_axis_angle(axis, theta);
+    let n = Vec3::from_array(angle::normalized(turn.rotate(across)));
+    (Vec3::from_array(axis) * h + n * r, as_direction(n))
+}
+
 /// A point of an emitter's spawn volume and its normal, in the emitter's space, as each shape's
 /// sampler draws them (slot 2, called from 0x00560010; lib-agent-2's reading): none of them is
 /// uniform over its volume or surface, and the formulas are kept so. u is in [0, 1], s in
@@ -100,25 +138,7 @@ fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) 
     };
     match v.kind {
         1 => spawn_volume_sphere_sample(v, random, as_direction),
-        // The cylinder's side (0x0053E540), centred on the node along its axis (unnormalized: its
-        // length scales the height).
-        2 => {
-            let axis = Vec3::from_array(v.cylinder_axis);
-            let h = (random.u() * 2.0 - 1.0) * v.cylinder_length * 0.5;
-            let mut r = v.radius;
-            if v.within {
-                r *= random.u();
-            }
-            let theta = random.u() * std::f32::consts::TAU;
-            let across = Vec3::Z.cross(axis);
-            let across = if across.length_squared() <= 1e-6 {
-                Vec3::X
-            } else {
-                across.normalize()
-            };
-            let n = (Quat::from_axis_angle(axis.normalize_or(Vec3::Z), theta) * across).normalize_or(Vec3::X);
-            (n * r + axis * h, as_direction(n))
-        }
+        2 => spawn_volume_cylinder_sample(v, random, as_direction),
         // The box (0x0053E790): a point within, or on a face drawn rand % 6 (each face alike,
         // whatever its area); within, the normal is the nearer face of a random axis.
         3 => {
@@ -443,6 +463,194 @@ mod tests {
         let pitch = (f64::from(16383.0f32 / 32767.0) * SPHERE_PITCH_SPAN) as f32;
         assert!((n - turned_z(yaw, pitch)).length() < 1e-5, "{n}");
         assert!((n.z - pitch.to_radians().cos()).abs() < 1e-5, "the yaw leaves z alone");
+    }
+
+    fn cylinder(axis: [f32; 3], within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
+        daolib_sys::SpawnVolume {
+            kind: 2,
+            within,
+            normals_as_direction: as_direction,
+            invert_normals: invert,
+            radius: 2.0,
+            cylinder_length: 4.0,
+            cylinder_axis: axis,
+            ..Default::default()
+        }
+    }
+
+    /// The draw `rand` gives at a state whose step is `s`.
+    fn draw_of(s: u32) -> u32 {
+        (s >> 16) & 0x7FFF
+    }
+
+    /// The cylinder's angle for a draw: 2u * pi, u = rand / 32767 as a float (0x0053E5D9-0x0053E60A).
+    fn cylinder_angle(raw: u32) -> f32 {
+        let u = (f64::from(raw) * CYLINDER_UNIT_SCALE) as f32;
+        (f64::from(u) * 2.0 * CYLINDER_PI) as f32
+    }
+
+    /// 0x0053E549-0x0053E5E4: the height and the angle are two draws; within, the radius's draw comes between them.
+    #[test]
+    fn the_cylinder_draws_twice_and_once_more_within() {
+        for seed in [1u32, 77, 0xCAFE_F00D] {
+            let mut random = Lcg(seed);
+            let mut expected = Lcg(seed);
+            expected.raw();
+            expected.raw();
+            sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut random);
+            assert_eq!(random.0, expected.0, "two draws on the side");
+            let mut random = Lcg(seed);
+            expected.raw();
+            sample_volume(&cylinder([0.0, 0.0, 1.0], true, true, false), &mut random);
+            assert_eq!(random.0, expected.0, "three draws within");
+        }
+    }
+
+    /// 0x0053E577-0x0053E59D: the height is (rand * 2/32767 - 1) * length * 0.5, from -length/2 to +length/2.
+    #[test]
+    fn the_cylinders_first_draw_is_its_height_across_the_length() {
+        let v = cylinder([0.0, 0.0, 1.0], false, true, false);
+        let (p, _) = sample_volume(&v, &mut Lcg(before(0x0000_1234)));
+        assert_eq!(p.z, -2.0, "a draw of 0 is the bottom");
+        let (p, _) = sample_volume(&v, &mut Lcg(before(0x7FFF_0000)));
+        assert_eq!(p.z, 2.0, "a draw of 32767 is the top");
+        for seed in [3u32, 4096, 0x0BAD_CAFE] {
+            let raw = draw_of(Lcg(seed).0.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
+            let s = (f64::from(raw) * CYLINDER_SIGNED_SCALE - CYLINDER_SIGNED_SHIFT) as f32;
+            let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
+            let (p, _) = sample_volume(&v, &mut Lcg(seed));
+            assert_eq!(p.z, h);
+            assert!(p.z.abs() <= 2.0);
+        }
+    }
+
+    /// 0x0053E5A9-0x0053E5D5: on the side the point is at the radius; within, the radius times a second draw's u.
+    #[test]
+    fn within_the_cylinder_a_second_draw_scales_the_radius() {
+        for seed in [5u32, 600, 0x1357_9BDF] {
+            let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
+            assert!((p.truncate().length() - 2.0).abs() < 1e-5, "{p}");
+            let mut expected = Lcg(seed);
+            expected.raw();
+            let r = 2.0 * (f64::from(expected.raw()) * CYLINDER_UNIT_SCALE) as f32;
+            let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], true, true, false), &mut Lcg(seed));
+            assert!((p.truncate().length() - r).abs() < 1e-5, "{p} against {r}");
+        }
+        // A radius draw of 0 puts the point on the axis.
+        let (p, _) = sample_volume(
+            &cylinder([0.0, 0.0, 1.0], true, true, false),
+            &mut Lcg(before(before(0x0000_0042))),
+        );
+        assert_eq!(p.truncate(), Vec2::ZERO);
+    }
+
+    /// 0x0053E637-0x0053E68A: unturned (an angle draw of 0), the normal is unit z x axis normalised, and (1, 0, 0) for an
+    /// axis along z, whose cross has no direction (`Vector3::Normalized` 0x00451A30).
+    #[test]
+    fn the_cylinders_unturned_normal_is_unit_z_across_the_axis() {
+        let unturned = || Lcg(before(before(0x0000_5555)));
+        for (axis, n) in [
+            ([0.0, 0.0, 1.0], Vec3::X),
+            ([0.0, 0.0, -3.0], Vec3::X),
+            ([1.0, 0.0, 0.0], Vec3::Y),
+            ([0.0, 3.0, 0.0], Vec3::NEG_X),
+        ] {
+            let (_, got) = sample_volume(&cylinder(axis, false, true, false), &mut unturned());
+            assert!((got - n).length() < 1e-6, "{axis:?}: {got}");
+        }
+    }
+
+    /// 0x0053E69E-0x0053E6BD with 0x004CBC40 and 0x004CB6D0: the turn is about the axis as stored, not normalised, so a long axis
+    /// turns the normal farther than its angle before the normalise; a unit axis turns it by the angle, square to the axis.
+    #[test]
+    fn the_cylinder_turns_about_its_unnormalised_axis() {
+        // An angle draw of 8192: about a quarter turn.
+        let raw = 8192;
+        let theta = cylinder_angle(raw);
+        let (s, c) = (theta * 0.5).sin_cos();
+        // About (0, 0, 2) the quaternion is (0, 0, 2s, c): (1, 0, 0) goes to (1 - 8s^2, 4sc, 0), then normalised.
+        let long = Vec3::new(1.0 - 8.0 * s * s, 4.0 * s * c, 0.0).normalize();
+        let (_, n) = sample_volume(
+            &cylinder([0.0, 0.0, 2.0], false, true, false),
+            &mut Lcg(before(before(raw << 16))),
+        );
+        assert!((n - long).length() < 1e-5, "{n} against {long}");
+        assert!(
+            (n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() > 0.5,
+            "not the unit axis's turn"
+        );
+        // About the unit axis it is the plain turn.
+        let (_, n) = sample_volume(
+            &cylinder([0.0, 0.0, 1.0], false, true, false),
+            &mut Lcg(before(before(raw << 16))),
+        );
+        assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n}");
+        // A slanted unit axis: the turned across, unit and square to the axis.
+        let axis = Vec3::new(1.0, 2.0, 2.0) / 3.0;
+        for seed in [9u32, 1000, 0x2468_ACE0] {
+            let mut expected = Lcg(seed);
+            expected.raw();
+            let theta = cylinder_angle(expected.raw());
+            let across = Vec3::Z.cross(axis).normalize();
+            let turned = Quat::from_axis_angle(axis, theta) * across;
+            let (_, n) = sample_volume(&cylinder(axis.to_array(), false, true, false), &mut Lcg(seed));
+            assert!((n - turned).length() < 1e-5, "{n} against {turned}");
+            assert!((n.length() - 1.0).abs() < 1e-5 && n.dot(axis).abs() < 1e-5);
+        }
+    }
+
+    /// 0x0053E6C8-0x0053E71C: the point is axis * h + n * r, the axis's length scaling the height.
+    #[test]
+    fn the_cylinders_point_is_the_axis_times_the_height_plus_the_normal_times_the_radius() {
+        // The top (a height draw of 32767) on an axis (0, 0, 3): 3 * 2 high.
+        let (p, _) = sample_volume(
+            &cylinder([0.0, 0.0, 3.0], false, true, false),
+            &mut Lcg(before(0x7FFF_0000)),
+        );
+        assert!((p.z - 6.0).abs() < 1e-6, "{p}");
+        let axis = [0.5, -1.0, 2.0];
+        for seed in [11u32, 222, 0x0F0F_F0F0] {
+            for within in [false, true] {
+                let mut expected = Lcg(seed);
+                let s = (f64::from(expected.raw()) * CYLINDER_SIGNED_SCALE - CYLINDER_SIGNED_SHIFT) as f32;
+                let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
+                let r = if within {
+                    2.0 * (f64::from(expected.raw()) * CYLINDER_UNIT_SCALE) as f32
+                } else {
+                    2.0
+                };
+                let (p, n) = sample_volume(&cylinder(axis, within, true, false), &mut Lcg(seed));
+                let want = Vec3::from_array(axis) * h + n * r;
+                assert!((p - want).length() < 1e-5, "{p} against {want}");
+            }
+        }
+    }
+
+    /// 0x0053E752-0x0053E77F: without NormalsAsDirection the cylinder's normal is unit z, inverted or not.
+    #[test]
+    fn without_normals_as_direction_the_cylinders_normal_is_unit_z() {
+        for invert in [false, true] {
+            for axis in [[1.0, 0.0, 0.0], [0.3, 0.4, 0.5]] {
+                let (_, n) = sample_volume(&cylinder(axis, false, false, invert), &mut Lcg(4242));
+                assert_eq!(n, Vec3::Z);
+            }
+        }
+    }
+
+    /// 0x0053E71F-0x0053E746: with NormalsAsDirection the normal is n, out from the axis; inverted, -n; the point is the same.
+    #[test]
+    fn the_cylinders_inverted_normal_is_negated_and_the_point_kept() {
+        let axis = [0.0, 0.0, 1.0];
+        for seed in [31337u32, 8, 0x7777_0001] {
+            let (p, n) = sample_volume(&cylinder(axis, false, true, false), &mut Lcg(seed));
+            let (q, m) = sample_volume(&cylinder(axis, false, true, true), &mut Lcg(seed));
+            assert_eq!(p, q);
+            assert_eq!(m, -n);
+            assert!(
+                (p.truncate() / 2.0 - n.truncate()).length() < 1e-5,
+                "n points out from the axis"
+            );
+        }
     }
 
     #[test]
