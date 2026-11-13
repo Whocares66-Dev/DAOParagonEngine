@@ -594,9 +594,636 @@ pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
     out
 }
 
+/// The morph config's lists for the hero's race and gender, by kind (`heads`, `hairs`, `beards`, `skins`, ...): the host
+/// binds its config (daolib-sys's `MorphConfig::list`) to the race and gender; a kind the config has no list of is empty.
+pub type Lists<'a> = dyn Fn(&str) -> &'a [String] + 'a;
+
+/// What a head preset's composed morph gives the sliders' first values: its parts and tints by slot, and its FaceM1 node's
+/// textures and vectors (empty where the preset has no such node).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PresetHead<'a> {
+    pub parts: &'a [String],
+    pub tints: &'a [String],
+    pub face_textures: &'a [(String, String)],
+    pub face_vectors: &'a [(String, Vec<[f32; 4]>)],
+}
+
+/// `GetPortraitExpressionMax` (0x007FDC90) returns this constant.
+pub const EXPRESSION_MAX: f32 = 0.133_333_34;
+pub const TATTOO_MASK: &str = "mml_tTattooMask";
+pub const TATTOO_PARAMETERS: &str = "mml_vTattooParameters";
+
+/// The head preset a race and gender is offered at a value of the Preset slider (the config's `heads`, the first
+/// `HM_CPS_P01.mop`; core's [`load_head_preset`], 0x0080AC50, takes the entry at the slider's value cut to a whole number,
+/// none past the list's end or below 0). The slider's setter is `SetHeadPreset` (0x0080AD80:
+/// `LoadHeadPreset(value, true, true)`), its getter `GetHeadPreset` (0x007FDBF0: the value at +0x298); the file is taken as
+/// `LoadHeadPresetByName` (0x0080AB80) does: found by name, and used only if it is a `GFF V4.0` file of more than 0x1C
+/// bytes (core's [`load_head_preset_by_name`]; any other leaves no preset).
+pub fn preset(lists: &Lists, at: f32) -> Option<String> {
+    let name = load_head_preset(at, lists("heads"));
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The sliders the engine builds for a race and gender (0x0080ADA0), their first values read back from the head preset
+/// (`preset` composed, `models` its targets; 0x00805F20) at value `at` of the Preset slider (+0x298, which its getter
+/// `GetHeadPreset` 0x007FDBF0 returns as kept).
+#[allow(clippy::too_many_arguments)] // the engine's inputs, one each
+pub fn sliders(
+    lists: &Lists,
+    race: i32,
+    gender: i32,
+    background: i32,
+    preset: Option<&PresetHead>,
+    models: &[(String, f32)],
+    at: f32,
+    name: &dyn Fn(u32) -> String,
+) -> Vec<Slider> {
+    let rg = race_gender(race, gender);
+    // `GetGender() == 1` (0x007FDCA0's test).
+    let male = gender == 1;
+    // A beard where the race and gender's beards list is not empty (0x0080ADA0: the list's count tested for 0, then the
+    // slider's top its count less one); the stubble for a male not an elf (racial type 2, 0x0080ADA0's `GetRacialType() == 2`).
+    let beards = male && !lists("beards").is_empty();
+    let stubble = male && race != 2;
+    // A list slider's top: its list's last entry.
+    let top = |kind: &str| lists(kind).len().saturating_sub(1) as f32;
+    let mut out = Vec::new();
+    let mut add = |id: u8, label: u32, group: u8, min: f32, max: f32, integral: bool| {
+        out.push(Slider {
+            id,
+            name: if label == 0 { String::new() } else { name(label) },
+            group,
+            value: 0.0,
+            stored: 0.0,
+            min,
+            max,
+            integral,
+        });
+    };
+    // Preset: the head preset (0x28), unlabelled.
+    add(0x28, 0, 0, 0.0, top("heads"), true);
+    // Skin.
+    add(0x2C, 374693, 1, 0.0, top("skins"), true);
+    add(0x2D, 374694, 1, 0.0, top("skin_colors"), true);
+    if !male {
+        add(0x2E, 374695, 1, 0.0, top("blush_makeup_colors"), true);
+        add(0x2F, 374696, 1, 0.0, 1.0, false);
+        add(0x30, 374697, 1, 0.0, top("lip_makeup_colors"), true);
+        add(0x31, 374698, 1, 0.0, 1.0, false);
+        add(8, 374699, 1, 0.0, top("eyes_makeup_colors"), true);
+        add(9, 374700, 1, 0.0, 1.0, false);
+    }
+    // The tattoo's top is the paperdoll's tattoo list's count less 0.999 (0x0080BC0F to 0x0080BC26: 0x007FF970's count of
+    // +0x2C4, the double at 0x00AF0EB0); that list is the hero's own, by race and background (BuildTattooList 0x00804390,
+    // core's `tattoo_list`: the game's 8.001 for a human's nine, 16.001 for a Dalish elf's seventeen).
+    let tattoo_list = tattoo_list(race, background, lists("tattoos"));
+    add(0x22, 374701, 1, 0.0, tattoo_list.len() as f32 - 0.999, true);
+    add(0x23, 374702, 1, 0.0, top("tattoo_colors"), true);
+    add(0x24, 374703, 1, 0.4, 1.0, false);
+    // Hair.
+    add(0x29, 374704, 2, 0.0, top("hairs"), true);
+    if beards {
+        add(0x2A, 374705, 2, 0.0, top("beards"), true);
+    }
+    add(
+        0x2B,
+        if beards { 374706 } else { 374707 },
+        2,
+        0.0,
+        top("hair_colors"),
+        true,
+    );
+    add(0x25, 374708, 2, -1.0, 3.0, true);
+    if stubble {
+        add(0x26, 374709, 2, 0.0, 15.0, true);
+    }
+    add(
+        0x27,
+        if stubble { 374710 } else { 374711 },
+        2,
+        0.0,
+        top("brow_stubble_colors"),
+        true,
+    );
+    // Eyes.
+    add(0xA, 374713, 3, 0.0, 4.0, true);
+    add(6, 374714, 3, -1.0, 1.0, false);
+    add(4, 374716, 3, -1.0, 1.0, false);
+    add(5, 374717, 3, -1.0, 1.0, false);
+    add(7, 374718, 3, 0.0, top("eyes_colors"), true);
+    add(0x10, 374719, 3, -1.0, 1.0, false);
+    add(0x11, 374720, 3, -1.0, 1.0, false);
+    // Nose: 0 to the race and gender's shapes' count (`GetNoseShapeCount` 0x007FE610, called by `BuildSliderEntries` at
+    // 0x0080B6BF).
+    add(0x1E, 374722, 4, 0.0, get_nose_shape_count(rg) as f32, true);
+    for (id, label) in [
+        (0x1B, 374723),
+        (0x19, 374724),
+        (0x18, 374725),
+        (0x1D, 374726),
+        (0x16, 374727),
+        (0x17, 374728),
+        (0x1A, 374729),
+        (0x1C, 374730),
+    ] {
+        add(id, label, 4, -1.0, 1.0, false);
+    }
+    // Mouth.
+    for (id, label) in [(0, 374732), (1, 374733), (2, 374734), (3, 374735)] {
+        add(id, label, 5, -1.0, 1.0, false);
+    }
+    // Jaw / Cheeks: Cheek Width and Cheek Shallow / Full run 0 to 1.
+    for (id, label, min) in [
+        (0xB, 374737, -1.0),
+        (0xF, 374738, 0.0),
+        (0xC, 374739, -1.0),
+        (0xD, 374740, 0.0),
+        (0xE, 374741, -1.0),
+        (0x12, 374742, -1.0),
+        (0x13, 374743, -1.0),
+        (0x14, 374744, -1.0),
+        (0x15, 374745, -1.0),
+    ] {
+        add(id, label, 6, min, 1.0, false);
+    }
+    // Neck / Ears.
+    for (id, label) in [(0x1F, 374747), (0x20, 374748), (0x21, 374749)] {
+        add(id, label, 7, -1.0, 1.0, false);
+    }
+    // Portrait: the portrait's camera and backdrop (0x32 to 0x36, 0x38 the backdrop; 0x0080C043 to 0x0080C3E8; 0x37 is added
+    // at 0x0073A43C but not built). The expression's top is what GetPortraitExpressionMax (0x007FDC90) returns, a constant 0.13333334
+    // (BuildSliderEntries calls it at 0x0080C372).
+    add(0x32, 374751, 8, -30.0, 30.0, false);
+    add(0x33, 374752, 8, -45.0, 45.0, false);
+    add(0x34, 374753, 8, 0.5, 0.72, false);
+    add(0x35, 374754, 8, -0.036, 0.036, false);
+    add(0x36, 374755, 8, -0.02, 0.1, false);
+    add(0x38, 374756, 8, 1.0, 20.0, true);
+    add(0x39, 374757, 8, 0.0, 0.133_333, false);
+    // `GetPortraitExpressionMax` (0x007FDC90) returns the constant [`EXPRESSION_MAX`], which the slider's top is.
+    out.last_mut().expect("added above").max = EXPRESSION_MAX;
+    let read = read_back(rg, models);
+    let beard = preset.and_then(|m| m.parts.get(3)).is_some_and(|b| !b.is_empty());
+    for s in &mut out {
+        if beard && BEARD_ZEROED.contains(&s.id) {
+            s.stored = weight(rg, s.id, 0.0);
+            s.value = 0.0;
+        } else if s.id == 0x28 {
+            s.stored = at;
+            s.value = s.stored;
+        } else if let Some(stored) = read.iter().find(|(id, _)| *id == s.id).map(|(_, w)| *w) {
+            s.stored = stored;
+            s.value = shown(rg, s.id, stored);
+        } else {
+            s.stored = first_value(lists, s.id, preset, &tattoo_list);
+            s.value = s.stored;
+        }
+    }
+    out
+}
+
+/// A list slider's first value: the head preset's where it says it, as 0x00805F20 reads them back (an entry's place in its
+/// list), else the game's first value (a tattoo's intensity 1) or 0. The portrait sliders' (0x32 to 0x39) are the paper
+/// creature's portrait record's, given by the caller (`portrait::paper_default`).
+fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[TattooEntry]) -> f32 {
+    // An entry's place in a list, by its name without case or extension.
+    let place = |kind: &str, name: &str| -> f32 {
+        let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
+        let name = bare(name);
+        lists(kind)
+            .iter()
+            .position(|e| bare(e) == name)
+            .map_or(0.0, |p| p as f32)
+    };
+    let tint = |slot: usize| preset.and_then(|m| m.tints.get(slot)).map_or("", String::as_str);
+    let part = |slot: usize| preset.and_then(|m| m.parts.get(slot)).map_or("", String::as_str);
+    let textures = preset.map_or(&[][..], |m| m.face_textures);
+    let vectors = preset.map_or(&[][..], |m| m.face_vectors);
+    // A component of one of FaceM1's vector parameters, the vectors laid end to end.
+    let component = |parameter: &str, at: usize| -> f32 {
+        vectors
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(parameter))
+            .and_then(|(_, v)| v.get(at / 4).map(|v| v[at % 4]))
+            .unwrap_or(0.0)
+    };
+    match id {
+        0x2C => textures
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case("mml_tDiffuse"))
+            .map_or(0.0, |(_, t)| place("skins", t)),
+        0x2D => place("skin_colors", tint(0)),
+        0x30 => place("lip_makeup_colors", tint(1)),
+        7 => place("eyes_colors", tint(2)),
+        0x2B => place("hair_colors", tint(3)),
+        8 => place("eyes_makeup_colors", tint(4)),
+        0x2E => place("blush_makeup_colors", tint(5)),
+        0x27 => place("brow_stubble_colors", tint(10)),
+        0x29 => place("hairs", part(2)),
+        0x2A => place("beards", part(3)),
+        // The make-up's intensities: mml_vTintMaskColours' components 0 lips, 1 eye shadow, 2 blush.
+        0x31 => component("mml_vTintMaskColours", 0),
+        9 => component("mml_vTintMaskColours", 1),
+        0x2F => component("mml_vTintMaskColours", 2),
+        // The eyebrows: the one of g_vFacialHairWeights' components 0 to 3 that is set, -1 for none; the stubble: its
+        // components 4 to 7 as bits 0 to 3.
+        0x25 => (0..4)
+            .find(|c| component("g_vFacialHairWeights", *c) > 0.5)
+            .map_or(-1.0, |c| c as f32),
+        0x26 => (0..4)
+            .filter(|b| component("g_vFacialHairWeights", 4 + b) > 0.5)
+            .map(|b| (1 << b) as f32)
+            .fold(0.0, |a, b| a + b),
+        0x23 => place("tattoo_colors", tint(6)),
+        // The tattoo's place in the hero's list: FaceM1's `mml_tTattooMask` texture and the first of
+        // `mml_vTattooParameters`' components 0 to 3 above 1e-6, matched against the list's mask and component (0x00805F20;
+        // 0 where none matches).
+        0x22 => {
+            let bare = |n: &str| n.rsplit_once('.').map_or(n, |(b, _)| b).to_ascii_lowercase();
+            let mask = textures
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(TATTOO_MASK))
+                .map(|(_, t)| bare(t))
+                .unwrap_or_default();
+            let comp = (0..4).find(|c| component(TATTOO_PARAMETERS, *c) > 1e-6);
+            comp.and_then(|c| {
+                tattoos
+                    .iter()
+                    .position(|e| !mask.is_empty() && bare(&e.mask) == mask && e.component == c as i32)
+            })
+            .map_or(0.0, |p| p as f32)
+        }
+        0x24 => 1.0,
+        _ => 0.0,
+    }
+}
+
+/// The sliders the movie has moved, with their values: those whose written value (`GUICharGen.AppearanceSliders.<n>.Value`)
+/// differs from the one they were built with.
+pub fn moved(sliders: &[Slider], written: &std::collections::HashMap<String, String>) -> Vec<(u8, f32)> {
+    sliders
+        .iter()
+        .enumerate()
+        .filter_map(|(at, s)| {
+            let v = written
+                .get(&format!("GUICharGen.AppearanceSliders.{at}.Value"))?
+                .parse::<f32>()
+                .ok()?;
+            ((v - s.value).abs() > 1e-4).then_some((s.id, v))
+        })
+        .collect()
+}
+
+/// A list's entry at a slider's value, "" past its end.
+pub fn entry_of(list: &[String], at: f32) -> String {
+    list.get(at.round().max(0.0) as usize).cloned().unwrap_or_default()
+}
+
+/// Whether the head has a beard: the Beard slider's entry of the race and gender's `beards`, as the movie moved it or as
+/// read back. This is `CharGenUpdateBeardMessage`'s rule (0x00737050: the beard slider above its threshold switches the
+/// Mouth and Jaw / Cheeks groups off, below it on), kept as state read by the groups' `Enabled` (`AppearanceView::beard`)
+/// rather than as a message.
+pub fn bearded(beards: &[String], sliders: &[Slider], moved: &[(u8, f32)]) -> bool {
+    let beard = moved
+        .iter()
+        .find(|(id, _)| *id == 0x2A)
+        .map(|(_, v)| *v)
+        .or_else(|| sliders.iter().find(|s| s.id == 0x2A).map(|s| s.stored));
+    beard.is_some_and(|b| !entry_of(beards, b).is_empty())
+}
+
+/// The weight a beard's excluded target must exceed, either way, to be taken out (`BuildMorphRecipe` 0x00809980 at 0x00809C1E: the
+/// float 0.001 compared with `GetMorphTargetWeight`).
+pub const BEARD_TARGET_THRESHOLD: f32 = 0.001;
+
+/// What each make-up colour setter writes: its colour list, the tint slot, the `mml_vTintMaskColours` component and the slider
+/// whose stored intensity goes into it: `SetBlushColor` 0x00805AE0 (tint 5, component 2 at 0x00805B4B, intensity slider 0x2F, the
+/// float at +0x2B4), `SetEyeShadowColor` (tint 4, component 1, slider 9, +0x21C) and `SetLipColor` 0x00805D00 (tint 1, component
+/// 0, slider 0x31, +0x2BC). The slider ids are the ones `GUIPaperdoll::BuildSliderEntries` 0x0080ADA0 makes (0x2F blush, 9 eye shadow, 0x31 lip).
+pub const MAKEUP_SETTERS: [(&str, u32, i32, u8); 3] = [
+    ("blush_makeup_colors", 5, 2, 0x2F),
+    ("eyes_makeup_colors", 4, 1, 9),
+    ("lip_makeup_colors", 1, 0, 0x31),
+];
+
+/// Whether a beard takes an excluded target out of the head, by the weight it holds (`BuildMorphRecipe` 0x00809980, 0x00809C1E).
+pub fn beard_takes_out(held: f32) -> bool {
+    held.abs() > BEARD_TARGET_THRESHOLD
+}
+
+/// A make-up colour's mask component: the intensity the editor holds when the tint is not empty, else 0 (`SetBlushColor`
+/// 0x00805AE0 at 0x00805B4B, `SetEyeShadowColor`, `SetLipColor` 0x00805D00).
+pub fn makeup_strength(colour: &str, intensity: Option<f32>) -> f32 {
+    if colour.is_empty() {
+        0.0
+    } else {
+        intensity.unwrap_or(1.0)
+    }
+}
+
+/// The weight a slider target's mesh base target holds after `SetSliderTargetWeight` (0x00807F10) sets the target to `weight`
+/// with keep false: the weight the base held, plus the weight of the NAMED target read by `GetMorphTargetWeight` (0x00807FB6;
+/// its name is the argument loaded into EBX at 0x00807F99, not the base's: the base is not doubled) added to it
+/// (0x00807FC6), then minus the new weight added (0x00808001).
+pub fn slider_base_weight(held_base: f32, old_target: f32, weight: f32) -> f32 {
+    held_base + old_target - weight
+}
+
+/// The mesh base target a slider target's weight is taken from (`SetSliderTargetWeight` 0x00807F10: UH_UEM_BASa_0 for a
+/// UEM_ target, UH_ULM_BASa_0 for ULM_, else UH_UHM_BASa_0: the mesh argument 1, 2, 0 of 0x00807F9D to 0x00807FE1).
+pub fn slider_base_of(name: &str) -> &'static str {
+    match name.get(..4) {
+        Some(m) if m.eq_ignore_ascii_case("UEM_") => "UH_UEM_BASa_0",
+        Some(m) if m.eq_ignore_ascii_case("ULM_") => "UH_ULM_BASa_0",
+        _ => "UH_UHM_BASa_0",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `BuildMorphRecipe` 0x00809980 (0x00809C1E): only a target holding more than 0.001 either way is taken out by a beard.
+    #[test]
+    fn build_morph_recipe_takes_out_a_beards_targets_above_the_threshold() {
+        assert!(beard_takes_out(0.002));
+        assert!(beard_takes_out(-0.002));
+        assert!(!beard_takes_out(0.001));
+        assert!(!beard_takes_out(0.0));
+    }
+
+    /// `SetBlushColor` 0x00805AE0 and its two siblings: a non-empty tint takes the stored intensity into the mask, an empty one 0.
+    #[test]
+    fn set_blush_color_writes_the_stored_intensity_for_a_tint() {
+        assert_eq!(makeup_strength("red", Some(0.4)), 0.4);
+        assert_eq!(makeup_strength("", Some(0.4)), 0.0);
+    }
+
+    /// Fixture: slider weights, exact in binary.
+    const FIRST_WEIGHT: f32 = 0.25;
+    /// Fixture: a second slider's weight.
+    const SECOND_WEIGHT: f32 = 0.5;
+    /// Fixture: the first slider set again.
+    const AGAIN_WEIGHT: f32 = 0.75;
+    /// `GUIPaperdoll::SetSliderTargetWeight` 0x00807F10 (keep false, 0x00807F94): the base takes back the named target's old
+    /// weight and loses the new one; two sliders in a row leave the base at minus the sum of the targets now held.
+    #[test]
+    fn set_slider_target_weight_leaves_the_base_at_minus_the_targets_held() {
+        let (first, second) = (FIRST_WEIGHT, SECOND_WEIGHT);
+        let base = slider_base_weight(0.0, 0.0, first);
+        assert_eq!(base, -first);
+        let base = slider_base_weight(base, 0.0, second);
+        assert_eq!(base, -(first + second));
+        // The first target set again: its old weight comes back to the base before the new one goes.
+        let again = AGAIN_WEIGHT;
+        assert_eq!(slider_base_weight(base, first, again), -(again + second));
+    }
+
+    /// A morph config's lists as daolib-sys's `MorphConfig` keeps them: by kind, the race and gender for the lists kept per
+    /// race (none for a list for all), the entries.
+    struct Config {
+        lists: Vec<(String, Option<u8>, Vec<String>)>,
+    }
+
+    impl Config {
+        /// The lists bound to a race and gender, as the host binds `MorphConfig::list`.
+        fn lists<'a>(&'a self, rg: u8) -> impl Fn(&str) -> &'a [String] + 'a {
+            move |kind| {
+                self.lists
+                    .iter()
+                    .find(|(k, g, _)| k == kind && g.is_none_or(|g| g == rg))
+                    .map_or(&[], |(_, _, names)| names.as_slice())
+            }
+        }
+    }
+
+    fn config() -> Config {
+        let names = |n: usize| (0..n).map(|i| format!("e{i}")).collect::<Vec<_>>();
+        let mut lists = Vec::new();
+        for rg in 0..6u8 {
+            lists.push(("heads".to_owned(), Some(rg), names(9)));
+            lists.push(("hairs".to_owned(), Some(rg), names(19)));
+            let beards = if rg == 0 || rg == 2 { 7 } else { 1 };
+            // A race with no beards has no list (chargenmorphcfg.xml has none for women and elves): not one empty entry.
+            lists.push(("beards".to_owned(), Some(rg), names(beards - usize::from(beards == 1))));
+        }
+        for (kind, n) in [
+            ("hair_colors", 9),
+            ("skin_colors", 7),
+            ("eyes_colors", 11),
+            ("eyes_makeup_colors", 31),
+            ("blush_makeup_colors", 25),
+            ("lip_makeup_colors", 25),
+            ("brow_stubble_colors", 9),
+            ("tattoo_colors", 15),
+            ("tattoos", 9),
+            ("skins", 6),
+        ] {
+            lists.push((kind.to_owned(), None, names(n)));
+        }
+        Config { lists }
+    }
+
+    /// The sliders of a race, gender and background, from the fixture config, no preset, the Preset slider at `at`.
+    fn built(c: &Config, race: i32, gender: i32, background: i32, at: f32) -> Vec<Slider> {
+        let label = |id: u32| id.to_string();
+        sliders(
+            &c.lists(race_gender(race, gender)),
+            race,
+            gender,
+            background,
+            None,
+            &[],
+            at,
+            &label,
+        )
+    }
+
+    /// The counts the game showed (Eluvian, 2026-10-22): 51 sliders for a human male, 55 for a female, 49 for an elf male
+    /// (no beard, no stubble), the labels that pair with them.
+    #[test]
+    fn the_sets_by_race_and_gender() {
+        let c = config();
+        let human_male = built(&c, 3, 1, 5, 0.0);
+        assert_eq!(human_male.len(), 51);
+        assert_eq!(human_male[7].name, "374705"); // Beard
+        assert_eq!(human_male[8].name, "374706"); // Hair / Beard Color
+        assert!((human_male[3].max - 8.001).abs() < 1e-5);
+        assert_eq!(built(&c, 3, 2, 5, 0.0).len(), 55);
+        let elf = built(&c, 2, 1, 3, 0.0);
+        assert_eq!(elf.len(), 49);
+        assert_eq!(elf[7].name, "374707"); // Hair Color
+        assert_eq!(elf[9].name, "374711"); // Eyebrow Color
+        assert_eq!(built(&c, 1, 1, 4, 0.0).len(), 51);
+        // The tattoo slider runs to its list's count less 0.999: a Dalish elf's 17 entries, not the config's 9.
+        let dalish = built(&c, 2, 1, 1, 0.0);
+        assert!((dalish[3].max - 16.001).abs() < 1e-4);
+        // The portrait expression's top: GetPortraitExpressionMax (0x007FDC90) returns 0.13333334.
+        assert_eq!(dalish.last().unwrap().max, EXPRESSION_MAX);
+    }
+
+    /// `GetTattooCount` (0x007FF970) counts every entry of the hero's tattoo list, its none entry too, and the Tattoo
+    /// slider (0x22) runs to that count less 0.999 (0x0080BC0F): a human's 9 give 8.001, a dwarf noble's 5 give 4.001, and
+    /// a hero with nothing of their own takes 1 + 4 for each of the config's 9 masks, 37, giving 36.001.
+    #[test]
+    fn get_tattoo_count_counts_every_entry_of_the_list() {
+        let c = config();
+        let top = |race: i32, background: i32| {
+            built(&c, race, 1, background, 0.0)
+                .iter()
+                .find(|s| s.id == 0x22)
+                .unwrap()
+                .max
+        };
+        for (race, background, count) in [(3, 5, 9.0f32), (1, 5, 5.0), (1, 4, 37.0)] {
+            assert!(
+                (top(race, background) - (count - 0.999)).abs() < 1e-4,
+                "race {race} background {background}"
+            );
+        }
+    }
+
+    /// `GetTattooCount` (0x007FF970) is 0 only for a list never built (a null begin, 0x007FF976). The sliders' list is
+    /// built for every hero (0x00804390) before it is counted, so the count is never 0: a hero with nothing of their own
+    /// and no tattoos in the config still has the none entry, plus the four of the empty first entry the config's `Load`
+    /// (0x00802290) gives every list: 5, the slider's top 4.001, not the -0.999 of an unbuilt list.
+    #[test]
+    fn get_tattoo_count_is_zero_only_for_a_list_never_built() {
+        let mut c = config();
+        // What `Load` leaves of a config with no tattoos read: the list's one empty entry (0x008024B4 to 0x00802810).
+        for (kind, _, names) in &mut c.lists {
+            if kind == "tattoos" {
+                *names = vec![String::new()];
+            }
+        }
+        let s = built(&c, 1, 1, 4, 0.0);
+        let tattoo = s.iter().find(|s| s.id == 0x22).unwrap();
+        assert!((tattoo.max - 4.001).abs() < 1e-5);
+    }
+
+    /// `LoadHeadPreset` 0x0080AC50 keeps the slider's value as given (+0x298 at 0x0080ACA8), which `GetHeadPreset`
+    /// (0x007FDBF0) reads back: the Preset slider stands at 1.7, not 2 or 1.
+    #[test]
+    fn load_head_preset_keeps_the_value_unrounded() {
+        let s = built(&config(), 3, 1, 5, 1.7);
+        let p = s.iter().find(|s| s.id == 0x28).unwrap();
+        assert_eq!(p.stored, 1.7);
+        assert_eq!(p.value, 1.7);
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10: an id with no definition built for the hero (0x0080ADA0) adds no slider (the loop
+    /// runs out to 0x00739D00): no beard or stubble for a woman, no make-up for a man, neither beard nor stubble for an
+    /// elf man (no beards list), and never 0x37 (added at 0x0073A43C, never built).
+    #[test]
+    fn add_appearance_slider_adds_no_slider_for_an_id_with_no_definition() {
+        let c = config();
+        let has = |s: &[Slider], id: u8| s.iter().any(|s| s.id == id);
+        let human_male = built(&c, 3, 1, 5, 0.0);
+        let human_female = built(&c, 3, 2, 5, 0.0);
+        let elf_male = built(&c, 2, 1, 3, 0.0);
+        for id in [0x2E, 0x2F, 0x30, 0x31, 8, 9] {
+            assert!(!has(&human_male, id), "a man has no make-up slider {id:#x}");
+            assert!(has(&human_female, id), "a woman has the make-up slider {id:#x}");
+        }
+        assert!(has(&human_male, 0x2A) && has(&human_male, 0x26));
+        assert!(!has(&human_female, 0x2A) && !has(&human_female, 0x26));
+        assert!(!has(&elf_male, 0x2A) && !has(&elf_male, 0x26));
+        for s in [&human_male, &human_female, &elf_male] {
+            assert!(!has(s, 0x37));
+        }
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10: each defined id adds one slider at the list's end (0x00739CB1 / 0x00739CD8), so the
+    /// sliders run in the caller's call order (0x00739D20), each in the group the call gives (0x00739C23).
+    #[test]
+    fn add_appearance_slider_appends_in_call_order_with_the_calls_group() {
+        let s = built(&config(), 3, 1, 5, 0.0);
+        let ids: Vec<u8> = s.iter().take(9).map(|s| s.id).collect();
+        assert_eq!(ids, [0x28, 0x2C, 0x2D, 0x22, 0x23, 0x24, 0x29, 0x2A, 0x2B]);
+        let group = |id: u8| s.iter().find(|s| s.id == id).unwrap().group;
+        assert_eq!(group(0x28), 0);
+        assert_eq!(group(0x2C), 1);
+        assert_eq!(group(0x2A), 2);
+        assert_eq!(group(0xA), 3);
+        assert_eq!(group(0x1E), 4);
+        assert_eq!(group(0), 5);
+        assert_eq!(group(0xB), 6);
+        assert_eq!(group(0x1F), 7);
+        assert_eq!(group(0x39), 8);
+        // The calls go group by group: the groups never step back along the list.
+        assert!(s.windows(2).all(|w| w[0].group <= w[1].group));
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10: the slider takes its definition's label (+4), integral flag (+0x40), minimum
+    /// (+0x44) and maximum (+0x48), and its value from the definition's getter on the paperdoll (0x00739C15): the Preset
+    /// slider's getter `GetHeadPreset` returns the value kept.
+    #[test]
+    fn add_appearance_slider_takes_the_definitions_label_range_flag_and_getters_value() {
+        let s = built(&config(), 3, 1, 5, 2.0);
+        let of = |id: u8| s.iter().find(|s| s.id == id).unwrap();
+        let beard = of(0x2A);
+        assert_eq!(beard.name, "374705");
+        assert!(beard.integral);
+        assert_eq!((beard.min, beard.max), (0.0, 6.0));
+        let intensity = of(0x24);
+        assert_eq!(intensity.name, "374703");
+        assert!(!intensity.integral);
+        assert_eq!((intensity.min, intensity.max), (0.4, 1.0));
+        assert_eq!(of(0x28).value, 2.0);
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10 keeps the Beard slider's (0x2A) place at +0x114 (0x00739CDD-0x00739CFA), -1 with
+    /// none; `CharGenUpdateBeardMessage` 0x00737050 reads the beard there. With no beard slider there is no beard, and the
+    /// Mouth and Jaw / Cheeks groups stay enabled.
+    #[test]
+    fn add_appearance_slider_keeps_the_beard_sliders_place() {
+        let c = config();
+        let human_male = built(&c, 3, 1, 5, 0.0);
+        assert_eq!(human_male.iter().position(|s| s.id == 0x2A), Some(7));
+        let head = |race: i32, sliders: &[Slider], moved: &[(u8, f32)]| {
+            bearded(c.lists(race_gender(race, 1))("beards"), sliders, moved)
+        };
+        assert!(head(3, &human_male, &[(0x2A, 2.0)]));
+        let elf_male = built(&c, 2, 1, 3, 0.0);
+        assert!(!head(2, &elf_male, &[]));
+        let view = AppearanceView {
+            groups: (0..10).map(|i| i.to_string()).collect(),
+            sliders: elf_male,
+            beard: false,
+        };
+        for g in BEARD_GROUPS {
+            assert_eq!(
+                get(&view, &["AppearanceSliderGroups", &g.to_string(), "Enabled"]).as_deref(),
+                Some("1")
+            );
+        }
+    }
+
+    /// `AddAppearanceSlider` 0x00739B10 takes the first definition with the id (the loop breaks there, 0x00739B87): each id
+    /// is on the screen once.
+    #[test]
+    fn add_appearance_slider_adds_each_id_once() {
+        let c = config();
+        for (race, gender) in [(3, 1), (3, 2), (2, 1), (1, 1)] {
+            let s = built(&c, race, gender, 5, 0.0);
+            let mut ids: Vec<u8> = s.iter().map(|s| s.id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), s.len());
+        }
+    }
+
+    /// `LoadHeadPreset` 0x0080AC50 through `preset`: the hero's race and gender's list, the value cut (1.7 the second), and
+    /// the empty name of a value past the end or below -1 (0x0080AD21) is no file to load.
+    #[test]
+    fn load_head_preset_names_the_file_to_load() {
+        let c = config();
+        let lists = c.lists(race_gender(3, 1));
+        assert_eq!(preset(&lists, 1.7).as_deref(), Some("e1"));
+        assert_eq!(preset(&lists, 9.0), None);
+        assert_eq!(preset(&lists, -1.0), None);
+        assert_eq!(preset(&lists, -0.5).as_deref(), Some("e0"));
+    }
 
     /// A dwarf (racial type 1) is 2, plus one for a gender not 1 (0x007FDCA0).
     #[test]

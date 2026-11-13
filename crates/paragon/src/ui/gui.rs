@@ -3792,7 +3792,9 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     }
     let Some(config) = &state.morph_config else { return };
     let gender = if state.gender == 2 { 2 } else { 1 };
-    state.preset = crate::ui::appearance::preset(config, state.race, gender, state.preset_at)
+    let rg = crate::ui::appearance::race_gender(state.race, gender);
+    let lists = crate::ui::appearance::lists(config, rg);
+    state.preset = crate::ui::appearance::preset(&lists, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
         .filter(|file| crate::ui::appearance::load_head_preset_by_name(Some(file)).is_some())
         .unwrap_or_default();
@@ -3810,11 +3812,11 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     tree.appearance = crate::ui::appearance::AppearanceView {
         groups: crate::ui::appearance::groups(&name),
         sliders: crate::ui::appearance::sliders(
-            config,
+            &lists,
             state.race,
             gender,
             state.background,
-            preset.as_ref(),
+            preset.as_ref().map(crate::ui::appearance::preset_head).as_ref(),
             &models,
             state.preset_at,
             &name,
@@ -3874,7 +3876,7 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
         sliders: &t.appearance.sliders,
         moved: &key.1,
     };
-    let beard = crate::ui::appearance::bearded(&head);
+    let beard = crate::ui::appearance::head_bearded(&head);
     match crate::ui::appearance::compose(install, &head) {
         Ok(morph) => crate::creature::character::make_head(Some(morph)),
         Err(e) => warn!("character creation: the head: {e}"),
