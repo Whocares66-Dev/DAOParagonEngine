@@ -1486,7 +1486,7 @@ mod tests {
     #[test]
     fn send_message_0x0051c800_sends_nothing_unless_the_first_value_is_a_string() {
         for first in [Value::Number(3.0), Value::Bool(true), Value::Other] {
-            assert_eq!(from_values(&[first.clone()]), None);
+            assert_eq!(from_values(std::slice::from_ref(&first)), None);
             assert_eq!(from_values(&[first, Value::String("GUI.GoToItem".into())]), None);
         }
     }
