@@ -6093,6 +6093,73 @@ mod tests {
         assert_eq!(world.0.hero(), hero);
     }
 
+    /// A fresh tree, shared as the book's messages are given it.
+    fn book_tree() -> SharedTree {
+        SharedTree(Arc::new(Mutex::new(Tree::default())))
+    }
+
+    /// `GUIBookback::RegisterMessageHandlers` (0x00717530) registers ShowBookContents to its handler 0x00716A40
+    /// (0x007172A0): the message is taken and the pages may show.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_show_book_contents() {
+        let tree = book_tree();
+        let world = ScriptWorld::default();
+        assert!(!tree.0.lock().unwrap().bookback.show_contents);
+        assert!(book_message("GUIBookback.ShowBookContents", &tree, &world));
+        assert!(tree.0.lock().unwrap().bookback.show_contents);
+    }
+
+    /// ShowBookFront is registered to 0x007170C0 (0x00717320): the front is shown.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_show_book_front() {
+        let tree = book_tree();
+        let world = ScriptWorld::default();
+        assert!(book_message("GUIBookback.ShowBookFront", &tree, &world));
+        assert!(tree.0.lock().unwrap().bookback.front_up);
+    }
+
+    /// The ShowBookFront handler (0x007170C0) takes the message even when it does not show the front, while the world map
+    /// travels to an event.
+    #[test]
+    fn register_message_handlers_0x00717530_show_book_front_is_taken_while_travelling() {
+        use paragon_core::TRAVEL_STATE_EVENT;
+        let tree = book_tree();
+        let mut world = ScriptWorld::default();
+        world.0.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
+        assert!(book_message("GUIBookback.ShowBookFront", &tree, &world));
+        assert!(!tree.0.lock().unwrap().bookback.front_up);
+    }
+
+    /// HideBookFront is registered to 0x00717100 (0x007173A0): the front is hidden.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_hide_book_front() {
+        let tree = book_tree();
+        let world = ScriptWorld::default();
+        tree.0.lock().unwrap().bookback.front_up = true;
+        assert!(book_message("GUIBookback.HideBookFront", &tree, &world));
+        assert!(!tree.0.lock().unwrap().bookback.front_up);
+    }
+
+    /// HideBookBack is registered to 0x00717120 (0x00717420): with no book screen up, the back is hidden.
+    #[test]
+    fn register_message_handlers_0x00717530_routes_hide_book_back() {
+        let tree = book_tree();
+        let world = ScriptWorld::default();
+        tree.0.lock().unwrap().bookback.back_up = true;
+        assert!(book_message("GUIBookback.HideBookBack", &tree, &world));
+        assert!(!tree.0.lock().unwrap().bookback.back_up);
+    }
+
+    /// Only those four are registered for GUIBookback: any other message is not the book's, and leaves it as it was.
+    #[test]
+    fn register_message_handlers_0x00717530_registers_only_the_four() {
+        let tree = book_tree();
+        let world = ScriptWorld::default();
+        assert!(!book_message("GUIBookback.SetShowBlack", &tree, &world));
+        assert!(!book_message("ShowBookBack", &tree, &world));
+        assert_eq!(tree.0.lock().unwrap().bookback, crate::ui::tree::BookBack::default());
+    }
+
     /// `Gui_Get2DACellAsString` 0x0051C580: a float column's cell is written with `%f` (0x0051C603), an int's in decimal.
     #[test]
     fn gui_get_2da_cell_as_string_writes_a_float_with_six_decimals() {
