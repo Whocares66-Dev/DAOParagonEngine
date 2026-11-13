@@ -42,7 +42,10 @@ const BOX_LAST_FACE: u32 = 5;
 /// `Physics::GetRandomPointInShape` (0x0081CE60): a point inside a shape, in world space. `draw` gives the next 15 bits of
 /// the generator (MSVC's `rand`): the exe draws the box from its own `s_randomSeed` (0x00C398A0) and the sphere and capsule
 /// from `RandomUnitFloat`'s (0x0053DEF0, 0x00C31994); `direction` is a vertex of the geodesic sphere
-/// (`GeodesicSphere::GetRandomVertex` 0x00A3C9E0), drawn only by the sphere and the capsule.
+/// (`GeodesicSphere::GetRandomVertex` 0x00A3C9E0), drawn only by the sphere and the capsule. Which of the two globals a
+/// draw steps (`MOV EAX, [0x00c398a0]` at 0x0081CF15 against 0x0053DEF1) is left to the caller's one `draw`: the emitters
+/// draw every one of the exe's MSVC streams from their single shared generator, the surface sampler's `s_randomSeed`
+/// draws among them, so the points' distribution is the exe's and their sequence is not, with one stream or two.
 /// - A box (0x0081CF15-0x0081CFC7): three draws, the last for x and the first for z, each `r * 2/32767 - 1` rounded to a
 ///   float, times the half extent, plus the centre.
 /// - A capsule (0x0081D020-0x0081D0C7): u, then h = a second draw times the radius; `p0 * u + p1 * (1 - u)` plus the
