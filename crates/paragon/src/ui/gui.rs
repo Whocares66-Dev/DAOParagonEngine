@@ -2031,6 +2031,13 @@ pub(crate) fn gui_fs_command_set_cursor(tree: &mut Tree, movie: &str, args: &str
     tree.cursors.insert(movie.to_owned(), args.to_owned());
 }
 
+/// `GuiFSCommand::QuitGame` 0x0051BB50: `EclipseGame::Shutdown` (0x004031F0) on the game, whatever the arguments, nothing
+/// answered. The exit is asked for ([`quit_asked`] sends the app's exit, with the exit code 0 `s_exitCode` holds,
+/// 0x004031FF), and the profile is written on it (`profile::write_at_exit`, 0x004031FA → 0x0048A030).
+pub(crate) fn gui_fs_command_quit_game(tree: &mut Tree) {
+    tree.quit = true;
+}
+
 /// The engine's side of a movie.
 struct Hook {
     install: Arc<daolib_sys::Index>,
@@ -2392,7 +2399,7 @@ impl Host for Hook {
             // The start menu's Quit (StartMenu.as:150): the game quits (0x0051BB50).
             "QuitGame" => {
                 info!("gui {}: QuitGame", self.movie);
-                self.tree.lock().unwrap().quit = true;
+                gui_fs_command_quit_game(&mut self.tree.lock().unwrap());
                 None
             }
             // "<event path>": an event played as it is (`GuiFSCommand::PlaySound` 0x0051D300 → 0x00522BF0).
@@ -5915,6 +5922,49 @@ mod tests {
         let chest = w.add(paragon_core::ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
         let store = w.add(paragon_core::ObjectType::Store, "store", "", 0, [0.0; 3]);
         (w, hero, chest, store)
+    }
+
+    /// The app with the frame's quit check alone, over `tree`.
+    fn quit_app(tree: &SharedTree) -> App {
+        let mut app = App::new();
+        app.add_message::<AppExit>()
+            .insert_resource(tree.clone())
+            .add_systems(Update, quit_asked);
+        app
+    }
+
+    /// `GuiFSCommand::QuitGame` 0x0051BB50 → `EclipseGame::Shutdown` 0x004031F0: the command asks the game to exit
+    /// (`RequestExit` 0x00401BD0 at 0x00403207), and the frame's check sends a successful exit, `s_exitCode`'s 0.
+    #[test]
+    fn quit_game_0x0051bb50_asks_the_application_to_exit_successfully() {
+        let tree = SharedTree::default();
+        gui_fs_command_quit_game(&mut tree.0.lock().unwrap());
+        assert!(tree.0.lock().unwrap().quit);
+        let mut app = quit_app(&tree);
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+    }
+
+    /// Without QuitGame no exit is asked for: the frame's check leaves the game running.
+    #[test]
+    fn quit_game_0x0051bb50_no_exit_without_the_command() {
+        let tree = SharedTree::default();
+        let mut app = quit_app(&tree);
+        app.update();
+        assert_eq!(app.should_exit(), None);
+    }
+
+    /// QuitGame takes nothing from the rest of the tree: what the movies wrote stays as it was when the exit is asked for
+    /// (0x0051BB50 reads no argument and calls only Shutdown).
+    #[test]
+    fn quit_game_0x0051bb50_touches_nothing_else() {
+        let mut t = Tree::default();
+        t.written.insert("GUI.X".into(), "1".into());
+        t.front_end = 2;
+        gui_fs_command_quit_game(&mut t);
+        assert!(t.quit);
+        assert_eq!(t.written.get("GUI.X").map(String::as_str), Some("1"));
+        assert_eq!(t.front_end, 2);
     }
 
     /// 0x0060C670 sets the container flag (0x0060C6B3): the inventory opens as the view of the message's object.
