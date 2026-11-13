@@ -61,7 +61,7 @@ impl EffectLibrary {
         emitter: &Emitter,
         tint: Option<Vec4>,
     ) -> Option<VfxMaterial> {
-        if !emitter.mesh_particle_model.is_empty() {
+        if crate::render::vfx::emitter::is_mesh_emitter(emitter) {
             return self.mesh_particle(install, definitions, assets, look, emitter);
         }
         self.material_object(

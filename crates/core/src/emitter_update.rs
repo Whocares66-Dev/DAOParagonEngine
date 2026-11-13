@@ -1,7 +1,8 @@
 //! A sprite emitter's update (`ObjectNodeEmitterSprite<SpriteParticle>::Update` 0x00552CF0, which the linked emitter
 //! inherits): whether it runs at all, and how its births are shared over the physics shapes it is bound to; and the
 //! target node its blueprint gives it (`ObjectNodeEmitterBlueprint::ResolveTargetNode` 0x00560370), and the contact sheet
-//! its node's material is made with (`CreateStandardEmitter` 0x005609E0).
+//! its node's material is made with (`CreateStandardEmitter` 0x005609E0), and its splat's (`CreatePhysicsEmitter`
+//! 0x00560E10).
 
 /// The kind (slot 0x34) of a node an emitter may take as its target, an `ObjectNodeEmitterTarget` ("emtg"): the only kind
 /// kept (`CMP EAX, 0x12` at 0x00560399).
@@ -99,6 +100,24 @@ pub fn create_standard_emitter(flipbook_type: u32, flipbook_rows: u32, flipbook_
     })
 }
 
+/// `ObjectNodeEmitterBlueprint::CreatePhysicsEmitter` (0x00560E10), the part of it a rule decides: the
+/// `mml_vContactSheetParams` its splat's material instance is given. The node's own instance is given the standard
+/// maker's ([`create_standard_emitter`]), from the same bytes +0x200 to +0x202 (0x00561066-0x005610E4). A splat is made
+/// only for a splat width above 0 (`FLDZ; FCOMP float ptr [ESI + 0x210]; TEST AH, 0x5; JP` at 0x005610F9: a width of 0,
+/// below or NaN makes none, `splat_width`); its `SplatObject` (0x00541BD0) is then given the parameter only where the
+/// splat's flipbook has a type (+0x228, `CMP; JZ` at 0x0056115D), to (columns, rows, rows times columns, 0) from its bytes
+/// +0x22A and +0x229 (0x00561171-0x005611AF, `SetParameter` 0x004F3F40 on the splat's instance, CALL 0x005611E4), written
+/// as they are. None where there is no splat; Some(None) where the splat's instance keeps its material's own value.
+pub fn create_physics_emitter(
+    splat_width: f32,
+    splat_flipbook_type: u32,
+    splat_flipbook_rows: u32,
+    splat_flipbook_columns: u32,
+) -> Option<Option<[f32; 4]>> {
+    (splat_width > 0.0)
+        .then(|| create_standard_emitter(splat_flipbook_type, splat_flipbook_rows, splat_flipbook_columns))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +152,44 @@ mod tests {
         assert_eq!(create_standard_emitter(1, 0, 4), Some([4.0, 0.0, 0.0, 0.0]));
         assert_eq!(create_standard_emitter(1, 4, 0), Some([0.0, 4.0, 0.0, 0.0]));
         assert_eq!(create_standard_emitter(1, 0, 0), Some([0.0, 0.0, 0.0, 0.0]));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: the node's own sheet is the standard maker's rule on the same bytes (+0x200 type,
+    /// +0x201 rows, +0x202 columns; 0x00561066-0x005610E4): none with type 0, else (columns, rows, product, 0) unclamped.
+    #[test]
+    fn create_physics_emitter_0x00560e10_the_node_sheet_is_the_standard_rule() {
+        assert_eq!(create_standard_emitter(0, 3, 5), None);
+        assert_eq!(create_standard_emitter(1, 3, 5), Some([5.0, 3.0, 15.0, 0.0]));
+        assert_eq!(create_standard_emitter(1, 0, 5), Some([5.0, 0.0, 0.0, 0.0]));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: a splat is made only for a width above 0 (`FLDZ; FCOMP; TEST AH, 0x5; JP` at
+    /// 0x005610F9): 0, a negative width and NaN make none, whatever its flipbook.
+    #[test]
+    fn create_physics_emitter_0x00560e10_no_splat_without_a_positive_width() {
+        assert_eq!(create_physics_emitter(0.0, 1, 2, 2), None);
+        assert_eq!(create_physics_emitter(-1.0, 1, 2, 2), None);
+        assert_eq!(create_physics_emitter(f32::NAN, 1, 2, 2), None);
+        assert!(create_physics_emitter(0.5, 1, 2, 2).is_some());
+        assert!(create_physics_emitter(f32::INFINITY, 0, 2, 2).is_some());
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: a splat whose flipbook type (+0x228) is 0 is given no parameter (`JZ` at
+    /// 0x0056116B) and keeps its material's own, not 1 by 1.
+    #[test]
+    fn create_physics_emitter_0x00560e10_a_splat_without_flipbook_type_keeps_its_own_sheet() {
+        assert_eq!(create_physics_emitter(1.0, 0, 4, 2), Some(None));
+        assert_eq!(create_physics_emitter(1.0, 0, 0, 0), Some(None));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: the splat's sheet is (columns +0x22A, rows +0x229, rows times columns, 0)
+    /// (0x00561171-0x005611E4), its counts not raised to 1.
+    #[test]
+    fn create_physics_emitter_0x00560e10_the_splat_sheet_is_columns_rows_frames_and_0() {
+        assert_eq!(create_physics_emitter(1.0, 1, 3, 5), Some(Some([5.0, 3.0, 15.0, 0.0])));
+        assert_eq!(create_physics_emitter(1.0, 2, 5, 3), Some(Some([3.0, 5.0, 15.0, 0.0])));
+        assert_eq!(create_physics_emitter(1.0, 1, 0, 4), Some(Some([4.0, 0.0, 0.0, 0.0])));
+        assert_eq!(create_physics_emitter(1.0, 1, 4, 0), Some(Some([0.0, 4.0, 0.0, 0.0])));
     }
 
     /// 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.

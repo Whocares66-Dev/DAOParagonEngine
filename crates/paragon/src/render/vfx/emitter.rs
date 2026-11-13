@@ -734,10 +734,19 @@ pub(crate) struct Ribbon {
     uv_count: i64,
 }
 
-/// Whether an emitter is a ribbon: linked, and no mesh particles (the instance maker 0x005609E0
+/// Whether an emitter is a ribbon: linked, and not a mesh emitter ([`is_mesh_emitter`]: the instance maker 0x005609E0
 /// takes a mesh emitter over the link).
 pub(crate) fn is_ribbon(emitter: &Emitter) -> bool {
-    emitter.link_particles_together && emitter.mesh_particle_model.is_empty()
+    emitter.link_particles_together && !is_mesh_emitter(emitter)
+}
+
+/// Whether an emitter's particles are meshes: a mesh particle model, built by the standard maker
+/// (`CreateStandardEmitter` 0x005609E0, `CMP dword ptr [ESI + 0x2c0], 0x0` at 0x00560A0E). The physics maker
+/// (`ObjectNodeEmitterBlueprint::CreatePhysicsEmitter` 0x00560E10) never looks at the model: it builds a physics sprite
+/// node, linked where +0x130 has bit 0x20 (`TEST byte ptr [ESI + 0x130], 0x20` at 0x00560E3E, 0x005601A0) and plain
+/// otherwise (0x00560200), and copies no mesh axes.
+pub(crate) fn is_mesh_emitter(emitter: &Emitter) -> bool {
+    !emitter.is_physics_emitter && !emitter.mesh_particle_model.is_empty()
 }
 
 /// A particle's place in its life, for its age map.
@@ -926,6 +935,61 @@ mod tests {
         assert!(is_ribbon(&emitter));
         emitter.link_particles_together = false;
         assert!(!is_ribbon(&emitter));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: the physics maker builds a physics sprite node whatever the mesh particle model
+    /// (+0x2C0 is not read; 0x00560E3E tests only +0x130 bit 0x20): a physics emitter with a model is no mesh emitter,
+    /// while a standard one with the same model is.
+    #[test]
+    fn create_physics_emitter_0x00560e10_a_mesh_model_makes_no_mesh_emitter() {
+        let mut emitter = Emitter {
+            mesh_particle_model: "fx_rock".into(),
+            is_physics_emitter: true,
+            ..Default::default()
+        };
+        assert!(!is_mesh_emitter(&emitter));
+        emitter.is_physics_emitter = false;
+        assert!(is_mesh_emitter(&emitter));
+        emitter.mesh_particle_model.clear();
+        assert!(!is_mesh_emitter(&emitter));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: the link bit (+0x130 bit 0x20, 0x00560E3E) alone picks the linked physics node
+    /// (0x005601A0) over the plain one (0x00560200): linked and physics is a ribbon even with a mesh model.
+    #[test]
+    fn create_physics_emitter_0x00560e10_the_link_alone_makes_a_ribbon() {
+        let mut emitter = Emitter {
+            link_particles_together: true,
+            mesh_particle_model: "fx_rock".into(),
+            is_physics_emitter: true,
+            ..Default::default()
+        };
+        assert!(is_ribbon(&emitter));
+        emitter.mesh_particle_model.clear();
+        assert!(is_ribbon(&emitter));
+        emitter.link_particles_together = false;
+        assert!(!is_ribbon(&emitter));
+        emitter.mesh_particle_model = "fx_rock".into();
+        assert!(!is_ribbon(&emitter));
+    }
+
+    /// CreatePhysicsEmitter 0x00560E10: a standard emitter keeps the numbers the physics maker drops, so the drop is the
+    /// physics flag's alone (the standard maker copies +0x194, +0x1AC and +0x1C8/+0x1CC at 0x00560ACD-0x00560B41).
+    #[test]
+    fn create_physics_emitter_0x00560e10_a_standard_emitter_keeps_acceleration() {
+        let emitter = Emitter {
+            acceleration: 5.0,
+            rotational_acceleration: 5.0,
+            movement_spread_x: 30.0,
+            gravity_multiplier: 2.0,
+            is_physics_emitter: false,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        assert_ne!(live.acceleration, 0.0);
+        assert_ne!(live.spin_acceleration, 0.0);
+        assert_ne!(live.movement_spread, Vec2::ZERO);
+        assert_eq!(live.gravity, 2.0);
     }
 
     /// 0x00548B66-0x00548C0E: every type-4 emitter of a non-crust effect is born on the followed actor's shapes.

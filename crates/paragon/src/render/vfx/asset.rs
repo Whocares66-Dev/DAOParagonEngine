@@ -376,14 +376,15 @@ impl EffectLibrary {
             .iter()
             .map(|item| {
                 let emitter = item.emitter.as_ref().filter(|e| e.is_physics_emitter)?;
-                let splat = emitter.splat.as_ref().filter(|s| s.width > 0.0)?;
-                // A contact sheet's from the splat's flipbook, where it has one (0x00561157).
-                let (columns, rows) = if splat.flipbook_type != 0 {
-                    (splat.flipbook_columns.max(1) as f32, splat.flipbook_rows.max(1) as f32)
-                } else {
-                    (1.0, 1.0)
-                };
-                let sheet = Some(Vec3::new(columns, rows, columns * rows));
+                let splat = emitter.splat.as_ref()?;
+                // A contact sheet's from the splat's flipbook, where it has a type; else its material's own.
+                let sheet = paragon_core::emitter_update::create_physics_emitter(
+                    splat.width,
+                    splat.flipbook_type,
+                    splat.flipbook_rows,
+                    splat.flipbook_columns,
+                )?
+                .map(|[columns, rows, frames, _]| Vec3::new(columns, rows, frames));
                 match self.material_object(install, definitions, assets, look, &splat.material, sheet, None, false)? {
                     VfxMaterial::Sprite(handle) => Some(handle),
                     _ => None,

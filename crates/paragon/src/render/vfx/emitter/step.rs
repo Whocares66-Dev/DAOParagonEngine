@@ -340,7 +340,7 @@ pub(crate) fn step_emitter(
             random,
         );
         // A mesh particle's roll axis, turned by the emitter's rotation at its birth (`InitRoll` 0x005AC9A0).
-        if !emitter.mesh_particle_model.is_empty() {
+        if crate::render::vfx::emitter::is_mesh_emitter(emitter) {
             let rotation = now.to_scale_rotation_translation().1;
             p.axes.0 = rotation * Vec3::from_array(emitter.mesh_roll_axis);
         }
