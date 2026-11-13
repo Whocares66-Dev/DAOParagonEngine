@@ -1094,4 +1094,38 @@ mod tests {
         assert_eq!(d.entries, entries, "the list is the source");
         assert_eq!(d.custom[2], vec![row(1); 3], "unequal: not resized, not copied");
     }
+
+    /// Three items whose abilities (1, 2, 4) show in tactics with TargetType 1, 2 and 4, and one (7) with all three
+    /// bits; `items` offers those whose TargetType has the target type's bit (0x007AF6C0 over 0x007AC000).
+    fn offered(target: i32) -> Vec<i32> {
+        let tables = Tables::default();
+        let ability = |a: i32| -> AbilityColumns { (4, a, 0, 1, 0) };
+        let party_items = [(10, 1), (20, 2), (40, 4), (70, 7)];
+        Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &[],
+            hero: 0,
+            party_items: &party_items,
+        }
+        .items(target)
+    }
+
+    #[test]
+    fn target_type_self_maps_to_bit_1() {
+        assert_eq!(offered(TARGET_SELF), vec![10, 70]);
+    }
+
+    #[test]
+    fn target_type_enemy_maps_to_bit_4() {
+        assert_eq!(offered(TARGET_ENEMY), vec![40, 70]);
+    }
+
+    #[test]
+    fn any_other_target_type_maps_to_bit_2() {
+        for target in [0, 2, 4, 5, -1, i32::MIN, i32::MAX] {
+            assert_eq!(offered(target), vec![20, 70], "target type {target}");
+        }
+    }
 }
