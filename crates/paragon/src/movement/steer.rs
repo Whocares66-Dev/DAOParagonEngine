@@ -88,11 +88,37 @@ pub fn turns_to_camera(camera: f32, facing: f32) -> bool {
     wrap(camera - facing).abs() > IDLE_TURN
 }
 
+/// `UpdateDirection`'s read (0x00763CD0): the keys' direction `wanted` as the steering takes it, a unit vector where its
+/// length is above [`UNIT_LENGTH`] (`Vector3::Normalized` 0x00451A30), else as it is, with that length. Any key direction
+/// puts the camera rig's trail back to the rigid yaw (rig +0 = 0, +4 = -1.0, 0x00763D89..0x00763D92).
+pub fn read_direction(wanted: Vec2, trail: &mut paragon_core::camera::Trail) -> (Vec2, f32) {
+    if wanted != Vec2::ZERO {
+        trail.clear();
+    }
+    let length = wanted.length();
+    let unit = if length > UNIT_LENGTH { wanted / length } else { wanted };
+    (unit, length)
+}
+
+/// The length above which the steering's direction is made a unit vector (0x00B1CEEC, compared at 0x00763DCE).
+pub const UNIT_LENGTH: f32 = 1e-6;
+
+/// Whether the player turns the camera this frame (0x00763CD0, 0x00763E71..0x00763F0B): the act button (input 14) down
+/// without free look (25) and the mouse's x (input 11's `IntValue`) not 0, or `MoveCameraLeft` (26) or `MoveCameraRight`
+/// (27) down.
+pub fn turning_camera(act: bool, free_look: bool, mouse_x: i32, camera_left: bool, camera_right: bool) -> bool {
+    (act && !free_look && mouse_x != 0) || camera_left || camera_right
+}
+
 /// The latch of the player's camera turning (0x00763CD0, +0x3E), this frame: whether the creature is turned to the camera's
-/// way now. Set while `turning`; once not, cleared, and with the facing `past` 90 degrees either the turn (when the creature
-/// is not `moving`) or the latch set again, to ask next frame (the mover's state +0xB20 not 0). A command the creature holds
-/// is asked by the caller and drops the turn, as 0x0073C600 does: the latch is cleared either way.
-pub fn camera_latch(latch: &mut bool, turning: bool, past: bool, moving: bool) -> bool {
+/// way now. With `GameModeExplore::s_steeringReset` (0x00C371B8) set, the latch cleared and no turn (0x00763E64). Set while
+/// `turning`; once not, cleared, and with the facing `past` 90 degrees either the turn (when the creature is not `moving`
+/// and not `dead`, slot 0x1D0) or the latch set again, to ask next frame (the mover's state +0xB20 not 0).
+pub fn camera_latch(latch: &mut bool, reset: bool, turning: bool, past: bool, moving: bool, dead: bool) -> bool {
+    if reset {
+        *latch = false;
+        return false;
+    }
     if turning {
         *latch = true;
         return false;
@@ -104,7 +130,7 @@ pub fn camera_latch(latch: &mut bool, turning: bool, past: bool, moving: bool) -
         *latch = true;
         return false;
     }
-    true
+    !dead
 }
 
 /// What `PlayerSteering` keeps from frame to frame (`PlayerSteering` +0x10 to +0x38) and its "changed" flag (+0x25), which
@@ -321,48 +347,34 @@ pub(crate) fn drive_leader(
     } else {
         scale(driving, world.0.party_state.run)
     };
-    let length = wanted.length();
-    let unit = if length > 1e-6 { wanted / length } else { Vec2::ZERO };
-    // Any key direction puts the camera rig's trail back to the rigid yaw (`UpdateDirection` 0x00763CD0 clears rig +0 and +4).
-    if wanted != Vec2::ZERO {
-        game.trail.clear();
-    }
+    let (unit, length) = read_direction(wanted, &mut game.trail);
     let direction = ease(kept.direction, unit, time.delta_secs());
     kept.keep_direction(direction, length);
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
     // from the camera's way, the leader turns to it. With `s_steeringReset` set (the first explore enter, for good) the latch
     // is cleared and the function returns before all of that.
     let camera = to_angle(crate::camera::flat_forward(game.yaw()));
-    let turning = (look && !free_look && motion.delta.x.round() != 0.0)
-        || down(NumberedInput::MoveCameraLeft)
-        || down(NumberedInput::MoveCameraRight);
+    let turning = self::turning_camera(
+        look,
+        free_look,
+        motion.delta.x.round() as i32,
+        down(NumberedInput::MoveCameraLeft),
+        down(NumberedInput::MoveCameraRight),
+    );
     // The latch asks the creature's mover state (+0xB20, 0x00763CD0 at its `*(this_00 + 0xb20) == 0` test), nothing else.
     let moving = mover_of(&walker) != paragon_core::drive::Mover::Idle;
     let past = turns_to_camera(camera, walker.facing.to_degrees());
-    let turn = if *steering_reset {
-        *turning_camera = false;
-        false
-    } else {
-        camera_latch(&mut turning_camera, turning, past, moving)
-    };
+    let dead = object.is_some_and(|o| world.0.creature_dead(o.0));
+    let turn = camera_latch(&mut turning_camera, *steering_reset, turning, past, moving, dead);
     if turn {
         match object {
             Some(object) => {
-                // 0x006A22D0 queues the turn only where the creature has no command (0x0073C600).
-                let idle = world
-                    .0
-                    .get(object.0)
-                    .is_some_and(|o| o.current.is_none() && o.commands.is_empty());
-                if idle {
-                    let command = paragon_core::command_turn(paragon_core::mirror_facing(camera));
-                    // Override -1: commands.gda's row 41 (Turn), read through the install's data (QueueCommand 0x0073CD10).
-                    let data = install
-                        .as_ref()
-                        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-                    let mut f = paragon_core::Functions::new(&mut world.0);
-                    f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
-                    paragon_core::queue_new_command(&mut f, object.0, command, -1, false);
-                }
+                let data = install
+                    .as_ref()
+                    .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+                let mut f = paragon_core::Functions::new(&mut world.0);
+                f.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+                turn_to_angle(&mut f, object.0, camera);
             }
             None => walker.turning = Some(camera.to_radians()),
         }
@@ -454,6 +466,37 @@ pub(crate) fn drive_leader(
     }
     if step.ended {
         walker.move_target = None;
+    }
+}
+
+/// `CCCreature::TurnToAngle` (0x006ADE40): the creature turned to the engine angle `angle` (degrees), the way given as
+/// `Vector3::FromAngle` (-sin a, cos a, 0; the `FSINCOS` at 0x006ADE71), which is [`paragon_core::command_turn`] of the
+/// script facing. A turn it already has takes the new way instead of a second one being queued: where the command at the
+/// head of its list (+0x2DC) is not a turn (0x29, 0x006ADEA3), the first queued turn (the list +0x2CC, 0x006ADF35) has its
+/// vector 0 set (`SetVector(0)`, 0x006ADEFF). Where the head is a turn, the exe looks among its sub-actions for a 0x28
+/// (0x006ADED4); a turn runs a 0x2A (`TurnStart` 0x00742200), so none is found and nothing is turned. Else
+/// `QueueTurnCommand` (0x006A22D0): a turn queued (override -1, commands.gda's row 41, `QueueCommand` 0x0073CD10) only where
+/// the creature has no command (`GetCurrentCommandType` 0x0073C600 is 0).
+pub fn turn_to_angle(f: &mut paragon_core::Functions, o: u32, angle: f32) {
+    let command = paragon_core::command_turn(paragon_core::mirror_facing(angle));
+    let way = command.vectors[0];
+    let Some(object) = f.world.get_mut(o) else {
+        return;
+    };
+    let head_turns = object
+        .current
+        .as_ref()
+        .or(object.commands.front())
+        .is_some_and(|c| c.kind == paragon_core::TURN);
+    if !head_turns && let Some(queued) = object.commands.iter_mut().find(|c| c.kind == paragon_core::TURN) {
+        match queued.vectors.first_mut() {
+            Some(v) => *v = way,
+            None => queued.vectors.push(way),
+        }
+        return;
+    }
+    if paragon_core::current_command_type(f.world, o) == 0 {
+        paragon_core::queue_new_command(f, o, command, -1, false);
     }
 }
 
@@ -607,21 +650,254 @@ mod tests {
         assert_eq!(walker.driving(), None);
     }
 
+    /// 0x00763FD7..0x00764008: past 90 degrees with the mover not idle (+0xB20) the latch is set again, and the creature is
+    /// turned once it stands.
     #[test]
     fn the_camera_latch_waits_for_the_creature_to_stand() {
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, false, false, true, true, false));
+        assert!(latch);
+        assert!(camera_latch(&mut latch, false, false, true, false, false));
+        assert!(!latch);
+    }
+
+    /// 0x00763E5B..0x00763E6E: `s_steeringReset` set clears the latch and turns nothing, whatever else holds.
+    #[test]
+    fn the_steering_reset_clears_the_latch_and_turns_nothing() {
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, true, false, true, false, false));
+        assert!(!latch);
         let mut latch = false;
-        assert!(!camera_latch(&mut latch, false, true, false), "no latch, no turn");
-        assert!(!camera_latch(&mut latch, true, true, false));
+        assert!(!camera_latch(&mut latch, true, true, true, false, false));
+        assert!(!latch, "turning does not set it either");
+    }
+
+    /// 0x00763F0D..0x00764008: while the camera is turned the latch is set and nothing is turned.
+    #[test]
+    fn turning_the_camera_sets_the_latch() {
+        let mut latch = false;
+        assert!(!camera_latch(&mut latch, false, true, true, false, false));
         assert!(latch);
-        // Stopped turning while it still moves: the latch stays, and it turns once it stands.
-        assert!(!camera_latch(&mut latch, false, true, true));
+        assert!(!camera_latch(&mut latch, false, true, true, false, false));
         assert!(latch);
-        assert!(camera_latch(&mut latch, false, true, false));
+    }
+
+    /// 0x00763F24: not turning with the latch clear does nothing, past 90 degrees or not.
+    #[test]
+    fn no_latch_no_turn() {
+        let mut latch = false;
+        assert!(!camera_latch(&mut latch, false, false, true, false, false));
         assert!(!latch);
-        // Within 90 degrees: the latch simply ends.
-        camera_latch(&mut latch, true, false, false);
-        assert!(!camera_latch(&mut latch, false, false, true));
+    }
+
+    /// 0x00763F2D, 0x00763FD5: the latch ending clears it; within 90 degrees nothing is turned and it stays cleared.
+    #[test]
+    fn the_latch_ending_within_ninety_degrees_turns_nothing() {
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, false, false, false, false, false));
         assert!(!latch);
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, false, false, false, true, false));
+        assert!(!latch, "a moving creature within 90 degrees does not set it again");
+    }
+
+    /// 0x00763FE0..0x00763FEE: a dead creature (slot 0x1D0) is not turned, and the latch stays cleared.
+    #[test]
+    fn a_dead_creature_is_not_turned() {
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, false, false, true, false, true));
+        assert!(!latch);
+    }
+
+    /// 0x00763E71..0x00763F0B: the act button without free look and a mouse x not 0, or input 26 or 27.
+    #[test]
+    fn the_camera_is_turned_by_the_act_button_and_mouse_or_its_keys() {
+        assert!(turning_camera(true, false, 1, false, false));
+        assert!(turning_camera(true, false, -3, false, false));
+        assert!(!turning_camera(true, false, 0, false, false), "no mouse x");
+        assert!(!turning_camera(true, true, 1, false, false), "free look");
+        assert!(!turning_camera(false, false, 1, false, false), "no act button");
+        assert!(turning_camera(false, true, 0, true, false));
+        assert!(turning_camera(false, true, 0, false, true));
+        assert!(!turning_camera(false, false, 0, false, false));
+    }
+
+    /// 0x00763D89..0x00763D92: a key direction clears the trail (following off, countdown -1); none leaves it.
+    #[test]
+    fn a_key_direction_clears_the_trail() {
+        let on = paragon_core::camera::Trail {
+            following: true,
+            wait: 0.25,
+        };
+        let mut trail = on;
+        read_direction(Vec2::new(0.0, 0.5), &mut trail);
+        assert!(!trail.following);
+        assert_eq!(trail.wait, -1.0);
+        let mut trail = on;
+        read_direction(Vec2::ZERO, &mut trail);
+        assert_eq!(trail, on);
+    }
+
+    /// 0x00763D99..0x00763DF4: the length is kept as read; above 1e-6 the direction is made a unit, at or under it kept.
+    #[test]
+    fn the_direction_is_made_a_unit_above_the_threshold() {
+        let mut trail = paragon_core::camera::Trail::default();
+        let (unit, length) = read_direction(Vec2::new(0.5, 0.5), &mut trail);
+        assert!((length - 0.5f32.hypot(0.5)).abs() < 1e-6);
+        assert!((unit.length() - 1.0).abs() < 1e-6);
+        assert!((unit.x - unit.y).abs() < 1e-6);
+        let (unit, length) = read_direction(Vec2::new(0.0, 0.5), &mut trail);
+        assert_eq!((unit, length), (Vec2::Y, 0.5));
+        let tiny = Vec2::new(0.0, UNIT_LENGTH / 2.0);
+        let (unit, length) = read_direction(tiny, &mut trail);
+        assert_eq!(unit, tiny, "under the threshold, kept as read");
+        assert_eq!(length, UNIT_LENGTH / 2.0);
+        assert_eq!(read_direction(Vec2::ZERO, &mut trail), (Vec2::ZERO, 0.0));
+    }
+
+    /// 0x00763E15..0x00763E31: a direction one float step from the kept one counts as changed (exact compare).
+    #[test]
+    fn a_direction_differing_by_one_float_step_is_a_change() {
+        let mut kept = SteeringKept::default();
+        kept.keep_direction(Vec2::Y, 1.0);
+        kept.changed = false;
+        kept.keep_direction(Vec2::Y, 1.0);
+        assert!(!kept.changed);
+        kept.keep_direction(Vec2::new(0.0, f32::from_bits(1.0f32.to_bits() - 1)), 1.0);
+        assert!(kept.changed);
+    }
+
+    /// 0x00763E2A..0x00763E4E: a length that differs, a NaN included, is a change.
+    #[test]
+    fn a_length_that_differs_or_is_nan_is_a_change() {
+        let mut kept = SteeringKept::default();
+        kept.keep_direction(Vec2::Y, 1.0);
+        kept.changed = false;
+        kept.keep_direction(Vec2::Y, 0.5);
+        assert!(kept.changed);
+        kept.changed = false;
+        kept.keep_direction(Vec2::Y, f32::NAN);
+        assert!(kept.changed);
+        kept.changed = false;
+        kept.keep_direction(Vec2::Y, f32::NAN);
+        assert!(kept.changed, "NaN against NaN differs too");
+    }
+
+    /// 0x00763E31, 0x00763E4E: the flag is only OR-ed: a frame like the last leaves it set.
+    #[test]
+    fn the_changed_flag_is_never_cleared_here() {
+        let mut kept = SteeringKept::default();
+        kept.keep_direction(Vec2::Y, 1.0);
+        assert!(kept.changed);
+        kept.keep_direction(Vec2::Y, 1.0);
+        assert!(kept.changed);
+    }
+
+    /// 0x00763E51..0x00763E54: the direction and length are kept as given each frame.
+    #[test]
+    fn the_direction_and_length_are_kept() {
+        let mut kept = SteeringKept::default();
+        kept.keep_direction(Vec2::X, 0.5);
+        assert_eq!((kept.direction, kept.length), (Vec2::X, 0.5));
+        kept.keep_direction(Vec2::ZERO, 0.0);
+        assert_eq!((kept.direction, kept.length), (Vec2::ZERO, 0.0));
+    }
+
+    /// 0x00763E07: the unit direction is eased from the kept one, at the turn rate, before it is kept.
+    #[test]
+    fn the_direction_is_eased_from_the_kept_one_before_it_is_kept() {
+        let mut kept = SteeringKept::default();
+        kept.keep_direction(Vec2::Y, 1.0);
+        let mut trail = paragon_core::camera::Trail::default();
+        let (unit, length) = read_direction(Vec2::new(1.0, 0.0), &mut trail);
+        let dt = 0.05;
+        let eased = ease(kept.direction, unit, dt);
+        kept.keep_direction(eased, length);
+        assert!((to_angle(kept.direction) + TURN_RATE * dt).abs() < 1e-3);
+        assert_eq!(kept.length, 1.0);
+    }
+
+    /// 0x00763FCA: a NaN angle never turns the creature.
+    #[test]
+    fn a_nan_facing_is_not_past_ninety_degrees() {
+        assert!(!turns_to_camera(0.0, f32::NAN));
+        assert!(!turns_to_camera(f32::NAN, 0.0));
+        assert!(!turns_to_camera(0.0, IDLE_TURN));
+    }
+
+    fn turn_world() -> (paragon_core::World, u32) {
+        let mut w = paragon_core::World::default();
+        let area = w.add(paragon_core::ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(paragon_core::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        (w, c)
+    }
+
+    fn camera_way(angle: f32) -> [f32; 3] {
+        let a = angle.to_radians();
+        [-a.sin(), a.cos(), 0.0]
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    /// 0x006A22D0 from 0x006ADF5F: a creature with no command is given a turn (0x29) to the angle's way (-sin a, cos a, 0).
+    #[test]
+    fn turn_to_angle_queues_a_turn_where_there_is_no_command() {
+        let (mut w, c) = turn_world();
+        let mut f = paragon_core::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, 30.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, paragon_core::TURN);
+        assert!(
+            near(o.commands[0].vectors[0], camera_way(30.0)),
+            "{:?}",
+            o.commands[0].vectors
+        );
+    }
+
+    /// 0x006ADF31..0x006ADEFF: behind a head that is not a turn, a queued turn takes the new way, and nothing is queued.
+    #[test]
+    fn turn_to_angle_re_aims_a_queued_turn() {
+        let (mut w, c) = turn_world();
+        let o = w.get_mut(c).unwrap();
+        o.commands.push_back(paragon_core::CommandData {
+            kind: paragon_core::WAIT,
+            ..Default::default()
+        });
+        o.commands.push_back(paragon_core::command_turn(0.0));
+        let mut f = paragon_core::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, -45.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 2);
+        assert_eq!(o.commands[1].kind, paragon_core::TURN);
+        assert!(near(o.commands[1].vectors[0], camera_way(-45.0)));
+    }
+
+    /// 0x006ADEA3..0x006ADF56 then 0x006A2307: a turn at the head is not re-aimed (its sub-action is 0x2A, not 0x28), and
+    /// with a command at the head no turn is queued.
+    #[test]
+    fn turn_to_angle_leaves_a_turn_at_the_head_and_a_busy_creature() {
+        let (mut w, c) = turn_world();
+        let first = paragon_core::command_turn(0.0);
+        w.get_mut(c).unwrap().commands.push_back(first.clone());
+        let mut f = paragon_core::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, 90.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].vectors, first.vectors);
+
+        let (mut w, c) = turn_world();
+        w.get_mut(c).unwrap().commands.push_back(paragon_core::CommandData {
+            kind: paragon_core::WAIT,
+            ..Default::default()
+        });
+        let mut f = paragon_core::Functions::new(&mut w);
+        turn_to_angle(&mut f, c, 90.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, paragon_core::WAIT);
     }
 
     /// `ApplySteering` asks the drive again on any change of what the steering keeps, a length alone included (the run and walk
