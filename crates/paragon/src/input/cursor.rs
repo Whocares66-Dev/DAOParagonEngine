@@ -128,7 +128,7 @@ const NAMES: [&str; 69] = [
 ];
 
 /// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
-const STANDARD: &str = "standard";
+pub const STANDARD: &str = "standard";
 
 /// The loaded cursors by their lower-case names (Windows' file names are not case-sensitive), and the name last set.
 #[derive(Resource, Default)]
@@ -269,6 +269,13 @@ fn read_cur(b: &[u8]) -> Option<(Vec<u8>, (u32, u32), (u16, u16))> {
 enum Request {
     Name(String),
     Interface,
+}
+
+/// `GUISystem::SetCursor` 0x00523960: the name the platform's set (slot 0x3C, 0x00415490) is given for `name`. The empty
+/// name (0x00ADEF14, compared exactly) is the interface's own cursor, `interface` (`GUISystem` +0x104), passed as it is,
+/// itself empty included; any other name is passed unchanged.
+pub fn set_cursor<'a>(name: &'a str, interface: &'a str) -> &'a str {
+    if name.is_empty() { interface } else { name }
 }
 
 /// The interface's default cursor (`GUISystem` +0x104), as `ScaleformManager::Update` (0x00516760) sets it each frame through
@@ -456,9 +463,8 @@ fn choose(
     let reset = resets.read().map(|_| Request::Name(STANDARD.to_owned()));
     for request in reset.chain(asked).chain(request) {
         let name = match request {
-            Request::Name(name) => name,
-            Request::Interface if over.cursor.is_empty() => STANDARD.to_owned(),
-            Request::Interface => over.cursor.clone(),
+            Request::Name(name) => set_cursor(&name, &over.cursor).to_owned(),
+            Request::Interface => set_cursor("", &over.cursor).to_owned(),
         };
         if name == cursors.current {
             continue;
@@ -536,6 +542,53 @@ mod tests {
 
     fn s(v: &str) -> String {
         v.to_owned()
+    }
+
+    /// `GUISystem::SetCursor` 0x00523960 hands a name that is not empty to the platform's set as it was given (0x005239A6):
+    /// its case and its spaces kept, whatever the interface's own cursor is.
+    #[test]
+    fn set_cursor_0x00523960_passes_a_name_unchanged() {
+        assert_eq!(set_cursor("Hand2", "ibeam"), "Hand2");
+        assert_eq!(set_cursor("pickup_pressed", STANDARD), "pickup_pressed");
+        assert_eq!(set_cursor(" ", "ibeam"), " ");
+        assert_eq!(set_cursor("standard", "Hand"), "standard");
+    }
+
+    /// `GUISystem::SetCursor` 0x00523960: the empty name (0x00ADEF14) is replaced by the interface's own cursor, +0x104
+    /// (0x00523988), whatever that holds.
+    #[test]
+    fn set_cursor_0x00523960_gives_the_empty_name_the_interfaces_cursor() {
+        assert_eq!(set_cursor("", "Hand"), "Hand");
+        assert_eq!(set_cursor("", "ibeam"), "ibeam");
+        assert_eq!(set_cursor("", STANDARD), STANDARD);
+    }
+
+    /// `GUISystem::SetCursor` 0x00523960 passes the interface's cursor as it is: when a movie's `SetCursor` (0x0051C420) left
+    /// it empty, the platform is given the empty name, not "standard".
+    #[test]
+    fn set_cursor_0x00523960_passes_an_empty_interface_cursor_as_empty() {
+        assert_eq!(set_cursor("", ""), "");
+        // The interface's default as `ScaleformManager::Update` makes it from a topmost movie that asked for the empty name.
+        let interface = interface_default(true, None, Some(s("")), false, s(STANDARD));
+        assert_eq!(set_cursor("", &interface), "");
+    }
+
+    /// `GUISystem`'s constructor makes +0x104 "standard" (0x00524379): before the interface sets one, the empty name sets
+    /// "standard".
+    #[test]
+    fn set_cursor_0x00523960_gives_standard_before_the_interface_sets_its_cursor() {
+        let over = crate::ui::hud::PointerOverGui::default();
+        assert_eq!(over.cursor, STANDARD);
+        assert_eq!(set_cursor("", &over.cursor), "standard");
+    }
+
+    /// While dragging, the interface's default is "hand2" (`interface_default`), and the empty name is given it through
+    /// `GUISystem::SetCursor` 0x00523960; a name asked for is not.
+    #[test]
+    fn set_cursor_0x00523960_takes_the_dragging_hand_only_for_the_empty_name() {
+        let interface = interface_default(true, None, Some(s("ibeam")), true, s(STANDARD));
+        assert_eq!(set_cursor("", &interface), "hand2");
+        assert_eq!(set_cursor("invalid_move", &interface), "invalid_move");
     }
 
     /// A movie's own rollover cursor (the quickbar's hand) is what the pointer shows over it: the explore mode asks for the

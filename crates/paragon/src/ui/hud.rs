@@ -59,16 +59,28 @@ impl GuiTaken {
 /// over something of a movie that takes the mouse (`ScaleformManager::MouseOverInterface` 0x00511420, which the pick
 /// asks first, 0x0070EAAC), and the creature a portrait's rollover wrote to `GameModeExplore.GUITargetedPlayer`
 /// (0x00C35FF0, Portrait.as:69-82), 0 and -1 being none. Both stay unset without the `gui` feature.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct PointerOverGui {
     pub over: bool,
     pub targeted_player: Option<u32>,
-    /// The interface's default cursor (`GUISystem` +0x104, set each frame by `ScaleformManager::Update` 0x00516760;
-    /// cursor.rs `interface_default`); empty until the interface has set one, which reads as "standard".
+    /// The interface's default cursor (`GUISystem` +0x104, "standard" from its constructor 0x00524379, set each frame by
+    /// `ScaleformManager::Update` 0x00516760; cursor.rs `interface_default`), which `GUISystem::SetCursor` 0x00523960 passes
+    /// for the empty name as it is.
     pub cursor: String,
     /// The cursors the movies asked for with `SetCursorMessage` since the last frame, in order (`GUISystem::SetCursor` 0x00523960,
     /// reached by the message's handler 0x00523940); an empty name is the interface's own.
     pub asked: Vec<String>,
+}
+
+impl Default for PointerOverGui {
+    fn default() -> Self {
+        Self {
+            over: false,
+            targeted_player: None,
+            cursor: crate::input::cursor::STANDARD.to_owned(),
+            asked: Vec::new(),
+        }
+    }
 }
 
 /// Present when the game's own HUD movies are played: the placeholder below is not drawn.
