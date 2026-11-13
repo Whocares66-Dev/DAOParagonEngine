@@ -464,6 +464,29 @@ impl Options {
         true
     }
 
+    /// `Renderer::SetLowEndHardwareMode` (0x004591C0), which the renderer's start (`StartRenderer` 0x00529D44) calls with
+    /// whether the device lacks the capability it asks for (slot 0xC with 3 on the device's caps, 0x00529D2C): `g_lowEndHardwareMode`
+    /// (0x00C1EB51) takes it, then for a low-end device the detail is 0 (`SetGraphicsDetailLevel(0)`, 0x004591D6) and, the
+    /// client options being there, `VideoOptions.GraphicsDetailLevel` (+0x4F0) is set to 0 and `ForceLowSettings` (+0x500) to 1
+    /// (slot 0x54, 0x004591F3 and 0x00459206); for any other device `ForceLowSettings` is set to 0 (0x0045921F), whatever the
+    /// file said. Here the options are the client options, and the detail the start-up then applies is the option's, so a
+    /// low-end device starts at 0. The flag also makes every later `SetGraphicsDetailLevel` apply 0 (0x00458EBD); Paragon's
+    /// device has the capability (the app's `load` gives false), so that is never the case.
+    pub fn set_low_end_hardware_mode(&mut self, low_end: bool) {
+        /// The level a low-end device is given: the 0 pushed at 0x004591D4 and 0x004591F1.
+        const LOW_END_DETAIL: &str = "0";
+        /// `ForceLowSettings` for a low-end device: the 1 pushed at 0x00459204.
+        const FORCED: &str = "1";
+        /// `ForceLowSettings` for any other device: the 0 pushed at 0x0045921D.
+        const NOT_FORCED: &str = "0";
+        if low_end {
+            self.set("VideoOptions.GraphicsDetailLevel", LOW_END_DETAIL);
+            self.set("VideoOptions.ForceLowSettings", FORCED);
+        } else {
+            self.set("VideoOptions.ForceLowSettings", NOT_FORCED);
+        }
+    }
+
     /// The start-up list (`GameModeMovie::PlayStartupMovies` 0x006DC730, each name by `CClientOptions::GetStartupMovie` 0x006DBFE0):
     /// `[Movies] 0` to `9` as given, a name that is empty or `(UNASSIGNED)` left out, none at all where `DisableIntroMovies` is
     /// set (the byte at +0x530).
@@ -567,6 +590,74 @@ mod tests {
         assert!(o.commit().contains("FirstRun=0"));
         let o = Options::from_texts(Some("[Movies]\nFirstRun=0\n"), None);
         assert!(!o.first_run());
+    }
+
+    /// The options as a file gives them: detail 2, ForceLowSettings 1, shadows on.
+    fn low_end_file() -> Options {
+        Options::from_texts(
+            Some("[VideoOptions]\nGraphicsDetailLevel=2\nForceLowSettings=1\nEnableShadows=1\nTexturePack=1\n"),
+            None,
+        )
+    }
+
+    /// SetLowEndHardwareMode 0x004591C0, a capable device: ForceLowSettings (+0x500) is set to 0 (0x0045921F), whatever the
+    /// file said.
+    #[test]
+    fn a_capable_device_clears_force_low_settings_0x0045921f() {
+        let mut o = low_end_file();
+        o.set_low_end_hardware_mode(false);
+        assert_eq!(o.get(&["VideoOptions", "ForceLowSettings"]).as_deref(), Some("0"));
+    }
+
+    /// SetLowEndHardwareMode 0x004591C0, a capable device: the detail (+0x4F0) is not written on that path (0x0045920A on).
+    #[test]
+    fn a_capable_device_keeps_the_detail_0x0045920a() {
+        let mut o = low_end_file();
+        o.set_low_end_hardware_mode(false);
+        assert_eq!(o.get(&["VideoOptions", "GraphicsDetailLevel"]).as_deref(), Some("2"));
+    }
+
+    /// SetLowEndHardwareMode 0x004591C0, a low-end device: the detail (+0x4F0) is set to 0 (0x004591F3).
+    #[test]
+    fn a_low_end_device_sets_the_detail_to_0_0x004591f3() {
+        let mut o = low_end_file();
+        o.set_low_end_hardware_mode(true);
+        assert_eq!(o.get(&["VideoOptions", "GraphicsDetailLevel"]).as_deref(), Some("0"));
+    }
+
+    /// SetLowEndHardwareMode 0x004591C0, a low-end device: ForceLowSettings (+0x500) is set to 1 (0x00459206), from 0 too.
+    #[test]
+    fn a_low_end_device_sets_force_low_settings_0x00459206() {
+        let mut o = Options::from_texts(Some("[VideoOptions]\nForceLowSettings=0\n"), None);
+        o.set_low_end_hardware_mode(true);
+        assert_eq!(o.get(&["VideoOptions", "ForceLowSettings"]).as_deref(), Some("1"));
+    }
+
+    /// SetLowEndHardwareMode 0x004591C0, a low-end device: the detail applied is 0 (SetGraphicsDetailLevel(0), 0x004591D6), so
+    /// the start-up's shadow maps are at level 0 and off though the file asks for shadows; a capable device keeps the file's.
+    #[test]
+    fn a_low_end_device_starts_at_detail_0_with_no_shadows_0x004591d6() {
+        use crate::shadow_maps::{ShadowMaps, graphics_detail_of};
+        let mut o = low_end_file();
+        o.set_low_end_hardware_mode(true);
+        assert_eq!(graphics_detail_of(&o), 0);
+        assert!(!ShadowMaps::at_start(&o).enabled());
+        let mut o = low_end_file();
+        o.set_low_end_hardware_mode(false);
+        assert_eq!(graphics_detail_of(&o), 2);
+        assert!(ShadowMaps::at_start(&o).enabled());
+    }
+
+    /// SetLowEndHardwareMode 0x004591C0 writes only +0x4F0 and +0x500: the other options keep the file's values.
+    #[test]
+    fn the_low_end_mode_leaves_the_other_options_0x004591c0() {
+        for low_end in [false, true] {
+            let mut o = low_end_file();
+            o.set_low_end_hardware_mode(low_end);
+            assert_eq!(o.get(&["VideoOptions", "EnableShadows"]).as_deref(), Some("1"));
+            assert_eq!(o.get(&["VideoOptions", "TexturePack"]).as_deref(), Some("1"));
+            assert_eq!(o.get(&["GameOptions", "DifficultyLevel"]).as_deref(), Some("1"));
+        }
     }
 
     #[test]

@@ -82,13 +82,16 @@ pub fn game_ini_value(section: &str, key: &str) -> Option<String> {
         .map(|(_, v)| profile_value(&v))
 }
 
-/// The game's file with Paragon's kept changes over it.
+/// The game's file with Paragon's kept changes over it, as the renderer's start leaves them: `SetLowEndHardwareMode`
+/// (0x004591C0, from `StartRenderer` 0x00529D44) with Paragon's device, which has the capability the game asks for.
 pub fn load() -> Options {
     let game = documents()
         .iter()
         .find_map(|r| std::fs::read_to_string(r.join("Settings").join("DragonAge.ini")).ok());
     let own = own_file().and_then(|p| std::fs::read_to_string(p).ok());
-    Options::from_texts(game.as_deref(), own.as_deref())
+    let mut options = Options::from_texts(game.as_deref(), own.as_deref());
+    options.set_low_end_hardware_mode(false);
+    options
 }
 
 /// OK: the values are kept, in Paragon's file (the keys that differ from the game's).
