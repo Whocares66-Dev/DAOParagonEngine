@@ -21,6 +21,9 @@ pub const SHOWN: u32 = 0x1;
 pub const SUPPRESSED: u32 = 0x2;
 /// The object's flag 0x4000: only its Umbra proxy follows it.
 pub const PROXY_ONLY: u32 = 0x4000;
+/// The object's flag 0x80000: new or swapped, which `TakeNewOrSwappedFlag` tests (0x00542A81) and takes off (0x00542A88,
+/// the mask 0xFFF7FFFF).
+pub const NEW_OR_SWAPPED: u32 = 0x8_0000;
 /// A renderable node's own flag word's bit 0x200: hidden (the object's flags 1 and 2 decide it).
 pub const NODE_HIDDEN: u32 = 0x200;
 
@@ -83,6 +86,18 @@ impl ObjectFlags {
         let old = self.0;
         self.0 &= !mask;
         (self.0 != old).then(|| on_flags_changed(old, self.0))
+    }
+
+    /// `GraphicsStructures::Object::TakeNewOrSwappedFlag` (0x00542A70): whether the object is flagged new or swapped, the
+    /// flag taken off by the asking, so that a second asking says no. The word is read through `GetFlags` (0x0054F850)
+    /// and the bit cleared in the word itself (0x00542A88), not through `ClearFlagBits`: `OnFlagsChanged` is not called,
+    /// and no other bit changes.
+    pub fn take_new_or_swapped_flag(&mut self) -> bool {
+        if self.get_flags() & NEW_OR_SWAPPED == 0 {
+            return false;
+        }
+        self.0 &= !NEW_OR_SWAPPED;
+        true
     }
 }
 
@@ -209,6 +224,66 @@ mod tests {
         assert_eq!(f.get_flags(), 0x100 | PROXY_ONLY);
         f.clear_flag_bits(SUPPRESSED);
         assert_eq!(f.get_flags(), 0x100 | PROXY_ONLY);
+    }
+
+    /// An object flagged new or swapped says so (`TakeNewOrSwappedFlag` 0x00542A70: the test at 0x00542A81).
+    #[test]
+    fn take_new_or_swapped_flag_says_yes_when_the_flag_is_set() {
+        let mut f = ObjectFlags(NEW_OR_SWAPPED);
+        assert!(f.take_new_or_swapped_flag());
+        assert_eq!(NEW_OR_SWAPPED, 0x80000);
+    }
+
+    /// The asking takes the flag off: a second asking says no, until the flag is set again (0x00542A88).
+    #[test]
+    fn take_new_or_swapped_flag_consumes_the_flag() {
+        let mut f = ObjectFlags(NEW_OR_SWAPPED);
+        assert!(f.take_new_or_swapped_flag());
+        assert_eq!(f.get_flags(), 0);
+        assert!(!f.take_new_or_swapped_flag());
+        f.set_flag_bits(NEW_OR_SWAPPED);
+        assert!(f.take_new_or_swapped_flag());
+        assert!(!f.take_new_or_swapped_flag());
+    }
+
+    /// An object not flagged says no and its word is left as it was, whatever else is set (0x00542A86 to 0x00542A96).
+    #[test]
+    fn take_new_or_swapped_flag_says_no_and_writes_nothing_when_clear() {
+        let mut f = ObjectFlags(0xFFF7_FFFF);
+        assert!(!f.take_new_or_swapped_flag());
+        assert_eq!(f.get_flags(), 0xFFF7_FFFF);
+        let mut f = ObjectFlags(0);
+        assert!(!f.take_new_or_swapped_flag());
+        assert_eq!(f.get_flags(), 0);
+    }
+
+    /// Only the one bit goes (the mask 0xFFF7FFFF at 0x00542A88): the shown, suppressed and proxy bits beside it stay,
+    /// as do its neighbours 0x40000 and 0x100000.
+    #[test]
+    fn take_new_or_swapped_flag_leaves_every_other_bit() {
+        let others = SHOWN | SUPPRESSED | PROXY_ONLY | 0x4_0000 | 0x10_0000 | 0x8000_0020;
+        let mut f = ObjectFlags(others | NEW_OR_SWAPPED);
+        assert!(f.take_new_or_swapped_flag());
+        assert_eq!(f.get_flags(), others);
+        let mut f = ObjectFlags(0xFFFF_FFFF);
+        assert!(f.take_new_or_swapped_flag());
+        assert_eq!(f.get_flags(), 0xFFF7_FFFF);
+    }
+
+    /// The flag is one of the word `SetFlagBits` (0x00549640) and `ClearFlagBits` (0x00549660) change: set by the one it
+    /// is taken, cleared by the other it is not there to take, and neither asks anything of the nodes or the proxy for it.
+    #[test]
+    fn take_new_or_swapped_flag_reads_the_word_set_and_clear_change() {
+        let mut f = ObjectFlags(SHOWN);
+        let asked = f.set_flag_bits(NEW_OR_SWAPPED);
+        assert_eq!(asked.nodes_hidden, None);
+        assert!(!asked.sync_proxy);
+        assert!(f.take_new_or_swapped_flag());
+        assert_eq!(f.get_flags(), SHOWN);
+        f.set_flag_bits(NEW_OR_SWAPPED);
+        f.clear_flag_bits(NEW_OR_SWAPPED);
+        assert!(!f.take_new_or_swapped_flag());
+        assert_eq!(f.get_flags(), SHOWN);
     }
 
     /// A node is synced with Umbra only when the verdict changes its flag word (0x005489A0).
