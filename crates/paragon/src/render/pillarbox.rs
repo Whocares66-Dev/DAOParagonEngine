@@ -277,16 +277,59 @@ mod tests {
     }
 
     #[test]
-    fn entered_and_left() {
+    fn leaving_gives_the_camera_the_whole_window() {
         let mut p = Pillarbox::default();
+        p.step(true, (2560, 1080));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 1920.0 / 1080.0);
         p.step(false, (2560, 1080));
-        assert_eq!(p.interface((2560, 1080)), (0, (2560, 1080)));
+        assert_eq!(p.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
+    }
+
+    #[test]
+    fn leaving_clears_the_interface_s_rectangle() {
+        let mut p = Pillarbox::default();
         p.step(true, (2560, 1080));
         assert_eq!(p.interface((2560, 1080)), (320, (1920, 1080)));
-        assert!((p.aspect(2560.0 / 1080.0) - 16.0 / 9.0).abs() < 1e-5);
         p.step(false, (2560, 1080));
         assert_eq!(p.interface((2560, 1080)), (0, (2560, 1080)));
-        assert_eq!(p.aspect(2.0), 2.0);
+    }
+
+    #[test]
+    fn the_interface_is_laid_out_over_the_whole_window_from_the_frame_it_is_left() {
+        // The movies' views take `interface` every frame (gui.rs): the first frame out of the mode is the window's.
+        let mut p = Pillarbox::default();
+        p.step(true, (1366, 768));
+        assert_eq!(p.interface((1366, 768)), (1, (1365, 768)));
+        p.step(false, (1366, 768));
+        assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
+        // And stays it while out of the mode.
+        p.step(false, (1366, 768));
+        assert_eq!(p.interface((1366, 768)), (0, (1366, 768)));
+    }
+
+    #[test]
+    fn entering_again_works_the_rectangle_out_afresh() {
+        let mut p = Pillarbox::default();
+        p.step(true, (2560, 1080));
+        p.step(false, (2560, 1080));
+        p.step(false, (3440, 1440));
+        p.step(true, (3440, 1440));
+        assert_eq!(p.interface((3440, 1440)), (440, (2560, 1440)));
+        assert_eq!(p.aspect(3440.0 / 1440.0), 2560.0 / 1440.0);
+    }
+
+    #[test]
+    fn leaving_with_no_pillarbox_on_changes_nothing() {
+        let mut p = Pillarbox::default();
+        p.step(true, (1920, 1080));
+        p.step(false, (1920, 1080));
+        assert_eq!(p.interface((1920, 1080)), (0, (1920, 1080)));
+        assert_eq!(p.aspect(1920.0 / 1080.0), 1920.0 / 1080.0);
+        // Never entered at all.
+        let mut q = Pillarbox::default();
+        q.step(false, (2560, 1080));
+        assert_eq!(q.interface((2560, 1080)), (0, (2560, 1080)));
+        assert_eq!(q.aspect(2560.0 / 1080.0), 2560.0 / 1080.0);
     }
 
     #[test]
