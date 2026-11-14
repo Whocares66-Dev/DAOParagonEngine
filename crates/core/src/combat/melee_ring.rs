@@ -1518,6 +1518,117 @@ mod tests {
         assert!(!in_melee_reach(&f, b, target, Vec2::new(2.0, 0.0)));
     }
 
+    /// `InMeleeReach` (0x006A3D00): with the walker on its place, the centres at most both spaces (0.35 each) and
+    /// `MELEE_REACH` apart, 1.9 m, are in reach; just beyond is not.
+    #[test]
+    fn in_melee_reach_is_both_spaces_and_the_reach_between_centres() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        let near = creature(&mut world, Vec3::new(1.85, 0.0, 0.0));
+        let far = creature(&mut world, Vec3::new(1.95, 0.0, 0.0));
+        let f = crate::world::game::human_spaces(&mut world);
+        let reach = 0.35 + 0.35 + crate::combat::attack::MELEE_REACH;
+        assert!(1.85 < reach && reach < 1.95);
+        assert!(in_melee_reach(&f, near, target, Vec2::new(1.85, 0.0)));
+        assert!(!in_melee_reach(&f, far, target, Vec2::new(1.95, 0.0)));
+    }
+
+    /// `InMeleeReach` (0x006A3D00, dz squared at 0x006A3D5C): the centres' distance is 3D, so height counts.
+    #[test]
+    fn in_melee_reach_measures_the_centres_in_three_dimensions() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        let low = creature(&mut world, Vec3::new(0.0, 0.0, 1.85));
+        let high = creature(&mut world, Vec3::new(0.0, 0.0, 1.95));
+        let f = crate::world::game::human_spaces(&mut world);
+        assert!(in_melee_reach(&f, low, target, Vec2::ZERO));
+        assert!(
+            !in_melee_reach(&f, high, target, Vec2::ZERO),
+            "straight above, but beyond the reach"
+        );
+    }
+
+    /// `InMeleeReach` (0x006A3D00, `PersonalSpaces(walker, this)` at 0x006A3D16): the reach adds both spaces, the walker's
+    /// and the target's.
+    #[test]
+    fn in_melee_reach_adds_the_walkers_and_the_targets_spaces() {
+        /// Fixture: apr_base row 9's `PerSpace` 0.75, every other row's 0.35.
+        struct Large;
+        impl crate::world::game::Data for Large {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(if row == 9 {
+                    0.75
+                } else {
+                    0.35
+                })
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        // 0.35 + 0.35 + 1.2 = 1.9 short of 2.2; with either at 0.75, 2.3 past it.
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        let walker = creature(&mut world, Vec3::new(2.2, 0.0, 0.0));
+        let place = Vec2::new(2.2, 0.0);
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Large);
+            assert!(!in_melee_reach(&f, walker, target, place));
+        }
+        world.get_mut(target).unwrap().appearance = 9;
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Large);
+            assert!(in_melee_reach(&f, walker, target, place), "the target's larger space");
+        }
+        world.get_mut(target).unwrap().appearance = 0;
+        world.get_mut(walker).unwrap().appearance = 9;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Large);
+        assert!(in_melee_reach(&f, walker, target, place), "the walker's larger space");
+    }
+
+    /// `InMeleeReach` (0x006A3D00, `WithinBand` 0x007A3090 at 0x006A3D96, most `MELEE_REACH`, least 0): in reach of the
+    /// target, the walker must also be within 1.2 + 0.05 of its place.
+    #[test]
+    fn in_melee_reach_needs_the_walker_within_the_band_of_its_place() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        let walker = creature(&mut world, Vec3::new(1.5, 0.0, 0.0));
+        let f = crate::world::game::human_spaces(&mut world);
+        assert!(in_melee_reach(&f, walker, target, Vec2::new(1.5, 1.2)));
+        assert!(
+            !in_melee_reach(&f, walker, target, Vec2::new(1.5, 1.3)),
+            "off its place"
+        );
+    }
+
+    /// `InMeleeReach` (0x006A3D00): the band is flat (`WithinBand` 0x007A3090 zeroes z, 0x007A30BD), so a walker above its
+    /// place by more than the band is still on it.
+    #[test]
+    fn in_melee_reach_takes_the_band_on_the_ground() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        // Centres sqrt(1 + 1) = 1.41, in reach; 3D to the place sqrt(1.44 + 1) = 1.56, flat 1.2.
+        let walker = creature(&mut world, Vec3::new(1.0, 0.0, 1.0));
+        let f = crate::world::game::human_spaces(&mut world);
+        assert!(in_melee_reach(&f, walker, target, Vec2::new(1.0, 1.2)));
+    }
+
+    /// `InMeleeReach` (0x006A3D00, FCOMPP and C0 at 0x006A3D80): an unordered (NaN) distance is not in reach.
+    #[test]
+    fn in_melee_reach_is_false_for_a_nan_distance() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        let walker = creature(&mut world, Vec3::new(f32::NAN, 0.0, 0.0));
+        let f = crate::world::game::human_spaces(&mut world);
+        assert!(!in_melee_reach(&f, walker, target, Vec2::ZERO));
+    }
+
     /// A perceived body standing on a place keeps an attacker off it, and takes a claim there away
     /// while the claimant stays the ring's.
     #[test]
