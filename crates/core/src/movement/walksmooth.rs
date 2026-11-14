@@ -593,6 +593,23 @@ mod tests {
         assert_eq!(s.run_end, 2);
     }
 
+    /// 0x00A4CFBF: the upper bound is inclusive: an octile distance exactly TOLERANCE over the length is one chain, and
+    /// a step more bends.
+    #[test]
+    fn tail_collapsible_takes_an_octile_distance_exactly_the_tolerance_over_as_a_chain() {
+        let mut s = small_mover();
+        // A tail past the one point: the length 0, the octile distance from the zero vector to the point TOLERANCE.
+        s.points = pts(&[(TOLERANCE, 0.0)]);
+        s.tail = 1;
+        s.run_end = 5;
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, 0);
+        s.points = pts(&[(f32::from_bits(TOLERANCE.to_bits() + 1), 0.0)]);
+        s.run_end = 5;
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 5);
+    }
+
     /// 0x00A4CFCA: an unordered compare sets C0, so a NaN length bends the tail.
     #[test]
     fn tail_collapsible_answers_true_for_a_nan_length() {
