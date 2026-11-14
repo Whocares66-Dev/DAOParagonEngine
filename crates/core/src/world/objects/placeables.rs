@@ -1350,6 +1350,147 @@ mod placeable_rule_tests {
         assert_eq!(w.interface.open_container_sound.as_deref(), Some("chest_open"));
     }
 
+    /// A host for the labels. A placeable's appearance `a0 * 10 + a1` gives a state controller whose every state offers Action0
+    /// `a0` and Action1 `a1`. placeable_interactions (100): row 1 has StrRef 11 and DisabledStrRef 12; row 2 has string references
+    /// of 0 and its label cells are the column's name and the row; row 3 has no cells at all; row 4 (Destroy) has StrRef 44. A
+    /// string's text is "s" and its id.
+    struct Interactions;
+
+    impl Data for Interactions {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != 100 {
+                return None;
+            }
+            match (row, column) {
+                (1, "StrRef") => Some(11),
+                (1, "DisabledStrRef") => Some(12),
+                (2, _) => Some(0),
+                (4, "StrRef") => Some(44),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 100 && row != 3).then(|| format!("{column}{row}"))
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            Some(format!("s{id}"))
+        }
+        fn placeable_state(&self, appearance: i32, _: i32) -> Option<[i32; 7]> {
+            Some([appearance / 10, 0, 0, appearance % 10, 0, 0, 0])
+        }
+        fn placeable_state_count(&self, _: i32) -> Option<i32> {
+            Some(1)
+        }
+    }
+
+    /// `RefreshActionLabels` on a placeable offering `a0` and `a1`, with or without the rules; its two labels after.
+    fn refresh(w: &mut World, p: u32, data: Option<&dyn Data>, enabled: bool) -> (String, String) {
+        {
+            let mut f = Functions::new(w);
+            f.data = data;
+            f.refresh_action_labels(p, enabled);
+        }
+        let o = w.get(p).unwrap();
+        (o.strings["action_label"].clone(), o.strings["action_label_2"].clone())
+    }
+
+    /// A placeable offering Action0 `a0` and Action1 `a1` in the [`Interactions`] host.
+    fn offering(w: &mut World, a0: i32, a1: i32) -> u32 {
+        let area = w.module();
+        placeable(w, area, a0 * 10 + a1)
+    }
+
+    /// `RefreshActionLabels` (0x0074C760): without the rules (g_rules null, `JZ` 0x0074C79F) nothing is written.
+    #[test]
+    fn refresh_action_labels_0x0074c760_does_nothing_without_the_rules() {
+        let mut w = World::default();
+        let p = offering(&mut w, 1, 1);
+        let o = w.get_mut(p).unwrap();
+        o.strings.insert("action_label", "old".into());
+        o.strings.insert("action_label_2", "old 2".into());
+        assert_eq!(refresh(&mut w, p, None, true), ("old".to_owned(), "old 2".to_owned()));
+    }
+
+    /// `RefreshActionLabels` (0x0074C760): the first label is GetAction(0)'s and the second GetAction(1)'s; an action of 0 leaves
+    /// its label empty (0x0074C7FC, 0x0074C8D0), and both are written whatever they held.
+    #[test]
+    fn refresh_action_labels_0x0074c760_labels_action0_then_action1_and_none_is_empty() {
+        let mut w = World::default();
+        let first = offering(&mut w, 1, 0);
+        assert_eq!(
+            refresh(&mut w, first, Some(&Interactions), true),
+            ("s11".to_owned(), String::new())
+        );
+        let second = offering(&mut w, 0, 1);
+        w.get_mut(second).unwrap().strings.insert("action_label", "old".into());
+        assert_eq!(
+            refresh(&mut w, second, Some(&Interactions), true),
+            (String::new(), "s11".to_owned())
+        );
+    }
+
+    /// `RefreshActionLabels` (0x0074C760): a row with a string reference set is labelled with its text (`LocString::GetText`,
+    /// 0x0074C84E).
+    #[test]
+    fn refresh_action_labels_0x0074c760_a_string_reference_gives_its_text() {
+        let mut w = World::default();
+        let p = offering(&mut w, 1, 1);
+        assert_eq!(
+            refresh(&mut w, p, Some(&Interactions), true),
+            ("s11".to_owned(), "s11".to_owned())
+        );
+    }
+
+    /// `RefreshActionLabels` (0x0074C760): a string reference of 0, or none, gives "?" and the row's Label (0x004C35F0 at
+    /// 0x0074C8A2); a Label cell missing too gives "?" alone.
+    #[test]
+    fn refresh_action_labels_0x0074c760_no_string_reference_gives_a_question_mark_and_the_label() {
+        let mut w = World::default();
+        let p = offering(&mut w, 2, 3);
+        assert_eq!(
+            refresh(&mut w, p, Some(&Interactions), true),
+            ("?Label2".to_owned(), "?".to_owned())
+        );
+    }
+
+    /// `RefreshActionLabels` (0x0074C760): with `enabled` clear the first label reads DisabledStrRef and DisabledLabel (0x0074C817,
+    /// 0x0074C883).
+    #[test]
+    fn refresh_action_labels_0x0074c760_disabled_reads_the_disabled_columns_for_the_first() {
+        let mut w = World::default();
+        let by_strref = offering(&mut w, 1, 0);
+        assert_eq!(refresh(&mut w, by_strref, Some(&Interactions), false).0, "s12");
+        let by_label = offering(&mut w, 2, 0);
+        assert_eq!(
+            refresh(&mut w, by_label, Some(&Interactions), false).0,
+            "?DisabledLabel2"
+        );
+    }
+
+    /// `RefreshActionLabels` (0x0074C760): the second label reads StrRef (0x0074C8F3) and Label (0x0074C947) whatever `enabled` is.
+    #[test]
+    fn refresh_action_labels_0x0074c760_the_second_always_reads_the_enabled_columns() {
+        let mut w = World::default();
+        let by_strref = offering(&mut w, 0, 1);
+        assert_eq!(refresh(&mut w, by_strref, Some(&Interactions), false).1, "s11");
+        let by_label = offering(&mut w, 0, 2);
+        assert_eq!(refresh(&mut w, by_label, Some(&Interactions), false).1, "?Label2");
+    }
+
+    /// `RefreshActionLabels` (0x0074C760) labels GetAction's answers (0x0074C7E3): a Destroy (4) on a plot placeable is no action
+    /// (0x0074C744), so its label is empty; off a plot placeable it is labelled.
+    #[test]
+    fn refresh_action_labels_0x0074c760_a_plot_placeables_destroy_has_no_label() {
+        let mut w = World::default();
+        let p = offering(&mut w, 4, 0);
+        assert_eq!(refresh(&mut w, p, Some(&Interactions), true).0, "s44");
+        w.get_mut(p).unwrap().state.insert("plot", 1);
+        assert_eq!(refresh(&mut w, p, Some(&Interactions), true).0, "");
+    }
+
     /// A drawn placeable to make a body bag of.
     fn bag(w: &mut World) -> u32 {
         let area = w.module();
