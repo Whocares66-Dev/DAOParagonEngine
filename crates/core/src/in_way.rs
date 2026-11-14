@@ -1522,6 +1522,8 @@ mod tests {
         let walker = creature(&mut world, Vec3::ZERO);
         world.get_mut(walker).unwrap().appearance = 1;
         let other = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
+        let tall = member(&mut world, Vec3::new(0.2, 0.5, 0.0));
+        world.get_mut(tall).unwrap().appearance = 2;
         crate::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
@@ -1535,8 +1537,14 @@ mod tests {
             judge(&mut f, walker, at, p, &[one], false, &|_, _| false),
             Verdict::Clear
         );
+        // A member whose BumpLevel (120) is above the walker's (100) blocks and is not pushed (the `JL` at 0x007A3983).
+        assert_eq!(
+            judge(&mut f, walker, at, p, &[tall], false, &|_, _| false),
+            Verdict::Blocked
+        );
         assert!(world.get(one).unwrap().commands.front().is_some());
         assert!(world.get(other).unwrap().commands.is_empty());
+        assert!(world.get(tall).unwrap().commands.is_empty());
     }
 
     /// `HandleCreaturesInTheWay` (0x007A39E1-0x007A39EC): a walker with the party byte pushes a party member that is not
@@ -1607,7 +1615,110 @@ mod tests {
         );
         assert!(f.world.get(one).unwrap().commands.front().is_some());
         assert_eq!(judge(&mut f, hero, at, p, &[two], false, &|_, _| false), Verdict::Clear);
+        // An empty list answers 0 (0x007A391A).
+        assert_eq!(judge(&mut f, hero, at, p, &[], false, &|_, _| false), Verdict::Clear);
         assert!(world.get(two).unwrap().commands.front().is_some());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A3949): a ghost in the list is passed over. A ghost stranger does not block, and an
+    /// idle ghost member, which would be pushed, is not; a stranger after them still blocks.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_a_ghost_in_the_list_neither_blocks_nor_is_pushed() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        let stranger = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
+        let solid = creature(&mut world, Vec3::new(0.0, 0.6, 0.0));
+        for ghost in [one, stranger] {
+            world.get_mut(ghost).unwrap().state.insert("ghost", 1);
+        }
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[stranger, one], false, &|_, _| false),
+            Verdict::Clear
+        );
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[stranger, one, solid], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert!(world.get(one).unwrap().commands.is_empty());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A3985-0x007A39B6): the push is `PushAside` with the entry's place projected on the
+    /// line through the walker's place and the probe; an entry `PushAside` does not push (no safe spot) blocks.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_pushes_from_the_projection_on_the_probes_line_and_a_failed_push_blocks() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.4, 0.3, 0.0));
+        let tables = PushTables {
+            asked: std::cell::Cell::new(None),
+            found: Some(Vec3::new(3.0, 3.0, 0.0)),
+        };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        // The line along x: the member at (0.4, 0.3) projects to (0.4, 0); the ways from it and from the walker are (0, 1)
+        // and (0.8, 0.6), their sum (0.8, 1.6); the spaces 0.2 + 0.5.
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.25, 0.0, 0.0));
+        assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
+        let (spot, _) = tables.asked.get().expect("a safe spot asked for");
+        let l = 0.8f32.hypot(1.6);
+        let want = Vec3::new(0.4 + 0.7 * 0.8 / l, 0.7 * 1.6 / l, 0.0);
+        assert!(
+            (spot.x - want.x).abs() < 1e-5 && (spot.y - want.y).abs() < 1e-5,
+            "{spot:?} {want:?}"
+        );
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.4, 0.3, 0.0));
+        let tables = PushTables {
+            asked: std::cell::Cell::new(None),
+            found: None,
+        };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert!(world.get(one).unwrap().commands.is_empty());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A38CC): the list is `CCArea::CreaturesInTheWay`'s about the probe with a party filter
+    /// of 0, so a creature of no party ahead of a party walker is in it and blocks, and an idle member ahead is pushed.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_judges_the_areas_list_strangers_and_all() {
+        let run = |stranger_too: bool| {
+            let mut world = World::default();
+            // The controlled hero far off; the walker a member, the one ahead of it another.
+            hero_and_member(&mut world, Vec3::new(50.0, 50.0, 0.0));
+            let walker = member(&mut world, Vec3::ZERO);
+            let one = member(&mut world, Vec3::new(0.05, 0.35, 0.0));
+            if stranger_too {
+                creature(&mut world, Vec3::new(-0.05, 0.3, 0.0));
+            }
+            crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+                crate::RoomMask::ALL
+            });
+            let tables = Tables(std::cell::Cell::new(0.0));
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&tables);
+            let mut blocked = Blocked::Clear;
+            let verdict = step(
+                &mut f,
+                walker,
+                Vec3::ZERO,
+                Vec3::new(0.0, 1.0, 0.0),
+                false,
+                false,
+                &mut blocked,
+                &|_, _| false,
+                &|_, _, _| true,
+            );
+            (verdict, world.get(one).unwrap().commands.front().map(|c| c.kind))
+        };
+        assert_eq!(run(false), (Verdict::Clear, Some(MOVE_TO_LOCATION)));
+        assert_eq!(run(true), (Verdict::Blocked, Some(MOVE_TO_LOCATION)));
     }
 
     /// What `ReactToCreatureInTheWay`'s roll path (0x007A3B43-0x007A3B7A) makes of `n` creatures in the way from the
