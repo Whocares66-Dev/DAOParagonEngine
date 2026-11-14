@@ -488,7 +488,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00629B20,Notifications::AddConnectionLostAlert,changed,False,True,b2-1112-203047-10424,0.71,2.5
 0x00629C20,Notifications::AddScreenshotAlert,changed,False,True,b2-1112-203047-10424,1.02,3.0
 0x00629E50,Notifications::HideUberAlert,changed,False,True,b2-1112-203047-10424,1.3,3.2
+0x00629F90,CreatureAbilities::GetInstanceList,changed,False,True,b5-1114-113228-26000,0.85,2.3
+0x0062A300,AbilityInstance::FindInList,changed,False,True,b5-1114-113228-26000,0.86,2.1
+0x0062AA80,CreatureAbilities::CanUseItem,changed,False,True,b5-1114-113228-26000,1.22,3.4
 0x0062ACA0,CreatureAbilities::HasQuickslotFor,changed,False,True,b3-1112-213322-10424,0.88,2.6
+0x0062AF90,CreatureAbilities::FindInstance,changed,False,True,b5-1114-113228-26000,0.94,2.5
 0x0062CD20,GuiAbilityRecords::FindPrereqRoot,changed,True,False,b2-1112-182430-48028,3.67,6.8
 0x0062DB40,AbilityChains::AddNodeRecursive,changed,True,True,b1-1114-113204-26000,2.88,7.9
 0x0062E050,AbilityChains::Build,changed,True,False,b1-1114-113204-26000,5.44,10.4
@@ -538,12 +542,17 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00679FB0,Vector3::Length2D,changed,True,True,b4-1112-195647-49168,0.87,4.0
 0x0067A000,Math::Vector4f::Distance2D,changed,True,False,b4-1112-190824-48028,5.16,10.1
 0x0067A270,KDCreatureNode::LinkSorted,failed,False,True,b4-1112-151136-22880,1.84,3.7
+0x0067A670,CCPlaceable::BlocksSight,changed,True,True,b3-1114-113533-26000,0.95,2.7
 0x0067B430,CCArea::GetRoomById,changed,True,True,b1-1112-143457-41864,1.59,3.1
+0x0067C700,Combat::LineOfSightToPoint,changed,False,True,b3-1114-113533-26000,0.82,2.4
+0x0067C750,Combat::LineOfSight,changed,False,True,b3-1114-113533-26000,2.09,4.2
 0x0067E420,KDCreatureBranch::GetNodeMasks,changed,True,False,b4-1112-151136-22880,10.0,24.3
 0x00682A70,CCArea::ReadAreaFields,cannot,False,False,b2-1113-004446-46964,1.79,2.4
 0x006931E0,TutorialControl::RefreshPopup,changed,True,True,b5-1112-163542-48472,2.18,7.9
 0x00694E20,CCObject::IsAnimationActive,changed,True,True,b2-1114-103741-26000,0.81,2.4
+0x00694E50,CCCreature::AnimationLength,changed,True,False,b5-1114-113228-26000,4.5,7.6
 0x00695180,CCObject::Area,changed,True,False,b6-1114-113346-26000,2.41,4.6
+0x00695320,CCObject::PersonalSpaces,changed,True,False,b3-1114-113533-26000,2.01,3.6
 0x006953D0,CCObject::GetInteractionRadius,changed,True,True,b2-1114-103741-26000,0.59,1.9
 0x006953E0,EffectMatcher::InvalidWordIs,changed,True,True,b1-1114-113204-26000,1.25,2.6
 0x00695400,EffectMatcher::DurationTypeIs,changed,True,True,b1-1114-113204-26000,0.73,1.6
@@ -565,6 +574,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069E300,CreaturePoolRef::SetAvailable,changed,True,True,b2-1112-231527-10424,0.83,3.3
 0x0069E310,CreaturePoolRef::GetAvailable,changed,False,True,b2-1112-231527-10424,0.38,1.7
 0x0069E5B0,CCCreature::OnAttachPointEvent,changed,False,True,b3-1114-101557-26000,1.12,2.7
+0x0069E690,CCCreature::SwingIsMainHand,changed,True,True,b3-1114-113533-26000,3.46,6.4
 0x0069EA50,CCCreature::SetLookAtEnabled,changed,True,True,b3-1114-100225-26000,1.25,2.1
 0x0069EAC0,CCCreature::SetLookAtOffset,changed,True,True,b3-1114-100225-26000,0.67,1.4
 0x0069EAF0,CCCreature::UpdateLookAt,changed,True,True,b3-1114-100225-26000,0.6,1.5

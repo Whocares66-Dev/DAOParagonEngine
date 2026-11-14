@@ -262,7 +262,7 @@ mod tests {
 
     /// The conjure of `Commands::UseAbilityStart` (0x00743F50) over `AnimationLength` (0x00694E50, called at 0x007445F8 and
     /// 0x0074460B): a creature with no model measures its start and loop clips at 0, so its conjure with loops and no
-    /// command time is 0 s (no guessed second each) and with a command time only that time; a conjure clip named but
+    /// command time is 0 s (each clip 0, by 0x00694E5F) and with a command time only that time; a conjure clip named but
     /// missing from the trees counts −1000 ms; a clip of its own counts its length.
     #[test]
     fn animation_length_0x00694e50_measures_the_conjures_clips() {
