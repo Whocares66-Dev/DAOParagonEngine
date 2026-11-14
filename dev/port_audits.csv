@@ -546,6 +546,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064A2D0,ClientAIMaster::Update,changed,True,False,b4-1114-091713-38240,6.33,15.6
 0x0064A630,AIMaster::AddEventNow,changed,False,,b6-1114-122057-26884,0.27,0.8
 0x0064A740,AIMaster::AddEventLater,changed,False,,b6-1114-122057-26884,0.23,0.7
+0x0064A850,AIMaster::EventPending,changed,False,,b3-1114-142254-32464,0.5,1.2
 0x0064A8C0,AIMaster::ProcessEvent,changed,False,,b6-1114-122057-26884,0.8,1.7
 0x0064A9D0,AIMaster::WriteEventQueue,changed,True,,b6-1114-122057-26884,2.8,4.9
 0x0064AAD0,AIMaster::Load,changed,True,,b6-1114-123906-26884,3.65,7.3
@@ -1169,6 +1170,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A46710,Pathfinding::World::CanWalkStraight,changed,True,False,b2-1114-110310-26000,3.24,6.5
 0x00A46760,Pathfinding::World::CanWalkStraightInArea,changed,False,,b1-1114-134149-29620,0.51,1.2
 0x00A46870,Pathfinding::World::GetCellData,changed,True,,b10-1114-135639-32464,1.37,2.5
+0x00A468F0,Pathfinding::World::GetStampRecordSize,changed,True,,b10-1114-141451-32464,0.99,2.8
+0x00A46980,Pathfinding::World::GetCellSize,changed,True,,b10-1114-141451-32464,0.84,1.9
 0x00A469C0,Pathfinding::World::StampCreature,changed,False,,b3-1114-122057-26884,1.0,3.4
 0x00A46CC0,Pathfinding::World::StampPatch,changed,True,,b1-1114-134149-29620,3.2,6.4
 0x00A46FC0,Pathfinding::Grid::CircleClear,changed,True,False,b4-1112-151136-22880,11.16,38.5
@@ -1187,7 +1190,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A4C630,Pathfinding::Pathfinder::AppendCellPath,changed,True,,b7-1114-133710-29620,1.91,4.0
 0x00A4C790,Pathfinding::Pathfinder::Smooth,changed,True,,b7-1114-133710-29620,2.59,6.4
 0x00A4C8A0,Pathfinding::Pathfinder::ComputeTailLength,changed,False,,b7-1114-133710-29620,0.25,1.0
+0x00A52350,Pathfinding::AStarSearch::IsWorse,changed,True,,b10-1114-141451-32464,1.19,3.5
+0x00A52470,Pathfinding::AStarSearch::NodeState,changed,True,,b10-1114-141451-32464,1.04,1.4
 0x00A53340,Pathfinding::AbstractSearch::PushOpenNode,changed,True,False,b3-1114-091713-38240,1.65,4.8
+0x00A533C0,Pathfinding::AbstractSearch::RelaxOpenNode,changed,True,,b10-1114-141451-32464,1.49,3.3
 0x00A53690,Stub::GetDword_0x34,changed,False,True,b3-1112-193415-21452,0.87,2.7
 0x00A55990,GUI::GUIScene::Hide,same,False,,fork-screens,,
 0x00A55A70,GUI::GUIScene::OnNotified,changed,True,False,b2-1112-172229-48472,3.49,10.6
@@ -1256,6 +1262,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A63F40,MovementController::AdvanceAlongPath,cannot,True,True,b1-1112-215330-10424,17.27,14.6
 0x00A64350,MovementController::FollowPath,changed,True,False,b1-1112-215330-10424,18.19,21.8
 0x00A644E0,MovementController::Update,changed,True,,b2-1114-133310-29620,3.41,5.7
+0x00A64950,EffectList::CollectMatchingEffects,changed,False,,b3-1114-142254-32464,0.59,1.6
+0x00A64D10,EffectsHolder::CollectMatchingEffects,changed,False,,b3-1114-142254-32464,0.42,1.0
+0x00A65260,CGameEffect::GetEffectsTableInt,changed,False,,b3-1114-142254-32464,0.6,1.3
+0x00A653A0,CGameEffect::GetIgnoreDeath,changed,False,,b3-1114-142254-32464,0.51,1.2
 0x00A66490,Items::MaskToSlot,changed,False,True,b6-1114-105404-26000,1.0,1.3
 0x00A67BE0,AnimModelLods::ModelFileForLevel,changed,True,False,b6-1113-021730-40724,3.28,7.6
 0x00A6A0B0,MovementAnimController::ComputeMoveFlags,changed,True,False,b1-1112-215330-10424,12.14,17.9

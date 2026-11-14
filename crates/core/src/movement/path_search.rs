@@ -224,7 +224,7 @@ impl EngineHeap {
     /// relaxed, for the caller to note the new parent (0x00A5341C) and g. The key must be open.
     pub fn relax_open_node(&mut self, key: usize, g: f32) -> bool {
         let old = self.items[self.at[key] as usize];
-        if !(g < old.g) {
+        if g.partial_cmp(&old.g) != Some(std::cmp::Ordering::Less) {
             return false;
         }
         let f = (f64::from(old.f) - (f64::from(old.g) - f64::from(g))) as f32;

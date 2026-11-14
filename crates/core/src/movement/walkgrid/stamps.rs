@@ -524,8 +524,6 @@ mod tests {
         g.kind(10, 10) == KIND_LIFTED
     }
 
-    /// Fixture: the test grids' cell, half a metre.
-    const TEST_CELL: f32 = 0.5;
     /// Fixture: a PersonalSpace a little over a human's whose record is the human's 4 bytes (r 0.24 + 1.0: side 5).
     const SAME_RECORD: f32 = 0.4;
     /// Fixture: a PersonalSpace whose record is 5 bytes (r 0.3 + 1.0: side 6, 36 bits).
@@ -534,7 +532,8 @@ mod tests {
     const OGRE: f32 = 1.5;
 
     fn record_of(ps: f32) -> i32 {
-        get_stamp_record_size(at(0.0, 0.0, ps).radius() + RECORD_MARGIN, TEST_CELL)
+        // On a test grid, of half-metre cells.
+        get_stamp_record_size(Some(&open(4)), at(0.0, 0.0, ps).radius() + RECORD_MARGIN)
     }
 
     /// `MovementPath::SetRadius` (0x00A62730): the record asked for is GetStampRecordSize (0x00A468F0, CALL at 0x00A62766) of
