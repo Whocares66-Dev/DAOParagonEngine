@@ -5016,6 +5016,67 @@ mod tests {
         assert_eq!(w.listeners_of(1, 6), vec![10]);
     }
 
+    /// `CCObject::RegisterEventListener` (0x0069B270): with no record for the type, one is made (0x0069B2AF-0x0069B33A) and
+    /// the listener is put on it. Before the registration the type has no listener; after it, the listener is heard.
+    #[test]
+    fn register_event_listener_0x0069b270_a_new_type_hears_its_listener() {
+        let mut w = World::default();
+        assert!(w.listeners_of(1, 5).is_empty());
+        w.listen(1, 10, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![10]);
+    }
+
+    /// `CCObject::RegisterEventListener` (0x0069B270) adds the id to the end of the record's list (0x0069B36D-0x0069B394):
+    /// listeners added after the first follow it in order, whatever their ids.
+    #[test]
+    fn register_event_listener_0x0069b270_appends_in_registration_order() {
+        let mut w = World::default();
+        w.listen(1, 30, 5);
+        w.listen(1, 10, 5);
+        w.listen(1, 20, 5);
+        w.listen(1, 5, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![30, 10, 20, 5]);
+    }
+
+    /// `CCObject::RegisterEventListener` (0x0069B270) does not check for an id already on the record, so the same listener
+    /// registered twice for a type is listed twice.
+    #[test]
+    fn register_event_listener_0x0069b270_twice_lists_the_listener_twice() {
+        let mut w = World::default();
+        w.listen(1, 10, 5);
+        w.listen(1, 10, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![10, 10]);
+    }
+
+    /// `CCObject::RegisterEventListener` (0x0069B270): every type has its own record (the type is stored at 0x0069B2DE),
+    /// so registering for one type leaves the other types' lists as they were. That holds whether the new type sorts
+    /// before or after the existing ones (the insert at 0x0069B32C, the push at 0x0069B33A).
+    #[test]
+    fn register_event_listener_0x0069b270_leaves_other_types_alone() {
+        let mut w = World::default();
+        w.listen(1, 10, 5);
+        w.listen(1, 20, 9);
+        w.listen(1, 30, 2);
+        w.listen(1, 40, 7);
+        assert_eq!(w.listeners_of(1, 5), vec![10]);
+        assert_eq!(w.listeners_of(1, 9), vec![20]);
+        assert_eq!(w.listeners_of(1, 2), vec![30]);
+        assert_eq!(w.listeners_of(1, 7), vec![40]);
+        assert!(w.listeners_of(1, 6).is_empty());
+    }
+
+    /// `CCObject::RegisterEventListener` (0x0069B270) writes to the target's own records (+0x298), so another target has no
+    /// listener of that type.
+    #[test]
+    fn register_event_listener_0x0069b270_is_the_targets_own() {
+        let mut w = World::default();
+        w.listen(1, 10, 5);
+        w.listen(2, 20, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![10]);
+        assert_eq!(w.listeners_of(2, 5), vec![20]);
+        assert!(w.listeners_of(3, 5).is_empty());
+    }
+
     /// `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with the world timer's frame delta only when it
     /// is above 0 (`FCOM` against 0, `TEST AH, 0x41` / `JNZ` at 0x0064A4D2-0x0064A4DB): the delta itself is handed on, and a
     /// delta of 0, a negative one or a NaN gives no update.
