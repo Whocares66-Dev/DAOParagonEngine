@@ -673,17 +673,28 @@ mod animation_tests {
         assert_eq!(w.look_resumes, [c]);
     }
 
-    /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at is resumed after every play
-    /// that is not queued; an object that is no creature takes only the byte cleared (`CCObject`'s own slot).
+    /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at
+    /// is resumed after every play that is not queued, once for each play.
     #[test]
     fn ccreature_clear_byte_0x250_resumes_the_look_at_at_every_play() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let rows = Rows(vec![(7, 0, 0, 0), (8, 0, 0, 0)]);
+        play_row(&mut w, &rows, c, 7, -1.0);
+        assert_eq!(w.look_resumes, [c]);
+        play_row(&mut w, &rows, c, 8, -1.0);
+        assert_eq!(w.look_resumes, [c, c]);
+    }
+
+    /// 0x00695970 (`CCObject::ClearByte_0x250`, the slot 0x114 of an object that is no creature): only the byte is cleared, so a
+    /// play on such an object resumes no look-at.
+    #[test]
+    fn ccobject_clear_byte_0x250_resumes_no_look_at() {
+        let (mut w, area) = world();
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         let rows = Rows(vec![(7, 0, 0, 0)]);
-        play_row(&mut w, &rows, c, 7, -1.0);
-        play_row(&mut w, &rows, door, 7, -1.0);
-        assert_eq!(w.look_resumes, [c]);
+        assert!(play_row(&mut w, &rows, door, 7, -1.0).is_some());
+        assert!(w.look_resumes.is_empty());
     }
 
     /// 0x00697C90 (`UpdateMovement`'s request queues, which a play of a bit-2 row feeds): a request is started at the base once, a
