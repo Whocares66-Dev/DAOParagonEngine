@@ -1598,12 +1598,16 @@ impl WalkGrid {
         (parent >= 0).then_some((block, parent as u8))
     }
 
-    /// A first-level block's parent block (`MapAbstraction::ParentBlock` 0x00A49D10): none on a grid of one level.
+    /// A first-level block's parent block (`MapAbstraction::ParentBlock` 0x00A49D10): none on a grid of one level (the
+    /// block records only the first level's, 0x00A49D23-0x00A49D2C). Else (column / 2) + ((columns + 1) / 2) * (row / 2)
+    /// (0x00A49D34-0x00A49D63), the column and row the block's in the first level and the width the first level's
+    /// columns halved rounding up, not read from the second level; each halving truncates.
     fn parent_block(&self, block: u32) -> Option<u32> {
-        let (first, second) = (self.levels.first()?, self.levels.get(1)?);
+        let [first, _, ..] = self.levels.as_slice() else {
+            return None;
+        };
         let (column, row) = (block as i32 % first.columns, block as i32 / first.columns);
-        // (col >> 1) + ((columns + 1) / 2) * (row >> 1) (0x00A49D34-0x00A49D63): the second level's columns.
-        Some(((column >> 1) + second.columns * (row >> 1)) as u32)
+        Some((column / 2 + (first.columns + 1) / 2 * (row / 2)) as u32)
     }
 
     /// `MapAbstractionSearchEnvironment::SetRouteMask` (0x00A464D0): a word for each super block, the bit
@@ -6543,6 +6547,73 @@ pub(crate) mod tests {
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0), (4, 0), (5, 0)]);
         let mask = HashMap::from([(1, 1)]);
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(2, 0), (3, 0), (6, 0)]);
+    }
+
+    /// A grid whose first level is `columns` by `rows` blocks, each with one entrance of parent byte 0, block 0's having
+    /// an edge to every block's in order; with a second level `second_columns` wide when `second_columns` is some. The
+    /// first-level blocks `ParentBlock` (0x00A49D10) puts under `parent`, read through `GetSuccessors` (0x00A45F20): with
+    /// the route mask holding bit 0 for `parent` alone, a neighbour is kept exactly when its parent block is `parent`.
+    fn children_of(columns: i32, rows: i32, second_columns: Option<i32>, parent: u32) -> Vec<u32> {
+        let mut g = make(vec![0u8; 256], 16);
+        let count = (columns * rows) as u32;
+        let entrance = |edges: Vec<(u32, u8)>| Entrance {
+            column: 1,
+            row: 1,
+            edges,
+            parent: 0,
+        };
+        let mut first: Vec<Vec<Entrance>> = (0..count).map(|_| vec![entrance(Vec::new())]).collect();
+        first[0][0].edges = (0..count).map(|b| (b, 0)).collect();
+        let mut levels = vec![GridLevel {
+            block_cells: 4,
+            columns,
+            rows,
+            blocks: first,
+        }];
+        if let Some(second_columns) = second_columns {
+            levels.push(GridLevel {
+                block_cells: 8,
+                columns: second_columns,
+                rows: (rows + 1) / 2,
+                blocks: Vec::new(),
+            });
+        }
+        g.levels = Arc::new(levels);
+        let mask = HashMap::from([(parent, 1)]);
+        g.get_successors((0, 0), Some(&mask))
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect()
+    }
+
+    /// 0x00A49D10-0x00A49D31: on a grid of one level there is no parent block, and `GetSuccessors` keeps every
+    /// neighbour whatever the mask; with a second level the same mask, a word for no other block, drops those it
+    /// does not name.
+    #[test]
+    fn parent_block_0x00a49d10_one_level_has_no_parent() {
+        assert_eq!(children_of(4, 2, None, 99), (0..8).collect::<Vec<u32>>());
+        assert_eq!(children_of(4, 2, Some(2), 99), Vec::<u32>::new());
+    }
+
+    /// 0x00A49D34-0x00A49D63: column / 2 + ((columns + 1) / 2) * (row / 2), the 2 by 2 blocks at an even column and
+    /// row under one parent.
+    #[test]
+    fn parent_block_0x00a49d10_two_by_two_blocks_share_a_parent() {
+        assert_eq!(children_of(4, 4, Some(2), 0), vec![0, 1, 4, 5]);
+        assert_eq!(children_of(4, 4, Some(2), 1), vec![2, 3, 6, 7]);
+        assert_eq!(children_of(4, 4, Some(2), 2), vec![8, 9, 12, 13]);
+        assert_eq!(children_of(4, 4, Some(2), 3), vec![10, 11, 14, 15]);
+    }
+
+    /// 0x00A49D44-0x00A49D53: the parents' width is the first level's columns halved rounding up, (3 + 1) / 2 = 2, not
+    /// the second level's own count (here 1): the odd last column is a parent column alone, and the next pair of rows'
+    /// parents follow on from it.
+    #[test]
+    fn parent_block_0x00a49d10_width_is_the_first_levels_columns_halved_up() {
+        assert_eq!(children_of(3, 4, Some(1), 0), vec![0, 1, 3, 4]);
+        assert_eq!(children_of(3, 4, Some(1), 1), vec![2, 5]);
+        assert_eq!(children_of(3, 4, Some(1), 2), vec![6, 7, 9, 10]);
+        assert_eq!(children_of(3, 4, Some(1), 3), vec![8, 11]);
     }
 
     /// 0x00A45F20 appends the kept neighbours in the order of the edges, the dropped ones leaving no gap.
