@@ -59,6 +59,8 @@ restart() {  # <why>
     fi
     touch "$PORT_LOG.restart"
     echo "=== RESTART $(date +%H:%M) ===" >> "$PORT_LOG"
+    # The run reads its pair count from this file between batches (port.py PAIRS_FILE): written, a change needs no restart.
+    echo "$PORT_PAIRS" > "$LOGS/port-pairs.txt"
     (cd "$REPO" && python tools/chain/port.py run --pairs "$PORT_PAIRS" $(cat "$PORT_RUN_LIST") >> "$PORT_LOG" 2>&1 &)
     say "restarted on $(git -C "$REPO" log -1 --format=%h)"
 }

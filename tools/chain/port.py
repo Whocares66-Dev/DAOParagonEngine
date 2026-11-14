@@ -882,6 +882,23 @@ def pair_path(k):
     return os.path.join(RECORDS, "pair-%d.json" % k)
 
 
+# The pairs at work, read between batches from a file beside the queue, so the count changes without a restart (the
+# 6-to-9 change of 2026-11-14 restarted the run and redid six agent calls in flight). `--pairs` is the start value,
+# written there when the file is missing. A pair above the count finishes its batch and takes no other.
+PAIRS_FILE = os.path.join(os.path.dirname(GATE_QUEUE), "port-pairs.txt")
+MAX_PAIRS = 16  # the pool's threads: the most pairs the file may ask for
+
+
+def pairs_now(start):
+    """The pair count the file holds (written with `start` when missing or unreadable), at most MAX_PAIRS."""
+    try:
+        return max(1, min(MAX_PAIRS, int(open(PAIRS_FILE, encoding="utf-8").read().strip())))
+    except (OSError, ValueError):
+        with open(PAIRS_FILE, "w", encoding="utf-8") as f:
+            f.write("%d\n" % start)
+        return max(1, min(MAX_PAIRS, start))
+
+
 def write_record(st, addr, wa, ra, rb, final):
     """A function's record, written as soon as its outcome is known."""
     judged = st["judged"].get(addr)
@@ -1029,7 +1046,7 @@ def cmd_run(a):
     # A pair with a saved state goes on with its own batch, from the commit that batch began at; the rest of the
     # functions (those with no record and in no saved batch) are batched afresh.
     os.makedirs(RECORDS, exist_ok=True)
-    begun = {k: json.load(open(pair_path(k), encoding="utf-8")) for k in range(1, a.pairs + 1) if os.path.exists(pair_path(k))}
+    begun = {k: json.load(open(pair_path(k), encoding="utf-8")) for k in range(1, MAX_PAIRS + 1) if os.path.exists(pair_path(k))}
     base()
     home = {}
 
@@ -1059,8 +1076,8 @@ def cmd_run(a):
                 batches[-1] += piece
             else:
                 batches.append(piece)
-    with concurrent.futures.ThreadPoolExecutor(a.pairs) as pool:
-        free = list(range(1, a.pairs + 1))
+    with concurrent.futures.ThreadPoolExecutor(MAX_PAIRS) as pool:
+        free = []
         running, broke, after = {}, [], {}
         while batches or begun or running:
             spent = sum((record(x) or {}).get("cost", 0) for x in a.addr)
@@ -1068,9 +1085,17 @@ def cmd_run(a):
                 STOP.append("the budget of $%.0f is spent ($%.2f)" % (a.budget, spent))
             if STOP:
                 batches, begun = [], {}
+            # The count read again: new pairs join the free ones; a free pair above it takes no new batch, but a saved
+            # batch of its own still goes on.
+            n = pairs_now(a.pairs)
+            at_work = {k for k, _ in running.values()}
+            free += [k for k in range(1, n + 1) if k not in free and k not in at_work]
+            free += [k for k in begun if k not in free and k not in at_work]
             for k in sorted(free):
                 if k in begun:
                     addrs, start = begun.pop(k)["functions"], None  # its saved state has where it began
+                elif k > n:
+                    continue
                 elif not any(j in begun for j in free):
                     addrs, start = take(batches, set().union(*(fs for _, fs in running.values())), after, files)
                     if not addrs:
@@ -1081,7 +1106,8 @@ def cmd_run(a):
                 running[pool.submit(run_batch, addrs, k, a.model, a.judge, start)] = (k, files(addrs))
             if not running:
                 break
-            done, _ = concurrent.futures.wait(running, return_when=concurrent.futures.FIRST_COMPLETED)
+            # A minute at most, so a raised count starts its new pairs while every batch is still at work.
+            done, _ = concurrent.futures.wait(running, timeout=60, return_when=concurrent.futures.FIRST_COMPLETED)
             for f in done:
                 k, fs = running.pop(f)
                 free.append(k)

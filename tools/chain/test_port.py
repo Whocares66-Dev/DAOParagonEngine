@@ -1,6 +1,7 @@
 """Tests of port.py's and packet.py's own rules: where a Rust file's tests begin, which fn holds a citation, and which
 answers are sent back."""
 import argparse
+import concurrent.futures
 import os
 import tempfile
 import threading
@@ -373,7 +374,8 @@ class Rules(unittest.TestCase):
             return "end of " + addrs[-1]
 
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, RECORDS=d, BASE=["base"], run_batch=run_batch, home_file=lambda addr, repo: home[addr],
+                port, RECORDS=d, PAIRS_FILE=os.path.join(d, "pairs.txt"), BASE=["base"], run_batch=run_batch,
+                home_file=lambda addr, repo: home[addr],
                 sh=lambda *cmd, **kw: (0, "")):
             port.cmd_run(argparse.Namespace(addr=sorted(home, reverse=True), pairs=3, batch=2, model="m", judge="j", budget=None))
         self.assertEqual(shared, [])
@@ -394,11 +396,92 @@ class Rules(unittest.TestCase):
             return "end of " + addrs[-1]
 
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, RECORDS=d, BASE=["base"], run_batch=run_batch, home_file=lambda addr, repo: home[addr],
+                port, RECORDS=d, PAIRS_FILE=os.path.join(d, "pairs.txt"), BASE=["base"], run_batch=run_batch,
+                home_file=lambda addr, repo: home[addr],
                 sh=lambda *cmd, **kw: (0, "")):
             port.cmd_run(argparse.Namespace(addr=["0x00000001", "0x00000002", "0x00000003"], pairs=1, batch=2,
                                             model="m", judge="j", budget=None))
         self.assertEqual(began, [["0x00000001", "0x00000003"], ["0x00000002"]])
+
+
+    def test_the_pair_count_is_read_again_between_batches(self):
+        """Raised, more pairs start at the next free moment; lowered, a pair above it finishes its batch and takes no
+        other (the 6-to-9 change of 2026-11-14 restarted the run)."""
+        home = {"0x%08X" % i: "crates/core/src/f%d.rs" % i for i in range(1, 9)}
+        started, at_once, lock = [], [], threading.Lock()
+        working = []
+
+        def run_batch(addrs, k, model, judge, start):
+            with lock:
+                working.append(k)
+                started.append(k)
+                at_once.append(len(working))
+            time.sleep(0.05)
+            with lock:
+                working.remove(k)
+            return "end of " + addrs[-1]
+
+        with tempfile.TemporaryDirectory() as d:
+            pairs = os.path.join(d, "pairs.txt")
+            with open(pairs, "w", encoding="utf-8") as f:
+                f.write("1\n")
+            real_wait = concurrent.futures.wait
+            calls = []
+
+            def wait(fs, timeout=None, return_when=None):
+                calls.append(1)
+                if len(calls) == 2:  # after the first batch began: the count raised to 3
+                    with open(pairs, "w", encoding="utf-8") as f:
+                        f.write("3\n")
+                return real_wait(fs, timeout=timeout, return_when=return_when)
+
+            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch,
+                                     home_file=lambda addr, repo: home[addr], sh=lambda *cmd, **kw: (0, "")), \
+                    mock.patch.object(port.concurrent.futures, "wait", wait):
+                port.cmd_run(argparse.Namespace(addr=sorted(home), pairs=1, batch=1, model="m", judge="j", budget=None))
+        self.assertEqual(started[0], 1)
+        self.assertEqual(max(started), 3, "pairs 2 and 3 joined once the count was raised")
+        self.assertLessEqual(max(at_once), 3)
+
+    def test_a_lowered_count_lets_the_extra_pairs_finish_and_take_no_other(self):
+        home = {"0x%08X" % i: "crates/core/src/f%d.rs" % i for i in range(1, 9)}
+        started, lock = [], threading.Lock()
+
+        def run_batch(addrs, k, model, judge, start):
+            with lock:
+                started.append(k)
+            time.sleep(0.05)
+            return "end of " + addrs[-1]
+
+        with tempfile.TemporaryDirectory() as d:
+            pairs = os.path.join(d, "pairs.txt")
+            with open(pairs, "w", encoding="utf-8") as f:
+                f.write("3\n")
+            real_wait = concurrent.futures.wait
+            calls = []
+
+            def wait(fs, timeout=None, return_when=None):
+                calls.append(1)
+                if len(calls) == 1:  # three batches at work: the count lowered to 1
+                    with open(pairs, "w", encoding="utf-8") as f:
+                        f.write("1\n")
+                return real_wait(fs, timeout=timeout, return_when=return_when)
+
+            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch,
+                                     home_file=lambda addr, repo: home[addr], sh=lambda *cmd, **kw: (0, "")), \
+                    mock.patch.object(port.concurrent.futures, "wait", wait):
+                port.cmd_run(argparse.Namespace(addr=sorted(home), pairs=3, batch=1, model="m", judge="j", budget=None))
+        self.assertEqual(sorted(started[:3]), [1, 2, 3], "three at work before the change")
+        self.assertEqual(set(started[3:]), {1}, "after it, only pair 1 takes batches")
+        self.assertEqual(len(started), 8, "every batch still ran")
+
+    def test_a_missing_pairs_file_takes_the_start_value(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "PAIRS_FILE", os.path.join(d, "p.txt")):
+            self.assertEqual(port.pairs_now(6), 6)
+            self.assertEqual(open(port.PAIRS_FILE, encoding="utf-8").read().strip(), "6")
+            with open(port.PAIRS_FILE, "w", encoding="utf-8") as f:
+                f.write("40")
+            self.assertEqual(port.pairs_now(6), port.MAX_PAIRS)
 
 
 NL = chr(10)
