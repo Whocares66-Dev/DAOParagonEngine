@@ -91,8 +91,16 @@ class Mcp(unittest.TestCase):
             path = drive.port.mcp_config(["ghilana"], os.path.join(d, "x.mcp.json"))
             self.assertEqual(list(json.load(open(path, encoding="utf-8"))["mcpServers"]), ["ghilana"])
 
-    def test_the_issue_kind_reads_the_game_through_ghilana(self):
-        self.assertEqual(drive.kind("issue")["mcp"], ["ghilana"])
+    def test_the_issue_kind_reads_the_game_through_ghilana_and_the_exe_through_ghidras_read_tools_alone(self):
+        allowed = drive.port.mcp_allowed(drive.kind("issue")["mcp"])
+        self.assertIn("mcp__ghilana", allowed)
+        self.assertIn("mcp__ghidra-dao__get_code", allowed)
+        self.assertFalse([a for a in allowed if a.startswith("mcp__ghidra-dao") and ("rename" in a or "patch" in a or a == "mcp__ghidra-dao")])
+
+    def test_a_tool_entry_brings_its_server_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = drive.port.mcp_config(["ghidra-dao/get_code", "ghidra-dao/xrefs"], os.path.join(d, "x.mcp.json"))
+            self.assertEqual(list(json.load(open(path, encoding="utf-8"))["mcpServers"]), ["ghidra-dao"])
 
 
 class Bash(unittest.TestCase):

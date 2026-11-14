@@ -220,8 +220,15 @@ def cut_short(last, tail):
     return None
 
 
-def mcp_config(servers, path):
-    """The project's .mcp.json cut to `servers`, written to `path`: the path."""
+def mcp_allowed(entries):
+    """A kind's `mcp` entries as allowed tools: "server" allows all its tools, "server/tool" that one alone (the Ghidra
+    server's read tools without its renames and patches, whose one writer is addr-lib-agent)."""
+    return ["mcp__" + e.replace("/", "__") for e in entries or []]
+
+
+def mcp_config(entries, path):
+    """The project's .mcp.json cut to the servers `entries` name ("server" or "server/tool"), written to `path`: the path."""
+    servers = dict.fromkeys(e.split("/")[0] for e in entries)
     every = json.load(open(os.path.join(REPO, ".mcp.json"), encoding="utf-8"))["mcpServers"]
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"mcpServers": {s: every[s] for s in servers}}, f)
@@ -245,7 +252,7 @@ def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA, effort=None, t
            *([] if mcp else ["--safe-mode"]), "--tools", "Read,Edit,Write,Grep,Glob,Bash",
            *(["--mcp-config", mcp_config(mcp, log[:-6] + ".mcp.json")] if mcp else []),
            *(["--resume", session] if session else []),
-           "--allowedTools", *(tools or TOOLS), *("mcp__" + s for s in mcp or []), "--add-dir", os.path.join(pk.CACHE, "facts")]
+           "--allowedTools", *(tools or TOOLS), *mcp_allowed(mcp), "--add-dir", os.path.join(pk.CACHE, "facts")]
     with open(log, "w", encoding="utf-8") as out:
         try:
             rc = subprocess.run(cmd, input=prompt, stdout=out, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=wt,
