@@ -2252,41 +2252,62 @@ impl Host for Hook {
                 });
                 Some(ExternalValue::Number(rows).into())
             }
-            // "<table> <row> <column name>", and the by-index forms "<table> <row index> <column index or name>"
-            // (`Get2DAValueByColumnName` 0x00521320, `ByIndex` 0x005215D0, `ByRowIndexColumnHash` 0x00520F80,
-            // `ByRowIndexColumnName` 0x00521120, `GetM2DAValueByIndex` 0x00520870, each through `Gui_Get2DACellAsString` 0x0051C580).
-            // The cell is written by its column's type ([`cell_as_string`]).
+            // "<table> <row> <column>" as core reads each form (`gui_fs_command_cell_ask`: `Get2DAValueByColumnName` 0x00521320,
+            // `ByRowIndexColumnName` 0x00521120, `ByRowIndexColumnHash` 0x00520F80, `GetM2DAValueByIndex` 0x00520870). The
+            // cell is written by its column's type ([`cell_as_string`]); a table, row or column not found answers the empty
+            // string (type 5 always: 0x005210B4), the M2DA form null (type 1, preset at 0x00520945).
             "Get2DAValueByColumnName"
-            | "Get2DAValueByIndex"
             | "Get2DAValueByRowIndexColumnHash"
             | "Get2DAValueByRowIndexColumnName"
             | "GetM2DAValueByIndex" => {
+                let ask = paragon_core::gui_fs_command_cell_ask(name, args)?;
+                let found = (|| {
+                    let row = if ask.row_is_index {
+                        *self
+                            .install
+                            .worksheet_rows(ask.table)
+                            .ok()?
+                            .get(usize::try_from(ask.row).ok()?)?
+                    } else {
+                        ask.row
+                    };
+                    let hash = match ask.column {
+                        paragon_core::CellColumn::Name(name) => daolib_sys::gda_column_hash(name),
+                        paragon_core::CellColumn::Hash(hash) => hash,
+                    };
+                    let cell = self.install.worksheet_cell_hashed(ask.table, row, hash).ok()?;
+                    cell_as_string(&self.install, ask.table, row, hash, &cell, ask.typed)
+                })();
+                let missing = if ask.typed {
+                    ExternalValue::Null
+                } else {
+                    ExternalValue::String(String::new())
+                };
+                Some(found.unwrap_or(missing).into())
+            }
+            // "<table> <row index> <column index or name>" (`Get2DAValueByIndex` 0x005215D0, through
+            // `Gui_Get2DACellAsString` 0x0051C580). The cell is written by its column's type ([`cell_as_string`]).
+            "Get2DAValueByIndex" => {
                 let mut p = args.split_whitespace();
                 let table: i32 = p.next()?.parse().ok()?;
                 let row: i64 = p.next()?.parse().ok()?;
                 let column = p.next()?;
-                let by_index = name != "Get2DAValueByColumnName";
-                let row = if by_index {
-                    *self
-                        .install
-                        .worksheet_rows(table)
-                        .ok()?
-                        .get(usize::try_from(row).ok()?)? as i64
-                } else {
-                    row
-                };
-                let hash = match (name, column.parse::<i64>()) {
-                    ("Get2DAValueByIndex" | "GetM2DAValueByIndex", Ok(i)) => *self
+                let row = *self
+                    .install
+                    .worksheet_rows(table)
+                    .ok()?
+                    .get(usize::try_from(row).ok()?)?;
+                let hash = match column.parse::<i64>() {
+                    Ok(i) => *self
                         .install
                         .worksheet_columns(table)
                         .ok()?
                         .get(usize::try_from(i).ok()?)?,
-                    (_, Ok(hash)) => hash as u32,
-                    _ => daolib_sys::gda_column_hash(column),
+                    Err(_) => daolib_sys::gda_column_hash(column),
                 };
-                let cell = self.install.worksheet_cell_hashed(table, row as i32, hash).ok()?;
+                let cell = self.install.worksheet_cell_hashed(table, row, hash).ok()?;
                 // The exe's call of `Gui_Get2DACellAsString` (from `Get2DAValueByIndex`).
-                let text = cell_as_string(&self.install, table, row as i32, hash, &cell, name.starts_with("GetM")); // 0x005216CC
+                let text = cell_as_string(&self.install, table, row, hash, &cell, false); // 0x005216CC
                 Some(text?.into())
             }
             // "<table> <row> <column hash>": a cell of the table (a worksheet), its text; the numbers as the game writes them

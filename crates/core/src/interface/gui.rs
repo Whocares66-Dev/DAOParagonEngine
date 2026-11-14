@@ -273,6 +273,91 @@ pub fn gui_fs_command_get_item_stat(world: &crate::world::World, data: &dyn crat
     Some(crate::items::stat_of(data, i.base_item, i.material, stat as i32))
 }
 
+/// A data table's column as a 2DA fscommand names it: a name the host hashes as the table's columns are hashed (the name
+/// lowercased, `String::ToLowerAscii` 0x004C3970, then `Crc32Wide` 0x004CA9A0 of its UTF-16), or the hash itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellColumn<'a> {
+    Name(&'a str),
+    Hash(u32),
+}
+
+/// A 2DA fscommand's cell: the table (its m2da number), the row (its ID, or with `row_is_index` its place among the
+/// table's rows) and the column; `typed` says the movie gets the cell as its own kind of value (the M2DA form), not as
+/// text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellAsk<'a> {
+    pub table: i32,
+    pub row: i32,
+    pub row_is_index: bool,
+    pub column: CellColumn<'a>,
+    pub typed: bool,
+}
+
+/// The int a 2DA fscommand's table and row are before its stream gives one (each zeroed before its `operator>>(int&)`,
+/// as at 0x005213B2 and 0x005211B2).
+const CELL_ASK_NO_INT: i32 = 0;
+
+/// The column hash a 2DA fscommand reads before its stream gives one (0, stored at 0x00521035).
+const CELL_ASK_NO_HASH: u32 = 0;
+
+/// The next word a wide string stream reads into a wide string (`operator>>(wistream&, wstring&)` 0x004C4830 through
+/// 0x004C4BE0): blanks skipped, then all up to the next blank; nothing there gives the empty string (0x004C4BF7 to
+/// 0x004C4C07 assign the empty literal 0x00ADEF14 on a failed read).
+fn read_word<'a>(rest: &mut &'a str) -> &'a str {
+    let s = rest.trim_start();
+    let end = s.find(char::is_whitespace).unwrap_or(s.len());
+    *rest = &s[end..];
+    &s[..end]
+}
+
+/// A 2DA fscommand's argument read as the exe reads it, from one wide stringstream in turn (each value left as preset
+/// where the stream gives none, [`crate::read_int`] and [`crate::read_unsigned`]; after a failed read the stream gives
+/// nothing more):
+/// - `Get2DAValueByColumnName` 0x00521320, "<table> <row ID> <column name>": two ints (0x005213BA, 0x005213CC), then
+///   the next word (0x005213F1), hashed (0x00521422); the cell by the row's ID (the table's slot +0x50, 0x00521474).
+/// - `Get2DAValueByRowIndexColumnName` 0x00521120, "<table> <row index> <column name>": two ints (0x005211B6,
+///   0x005211C8), then the next word (0x005211ED), hashed (0x0052124B); the column's place by its hash (slot +0x18,
+///   0x00521268), the cell by place (`Gui_Get2DACellAsString` 0x0051C580).
+/// - `Get2DAValueByRowIndexColumnHash` 0x00520F80, "<table> <row index> <column hash>": two ints (0x00521015,
+///   0x00521027) and an unsigned int (0x00521039); the column's place by the hash (slot +0x18, 0x00521071).
+/// - `GetM2DAValueByIndex` 0x00520870, "<table> <row index> <column hash>": two ints (0x00520906, 0x00520918) and an
+///   unsigned int (0x0052092A), the column a hash, not a place; the cell typed.
+///
+/// None for another command.
+pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellAsk<'a>> {
+    let (row_is_index, named, typed) = match command {
+        "Get2DAValueByColumnName" => (false, true, false),
+        "Get2DAValueByRowIndexColumnName" => (true, true, false),
+        "Get2DAValueByRowIndexColumnHash" => (true, false, false),
+        "GetM2DAValueByIndex" => (true, false, true),
+        _ => return None,
+    };
+    let mut rest = args;
+    let mut failed = false;
+    let mut int = |rest: &mut &str| match (!failed).then(|| crate::read_int(rest)).flatten() {
+        Some(v) => v,
+        None => {
+            failed = true;
+            CELL_ASK_NO_INT
+        }
+    };
+    let table = int(&mut rest);
+    let row = int(&mut rest);
+    let column = match (failed, named) {
+        (false, true) => CellColumn::Name(read_word(&mut rest)),
+        (true, true) => CellColumn::Name(""),
+        (false, false) => CellColumn::Hash(crate::read_unsigned(&mut rest).unwrap_or(CELL_ASK_NO_HASH)),
+        (true, false) => CellColumn::Hash(CELL_ASK_NO_HASH),
+    };
+    Some(CellAsk {
+        table,
+        row,
+        row_is_index,
+        column,
+        typed,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +404,56 @@ mod tests {
             gui_external_get_current_module_name(&w),
             Some(" Single Player ".to_owned())
         );
+    }
+
+    /// 0x00521320: "<table> <row ID> <column name>", the cell by the row's ID and the column's name as it stands.
+    #[test]
+    fn get_2da_value_by_column_name_0x00521320_reads_table_row_and_name() {
+        let ask = gui_fs_command_cell_ask("Get2DAValueByColumnName", "109 3 Label").unwrap();
+        assert_eq!(
+            ask,
+            CellAsk {
+                table: 109,
+                row: 3,
+                row_is_index: false,
+                column: CellColumn::Name("Label"),
+                typed: false
+            }
+        );
+    }
+
+    /// 0x00521120: a numeric column word is a name all the same, hashed as the others are.
+    #[test]
+    fn get_2da_value_by_row_index_column_name_0x00521120_takes_a_number_as_a_name() {
+        let ask = gui_fs_command_cell_ask("Get2DAValueByRowIndexColumnName", "109 0 12").unwrap();
+        assert_eq!(ask.column, CellColumn::Name("12"));
+        assert!(ask.row_is_index && !ask.typed);
+    }
+
+    /// 0x00520870: the M2DA form's third number is the column's hash, not its place, and the cell is typed.
+    #[test]
+    fn get_m2da_value_by_index_0x00520870_reads_a_column_hash() {
+        let ask = gui_fs_command_cell_ask("GetM2DAValueByIndex", "89 2 3735928559").unwrap();
+        assert_eq!(
+            ask,
+            CellAsk {
+                table: 89,
+                row: 2,
+                row_is_index: true,
+                column: CellColumn::Hash(0xDEAD_BEEF),
+                typed: true
+            }
+        );
+    }
+
+    /// 0x00520F80: what the stream does not give is its preset 0, and after a failed read nothing more is read.
+    #[test]
+    fn get_2da_value_by_row_index_column_hash_0x00520f80_reads_missing_values_as_zero() {
+        let ask = gui_fs_command_cell_ask("Get2DAValueByRowIndexColumnHash", "109").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (109, 0, CellColumn::Hash(0)));
+        let ask = gui_fs_command_cell_ask("Get2DAValueByColumnName", "x 3 Label").unwrap();
+        assert_eq!((ask.table, ask.row, ask.column), (0, 0, CellColumn::Name("")));
+        assert_eq!(gui_fs_command_cell_ask("Get2DAValue", "1 2 3"), None);
     }
 
     /// 0x00715CA0: the creature and the ability are the argument's two unsigned ints, the ability asked of that
