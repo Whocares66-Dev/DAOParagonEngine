@@ -1,0 +1,269 @@
+"""Tests of drive.py's own rules: the queue, batching by files, the stages' verdicts, the record's call, a stopped run
+going on, the check's findings to their items, and the train's outcome read back."""
+import argparse
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest import mock
+
+import drive
+import port
+
+
+class Records(unittest.TestCase):
+    """A queue and records of their own, in a temporary folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        for name, value in (("QUEUE", os.path.join(self.tmp.name, "work_queue.jsonl")), ("RECORDS", os.path.join(self.tmp.name, "drive")),
+                            ("RUNNER_LOG", os.path.join(self.tmp.name, "gate_runner.log"))):
+            p = mock.patch.object(drive, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def add(self, *payloads, kind="issue"):
+        with redirect_stdout(io.StringIO()) as out:
+            drive.cmd_add(argparse.Namespace(kind=kind, payload=list(payloads)))
+        return out.getvalue()
+
+    def gathered(self, payload, files=()):
+        i = drive.item_id("issue", payload)
+        os.makedirs(drive.folder(i))
+        with open(os.path.join(drive.folder(i), "input.md"), "w", encoding="utf-8") as f:
+            f.write("# Issue #%s: the camera turns the wrong way" % payload)
+        drive.save(i, {"state": "gathered", "kind": "issue", "payload": payload, "files": list(files)})
+        return {"id": i}
+
+
+def answer(verdict, summary="the cause, from the code", question="", commit=""):
+    return {"verdict": verdict, "summary": summary, "question": question, "commit": commit}
+
+
+class Queue(Records):
+    def test_items_are_appended_once_each_with_their_kind(self):
+        self.add("497", "501")
+        out = self.add("497", "504")
+        self.assertIn("issue-497: already queued", out)
+        self.assertEqual([(i["id"], i["kind"], i["payload"]) for i in drive.items()],
+                         [("issue-497", "issue", "497"), ("issue-501", "issue", "501"), ("issue-504", "issue", "504")])
+
+    def test_an_unknown_kind_is_refused_when_added(self):
+        with self.assertRaises(SystemExit):
+            self.add("1", kind="nosuch")
+        self.assertEqual(drive.items(), [])
+
+    def test_the_list_shows_each_items_state_from_its_record(self):
+        self.add("497", "501")
+        drive.save("issue-501", {"state": "recorded", "verdict": "user", "question": "Keep vanilla's bug?"})
+        with redirect_stdout(io.StringIO()) as out:
+            drive.cmd_list(None)
+        rows = out.getvalue().splitlines()
+        self.assertRegex(rows[0], r"^issue-497\s+queued")
+        self.assertRegex(rows[1], r"^issue-501\s+recorded\s+user\s+Keep vanilla's bug\?")
+
+
+class Kinds(unittest.TestCase):
+    def test_the_issue_kind_is_its_skills_driver_block_and_stages(self):
+        k = drive.kind("issue")
+        self.assertEqual((k["agents"], k["model"], k["effort"], k["batch"]), ("single", "opus", "high", 4))
+        self.assertEqual([n for n, _ in k["stages"]], ["investigate", "fix"])
+        self.assertIn("{payload}", k["gather"])
+
+    def test_a_kind_the_driver_cannot_run_is_refused(self):
+        skill = "---\nname: x-pipeline\ndriver:\n  agents: pair_judge\n---\n## Stage: port\ntext\n"
+        with mock.patch.object(drive, "skill_text", return_value=skill), self.assertRaises(SystemExit):
+            drive.kind("x")
+
+    def test_the_principles_are_the_shared_skills(self):
+        p = drive.principles()
+        self.assertTrue(p.startswith("# The principles"))
+        self.assertIn("14. **Only the keeper changes what counts as an error", p)
+        self.assertNotIn("# The driver", p)
+
+
+class Batching(unittest.TestCase):
+    def test_items_naming_a_file_in_common_go_together_cut_at_the_batch_size(self):
+        todo = [("a", ["x.rs"]), ("b", []), ("c", ["y.rs"]), ("d", ["x.rs", "y.rs"]), ("e", [])]
+        self.assertEqual(drive.batches(todo, 2), [["a", "c"], ["d"], ["b", "e"]])
+
+    def test_items_with_no_file_in_common_are_batched_apart(self):
+        self.assertEqual(drive.batches([("a", ["x.rs"]), ("b", ["y.rs"])], 4), [["a"], ["b"]])
+
+    def test_a_batch_waits_while_a_running_batch_has_one_of_its_files(self):
+        waiting = [["a"], ["b"]]
+        files = {"a": {"x.rs"}, "b": {"y.rs"}}
+        self.assertEqual(drive.take(waiting, {"x.rs"}, lambda b: files[b[0]]), ["b"])
+        self.assertEqual(waiting, [["a"]])
+        self.assertIsNone(drive.take(waiting, {"x.rs"}, lambda b: files[b[0]]))
+
+
+class Verdicts(Records):
+    def work(self, answers, made="abc123"):
+        """The item through its stages with these answers; (its record, the prompts, the patched calls)."""
+        prompts, sessions = [], []
+
+        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None):
+            prompts.append(prompt)
+            sessions.append(session)
+            return answers.pop(0), 0.5, 3, 1.0, "s1"
+
+        it = self.gathered("497")
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "discard") as discard, \
+                mock.patch.object(drive, "commit_item", return_value=made) as commit, \
+                mock.patch.object(drive, "files_of", return_value=["crates/paragon/src/input/camera.rs"]), \
+                mock.patch.object(drive, "record") as record:
+            rec = drive.work(it, drive.kind("issue"), "wt", {})
+        return rec, prompts, sessions, discard, commit, record
+
+    def test_close_ends_the_item_and_records_it_at_once(self):
+        rec, prompts, _, discard, commit, record = self.work([answer("close", "fixed by 639a7e06")])
+        self.assertEqual((rec["state"], rec["verdict"], rec["summary"]), ("verdict", "close", "fixed by 639a7e06"))
+        discard.assert_called_once()
+        commit.assert_not_called()
+        record.assert_called_once()
+        self.assertEqual(len(prompts), 1)
+
+    def test_user_keeps_the_question_for_the_user(self):
+        rec, _, _, _, _, record = self.work([answer("user", question="Keep vanilla's double hit?")])
+        self.assertEqual((rec["verdict"], rec["question"]), ("user", "Keep vanilla's double hit?"))
+        record.assert_called_once()
+
+    def test_next_goes_on_in_the_same_session_and_fixed_commits_with_the_items_reference(self):
+        rec, prompts, sessions, _, commit, record = self.work(
+            [answer("next"), answer("fixed", "the yaw's sign, from the exe", commit="The camera turns by the exe's yaw sign")])
+        self.assertEqual((rec["state"], rec["verdict"]), ("written", "fixed"))
+        self.assertEqual(rec["subject"], "The camera turns by the exe's yaw sign (#497)")
+        self.assertTrue(commit.call_args[0][2].startswith("The camera turns by the exe's yaw sign (#497)\n\nthe yaw's sign"))
+        self.assertEqual(rec["files"], ["crates/paragon/src/input/camera.rs"])
+        self.assertEqual(sessions, [None, "s1"])
+        self.assertIn("# The principles", prompts[0])
+        self.assertIn("# Issue #497", prompts[0])
+        self.assertNotIn("# The principles", prompts[1])
+        self.assertTrue(prompts[1].startswith(drive.NEXT % "fix"))
+        record.assert_not_called()  # a fixed item is recorded once the train has pushed it
+
+    def test_fixed_with_no_change_fails(self):
+        rec, *_ = self.work([answer("next"), answer("fixed", commit="The camera turns by the exe's yaw sign")], made=None)
+        self.assertEqual((rec["state"], rec["why"]), ("failed", "answered fixed with no change"))
+
+    def test_next_at_the_last_stage_fails(self):
+        rec, *_ = self.work([answer("next"), answer("next")])
+        self.assertEqual(rec["state"], "failed")
+
+
+class Resume(Records):
+    def test_a_stopped_stage_is_asked_again_in_its_session(self):
+        it = self.gathered("497")
+        k = drive.kind("issue")
+        cut = {"verdict": "cannot", "summary": "no answer (exit 1)"}
+        prompts = []
+
+        def ask(answer_):
+            def f(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None):
+                prompts.append((prompt, session))
+                return answer_, 0.2, 1, 0.5, "s1"
+            return f
+
+        with mock.patch.object(port, "STOP", ["a usage limit was hit"]), mock.patch.object(drive, "ask", ask(cut)):
+            rec = drive.work(it, k, "wt", {})
+        self.assertEqual((rec["state"], rec["stage"], rec["asking"], rec["session"]), ("working", 0, True, "s1"))
+        with mock.patch.object(port, "STOP", []), mock.patch.object(drive, "ask", ask(answer("close", "superseded by #505"))), \
+                mock.patch.object(drive, "discard"), mock.patch.object(drive, "record"):
+            rec = drive.work(it, k, "wt", {})
+        self.assertEqual(rec["state"], "verdict")
+        again, session = prompts[1]
+        self.assertTrue(again.startswith(drive.AGAIN))
+        self.assertNotIn("# The principles", again)
+        self.assertEqual(session, "s1")
+
+
+class Record(Records):
+    def test_the_kinds_record_command_gets_the_payload_and_the_result(self):
+        drive.save("issue-497", {"state": "landed", "kind": "issue", "payload": "497", "verdict": "fixed", "summary": "the sign",
+                                 "landed": "f00d", "checks": ["PASS fmt"]})
+        calls = []
+        with mock.patch.object(drive, "sh", lambda *cmd, cwd=None, **kw: calls.append((cmd, cwd)) or (0, "https://github.com/x/1#c")):
+            rec = drive.record("issue-497", drive.load("issue-497"), drive.kind("issue"))
+        result = os.path.join(drive.folder("issue-497"), "result.json")
+        self.assertEqual(calls, [(("python", "tools/chain/kinds/issue.py", "record", "497", result), drive.REPO)])
+        self.assertEqual(json.load(open(result, encoding="utf-8")),
+                         {"verdict": "fixed", "summary": "the sign", "question": "", "commit": "f00d", "checks": ["PASS fmt"]})
+        self.assertEqual(rec["state"], "recorded")
+
+    def test_a_record_that_fails_is_kept_to_try_again(self):
+        drive.save("issue-497", {"state": "verdict", "kind": "issue", "payload": "497", "verdict": "close", "summary": "gone"})
+        with mock.patch.object(drive, "sh", return_value=(1, "the PII guard refused the comment")):
+            rec = drive.record("issue-497", drive.load("issue-497"), drive.kind("issue"))
+        self.assertEqual(rec["state"], "verdict")
+        self.assertIn("PII guard", drive.load("issue-497")["record_error"])
+
+
+class Findings(unittest.TestCase):
+    def test_a_report_goes_to_the_items_whose_files_it_names(self):
+        recs = {"a": {"files": ["crates/core/src/x.rs"]}, "b": {"files": ["crates/core/src/y.rs"]}}
+        self.assertEqual(drive.owners("error[E0308]\n  --> crates\\core\\src\\y.rs:4:9", recs), ["b"])
+
+    def test_a_report_that_names_none_of_their_files_goes_to_all(self):
+        recs = {"a": {"files": ["crates/core/src/x.rs"]}, "b": {"files": ["crates/core/src/y.rs"]}}
+        self.assertEqual(drive.owners("FAIL PII guard", recs), ["a", "b"])
+
+
+class Fold(unittest.TestCase):
+    """fix-pass changes folded into the commit of the item that owns them, in a real repository."""
+
+    def test_a_fix_lands_in_its_items_commit_and_the_batch_keeps_one_commit_per_item(self):
+        with tempfile.TemporaryDirectory() as wt:
+            git = lambda *a: port.sh("git", *a, cwd=wt)
+            git("init", "-q")
+            git("config", "user.email", "t@example.invalid")
+            git("config", "user.name", "t")
+            for name, text in (("base.txt", "0\n"), ("a.rs", "a\n"), ("b.rs", "b\n")):
+                with open(os.path.join(wt, name), "w") as f:
+                    f.write(text)
+                git("add", name)
+                git("commit", "-q", "-m", "the base" if name == "base.txt" else "item " + name[0])
+                if name == "base.txt":
+                    git("update-ref", "refs/remotes/origin/master", "HEAD")
+            with open(os.path.join(wt, "a.rs"), "a") as f:
+                f.write("fixed\n")
+            recs = {"a": {"subject": "item a", "files": ["a.rs"]}, "b": {"subject": "item b", "files": ["b.rs"]}}
+            with mock.patch.object(port, "cargo"):
+                drive.fold(wt, {}, recs)
+            self.assertEqual([s for _, s in drive.ours(wt)], ["item a", "item b"])
+            self.assertEqual(git("show", "HEAD~1:a.rs")[1], "a\nfixed\n")
+            self.assertEqual(drive.changed(wt), [])
+
+
+class Landings(Records):
+    def gated(self, payload, subject, batch, commits):
+        drive.save(drive.item_id("issue", payload), {"state": "gated", "kind": "issue", "payload": payload, "verdict": "fixed",
+                                                     "subject": subject, "batch": batch, "commits": commits})
+
+    def test_a_pushed_item_is_recorded_and_a_failed_batchs_item_fails(self):
+        self.add("497", "501", "504")
+        self.gated("497", "The yaw's sign (#497)", "issue-1114-0300-1", ["aaaaaaaa11"])
+        self.gated("501", "The pause clip (#501)", "issue-1114-0300-2", ["bbbbbbbb22"])
+        self.gated("504", "The step length (#504)", "issue-1114-0300-3", ["cccccccc33"])
+        with open(drive.RUNNER_LOG, "w", encoding="utf-8") as f:
+            f.write("train [issue-1114-0300-2 ]: NOT PUSHED (x.log)\n  failing batch: issue-1114-0300-2 (taken off the queue)\n")
+        master = "f00d\tThe yaw's sign (#497)\nbeef\tAn older change\n"
+        recorded = []
+        with mock.patch.object(drive, "fetch"), mock.patch.object(drive, "sh", return_value=(0, master)), \
+                mock.patch.object(drive, "record", lambda i, rec, k: recorded.append((i, rec["landed"]))):
+            left = drive.landings()
+        self.assertEqual(recorded, [("issue-497", "f00d")])
+        self.assertEqual(drive.load("issue-501")["state"], "failed")
+        self.assertEqual((drive.load("issue-504")["state"], left), ("gated", 1))
+
+    def test_a_skipped_commit_fails_its_item(self):
+        rec = {"batch": "issue-1", "commits": ["cccccccc33"]}
+        self.assertTrue(drive.failed_at_train(rec, "train [issue-1 ]: PUSHED SKIPPED cccccccc33 (x.log)"))
+        self.assertFalse(drive.failed_at_train(rec, "train [issue-10 ]: NOT PUSHED\n  failing batch: issue-10 (taken off the queue)"))
+
+
+if __name__ == "__main__":
+    unittest.main()

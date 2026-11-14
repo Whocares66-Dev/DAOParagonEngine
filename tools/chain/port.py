@@ -182,10 +182,10 @@ def base():
     return BASE[0]
 
 
-def slot(name, at):
+def slot(name, at, prefix=SLOTS):
     """The slot's worktree clean at a commit (where its batch begins, or where a stopped batch had got to), with its
-    build folder and cargo home: (worktree, env)."""
-    wt, target, home = (SLOTS + p + name for p in ("", "t", "h"))
+    build folder and cargo home: (worktree, env). `prefix` is where the slot's folders begin (drive.py keeps its own)."""
+    wt, target, home = (prefix + p + name for p in ("", "t", "h"))
     cold = not os.path.isdir(target)
     if not os.path.isdir(wt):
         sh("git", "-C", REPO, "worktree", "add", "--detach", wt, base())
@@ -220,19 +220,21 @@ def cut_short(last, tail):
     return None
 
 
-def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA):
+def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA, effort=None, tools=None):
     """One message to an agent on a worktree, in a new session or the one given: (answer, cost, turns, minutes, session).
-    The message and every event of the run go to `log` (stream-json); with no answer, a port's is `cannot`."""
+    The message and every event of the run go to `log` (stream-json); with no answer, a port's is `cannot`. `effort`
+    and `tools` are a kind's own (drive.py); a port's are EFFORT and TOOLS."""
+    effort = EFFORT if effort is None else effort
     t0 = time.time()
     with open(log[:-6] + ".prompt.md", "w", encoding="utf-8") as f:
         f.write(prompt)
     cmd = ["claude", "-p", "--model", model, "--max-turns", "80", "--output-format", "stream-json", "--verbose",
-           "--json-schema", schema, "--strict-mcp-config", *(["--effort", EFFORT] if EFFORT else []),
+           "--json-schema", schema, "--strict-mcp-config", *(["--effort", effort] if effort else []),
            # Nothing of the project's own setup is loaded (its instructions, skills, plugins and hooks), and only the tools
            # a porter uses: the brief and the packet are the whole of what it is told (42k tokens of context a call became 8k).
            "--safe-mode", "--tools", "Read,Edit,Write,Grep,Glob,Bash",
            *(["--resume", session] if session else []),
-           "--allowedTools", *TOOLS, "--add-dir", os.path.join(pk.CACHE, "facts")]
+           "--allowedTools", *(tools or TOOLS), "--add-dir", os.path.join(pk.CACHE, "facts")]
     with open(log, "w", encoding="utf-8") as out:
         try:
             rc = subprocess.run(cmd, input=prompt, stdout=out, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=wt,
