@@ -43,13 +43,10 @@ class Rules(unittest.TestCase):
         import train_pick
         reason = found(diff("crates/core/src/movement/walkgrid.rs", ["+#[allow(clippy::too_many_arguments)]"]))[0]
         self.assertIn("in crates/core/src/movement/walkgrid.rs", reason)
-        log = "PASS fmt (1 s)
-FAIL no change to what counts as an error outside a rules- line (0 s)
-rules: %s
-" % reason
-        rows = [["b4", "c1"], ["b3", "c2"]]
+        log = "PASS fmt (1 s)\nFAIL no change to what counts as an error outside a rules- line (0 s)\nrules: %s\n" % reason
+        rows = [["1", "b4", "c1"], ["2", "b3", "c2"]]
         files = {"c1": {"crates/core/src/movement/walkgrid.rs"}, "c2": {"crates/core/src/ai.rs"}}
-        self.assertEqual(train_pick.blame(log, rows, files=lambda c: files[c]), [["b4", "c1"]])
+        self.assertEqual(train_pick.blame(log, rows, files=lambda c: files[c]), [["1", "b4", "c1"]])
 
     def test_a_lints_table_change_fails_and_other_cargo_changes_do_not(self):
         cargo = diff("Cargo.toml", ["+x"])
