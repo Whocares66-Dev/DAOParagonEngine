@@ -4937,7 +4937,8 @@ pub(crate) mod tests {
     /// itself A would be under B by more than the heap's tolerance and the route would run through A.
     #[test]
     fn push_open_node_weighs_the_estimate_by_the_float_1_2_widened() {
-        assert_eq!(ESTIMATE_WEIGHT, 1.2000000476837158);
+        assert_eq!(ESTIMATE_WEIGHT, f64::from(1.2f32));
+        assert_ne!(ESTIMATE_WEIGHT, 1.2);
         let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
         let route = coarse_astar(
             s,
