@@ -2089,10 +2089,7 @@ impl World {
         if !creature(self, receiver) || !creature(self, mover) {
             return;
         }
-        let area = self.get(receiver).map_or(OBJECT_INVALID, |o| o.area);
-        if self.get(area).is_none_or(|a| a.kind != ObjectType::Area) {
-            return;
-        }
+        let Some(area) = self.area(receiver) else { return };
         let place = Vec3::from_array(std::array::from_fn(float));
         crate::commands::functions::set_location(
             &mut crate::vm::functions::Functions::new(self),
@@ -2132,6 +2129,18 @@ impl World {
     /// holder. OBJECT_INVALID for an id `GetObjectById` does not find (an area, the module, the party).
     pub fn area_of(&self, id: u32) -> u32 {
         self.object(id).map_or(OBJECT_INVALID, |o| o.area)
+    }
+
+    /// `CCObject::Area` (0x00695180): the area an object is in. Its slot 0xA0 (`CCObject::GetArea` 0x00695CD0, called at
+    /// 0x00695188) finds the game object its area id (+0x254) names and asks that object's slot 8, which answers 0 for
+    /// any object that is not an area (`Stub::ReturnZero` 0x004137B0); the area found answers its own slot 8 (0x00695195).
+    /// None where the object is gone, its area id names nothing, or names an object that is not an area (`JZ` at
+    /// 0x0069518C to `XOR EAX, EAX` at 0x00695197). The area's slot 8 gives the exe's inner area (+0xE8); Paragon's area
+    /// is one object named by its id, so the id is the answer. GetArea's test of the game object array (0x00695CE5) has
+    /// no case here: a `World` always holds its objects.
+    pub fn area(&self, id: u32) -> Option<u32> {
+        let area = self.get(id)?.area;
+        self.get(area).filter(|a| a.kind == ObjectType::Area).map(|_| area)
     }
 
     pub fn object_mut(&mut self, id: u32) -> Option<&mut Object> {
@@ -4401,6 +4410,54 @@ mod tests {
         assert_eq!(world.module(), SAVED_MODULE_ID);
         assert!(world.get(SAVED_MODULE_ID).is_some_and(|o| o.kind == ObjectType::Module));
         assert!(world.get(before).is_none());
+    }
+
+    /// `CCObject::Area` (0x00695180): an object whose area id (+0x254) names an area is in that area (GetArea 0x00695CD0
+    /// finds it, its slot 8 answers it).
+    #[test]
+    fn area_0x00695180_answers_the_area_an_object_names() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", other, Vec3::ZERO);
+        assert_eq!(w.area(c), Some(area));
+        assert_eq!(w.area(p), Some(other));
+    }
+
+    /// `CCObject::Area` (0x00695180): an area id naming no object gives none (GetArea's `JZ` at 0x00695CFE, then Area's at
+    /// 0x0069518C to `XOR EAX, EAX`), whether it is the invalid id or the id of an object since destroyed; an object that
+    /// is gone has no area either.
+    #[test]
+    fn area_0x00695180_of_an_area_id_naming_nothing_is_none() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let gone = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.destroy(gone);
+        w.get_mut(c).unwrap().area = OBJECT_INVALID;
+        assert_eq!(w.area(c), None);
+        w.get_mut(c).unwrap().area = gone;
+        assert_eq!(w.area(c), None);
+        assert_eq!(w.area(gone), None);
+        assert_eq!(w.area(OBJECT_INVALID), None);
+    }
+
+    /// `CCObject::Area` (0x00695180): an area id naming an object that is not an area gives none (that object's slot 8,
+    /// called by GetArea at 0x00695D05, is `Stub::ReturnZero` 0x004137B0), a placeable or a creature alike.
+    #[test]
+    fn area_0x00695180_of_an_area_id_naming_no_area_is_none() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().area = p;
+        assert_eq!(w.area(c), None);
+        w.get_mut(c).unwrap().area = other;
+        assert_eq!(w.area(c), None);
+        w.get_mut(c).unwrap().area = area;
+        assert_eq!(w.area(c), Some(area));
     }
 
     /// `GroupHostility::Save` (0x0064C260): a row per group of the first three and every group set, each listing the lower groups it

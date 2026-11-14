@@ -646,11 +646,7 @@ impl Functions<'_> {
 fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
     // `JZ` 0x007E567E: no area, no exits (and the area id (+0x254) reset to -1 at every exit, 0x007E5742, 0x007E5751, 0x007E575F: the object is destroyed or added to an area, which
     // writes it, right after).
-    let in_area = f
-        .world
-        .get(aoe)
-        .is_some_and(|o| o.area != OBJECT_INVALID && f.world.get(o.area).is_some());
-    if in_area {
+    if f.world.area(aoe).is_some() {
         f.exit_listed_inside(aoe);
     }
 }
@@ -1358,6 +1354,18 @@ mod tests {
         let mut w = World::default();
         let (plate, c, aoe) = plate_stood_on(&mut w);
         w.get_mut(aoe).unwrap().area = OBJECT_INVALID;
+        assert!(leave(&mut w, plate).is_empty());
+        assert!(w.get(c).unwrap().creature.regions.contains(&aoe));
+    }
+
+    /// `CCObject::Area` (0x00695180) answers none where the area id names an object that is not an area (GetArea
+    /// 0x00695CD0 asks that object's slot 8 at 0x00695D05, `Stub::ReturnZero` 0x004137B0), so `RemoveFromArea`
+    /// (0x007E5670, `JZ` at 0x007E567E) raises no EXIT and leaves the creature listed, as for an id naming nothing.
+    #[test]
+    fn area_0x00695180_naming_no_area_makes_remove_from_area_raise_nothing() {
+        let mut w = World::default();
+        let (plate, c, aoe) = plate_stood_on(&mut w);
+        w.get_mut(aoe).unwrap().area = plate;
         assert!(leave(&mut w, plate).is_empty());
         assert!(w.get(c).unwrap().creature.regions.contains(&aoe));
     }
