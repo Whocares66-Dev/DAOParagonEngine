@@ -3238,3 +3238,146 @@ fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
     call(&mut w, hero, PLAY_ADDITIVE_ANIMATION, &[O(0x7F00_0001), I(103), I(1)]);
     assert_eq!(w.additive_animations, [(c, 103, true)]);
 }
+
+/// Fixture: abi_base (table 1) and guitypes (table 0x6F) for `CCCreatureStats::CountAbilities` (0x0071A2F0). 1 a talent, 2 a
+/// spell, 4 an item ability, 5 of AbilityType 9 (kept in the talents' vector), all GUIType 5; 3 a skill of GUIType 6; 6 of
+/// AbilityType 0 and 7 with no row (in no vector); 8 a talent of GUIType 7, which has no guitypes row (so no GUI record).
+struct CountRows;
+
+impl crate::world::game::Data for CountRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (0x6F, "CombatTraining", 5 | 6) => Some(0),
+            (1, "AbilityType", 1 | 8) => Some(abilities::TALENT),
+            (1, "AbilityType", 2) => Some(abilities::SPELL),
+            (1, "AbilityType", 3) => Some(abilities::SKILL),
+            (1, "AbilityType", 4) => Some(abilities::ITEM),
+            (1, "AbilityType", 5) => Some(9),
+            (1, "AbilityType", 6) => Some(0),
+            (1, "GUIType", 1 | 2 | 4 | 5) => Some(5),
+            (1, "GUIType", 3) => Some(6),
+            (1, "GUIType", 6) => Some(5),
+            (1, "GUIType", 8) => Some(7),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// GetAbilityCount (`CCCreatureStats::CountAbilities` 0x0071A2F0) of `o` with [`CountRows`] at hand.
+fn count_abilities_of(w: &mut World, o: u32, kind: i32, gui: i32) -> Vec<Value> {
+    let ops = vec![
+        Op::Const(I(gui)),
+        Op::Const(I(kind)),
+        Op::Const(O(o)),
+        Op::Action {
+            command: GET_ABILITY_COUNT,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(w);
+    f.data = Some(&CountRows);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+/// A creature holding the abilities given, in that order.
+fn creature_holding(w: &mut World, held: &[i32]) -> u32 {
+    let c = creature(w);
+    w.get_mut(c).unwrap().abilities.extend(held);
+    c
+}
+
+#[test]
+fn count_abilities_of_type_0_counts_all_four_vectors() {
+    let mut w = World::default();
+    let c = creature_holding(&mut w, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    // Talents 1, 5, 8; spell 2; skill 3; item ability 4 (+0x150 to +0x180); 6 and 7 in none.
+    assert_eq!(count_abilities_of(&mut w, c, 0, 0), [I(6)]);
+}
+
+#[test]
+fn count_abilities_of_one_type_counts_its_vector_alone() {
+    let mut w = World::default();
+    let c = creature_holding(&mut w, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(3)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::SPELL, 0), [I(1)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::SKILL, 0), [I(1)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::ITEM, 0), [I(1)]);
+}
+
+#[test]
+fn count_abilities_of_a_type_outside_0_to_4_counts_the_talents() {
+    let mut w = World::default();
+    let c = creature_holding(&mut w, &[1, 2, 3, 4, 5, 8]);
+    // 0x007199D0: a type outside 1 to 4 answers +0x150, the talents' vector.
+    assert_eq!(count_abilities_of(&mut w, c, 5, 0), [I(3)]);
+    assert_eq!(count_abilities_of(&mut w, c, 9, 0), [I(3)]);
+    assert_eq!(count_abilities_of(&mut w, c, -1, 0), [I(3)]);
+}
+
+#[test]
+fn count_abilities_counts_an_ability_type_above_4_as_a_talent() {
+    let mut w = World::default();
+    let c = creature_holding(&mut w, &[5]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(1)]);
+    assert_eq!(count_abilities_of(&mut w, c, 0, 0), [I(1)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::SPELL, 0), [I(0)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::ITEM, 0), [I(0)]);
+}
+
+#[test]
+fn count_abilities_counts_no_ability_without_a_type() {
+    let mut w = World::default();
+    let c = creature_holding(&mut w, &[6, 7]);
+    assert_eq!(count_abilities_of(&mut w, c, 0, 0), [I(0)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(0)]);
+    assert_eq!(count_abilities_of(&mut w, c, 9, 0), [I(0)]);
+}
+
+#[test]
+fn count_abilities_with_a_gui_type_counts_only_records_of_it() {
+    let mut w = World::default();
+    let c = creature_holding(&mut w, &[1, 2, 3, 4, 5, 6, 7, 8]);
+    // GUIType 5: 1, 2, 4, 5 (6 has no vector though its row's GUIType is 5).
+    assert_eq!(count_abilities_of(&mut w, c, 0, 5), [I(4)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 5), [I(2)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::SKILL, 5), [I(0)]);
+    assert_eq!(count_abilities_of(&mut w, c, abilities::SKILL, 6), [I(1)]);
+    assert_eq!(count_abilities_of(&mut w, c, 0, 6), [I(1)]);
+    assert_eq!(
+        count_abilities_of(&mut w, c, 9, 5),
+        [I(2)],
+        "the talents' fallback, filtered too"
+    );
+}
+
+#[test]
+fn count_abilities_with_a_gui_type_skips_an_ability_with_no_gui_record() {
+    let mut w = World::default();
+    let c = creature_holding(&mut w, &[8]);
+    // 8's GUIType 7 has no guitypes row: `GuiAbilityRecords::Find` (0x0062C730) finds no record (0x0071A379).
+    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 7), [I(0)]);
+    assert_eq!(count_abilities_of(&mut w, c, 0, 7), [I(0)]);
+    // With GUIType 0 no record is asked: the vector's size.
+    assert_eq!(count_abilities_of(&mut w, c, abilities::TALENT, 0), [I(1)]);
+}
+
+#[test]
+fn count_abilities_of_anything_not_a_creature_is_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().abilities.extend([1]);
+    assert_eq!(count_abilities_of(&mut w, p, 0, 0), [I(0)]);
+    assert_eq!(count_abilities_of(&mut w, OBJECT_INVALID, 0, 0), [I(0)]);
+}

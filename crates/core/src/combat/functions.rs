@@ -434,32 +434,14 @@ impl Functions<'_> {
                 m.push(Value::Int(yes.into()));
             }
             GET_ABILITY_COUNT => {
-                // GetAbilityCount (0x0071A2F0, stats.md): the stats keep an ability in its
-                // AbilityType's list (1 talents, 2 spells, 3 skills, 4 item abilities); nType 0
-                // counts the four, 1 to 4 one, any other the talents (0x007199D0's fallback).
-                // nGUIType 0 counts all, another only those of that GUIType; an ability with no
-                // abi_base row is in no list. Anything not a creature, 0.
+                // GetAbilityCount (GetObjectProperty 0x00668A20 over `CCCreatureStats::CountAbilities`
+                // 0x0071A2F0, stats.md): the stats' type vectors (abilities.rs); nType 0 counts the
+                // four (+0x150 to +0x180), 1 to 4 one, any other the talents (0x007199D0's fallback).
+                // Anything not a creature, 0.
                 let o = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let gui = m.pop_int()?;
-                let abilities: Vec<i32> = self
-                    .world
-                    .get(o)
-                    .filter(|o| o.kind == ObjectType::Creature)
-                    .map_or(Vec::new(), |o| o.abilities.iter().copied().collect());
-                let types = match kind {
-                    0 => 1..=4,
-                    1..=4 => kind..=kind,
-                    _ => 1..=1,
-                };
-                let data = self.data;
-                let column = |a: i32, c: &str| data.and_then(|d| d.m2da_int(1, c, a, ""));
-                let n = abilities
-                    .into_iter()
-                    .filter(|&a| column(a, "AbilityType").is_some_and(|t| types.contains(&t)))
-                    .filter(|&a| gui == 0 || column(a, "GUIType") == Some(gui))
-                    .count();
-                m.push(Value::Int(n as i32));
+                m.push(Value::Int(self.count_abilities(o, kind, gui)));
             }
             GET_ABILITIES_DUE_TO_AOES => {
                 // GetAbilitiesDueToAOEs (0x006734B0, DAOLib dev/script_commands.csv): the creature's +0xBA8 list walked in

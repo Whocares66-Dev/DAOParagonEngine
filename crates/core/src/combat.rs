@@ -713,6 +713,33 @@ impl Functions<'_> {
         self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
     }
 
+    /// `CCCreatureStats::CountAbilities` (0x0071A2F0): how many abilities a creature holds in the type vector
+    /// `GetAbilityVector` (0x007199D0) gives for `kind` (1 to 4 their own, any other the talents'), or in all four
+    /// (+0x150 to +0x180, 0x0071A30B..0x0071A3A7) for a `kind` of 0. With a `gui` of 0 that is each vector's size;
+    /// with another, only the abilities `GuiAbilityRecords::Find` (0x0062C730) finds a record for
+    /// ([`gui_ability_record_exists`]) whose GUIType (the record's +0x1B8) is `gui` (0x0071A371..0x0071A38C). Anything
+    /// not a creature holds none: 0.
+    pub(crate) fn count_abilities(&self, o: u32, kind: i32, gui: i32) -> i32 {
+        let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+            return 0;
+        };
+        let data = self.data;
+        let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
+        let held: Vec<i32> = match kind {
+            0 => [abilities::TALENT, abilities::SPELL, abilities::SKILL, abilities::ITEM]
+                .into_iter()
+                .flat_map(|k| c.abilities.of_type(k, &type_of))
+                .collect(),
+            abilities::TALENT..=abilities::ITEM => c.abilities.of_type(kind, type_of),
+            _ => c.abilities.of_type(abilities::TALENT, type_of),
+        };
+        let counted = |a: i32| {
+            gui == 0
+                || data.is_some_and(|d| gui_ability_record_exists(d, a) && d.m2da_int(1, "GUIType", a, "") == Some(gui))
+        };
+        held.into_iter().filter(|&a| counted(a)).count() as i32
+    }
+
     /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers IsAbilityAvailable (DAOLib
     /// dev/script_commands/stats.md, "What 0x0071BEF0 reads"). It reads the GUI ability record found by `GuiAbilityRecords::Find` 0x0062C730 (null:
     /// FALSE), not an abi_base row: +0x168 PrereqAbility (non-zero: the creature has it), +0x178 PrereqLevel (the level,
