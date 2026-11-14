@@ -1,26 +1,9 @@
 ---
 name: port-pipeline
-description: The principles every agent job follows (porting, auditing, migration, refactoring) and the port pipeline itself. Use when porting or auditing exe functions, when running or briefing agents on any change, or when landing work.
+description: The port kind, porting and auditing the exe's functions, two agents and a judge per function. Use when porting or auditing exe functions or running port.py. The principles and the driver are the pipeline skill's.
 ---
 
-# The principles
-
-They hold for every job agents do here: porting, auditing, migration, refactoring, a fork's fix. They are the user's (2026-11-14) and are not traded away for one job's convenience. The tools build them in, so no brief repeats them; a brief carries only what is particular to its work.
-
-1. **The expensive things are agent sessions, builds and test runs.** Spend them rarely and get the most from each. Running tests takes seconds; compiling and linking is the cost.
-2. **Batch first.** The unit of checking is the batch, never the commit. Work waits to join a batch; a batch is one queue line with all its commits, gated by one train.
-3. **Go wide.** Parallel work on disjoint files; nothing waits on itself.
-4. **Nothing twice unless necessary.** A run stays only if it checks something no other run does.
-5. **Nothing while writing.** The writer writes the whole item (code, tests, every stage, all of a review's fixes) before anything builds.
-6. **Three points of checking, and no others.** (a) The writer's end, once: fmt, the lint, clippy `--keep-going` over the workspace with the train's features; all findings fixed in one pass, then rerun until it compiles clean, at most three runs in all (the compiler reports names, then types, then borrows, and cargo cannot check a crate until those under it compile). (b) The batch's end, once, in its own warm folder: the same plus every test; all findings to their authors' resumed sessions, fixed in one pass, one rerun. (c) The train: the whole check on everything queued together. An area job or a fork's change is one item and one batch: (a) and (b) are one run.
-7. **Cheapest first; nothing compiled that does not type-check.** fmt and the lint (no build), then clippy without `-D warnings` (the type-check, no code generation), then the test build only if that compiled.
-8. **Warnings are errors.** Any warning (clippy, rustc, the lint) fails a check as an error does and is fixed in the same pass. A right warning is fixed in the code. A wrong one is the keeper's to suppress (14): an `#[expect(lint, reason = "...")]` on the item where it is wrong in one place, `[workspace.lints]` with why where it is wrong for the whole project, the lint itself where the lint flags falsely.
-9. **Whole feedback.** Every check that can run runs (`--keep-going`, `--no-fail-fast`), and every finding comes back in one list, uncut; the fixer fixes the whole list in one pass before anything runs again.
-10. **Catch errors where they are made**, by the session that wrote the code, while it still holds it.
-11. **Don't redo expensive work.** A fix resumes the session that wrote the code; incremental builds and sccache wherever a folder is kept; a warm folder is reused or copied, never made cold; a re-review reads only the diff since the last. Cheap checks just run whole again: no machinery to save seconds.
-12. **One driver for every kind of job**, with its settings per kind: porting and auditing take two independent readings and a judge, one exe function at a time; migration and refactoring take one strong model and a whole area at a time.
-13. **No machinery that does not earn its keep.** A change to the tools says what it buys, measured, and what it removes.
-14. **Only the keeper changes what counts as an error, so no worker can loosen a rule to pass.** No worker (a porter, a fork, a refactor agent, a keeper's helper) changes the lint (`tools/chain/lint.py`), `[workspace.lints]` or clippy's configuration, the gate's checks, or adds an `#[allow]` or `#[expect]`. A worker that finds a rule or a warning wrong says so in its hand-back; the keeper (paragon-agent) decides, with the overseer's advice where it helps, and makes the change itself.
+The principles every job keeps, and the driver that runs any kind, are the pipeline skill's (`.claude/skills/pipeline/SKILL.md`). This is the port kind.
 
 # The port pipeline
 

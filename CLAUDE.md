@@ -41,8 +41,9 @@ tools/spt_bake/     the tree baker: a small x86 C++ tool that loads the player's
                     geometry to a cache outside the repository; built by crates/paragon/build.rs (the file's head says the format)
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
-tools/chain/        the port pipeline's tools (the port-pipeline skill says how it is run): port.py the driver, packet.py
-                    an exe function's reference, lint.py a patch's shortcuts, gate.sh the train
+tools/chain/        the pipeline's tools (the pipeline skill says how they are run): drive.py the driver of any kind of
+                    job, kinds/ each kind's gather and record, port.py the port kind's (port-pipeline), packet.py an
+                    exe function's reference, lint.py a patch's guess words, gate.sh the checks and the train
 tools/paragon_mcp.py  the remote control as MCP tools (.mcp.json's "paragon"): launch, screenshot, camera, creatures,
                     command, event, talk, dialogue, choose, pause, trace, cutscene
 dev/                the study (FEASIBILITY.md); plan.md, the behaviour and scripting engine's plan; BASELINE.md, the
@@ -95,7 +96,7 @@ Problem says what happens and where (the error, the machine, the switches). Anal
 
 ## Rules
 
-- **Agent work follows the principles at the head of the port-pipeline skill** (`.claude/skills/port-pipeline/SKILL.md`): batch first, go wide, nothing twice, nothing built while writing, three points of checking, cheapest first, warnings are errors, whole feedback, nothing expensive redone. Every job (porting, migration, refactoring, a fork's fix) and every brief keeps them; they are written there once.
+- **Agent work follows the principles of the pipeline skill** (`.claude/skills/pipeline/SKILL.md`): batch first, go wide, nothing twice, nothing built while writing, three points of checking, cheapest first, warnings are errors, whole feedback, nothing expensive redone. Every job (porting, migration, refactoring, a fork's fix) and every brief keeps them; they are written there once.
 - **Rust**, the toolchain pinned in `rust-toolchain.toml`, Bevy in `Cargo.toml`; each moved on deliberately. Workspace lints are correctness and cost, `tools/check.ps1` fails on any warning, rustfmt at 120 columns.
 - **The game's files and the exe are the authority**, with DAOLib's reading and the running game (Eluvian) to check against. Parity is judged side by side with vanilla.
 - **Read before port** (the user, 2026-10-22: the accuracy needed cannot come from guessing what the game does through its logs). No behaviour is ported until the exe's function behind it has been read: decompiled (the ghidra-dao MCP server, DAOrigins.exe), the reading written down (DAOLib `dev/`, the address library's names: look a name up with DAOAddressLibrary's `tools/addrlib.py lookup` before citing it, and give the GOG address), and the code citing the address. The port may work from the decompiled code, but is idiomatic Rust and Bevy, never a line-by-line translation (the user, 2026-10-31). Where Bevy makes an engine function unnecessary, or a more idiomatic design stands for a function-by-function translation, do that and say so in the ledger: a row in `dev/ledger_notes.csv` (gog, decision `replaced` or `not-needed`, a note of how or why), which `tools/coverage.py` carries into `dev/exe_ledger.csv` (the user, 2026-11-05).
