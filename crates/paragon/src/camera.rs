@@ -157,18 +157,16 @@ pub struct CameraReset;
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct CameraShake(paragon_core::camera::CameraShake);
 
-/// `EffectsManager::ApplyCameraShake` (0x0079F300) hands `Camera::StartShake` (0x0079D4D0) the effect's length and its four
-/// floats (frequency x and y, amplitude x and y: `CameraRig::StartShake` 0x006C2390; which float array they are read from is
-/// INFERRED, the script's); the rig refuses one while another runs. The frame's step is the render clock's
-/// (`CameraRigShake::Update`, 0x006C2440).
+/// The temporary camera shakes the world's effects applied (`EffectsManager::ApplyCameraShake` 0x0079F300), each started on
+/// the rig as `CCObject::ApplyCameraShake` (0x00695FE0, [`paragon_core::camera::CameraShake::apply_camera_shake`]) starts it.
+/// The frame's step is the render clock's (`CameraRigShake::Update`, 0x006C2440).
 fn apply_camera_shake(
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut shake: ResMut<CameraShake>,
     time: Res<Time<Real>>,
 ) {
     for (_, effect) in std::mem::take(&mut world.0.camera_shakes) {
-        let f = |i: usize| effect.floats.get(i).copied().unwrap_or(0.0);
-        shake.start([f(0), f(1)], [f(2), f(3)], effect.duration);
+        shake.apply_camera_shake(&effect);
     }
     shake.update(time.delta_secs());
 }

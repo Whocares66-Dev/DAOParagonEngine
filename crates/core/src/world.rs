@@ -1770,7 +1770,8 @@ pub struct World {
     /// flag (+0x969, 0x006BD1EB) at once, before any bark.
     pub sound_set_loads: Vec<(u32, String)>,
     /// Temporary camera shake effects applied (the holder and the effect: duration in its +0x2C, four floats of its script
-    /// arguments, `ApplyCameraShake` 0x0079F300 through `CCObject::ApplyScreenFade` 0x00695FE0): the host starts the shake.
+    /// arguments, `ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake` 0x00695FE0): the host starts the shake
+    /// ([`crate::camera::CameraShake::apply_camera_shake`]).
     pub camera_shakes: Vec<(u32, crate::effects::EffectData)>,
     /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation): the creature and the animation row,
     /// for the host to play at once (it also holds the creature with a Wait, queued by the command). The host takes them.

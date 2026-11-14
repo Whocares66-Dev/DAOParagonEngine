@@ -18,7 +18,7 @@
 //! - `GetAppliedFade` 0x00695140: party::scene_alpha.
 //! - `GetObjectById` 0x00695C80: World::get.
 //! - `GetArea` 0x00695CD0: Object.area.
-//! - `ApplyScreenFade` 0x00695FE0: a camera shake in the exe (Camera::StartShake); core hands the host the shake (world.rs ApplyCameraShake).
+//! - `ApplyCameraShake` 0x00695FE0: camera.rs CameraShake::apply_camera_shake, on the shakes the world hands the host (World.camera_shakes).
 //! - `ReplayEffectAnimation` 0x006964D0: effects/animation.rs: the top effect's row, TransitionTo up to five times to a loop.
 //! - `MoveLinkedObjects` 0x006969F0: aoe.rs move_linked_objects (every frame's diff, creatures_moved); the jump's carry is carry_attached.
 //! - `RunScriptWithEvent` 0x00697310: vm/events.rs dispatch: the event parked while the script runs.

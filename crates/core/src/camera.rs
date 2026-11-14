@@ -1598,6 +1598,19 @@ impl CameraShake {
         true
     }
 
+    /// `CCObject::ApplyCameraShake` (0x00695FE0), the holder's slot 0x48 that `EffectsManager::ApplyCameraShake` (0x0079F300)
+    /// calls for a temporary shake: the effect's length (+0x2C, read at 0x00695FE9, its milliseconds over 1000 as
+    /// `VfxManager::StartCameraShake` 0x0079D4E8 divides them, which [`EffectData::duration`] holds as seconds) and its own
+    /// floats 0 to 3 (`CDataArrays::GetFloat` 0x00A5A250 on the effect itself, 0x00695FEE..0x00696017; 0.0 for one the list
+    /// has not, the `FLDZ` at 0x00A5A279) handed in that order to `CameraRig::StartShake` (0x006C2390): the frequencies x and
+    /// y, then the amplitudes. Whether the rig took it ([`CameraShake::start`]).
+    ///
+    /// [`EffectData::duration`]: crate::effects::EffectData::duration
+    pub fn apply_camera_shake(&mut self, effect: &crate::effects::EffectData) -> bool {
+        let float = |i: usize| effect.floats.get(i).copied().unwrap_or(0.0);
+        self.start([float(0), float(1)], [float(2), float(3)], effect.duration)
+    }
+
     /// Whether a shake is running.
     pub fn running(&self) -> bool {
         self.time < self.duration
@@ -3484,6 +3497,90 @@ mod tests {
             shake.update(0.1);
         }
         assert!(!shake.running());
+    }
+
+    /// Fixture: a camera shake effect of `ms` milliseconds (+0x2C) with its own floats.
+    fn shake_effect(ms: i32, floats: &[f32]) -> crate::effects::EffectData {
+        crate::effects::EffectData {
+            duration: ms as f32 / crate::ai_slice::MS_PER_SECOND,
+            floats: floats.to_vec(),
+            ..Default::default()
+        }
+    }
+
+    /// `CCObject::ApplyCameraShake` (0x00695FE0) hands floats 0 and 1 as the frequencies and 2 and 3 as the amplitudes, in
+    /// that order (0x00696020..0x0069603F, `CameraRig::StartShake` 0x006C2390).
+    #[test]
+    fn apply_camera_shake_0x00695fe0_hands_the_floats_in_order() {
+        let mut applied = CameraShake::default();
+        let mut started = CameraShake::default();
+        assert!(applied.apply_camera_shake(&shake_effect(1000, &[2.0, 3.0, 0.5, 0.25])));
+        assert!(started.start([2.0, 3.0], [0.5, 0.25], 1.0));
+        assert_eq!(applied, started);
+        applied.update(0.1);
+        started.update(0.1);
+        assert_eq!(applied.offset(), started.offset());
+    }
+
+    /// The shake lasts the effect's +0x2C milliseconds over 1000 (`StartCameraShake` 0x0079D4E8): 1500 ms runs 1.5 s.
+    #[test]
+    fn apply_camera_shake_0x00695fe0_lasts_the_effects_length() {
+        let mut shake = CameraShake::default();
+        assert!(shake.apply_camera_shake(&shake_effect(1500, &[1.0, 1.0, 1.0, 1.0])));
+        for _ in 0..14 {
+            shake.update(0.1);
+        }
+        assert!(shake.running(), "still running at 1.4 s");
+        for _ in 0..2 {
+            shake.update(0.1);
+        }
+        assert!(!shake.running(), "over past 1.5 s");
+    }
+
+    /// A float the effect has not reads 0.0 (`CDataArrays::GetFloat` 0x00A5A250's `FLDZ` at 0x00A5A279): one float gives the x
+    /// frequency alone, none gives a shake of zeros, and either is still started.
+    #[test]
+    fn apply_camera_shake_0x00695fe0_a_missing_float_is_0() {
+        let mut one = CameraShake::default();
+        let mut expected = CameraShake::default();
+        assert!(one.apply_camera_shake(&shake_effect(1000, &[2.0])));
+        assert!(expected.start([2.0, 0.0], [0.0, 0.0], 1.0));
+        assert_eq!(one, expected);
+        let mut none = CameraShake::default();
+        let mut zeros = CameraShake::default();
+        assert!(none.apply_camera_shake(&shake_effect(1000, &[])));
+        assert!(zeros.start([0.0, 0.0], [0.0, 0.0], 1.0));
+        assert_eq!(none, zeros);
+    }
+
+    /// The floats are the effect's own (GetFloat on the effect itself, 0x00695FEE), not its engine arguments (+0x54).
+    #[test]
+    fn apply_camera_shake_0x00695fe0_reads_the_effects_own_floats() {
+        let mut e = shake_effect(1000, &[1.0, 2.0, 3.0, 4.0]);
+        e.engine.floats = vec![9.0, 9.0, 9.0, 9.0];
+        let mut applied = CameraShake::default();
+        let mut expected = CameraShake::default();
+        assert!(applied.apply_camera_shake(&e));
+        assert!(expected.start([1.0, 2.0], [3.0, 4.0], 1.0));
+        assert_eq!(applied, expected);
+    }
+
+    /// A second shake applied while the first runs is refused by `StartShake` (0x006C2390) and changes nothing; once the first
+    /// is over the next is taken.
+    #[test]
+    fn apply_camera_shake_0x00695fe0_is_refused_while_a_shake_runs() {
+        let mut shake = CameraShake::default();
+        assert!(shake.apply_camera_shake(&shake_effect(500, &[1.0, 1.0, 1.0, 1.0])));
+        shake.update(0.1);
+        let before = shake;
+        assert!(!shake.apply_camera_shake(&shake_effect(2000, &[7.0, 7.0, 7.0, 7.0])));
+        assert_eq!(shake, before);
+        for _ in 0..5 {
+            shake.update(0.1);
+        }
+        assert!(!shake.running());
+        assert!(shake.apply_camera_shake(&shake_effect(2000, &[7.0, 7.0, 7.0, 7.0])));
+        assert!(shake.running());
     }
 
     /// `StartShake` stores nothing at the offset (+0x20): taken or refused, the offset is the last update's until the next.
