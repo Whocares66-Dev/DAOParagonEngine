@@ -1160,11 +1160,13 @@ impl WalkGrid {
         }
     }
 
-    /// Takes 1 off a cell's placeable counter, to 0 at least (`Grid::RemovePlaceableCounter` 0x00A49110).
+    /// Takes 1 off a cell's placeable counter, to 0 at least (`Grid::RemovePlaceableCounter` 0x00A49110): bits 4-5 alone
+    /// (`AND AL, 0x30` and the `XOR` back at 0x00A49155), the kind and the ring untouched; nothing off the grid
+    /// (0x00A4911D-0x00A49133) or on a grid holding no cells (its array null, 0x00A49114).
     fn remove_counter(&mut self, row: i32, column: i32) {
-        if let Some(i) = self.index(row, column) {
-            let n = ((self.bytes[i] >> 4) & 3).saturating_sub(1);
-            self.bytes[i] = (self.bytes[i] & !0x30) | (n << 4);
+        if let Some(b) = self.index(row, column).and_then(|i| self.bytes.get_mut(i)) {
+            let n = ((*b >> 4) & 3).saturating_sub(1);
+            *b = (*b & !0x30) | (n << 4);
         }
     }
 
@@ -3025,6 +3027,76 @@ pub(crate) mod tests {
     fn add_placeable_counter_0x00a490b0_no_cells_changes_nothing() {
         let mut g = make(Vec::new(), 3);
         g.add_counter(1, 1);
+        assert!(g.bytes.is_empty());
+        assert_eq!(g.kind(1, 1), OFF_GRID);
+    }
+
+    /// `RemovePlaceableCounter` (0x00A49110): a cell's counter, bits 4-5, goes down by one a call.
+    #[test]
+    fn remove_placeable_counter_0x00a49110_takes_one_off() {
+        let mut g = filled(3, 3, 0x30);
+        g.remove_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x20);
+        g.remove_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x10);
+        g.remove_counter(1, 1);
+        assert_eq!(g.bytes[4], 0);
+    }
+
+    /// `RemovePlaceableCounter` (0x00A49110): a counter at 0 stays at 0, neither wrapping to 3 nor borrowing from the ring.
+    #[test]
+    fn remove_placeable_counter_0x00a49110_stops_at_zero() {
+        let mut g = filled(3, 3, 0);
+        g.remove_counter(1, 1);
+        assert_eq!(g.bytes[4], 0);
+        let mut g = filled(3, 3, 0xC5);
+        g.remove_counter(1, 1);
+        assert_eq!(g.bytes[4], 0xC5);
+    }
+
+    /// `RemovePlaceableCounter` (0x00A49110): only bits 4-5 are written; the kind (bits 0-3) and the ring (6-7) are kept.
+    #[test]
+    fn remove_placeable_counter_0x00a49110_keeps_the_kind_and_ring() {
+        let mut g = filled(3, 3, 0xF7);
+        g.remove_counter(1, 1);
+        assert_eq!(g.bytes[4], 0xE7);
+        assert_eq!(g.kind(1, 1), 7);
+        let mut g = filled(3, 3, 0x5F);
+        g.remove_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x4F);
+    }
+
+    /// `RemovePlaceableCounter` (0x00A49110): cell (row, column) is byte row * columns + column; on a grid that is not
+    /// square, that cell alone is taken off.
+    #[test]
+    fn remove_placeable_counter_0x00a49110_takes_off_row_major_by_the_columns() {
+        let mut g = filled(2, 3, 0x10);
+        g.remove_counter(1, 0);
+        assert_eq!(g.bytes, vec![0x10, 0x10, 0x10, 0, 0x10, 0x10]);
+        let mut g = filled(3, 2, 0x10);
+        g.remove_counter(1, 0);
+        assert_eq!(g.bytes, vec![0x10, 0x10, 0, 0x10, 0x10, 0x10]);
+    }
+
+    /// `RemovePlaceableCounter` (0x00A49110): a cell off the grid changes nothing, not the row before's last cell nor
+    /// the next row's first.
+    #[test]
+    fn remove_placeable_counter_0x00a49110_off_grid_changes_nothing() {
+        let mut g = filled(3, 4, 0x10);
+        let before = g.clone();
+        for (r, c) in [(-1, 0), (0, -1), (1, -1), (3, 0), (0, 4), (1, 4), (4, 5)] {
+            g.remove_counter(r, c);
+        }
+        assert!(g.same_bytes(&before));
+        g.remove_counter(2, 3);
+        assert_eq!(g.bytes[11], 0, "the last row's last column is on the grid");
+    }
+
+    /// `RemovePlaceableCounter` (0x00A49110): a grid holding no cells changes nothing, even inside its rows and columns.
+    #[test]
+    fn remove_placeable_counter_0x00a49110_no_cells_changes_nothing() {
+        let mut g = make(Vec::new(), 3);
+        g.remove_counter(1, 1);
         assert!(g.bytes.is_empty());
         assert_eq!(g.kind(1, 1), OFF_GRID);
     }
