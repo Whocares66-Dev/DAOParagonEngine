@@ -1037,6 +1037,40 @@ mod tests {
         )
     }
 
+    /// A sub-action with a start delay does not run until the delay is spent (`RunCurrentCommand` 0x0073CB60, 0x0073CBCD..
+    /// 0x0073CBF8): a group move's member with 300 ms sets off 0.3 s on; one with none goes at once.
+    #[test]
+    fn a_delayed_sub_action_waits_out_its_delay() {
+        let moving = |delay: i32| {
+            let mut c = of(crate::MOVE_TO_LOCATION);
+            c.ints = vec![0; crate::MOVE_DELAY + 1];
+            c.ints[crate::MOVE_DELAY] = delay;
+            c
+        };
+        let at = move_start_at(&moving(300), 10.0).expect("a delayed move");
+        assert!((at - 10.3).abs() < 1e-5, "{at}");
+        assert_eq!(move_start_at(&moving(0), 10.0), None);
+        // Only a move keeps its delay there.
+        let mut wait = moving(300);
+        wait.kind = WAIT;
+        assert_eq!(move_start_at(&wait, 10.0), None);
+    }
+
+    /// A timed sub-action's time index goes up by the frame's time, never past its length (0x0073CBFE..0x0073CC1A): a wait
+    /// of 1 s overdue keeps 1000 ms of 1000, one with 0.25 s left 750 ms.
+    #[test]
+    fn a_timed_sub_actions_time_never_passes_its_length() {
+        let wait = CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        };
+        let subs = live_subactions(&wait, Some(10.0), None, None, 12.0, &saved).expect("a wait is kept");
+        assert_eq!((subs[0].elapsed_ms, subs[0].length_ms), (1000, 1000));
+        let subs = live_subactions(&wait, Some(10.0), None, None, 9.75, &saved).expect("a wait is kept");
+        assert_eq!((subs[0].elapsed_ms, subs[0].length_ms), (750, 1000));
+    }
+
     /// What a save keeps of a wait and an animation under way is what `resume_of` reads back (SubAction::Write 0x00743C70).
     #[test]
     fn a_wait_and_an_animation_under_way_are_kept_for_a_save() {

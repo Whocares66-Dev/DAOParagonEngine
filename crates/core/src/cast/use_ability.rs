@@ -1417,6 +1417,41 @@ mod tests {
         assert_eq!((fire_at, loop_at, withdraw_at), (None, Some(5.0), Some(6.0)));
     }
 
+    /// `RunCurrentCommand` (0x0073CB60) walks the list again from its head after a 1 (0x0073CC84): the stance's end, a cast
+    /// with no clip and no time, and its impact all run in one call, and the use is left done and still current.
+    #[test]
+    fn sub_actions_finishing_together_all_run_in_one_frame() {
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world, CastPhase::Stance { until: 0.0 });
+        let mut host = Recorded::default();
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        let left = left.expect("the use waits for its end");
+        assert!(matches!(left.phase, CastPhase::Done { keep: None }));
+        assert_eq!(
+            f.world.get(caster).unwrap().current.as_ref().map(|c| c.kind),
+            Some(USE_ABILITY)
+        );
+    }
+
+    /// A handler's 0 spends the rest of the frame (0x0073CC9D): a stance not yet over keeps the use in it, and nothing after
+    /// it (the cast clip) begins this frame.
+    #[test]
+    fn a_sub_action_going_on_holds_the_ones_after_it() {
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world, CastPhase::Stance { until: 5.0 });
+        let mut host = Recorded {
+            now: 1.0,
+            ..Recorded::default()
+        };
+        let mut f = Functions::new(&mut world);
+        let (left, launched) = state.carry_out(&mut f, &mut host, caster);
+        let left = left.expect("the stance goes on");
+        assert!(matches!(left.phase, CastPhase::Stance { until } if until == 5.0));
+        assert!(launched.is_none());
+        assert!(host.played.is_empty() && host.lines.is_empty());
+    }
+
     /// The trace reads a depletable's current value (PROPERTY_VALUE_CURRENT) and nothing where the scripts set none.
     #[test]
     fn the_current_value_is_the_scripts() {

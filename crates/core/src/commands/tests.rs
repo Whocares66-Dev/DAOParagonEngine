@@ -112,6 +112,55 @@ fn a_finished_command_ends_at_the_next_step() {
     assert_eq!(w.start_next(c).map(|c| c.floats.clone()), Some(vec![2.0]));
 }
 
+/// A command with no sub-actions left: `RunCurrentCommand` (0x0073CB60) answers 1, its result before any handler (EBX = 1
+/// at 0x0073CB83), so the command is finished and ends with success at the next step, not at once.
+#[test]
+fn a_command_with_no_sub_actions_answers_success_and_ends_at_the_next_step() {
+    assert_eq!(START_REFUSED_END, SUCCESSFUL);
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    assert!(w.start_next(c).is_some());
+    w.complete(c, START_REFUSED_END);
+    assert!(w.finished(c));
+    assert!(completions(&mut w).is_empty(), "nothing ends in the step that answered");
+    w.advance_step();
+    crate::vm::events::end_finished_commands(&mut w, None, None);
+    assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+}
+
+/// A handler's failure is returned at once (0x0073CC82) and `StepCommands` (0x0073D320) ends the command in the same step:
+/// it is no longer current and its COMMAND_COMPLETE carries the status, with no step's wait.
+#[test]
+fn a_failed_sub_action_ends_its_command_in_the_same_step() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    assert!(w.start_next(c).is_some());
+    w.complete(c, crate::FAILED);
+    assert!(w.under_way(c).is_none() && !w.finished(c));
+    assert_eq!(completions(&mut w), [(WAIT, crate::FAILED)]);
+}
+
+/// A command cleared while it runs answers -2 whatever its handler said (0x0073CC4B..0x0073CC5A): one finished with 1 and
+/// cleared before the next step's head ends with COMMAND_FAILED_COMMAND_CLEARED, not success.
+#[test]
+fn a_finished_command_cleared_before_its_end_ends_cleared() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    assert!(w.start_next(c).is_some());
+    w.complete(c, SUCCESSFUL);
+    w.clear_all_commands(c);
+    assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
+    w.advance_step();
+    crate::vm::events::end_finished_commands(&mut w, None, None);
+    assert!(completions(&mut w).is_empty(), "it ends once");
+}
+
 /// A command's end clears a creature's cast record and its hands' attack records whatever the command was and however it
 /// ended, so a late impact frame or the next command starts from none (`Commands::EndShared` 0x00746900 at 0x00746A97-
 /// 0x00746ABF, reached by every end handler).
