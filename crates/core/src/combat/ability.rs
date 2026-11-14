@@ -4337,7 +4337,10 @@ mod abilities_tests {
         set_follower_state(&mut w, active, 0);
         assert!(!w.interface.quickbars.contains_key(&active));
         assert!(!w.interface.auto_level_up.contains_key(&active));
-        assert!(!has_ability_source(&w, active, ITEM, "potion_a", None));
+        // The instances went with the party data; `HasAbilitySource` (0x0071C0A0) then asks the creature's own list, which
+        // keeps the ability (0x0071C0B8).
+        assert!(!w.party_state.item_abilities.contains_key(&active));
+        assert!(has_ability_source(&w, active, ITEM, "potion_a", None));
         assert!(has_ability(&mut w, active, ITEM));
         assert!(acquired(&mut w).is_empty());
         set_follower_state(&mut w, active, 1);
