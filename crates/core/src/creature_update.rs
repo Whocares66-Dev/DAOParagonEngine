@@ -222,7 +222,9 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     let mut out = false;
     if t.roam_ms > ROAM_CHECK_MS {
         let d = centre.distance(at);
-        if d <= radius {
+        // Only a radius below the distance is beyond it (0x006A2DAE `FCOMPP` / `TEST AH,0x5` / `JP`): an unordered compare
+        // (a NaN radius or distance) clears the flag as within does.
+        if radius.partial_cmp(&d) != Some(std::cmp::Ordering::Less) {
             t.roam_out = false;
         } else if !t.roam_out {
             out = true;
@@ -684,6 +686,136 @@ mod tests {
             raise_update_events(&mut w, 1000.0);
         }
         assert_eq!(drained(&mut w), [ROAM_DIST_EXCEEDED]);
+    }
+
+    /// A creature with a roam radius and centre, at `at`, its roam timer at `timer_ms` and its told-flag `out`.
+    fn roamer(radius: f32, centre: Vec3, at: Vec3, timer_ms: f32, out: bool) -> (World, u32) {
+        let (mut w, c) = setup();
+        let o = w.get_mut(c).unwrap();
+        o.roam_radius = radius;
+        o.roam = Some(Location {
+            area: o.area,
+            position: centre,
+            facing: 0.0,
+            orientation: None,
+        });
+        o.position = at;
+        o.creature.timers.roam_ms = timer_ms;
+        o.creature.timers.roam_out = out;
+        (w, c)
+    }
+
+    fn roam_timers(w: &World, c: u32) -> (f32, bool) {
+        let t = w.get(c).unwrap().creature.timers;
+        (t.roam_ms, t.roam_out)
+    }
+
+    /// `CheckRoamDistance` (0x006A2D30): a radius of 0 (0x006A2D62 `JNP`) skips everything, the timer's count included.
+    #[test]
+    fn check_roam_distance_0x006a2d30_a_zero_radius_does_nothing() {
+        let (mut w, c) = roamer(0.0, Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), 5000.0, false);
+        check_roam_distance(&mut w, c, 100.0);
+        assert_eq!(roam_timers(&w, c), (5000.0, false));
+        assert_eq!(w.queue_len(), 0);
+    }
+
+    /// The timer must be past 2,000 ms (0x006A2D68 `CMP 0x7d0 / JLE`): at 2,000 it only counts the update.
+    #[test]
+    fn check_roam_distance_0x006a2d30_a_timer_not_past_2000_only_counts() {
+        let (mut w, c) = roamer(5.0, Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), ROAM_CHECK_MS, false);
+        check_roam_distance(&mut w, c, 100.0);
+        assert_eq!(roam_timers(&w, c), (ROAM_CHECK_MS + 100.0, false));
+        assert_eq!(w.queue_len(), 0);
+    }
+
+    /// Beyond the radius with the flag clear: ROAM_DIST_EXCEEDED (0x61) queued at once (`AddEventDeltaTime(0, 0, ..)`), the
+    /// creature its creator and target, and the flag set. The distance is 3-D: a height alone takes it beyond.
+    #[test]
+    fn check_roam_distance_0x006a2d30_beyond_the_radius_queues_the_event_and_sets_the_flag() {
+        let (mut w, c) = roamer(5.0, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), ROAM_CHECK_MS + 1.0, false);
+        check_roam_distance(&mut w, c, 100.0);
+        assert!(roam_timers(&w, c).1);
+        let (to, q) = w.next_due_to().expect("the event is due now");
+        assert_eq!(to, c);
+        assert_eq!(
+            (q.event.kind, q.event.creator, q.event.target),
+            (ROAM_DIST_EXCEEDED, c, c)
+        );
+        assert_eq!(w.queue_len(), 0);
+    }
+
+    /// Beyond the radius with the flag already set: nothing queued, the flag stays.
+    #[test]
+    fn check_roam_distance_0x006a2d30_beyond_with_the_flag_set_queues_nothing() {
+        let (mut w, c) = roamer(5.0, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0), ROAM_CHECK_MS + 1.0, true);
+        check_roam_distance(&mut w, c, 100.0);
+        assert!(roam_timers(&w, c).1);
+        assert_eq!(w.queue_len(), 0);
+    }
+
+    /// A distance equal to the radius is within: the flag clears with no event, and the next time beyond is told again.
+    #[test]
+    fn check_roam_distance_0x006a2d30_at_the_radius_clears_the_flag_and_rearms() {
+        let (mut w, c) = roamer(5.0, Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0), ROAM_CHECK_MS + 1.0, true);
+        check_roam_distance(&mut w, c, 100.0);
+        assert!(!roam_timers(&w, c).1);
+        assert_eq!(w.queue_len(), 0);
+        let o = w.get_mut(c).unwrap();
+        o.position = Vec3::new(10.0, 0.0, 0.0);
+        o.creature.timers.roam_ms = ROAM_CHECK_MS + 1.0;
+        check_roam_distance(&mut w, c, 100.0);
+        assert!(roam_timers(&w, c).1);
+        assert_eq!(drained(&mut w), [ROAM_DIST_EXCEEDED]);
+    }
+
+    /// A check zeroes the timer (0x006A2E2F) before the update's milliseconds are added (0x006A2E42).
+    #[test]
+    fn check_roam_distance_0x006a2d30_a_check_leaves_the_timer_at_the_updates_ms() {
+        for at in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0)] {
+            let (mut w, c) = roamer(5.0, Vec3::ZERO, at, 2500.0, false);
+            check_roam_distance(&mut w, c, 30.0);
+            assert_eq!(roam_timers(&w, c).0, 30.0);
+        }
+    }
+
+    /// An unordered compare (0x006A2DAE `FCOMPP` / `TEST AH,0x5` / `JP`) is taken as within: a NaN radius clears the flag
+    /// and queues nothing.
+    #[test]
+    fn check_roam_distance_0x006a2d30_a_nan_radius_counts_as_within() {
+        let (mut w, c) = roamer(
+            f32::NAN,
+            Vec3::ZERO,
+            Vec3::new(10.0, 0.0, 0.0),
+            ROAM_CHECK_MS + 1.0,
+            true,
+        );
+        check_roam_distance(&mut w, c, 100.0);
+        assert_eq!(roam_timers(&w, c), (100.0, false));
+        assert_eq!(w.queue_len(), 0);
+    }
+
+    /// The timer counts the creature's own update time (`ObjectTimer` +8, 0x006A2E3F), which the world pass gives, not
+    /// the frame's milliseconds handed in.
+    #[test]
+    fn check_roam_distance_0x006a2d30_counts_the_creatures_update_time_under_a_pass() {
+        const FRAME: f32 = 999_999.0;
+        let mut w = World::default();
+        let hero = w.hero();
+        {
+            let o = w.get_mut(hero).unwrap();
+            o.roam_radius = 5.0;
+        }
+        crate::party::restore_selected(&mut w, hero, hero);
+        crate::party::update_all_ai_levels(&mut w);
+        crate::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        crate::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
+            if id == hero {
+                check_roam_distance(w, id, FRAME);
+            }
+        });
+        let own = w.update_ms(hero, FRAME);
+        assert_ne!(own, FRAME);
+        assert_eq!(roam_timers(&w, hero).0, own);
     }
 
     #[test]
