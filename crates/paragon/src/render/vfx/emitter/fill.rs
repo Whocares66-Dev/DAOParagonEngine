@@ -1,7 +1,9 @@
 //! An emitter's quads into its mesh: core's fill (`paragon_core::emitter::fill`, 0x00550860) gives each quad's corners,
 //! and this writes them as Bevy's vertices, with the facing the distortion's shader reads and the bounds the transparent
-//! sort takes.
+//! sort takes. The vertices are written over the mesh's own buffer while it holds enough quads
+//! (`render::dynamic_mesh`), as the game fills its particle pool's one buffer each frame (#400).
 
+use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::vfx::emitter::EmitterSim;
 use crate::vector::{ToCore, ToGlam};
@@ -20,6 +22,41 @@ impl QuadBudget {
     /// `Unlock` and `Reset`: the next frame's share.
     pub(crate) fn next_frame(&mut self) {
         self.0.next_frame();
+    }
+}
+
+/// A quad's corners: P-A-B, P+A-B, P+A+B, P-A+B.
+const CORNERS: usize = 4;
+
+/// A quad's two triangles over its corners, as the fill indexes them.
+const QUAD_TRIANGLES: [u32; 6] = [0, 1, 2, 2, 3, 0];
+
+/// A corner of a quad the frame did not fill is at the origin with its three fellows, so its triangles have no area and
+/// draw nothing.
+const UNUSED_POSITION: [f32; 3] = [0.0; 3];
+/// Its texture coordinates, frame and colour are zero (transparent).
+const UNUSED_UV: [f32; 2] = [0.0; 2];
+const UNUSED_FRAME: [f32; 2] = [0.0; 2];
+const UNUSED_COLOUR: [f32; 4] = [0.0; 4];
+/// Its facing and its u's way are a new emitter's mesh's (start.rs `empty_mesh`).
+const UNUSED_NORMAL: [f32; 3] = [0.0, 0.0, 1.0];
+const UNUSED_TANGENT: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+
+/// The triangles of `quads` quads, each over its own four corners.
+fn quad_indices(quads: usize) -> Vec<u32> {
+    (0..quads as u32)
+        .flat_map(|q| QUAD_TRIANGLES.map(|i| q * CORNERS as u32 + i))
+        .collect()
+}
+
+/// The quads an emitter's mesh holds to draw `filled`, having held `held`: as many as before while they are enough, so
+/// the mesh keeps its buffer; else the next power of two, so a growing emitter is given a new buffer a few times, not
+/// each frame.
+fn room_for(filled: usize, held: usize) -> usize {
+    if filled <= held {
+        held
+    } else {
+        filled.next_power_of_two()
     }
 }
 
@@ -43,9 +80,9 @@ fn facing(quad: &rules::Quad, ribbon: bool) -> (Vec3, Vec4) {
     (normal, across.extend(sign))
 }
 
-/// An emitter's quads (the fill, 0x00550860) written into its mesh. Returns the quads' bounds, or none where there is
-/// nothing to draw: the emitter's place for the transparent sort, which orders emitters farthest first, per emitter
-/// (DAOLib EFFECTS.md, "Sorting"; #380).
+/// An emitter's quads (the fill, 0x00550860) written into its mesh, the quads it holds past them collapsed. Returns the
+/// quads' bounds and how many were filled, or none where there is nothing to draw: the bounds are the emitter's place for
+/// the transparent sort, which orders emitters farthest first, per emitter (DAOLib EFFECTS.md, "Sorting"; #380).
 pub(crate) fn fill(
     sim: &EmitterSim,
     emitter: &Emitter,
@@ -55,24 +92,25 @@ pub(crate) fn fill(
     tangents: bool,
     budget: &mut QuadBudget,
     meshes: &mut Assets<Mesh>,
-) -> Option<Aabb> {
+    writes: &mut VertexWrites,
+) -> Option<(Aabb, usize)> {
     if sim.particles.is_empty() {
         return None;
     }
-    let mut mesh = meshes.get_mut(&sim.mesh)?;
+    let held = meshes.get(&sim.mesh)?.count_vertices() / CORNERS;
     let quads = rules::quads(sim, emitter, emitter_at.core(), scale, opacity, tangents, &mut budget.0)?;
     let ribbon = is_ribbon(emitter);
     let n = quads.len();
+    let room = room_for(n, held);
+    let vertices = room * CORNERS;
     let (mut positions, mut uvs, mut frames, mut colours) = (
-        Vec::with_capacity(n * 4),
-        Vec::with_capacity(n * 4),
-        Vec::with_capacity(n * 4),
-        Vec::with_capacity(n * 4),
+        Vec::with_capacity(vertices),
+        Vec::with_capacity(vertices),
+        Vec::with_capacity(vertices),
+        Vec::with_capacity(vertices),
     );
-    let (mut normals, mut tangents) = (Vec::with_capacity(n * 4), Vec::with_capacity(n * 4));
-    let mut indices = Vec::with_capacity(n * 6);
+    let (mut normals, mut tangents) = (Vec::with_capacity(vertices), Vec::with_capacity(vertices));
     for quad in quads {
-        let base = positions.len() as u32;
         let (normal, tangent) = facing(&quad, ribbon);
         for v in quad.corners {
             let [u, across, frame, alternate] = v.texcoord;
@@ -83,17 +121,30 @@ pub(crate) fn fill(
             normals.push(normal.to_array());
             tangents.push(tangent.to_array());
         }
-        indices.extend([base, base + 1, base + 2, base + 2, base + 3, base]);
     }
-    let bounds = bounds_of(&positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_attribute(ATTRIBUTE_VFX_FRAME, frames);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
-    mesh.insert_indices(Indices::U32(indices));
-    bounds
+    let bounds = bounds_of(&positions)?;
+    positions.resize(vertices, UNUSED_POSITION);
+    uvs.resize(vertices, UNUSED_UV);
+    frames.resize(vertices, UNUSED_FRAME);
+    colours.resize(vertices, UNUSED_COLOUR);
+    normals.resize(vertices, UNUSED_NORMAL);
+    tangents.resize(vertices, UNUSED_TANGENT);
+    // The triangles stay while the mesh holds the same quads: given only when it is given more.
+    let indices = (room != held).then(|| Indices::U32(quad_indices(room)));
+    writes.write(
+        meshes,
+        &sim.mesh,
+        vec![
+            (Mesh::ATTRIBUTE_POSITION, positions.into()),
+            (Mesh::ATTRIBUTE_UV_0, uvs.into()),
+            (ATTRIBUTE_VFX_FRAME, frames.into()),
+            (Mesh::ATTRIBUTE_COLOR, colours.into()),
+            (Mesh::ATTRIBUTE_NORMAL, normals.into()),
+            (Mesh::ATTRIBUTE_TANGENT, tangents.into()),
+        ],
+        indices,
+    );
+    Some((bounds, n))
 }
 
 /// The box around some positions, in the mesh's own space (which is the level's): the centre Bevy sorts a transparent
@@ -186,8 +237,26 @@ mod tests {
         sim.live = Live::of(emitter);
         sim.mesh = meshes.add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
         sim.particles = particles;
-        fill(&sim, emitter, Vec3::ZERO, scale, opacity, tangents, budget, &mut meshes)?;
-        let mesh = meshes.get(&sim.mesh).unwrap();
+        let mut writes = VertexWrites::default();
+        let (_, quads) = fill(
+            &sim,
+            emitter,
+            Vec3::ZERO,
+            scale,
+            opacity,
+            tangents,
+            budget,
+            &mut meshes,
+            &mut writes,
+        )?;
+        let mut filled = held(&meshes, &sim.mesh);
+        filled.keep(quads);
+        Some(filled)
+    }
+
+    /// Everything the mesh holds, the collapsed quads past the filled ones too.
+    fn held(meshes: &Assets<Mesh>, handle: &Handle<Mesh>) -> Filled {
+        let mesh = meshes.get(handle).unwrap();
         let read3 = |id| match mesh.attribute(id) {
             Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
             _ => panic!("no positions"),
@@ -200,7 +269,7 @@ mod tests {
             Some(VertexAttributeValues::Float32x4(v)) => v.clone(),
             _ => panic!("no colours"),
         };
-        Some(Filled {
+        Filled {
             positions: read3(Mesh::ATTRIBUTE_POSITION),
             uvs: read2(Mesh::ATTRIBUTE_UV_0),
             frames: read2(ATTRIBUTE_VFX_FRAME),
@@ -214,7 +283,85 @@ mod tests {
                 Some(Indices::U32(v)) => v.clone(),
                 _ => panic!("no indices"),
             },
-        })
+        }
+    }
+
+    impl Filled {
+        /// The first `quads` quads alone: what the fill drew.
+        fn keep(&mut self, quads: usize) {
+            let corners = quads * CORNERS;
+            self.positions.truncate(corners);
+            self.uvs.truncate(corners);
+            self.frames.truncate(corners);
+            self.colours.truncate(corners);
+            self.normals.truncate(corners);
+            self.tangents.truncate(corners);
+            self.indices.truncate(quads * QUAD_TRIANGLES.len());
+        }
+    }
+
+    /// An emitter's mesh as it is made (start.rs `empty_mesh`: one quad) and filled frame after frame with `counts`
+    /// particles: the writes made in place, by frame, and the mesh after the last.
+    fn frames_of(counts: &[usize]) -> (Vec<bool>, Filled) {
+        let emitter = physics_emitter([1.0; 4], 1.0, 1.0);
+        let mut meshes = Assets::<Mesh>::default();
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.live = Live::of(&emitter);
+        sim.mesh = meshes.add(
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![UNUSED_POSITION; 4])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![UNUSED_UV; 4])
+                .with_inserted_attribute(ATTRIBUTE_VFX_FRAME, vec![UNUSED_FRAME; 4])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![UNUSED_COLOUR; 4])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![UNUSED_NORMAL; 4])
+                .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![UNUSED_TANGENT; 4])
+                .with_inserted_indices(Indices::U32(quad_indices(1))),
+        );
+        let mut in_place = Vec::new();
+        for (i, &count) in counts.iter().enumerate() {
+            sim.particles = (0..count)
+                .map(|k| particle(Vec3::new(10.0 * (k + 1) as f32, i as f32, 0.0), 1.0, 0.0))
+                .collect();
+            let mut writes = VertexWrites::default();
+            fill(
+                &sim,
+                &emitter,
+                Vec3::ZERO,
+                1.0,
+                1.0,
+                false,
+                &mut QuadBudget::default(),
+                &mut meshes,
+                &mut writes,
+            )
+            .unwrap();
+            in_place.push(!writes.0.is_empty());
+        }
+        (in_place, held(&meshes, &sim.mesh))
+    }
+
+    /// The particle pool's buffer is made once and filled each frame (`ParticleVertexPool::Unlock` 0x00562500): an
+    /// emitter whose quads fit the mesh it holds is written over that mesh's buffer, not given a new one, and grows by
+    /// powers of two when they do not fit.
+    #[test]
+    fn an_emitters_quads_are_written_over_its_buffer_while_they_fit() {
+        // One quad fits the new mesh's one; three grow it to four; two and four then fit; five grow it to eight.
+        let (in_place, filled) = frames_of(&[1, 3, 2, 4, 5, 1]);
+        assert_eq!(in_place, [true, false, true, true, false, true]);
+        assert_eq!(filled.positions.len(), 8 * CORNERS);
+        assert_eq!(filled.indices, quad_indices(8));
+    }
+
+    /// The quads a frame leaves of the mesh's collapse to a point and are transparent, so the last frame's do not draw.
+    #[test]
+    fn the_quads_past_the_filled_ones_draw_nothing() {
+        let (_, filled) = frames_of(&[4, 1]);
+        assert_eq!(filled.positions.len(), 4 * CORNERS);
+        // The one particle of the second frame, at (10, 1, 0), its corner P-A-B.
+        assert_eq!(filled.positions[0], [9.0, 0.0, 0.0]);
+        assert_eq!(&filled.positions[CORNERS..], [UNUSED_POSITION; 3 * CORNERS]);
+        assert_eq!(&filled.colours[CORNERS..], [UNUSED_COLOUR; 3 * CORNERS]);
+        assert_eq!(filled.indices, quad_indices(4));
     }
 
     fn tangent_fill(emitter: &Emitter, particles: Vec<Particle>, scale: f32, opacity: f32) -> Option<Filled> {

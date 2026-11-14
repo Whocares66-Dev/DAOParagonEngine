@@ -9,6 +9,7 @@
 //! Not yet: its Pass 1, DistortionWpnTrl.vsh and DistortionGeomVol.psh under Weapontrail.sta, which draws into the
 //! distortion mask (DAOLib dev/FRAME_EFFECTS.md).
 
+use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::{EffectLibrary, VfxAssets};
 use crate::scripting::{ScriptObject, ScriptWorld};
@@ -63,6 +64,7 @@ pub struct TrailsPlugin;
 
 impl Plugin for TrailsPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<VertexWrites>();
         app.add_systems(Update, creatures_trails).add_systems(
             PostUpdate,
             (update_trails, drop_ribbons).after(TransformSystems::Propagate),
@@ -117,6 +119,7 @@ fn update_trails(
     look: Res<AreaLook>,
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
+    mut writes: ResMut<VertexWrites>,
     mut trails: Query<(Entity, &mut WeaponTrail, &GlobalTransform)>,
     globals: Query<&GlobalTransform>,
     mut visibility: Query<&mut Visibility, With<TrailRibbon>>,
@@ -177,10 +180,14 @@ fn update_trails(
         if let Ok(mut v) = visibility.get_mut(ribbon) {
             v.set_if_neq(Visibility::Inherited);
         }
-        if let Some(mut mesh) = assets.meshes.get_mut(&mesh) {
-            let places: Vec<[f32; 3]> = trail.entries().iter().flatten().map(|p| p.to_array()).collect();
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, places);
-        }
+        // Over the ribbon's own buffer while its entries keep their count (`render::dynamic_mesh`, #400).
+        let places: Vec<[f32; 3]> = trail.entries().iter().flatten().map(|p| p.to_array()).collect();
+        writes.write(
+            &mut assets.meshes,
+            &mesh,
+            vec![(Mesh::ATTRIBUTE_POSITION, places.into())],
+            None,
+        );
     }
 }
 

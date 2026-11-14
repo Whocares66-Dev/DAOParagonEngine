@@ -354,6 +354,7 @@ fn main() -> AppExit {
     .insert_resource(Platform::from_options(&ui::options::load()))
     .add_systems(First, (on_window_message, pump_messages).chain())
     .add_plugins(render::distortion_mask::DistortionMaskPlugin)
+    .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
     .add_plugins((
         FreeCameraPlugin,
         audio::audio_device::AudioDevicePlugin,

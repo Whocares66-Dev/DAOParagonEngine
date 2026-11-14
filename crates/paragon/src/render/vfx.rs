@@ -92,6 +92,7 @@ impl Plugin for VfxPlugin {
                     .after(crate::camera::CameraFadeSystems),
             )
             .init_resource::<EffectSounds>()
-            .init_resource::<QuadBudget>();
+            .init_resource::<QuadBudget>()
+            .init_resource::<crate::render::dynamic_mesh::VertexWrites>();
     }
 }

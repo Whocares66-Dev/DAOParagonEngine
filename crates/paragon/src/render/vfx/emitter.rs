@@ -6,6 +6,7 @@
 pub(crate) mod fill;
 pub(crate) mod mesh_particles;
 pub(crate) mod splats;
+use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::DaoVfxMesh;
 use crate::render::render_path::PathCamera;
 use crate::render::vfx::emitter::fill::{QuadBudget, fill};
@@ -248,6 +249,8 @@ pub(crate) struct EmitterDraw<'w, 's> {
     budget: ResMut<'w, QuadBudget>,
     mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
     meshes: ResMut<'w, Assets<Mesh>>,
+    /// The quads and splats written over their meshes' buffers (#400).
+    writes: ResMut<'w, VertexWrites>,
     /// The emitters' sort centres (#380).
     bounds: Query<'w, 's, &'static mut Aabb>,
     teleports: MessageReader<'w, 's, PlaceTeleport>,
@@ -282,6 +285,7 @@ pub(crate) fn simulate_emitters(
         budget,
         mesh_materials,
         meshes,
+        writes,
         bounds,
         teleports,
         quality,
@@ -481,7 +485,7 @@ pub(crate) fn simulate_emitters(
                 sim.fade.fade_out();
             }
             let opacity = effect.opacity * sim.fade.amount * cut;
-            draw_splats(sim, emitter, &mut *meshes, &mut visibility);
+            draw_splats(sim, emitter, meshes, writes, &mut visibility);
             if let Some(VfxMaterial::Mesh(chunks, base)) = material {
                 draw_mesh_particles(
                     &mut commands,
@@ -501,14 +505,24 @@ pub(crate) fn simulate_emitters(
             // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
             // An emitter faded out is hidden until it is turned back in (node flag 0x400, UpdateDistanceFade 0x0053F070).
             let filled = if emit && !sim.fade.hidden && cut > 0.0 {
-                fill(sim, emitter, at, effect.scale, opacity, tangents, budget, meshes)
+                fill(
+                    sim,
+                    emitter,
+                    at,
+                    effect.scale,
+                    opacity,
+                    tangents,
+                    budget,
+                    meshes,
+                    writes,
+                )
             } else {
                 None
             };
             let shown = filled.is_some();
             // The emitter sorts as one, by the centre of its quads (#380); an Aabb set only when it moves, or Bevy extracts
             // the mesh anew each frame.
-            if let Some(aabb) = filled
+            if let Some((aabb, _)) = filled
                 && let Ok(mut current) = bounds.get_mut(sim.mesh_entity)
             {
                 current.set_if_neq(aabb);

@@ -2,6 +2,7 @@
 //! live to an emitter, each a grid of vertices laid on the ground and aged by its own life (`SpawnSplat` 0x005405E0,
 //! `FillSplats` 0x00540090).
 
+use crate::render::dynamic_mesh::VertexWrites;
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::vfx::emitter::EmitterSim;
 use bevy::mesh::Indices;
@@ -13,10 +14,12 @@ use paragon_core::splat_object_vertex_pool::splat_object_vertex_pool;
 /// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90): a slot of the vertex pool
 /// to each live splat, its uvs and triangles as the pool lays them out ([`splat_object_vertex_pool`] 0x00562760), the frame
 /// the record's, the colour the splat's own age map by the batch's multiplier, its alpha by the vertex's validity.
+/// Written over the mesh's own buffer while the splats keep their count (`render::dynamic_mesh`, #400).
 pub(crate) fn draw_splats(
     sim: &EmitterSim,
     emitter: &Emitter,
     meshes: &mut Assets<Mesh>,
+    writes: &mut VertexWrites,
     visibility: &mut Query<&mut Visibility>,
 ) {
     let (Some((entity, handle)), Some(splat)) = (&sim.splat_mesh, emitter.splat.as_ref()) else {
@@ -35,7 +38,6 @@ pub(crate) fn draw_splats(
     if sim.splats.is_empty() {
         return;
     }
-    let Some(mut mesh) = meshes.get_mut(handle) else { return };
     let pool = splat_object_vertex_pool(splat.samples_width, splat.samples_height, sim.splats.len() as u32);
     let (mut positions, mut frames, mut colours) = (Vec::new(), Vec::new(), Vec::new());
     for record in &sim.splats {
@@ -49,13 +51,19 @@ pub(crate) fn draw_splats(
         }
     }
     let n = positions.len();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, pool.uvs);
-    mesh.insert_attribute(ATTRIBUTE_VFX_FRAME, frames);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; n]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; n]);
-    mesh.insert_indices(Indices::U16(pool.indices));
+    writes.write(
+        meshes,
+        handle,
+        vec![
+            (Mesh::ATTRIBUTE_POSITION, positions.into()),
+            (Mesh::ATTRIBUTE_UV_0, pool.uvs.into()),
+            (ATTRIBUTE_VFX_FRAME, frames.into()),
+            (Mesh::ATTRIBUTE_COLOR, colours.into()),
+            (Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; n].into()),
+            (Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; n].into()),
+        ],
+        Some(Indices::U16(pool.indices)),
+    );
 }
 
 #[cfg(test)]
@@ -123,7 +131,13 @@ mod tests {
         sim.splat_mesh = Some((entity, handle.clone()));
         let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
         let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
-        draw_splats(&sim, emitter, &mut meshes, &mut visibility);
+        draw_splats(
+            &sim,
+            emitter,
+            &mut meshes,
+            &mut VertexWrites::default(),
+            &mut visibility,
+        );
         let mesh = meshes.get(&handle).unwrap();
         let Some(VertexAttributeValues::Float32x2(frames)) = mesh.attribute(ATTRIBUTE_VFX_FRAME) else {
             panic!("no frames")

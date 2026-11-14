@@ -14,7 +14,8 @@
 //! - **Here**: a position-based sheet (stretch along every edge, bending across every shared edge, the top row held)
 //!   stands for PhysX's solver, which Paragon does not step (its scene only answers queries). The mesh is rewritten
 //!   from it each frame in the node's own frame, which is the game's world frame turned back by the node's matrix:
-//!   the same picture as an identity matrix, with the node's place in the scene graph kept.
+//!   the same picture as an identity matrix, with the node's place in the scene graph kept. The vertices are written
+//!   over the mesh's own buffer (`render::dynamic_mesh`), as the game fills its cloth's stream each frame.
 //!
 //! Inferred (#169): which vertices the attachments hold (the game attaches to the physics shapes of the object,
 //! 0x008304F0, and PhysX takes the vertices the shapes overlap: here the top row of the sheet in the game's z); the
@@ -23,6 +24,7 @@
 //! The wind (`GustTrain`, its generator and its channels) and the run gate's test are core's
 //! (`paragon_core::cloth_wind`).
 
+use crate::render::dynamic_mesh::VertexWrites;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::LevelRoot;
 use bevy::asset::RenderAssetUsages;
@@ -280,6 +282,7 @@ fn simulate_cloth(
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     mut cloths: Query<(&mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
     mut meshes: ResMut<Assets<Mesh>>,
+    mut writes: ResMut<VertexWrites>,
 ) {
     let Ok(root) = roots.single() else {
         return;
@@ -351,10 +354,16 @@ fn simulate_cloth(
                 .map(|n| (local * *n).normalize_or(Vec3::Y).to_array())
                 .collect()
         };
-        if let Some(mut mesh) = meshes.get_mut(&cloth.mesh) {
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, places);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        }
+        // Over the mesh's own buffer, its vertex count and indices the rest mesh's (#400).
+        writes.write(
+            &mut meshes,
+            &cloth.mesh,
+            vec![
+                (Mesh::ATTRIBUTE_POSITION, places.into()),
+                (Mesh::ATTRIBUTE_NORMAL, normals.into()),
+            ],
+            None,
+        );
     }
 }
 
@@ -363,6 +372,7 @@ pub struct ClothPlugin;
 impl Plugin for ClothPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ClothRandom>()
+            .init_resource::<VertexWrites>()
             .init_resource::<LevelClothWind>()
             .add_systems(PostUpdate, simulate_cloth.after(TransformSystems::Propagate));
     }
