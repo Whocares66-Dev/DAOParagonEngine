@@ -102,7 +102,6 @@ pub fn flee_goal(
 
 /// `CSSubActionHandler::ChooseAwayGoal` (0x007A5450) whole: [`flee_goal`]'s point with its z the area's ground height
 /// there (`CCArea::GroundHeight` 0x00685430 at 0x007A595D, `ground` here), or None (the answer 0) with no goal written.
-#[allow(clippy::too_many_arguments)] // the exe's search's inputs, each a question of the grid or the stream
 pub fn choose_away_goal(
     mover: Vec2,
     target: Vec2,

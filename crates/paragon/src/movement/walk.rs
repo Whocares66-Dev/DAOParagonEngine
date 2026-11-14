@@ -209,7 +209,6 @@ pub fn get_safe_location(
 /// `PartyFollow::SlotLocation` asks it (0x007607CD: snap 0, a minimum radius of both personal spaces): with snap 0 the
 /// point keeps its z (no `GetGroundHeight`); a minimum radius other than 0 skips the test of the point itself
 /// (`param_9 == 0.0` before `IsLocationSafe`) and starts the rings there.
-#[allow(clippy::too_many_arguments)]
 pub fn get_safe_location_from(
     grid: &WalkGrid,
     at: [f32; 3],
