@@ -149,14 +149,44 @@ pub fn request_path(
     }
     if let Answer::Barred(barred) = request.answer {
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
-        // COMMAND_COMPLETE (-9) then carries: here the placeable whose patch wrote the cell (WalkGrid::stamper), where the
-        // engine's `CCCreature::PathBlocker` 0x006A7E10 takes the first object of the creature's list within 5 m of the
-        // cell whose footprint holds it.
-        let (row, column) = grid.cell_of(barred);
-        let blocker = grid.stamper(row, column).unwrap_or(crate::OBJECT_INVALID);
+        // COMMAND_COMPLETE (-9) then carries. The barred position is the cell's `CellPosition` (0x00A4D708, no trace), its
+        // z the cell's height (0x00A49BC9).
+        let blocker = path_blocker(world, ctx.data, object, barred.extend(grid.ground(barred)));
         world.path_blockers.insert(object, blocker);
     }
     request.answer
+}
+
+/// How near a placeable must be to a barred position for `CCCreature::PathBlocker` to test it, squared: the double at
+/// 0x00B0F858 (25, 5 m), compared at 0x006A7EDA.
+const PATH_BLOCKER_REACH_SQUARED: f64 = 25.0;
+
+/// `CCCreature::PathBlocker` (0x006A7E10): the placeable barring a creature's path at `barred` (the path's barred position,
+/// `Pathfinding::Path::GetBarredPosition` 0x00A476B0). The creature's area's objects are walked in its list's order (+0x690,
+/// [`crate::world::creature::area_by_x`]); the first placeable (`GetPlaceableById` 0x005D5B40) within 5 m of the position
+/// (in x, y and z: the squares summed on the x87 stack and stored as a float, 0x006A7ED2, then at most 25, 0x006A7EE5) whose
+/// patch covers it (`CCPlaceable::Covers` 0x0074DC40, [`crate::world::objects::placeables::covers`]) is the answer, its id
+/// (+0x4). `OBJECT_INVALID` where the creature has no area (0x006A7E2F) or no placeable is found.
+pub fn path_blocker(world: &World, data: Option<&dyn Data>, object: u32, barred: Vec3) -> u32 {
+    let Some(area) = world.area(object) else {
+        return crate::OBJECT_INVALID;
+    };
+    crate::world::creature::area_by_x(world, area)
+        .into_iter()
+        .filter_map(|id| world.get(id).filter(|o| o.kind == crate::ObjectType::Placeable))
+        .find(|p| {
+            // SUBPS of the placeable's place from the position (0x006A7EAE), the products and sums on the x87 stack.
+            let (dx, dy, dz) = (
+                f64::from(barred.x - p.position.x),
+                f64::from(barred.y - p.position.y),
+                f64::from(barred.z - p.position.z),
+            );
+            let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
+            // A NaN is unordered and fails (the JP at 0x006A7EE5).
+            f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED
+                && crate::world::objects::placeables::covers(data, p, barred.xy())
+        })
+        .map_or(crate::OBJECT_INVALID, |p| p.id)
 }
 
 /// The radius `PlainApproachGoal` searches about its point at least: the double 0.5 at 0x00AE70F8 (loaded at 0x007A3285).
@@ -742,6 +772,251 @@ mod search_tests {
         }
         assert!(matches!(last, Answer::Barred(_)), "{last:?}");
         assert_eq!(world.path_blockers.get(&object), Some(&crate::OBJECT_INVALID));
+    }
+
+    /// Placeable patches for [`path_blocker`]'s tests: appearance [`SMALL`] a 2 by 2 patch of 1 m cells about the placeable
+    /// (its rectangle, grown by half a cell, 1 m each way), [`BIG`] a 20 by 20 patch (10.5 m each way); only state 0 has
+    /// one, and appearance [`EMPTY`] has a patch of no rows.
+    struct Patches;
+    const SMALL: i32 = 1;
+    const BIG: i32 = 2;
+    const EMPTY: i32 = 3;
+
+    impl Data for Patches {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::movement::walkgrid::WalkPatch> {
+            if state != 0 {
+                return None;
+            }
+            let side = match appearance {
+                SMALL => 2,
+                BIG => 20,
+                EMPTY => 0,
+                _ => return None,
+            };
+            let half = (side - 1) as f32 * 0.5;
+            Some(crate::movement::walkgrid::WalkPatch {
+                columns: side,
+                rows: side,
+                cell: 1.0,
+                base: Vec2::new(-half, -half),
+                padding: 0.0,
+                cells: vec![0; (side * side) as usize],
+            })
+        }
+    }
+
+    /// A world with an area and a creature in it: (world, area, creature).
+    fn area_with_creature() -> (World, u32, u32) {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(crate::ObjectType::Area, "area", "area", module, Vec3::ZERO);
+        let creature = world.add(
+            crate::ObjectType::Creature,
+            "walker",
+            "walker",
+            area,
+            Vec3::new(-3.0, 0.0, 0.0),
+        );
+        (world, area, creature)
+    }
+
+    /// A placeable of an appearance put in an area.
+    fn placeable(world: &mut World, area: u32, appearance: i32, at: Vec3) -> u32 {
+        let id = world.add(crate::ObjectType::Placeable, "p", "p", area, at);
+        world.get_mut(id).unwrap().appearance = appearance;
+        id
+    }
+
+    /// 0x006A7E2F: a creature with no area (GetArea answers 0) has no blocker, whatever covers the position.
+    #[test]
+    fn path_blocker_0x006a7e10_answers_none_for_a_creature_with_no_area() {
+        let mut world = World::default();
+        let creature = world.add(crate::ObjectType::Creature, "walker", "walker", 999, Vec3::ZERO);
+        placeable(&mut world, 999, BIG, Vec3::ZERO);
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            crate::OBJECT_INVALID
+        );
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), 12345, Vec3::ZERO),
+            crate::OBJECT_INVALID,
+            "no creature"
+        );
+    }
+
+    /// 0x006A7F13: the placeable of the creature's area within 5 m whose patch covers the position is answered, its id.
+    #[test]
+    fn path_blocker_0x006a7e10_answers_the_covering_placeable_near_the_position() {
+        let (mut world, area, creature) = area_with_creature();
+        let door = placeable(&mut world, area, SMALL, Vec3::new(1.0, 1.0, 0.0));
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::new(1.5, 0.5, 0.0)),
+            door
+        );
+        // Its patch turned with the placeable: a 2 by 2 square is the same square whichever way it faces.
+        world.get_mut(door).unwrap().set_facing(90.0);
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::new(1.5, 0.5, 0.0)),
+            door
+        );
+    }
+
+    /// 0x006A7EDA-0x006A7EE5: the squared distance at most 25 (`PATH_BLOCKER_REACH_SQUARED`): one at 5 m counts, one past
+    /// it is not tested even though its patch covers the position.
+    #[test]
+    fn path_blocker_0x006a7e10_reaches_5_m_and_no_further() {
+        assert_eq!(PATH_BLOCKER_REACH_SQUARED, 25.0);
+        let (mut world, area, creature) = area_with_creature();
+        let far = placeable(&mut world, area, BIG, Vec3::new(5.01, 0.0, 0.0));
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            crate::OBJECT_INVALID
+        );
+        world.get_mut(far).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            far,
+            "exactly 5 m"
+        );
+    }
+
+    /// 0x006A7EB6-0x006A7ED0: the reach counts z too, though the cover test is in x and y alone.
+    #[test]
+    fn path_blocker_0x006a7e10_measures_its_reach_in_three_dimensions() {
+        let (mut world, area, creature) = area_with_creature();
+        let above = placeable(&mut world, area, BIG, Vec3::new(0.0, 0.0, 6.0));
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            crate::OBJECT_INVALID
+        );
+        world.get_mut(above).unwrap().position = Vec3::new(0.0, 0.0, 4.0);
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            above,
+            "4 m above, its patch over x and y"
+        );
+        world.get_mut(above).unwrap().position = Vec3::new(0.0, 3.0, -4.0);
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            above,
+            "5 m off, below and aside"
+        );
+    }
+
+    /// 0x006A7EF5 and `CCPlaceable::Covers` 0x0074DC40: a placeable within reach whose patch does not cover the position, or
+    /// that has no patch for its state (0x0074DC84-0x0074DCA1) or a patch of no rows (0x0074DCAB), is passed over; no
+    /// other found, none is answered (0x006A7F09).
+    #[test]
+    fn path_blocker_0x006a7e10_passes_over_a_placeable_that_does_not_cover_the_position() {
+        let (mut world, area, creature) = area_with_creature();
+        // A 2 m square 4 m off: the angles it subtends sum well under a half turn.
+        placeable(&mut world, area, SMALL, Vec3::new(4.0, 0.0, 0.0));
+        // Its state has no patch.
+        let shut = placeable(&mut world, area, BIG, Vec3::new(1.0, 0.0, 0.0));
+        world.get_mut(shut).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        placeable(&mut world, area, EMPTY, Vec3::new(0.5, 0.0, 0.0));
+        // An appearance the host has no patches for.
+        placeable(&mut world, area, 77, Vec3::ZERO);
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            crate::OBJECT_INVALID
+        );
+        assert_eq!(
+            path_blocker(&world, None, creature, Vec3::ZERO),
+            crate::OBJECT_INVALID,
+            "no host data"
+        );
+        // A patch for the state, and it covers.
+        world.get_mut(shut).unwrap().state.insert(crate::PLACEABLE_STATE, 0);
+        assert_eq!(path_blocker(&world, Some(&Patches), creature, Vec3::ZERO), shut);
+    }
+
+    /// The area's list (+0x690) is walked in x order: of two covering placeables within reach, the one of lower x is
+    /// answered, whichever was made first.
+    #[test]
+    fn path_blocker_0x006a7e10_answers_the_first_in_the_areas_list() {
+        let (mut world, area, creature) = area_with_creature();
+        let right = placeable(&mut world, area, BIG, Vec3::new(3.0, 0.0, 0.0));
+        let left = placeable(&mut world, area, BIG, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(path_blocker(&world, Some(&Patches), creature, Vec3::ZERO), left);
+        world.get_mut(left).unwrap().position = Vec3::new(4.0, 0.0, 0.0);
+        assert_eq!(path_blocker(&world, Some(&Patches), creature, Vec3::ZERO), right);
+    }
+
+    /// 0x006A7E9E: only placeables (`GetPlaceableById` 0x005D5B40) of the creature's own area are tested: a creature over
+    /// the position is skipped, and so is a placeable of another area.
+    #[test]
+    fn path_blocker_0x006a7e10_tests_only_the_placeables_of_the_creatures_area() {
+        let (mut world, area, creature) = area_with_creature();
+        let module = world.module();
+        let other = world.add(crate::ObjectType::Area, "other", "other", module, Vec3::ZERO);
+        placeable(&mut world, other, BIG, Vec3::ZERO);
+        let bystander = world.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        world.get_mut(bystander).unwrap().appearance = BIG;
+        assert_eq!(
+            path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
+            crate::OBJECT_INVALID
+        );
+        let here = placeable(&mut world, area, BIG, Vec3::new(0.5, 0.0, 0.0));
+        assert_eq!(path_blocker(&world, Some(&Patches), creature, Vec3::ZERO), here);
+    }
+
+    /// RequestPath's 6 (0x00A4D708: the barred cell's `CellPosition`, its z the cell's height) notes the creature's
+    /// PathBlocker: the door placed over the shut cells, found by its patch.
+    #[test]
+    fn request_path_0x0073ea80_notes_the_placeable_covering_the_barred_cell() {
+        let mut g = walled(None);
+        for row in 1..=4 {
+            g.set_kind(row, 8, 7);
+        }
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let (mut world, area, object) = area_with_creature();
+        let door = placeable(&mut world, area, BIG, g.centre(2, 8));
+        // Out of reach of any barred cell.
+        placeable(&mut world, area, BIG, g.centre(2, 8) + Vec3::new(0.0, 0.0, 9.0));
+        world.get_mut(object).unwrap().position = a.extend(0.0);
+        let stamp = CreatureStamp {
+            position: a,
+            personal_space: 0.5,
+            ghost: false,
+            soft: false,
+        };
+        g.place_creature(object, stamp);
+        let ctx = PathContext {
+            data: Some(&Patches),
+            ..context(&nowhere)
+        };
+        let mut search = None;
+        let mut last = Answer::Searching;
+        for _ in 0..20 {
+            last = request_path(
+                &mut world,
+                &ctx,
+                &mut g,
+                &mut search,
+                PathCall {
+                    object,
+                    follower: 0,
+                    level: None,
+                    from: a,
+                    to: b,
+                },
+            );
+            if !matches!(last, Answer::Searching | Answer::Path { done: false, .. }) {
+                break;
+            }
+        }
+        assert!(matches!(last, Answer::Barred(_)), "{last:?}");
+        assert_eq!(world.path_blockers.get(&object), Some(&door));
     }
 
     /// `CCObject::RequestPath` (0x0073EA80) lifts the stamp of the creature the path holds at +0x94, the walk's target, with

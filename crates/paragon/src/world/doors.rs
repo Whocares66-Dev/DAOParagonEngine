@@ -199,7 +199,7 @@ fn placeable_looks(
 }
 
 /// A placeable's patches by its appearance (placeable_types' row), read once.
-fn patches_of(
+pub(crate) fn patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
 ) -> Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>> {

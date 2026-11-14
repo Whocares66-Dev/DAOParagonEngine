@@ -309,6 +309,13 @@ impl paragon_core::Data for InstallData<'_> {
         i32::try_from(self.install.table_rows(&table).ok()?.len()).ok()
     }
 
+    /// A placeable's patch for a state, from its appearance's `.pwk` (no stamps test: `CCPlaceable::Covers` 0x0074DC40 reads
+    /// +0x690 whatever +0x6D8 holds).
+    fn walk_patch(&self, appearance: i32, state: i32) -> Option<paragon_core::movement::walkgrid::WalkPatch> {
+        let patches = crate::world::doors::patches_of(self.install, appearance)?;
+        patches.get(paragon_core::doors::patch_index(state)?).cloned()
+    }
+
     /// The transition animation [from][to] of a placeable's state controller (`GetTransitionAnimation`, asked by
     /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own blend tree
     /// (`~flags & 1`, a clip it has no node for answering false); with no tree the animation table's Type bit decides.

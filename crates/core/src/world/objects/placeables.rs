@@ -543,7 +543,36 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, facing: Vec2, at: Vec2, poin
             Vec2::new(x * facing.y + y * facing.x + at.x, -x * facing.x + y * facing.y + at.y)
         })
         .collect();
-    crate::world::interact::contains_point(point, &poly)
+    // 0x0074DF66: `Geometry::PointInPolygon2D` (0x004EB100).
+    crate::world::interact::point_in_polygon_2d(point, &poly)
+}
+
+/// `CCPlaceable::Covers` (0x0074DC40): whether a point is over a placeable's walk patch for its current state ([`patch_covers`]),
+/// the patch the host's for the placeable's appearance and state ([`crate::Data::walk_patch`]). Nothing is covered where there
+/// is no patch for the state (0x0074DC84, 0x0074DC97, 0x0074DCA1) or it has no rows or no columns (0x0074DCAB, 0x0074DCB5).
+/// The corners are the patch's cells (0, 0), (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0) by
+/// `Pathfinding::Grid::CellPosition` (0x00A49B70: the index times the cell plus the padding plus the base, on the x87 stack,
+/// rounded once to a float); the place (+0x120) and facing (+0x130) are the placeable's own.
+pub fn covers(data: Option<&dyn crate::Data>, placeable: &crate::Object, point: Vec2) -> bool {
+    let state = placeable.state.get(PLACEABLE_STATE).copied().unwrap_or(0);
+    let Some(patch) = data.and_then(|d| d.walk_patch(placeable.appearance, state)) else {
+        return false;
+    };
+    if patch.rows == 0 || patch.columns == 0 {
+        return false;
+    }
+    let at =
+        |i: i32, base: f32| (f64::from(i) * f64::from(patch.cell) + f64::from(patch.padding) + f64::from(base)) as f32;
+    let cell = |row: i32, column: i32| Vec2::new(at(column, patch.base.x), at(row, patch.base.y));
+    let (last_row, last_column) = (patch.rows - 1, patch.columns - 1);
+    let corners = [
+        cell(0, 0),
+        cell(0, last_column),
+        cell(last_row, last_column),
+        cell(last_row, 0),
+    ];
+    let facing = crate::doors::facing_direction(placeable.facing());
+    patch_covers(&corners, patch.cell, facing, placeable.position.xy(), point)
 }
 
 /// A placeable's shapes in the scene.
@@ -929,12 +958,21 @@ mod rules {
             Vec2::new(10.0, 10.0),
             Vec2::new(10.2, 10.1)
         ));
-        assert!(!patch_covers(
+        // `Geometry::PointInPolygon2D` (0x004EB100) sums the angles the corners subtend: a point 0.3 m past the margin sees
+        // them over more than a half turn and is taken for inside; one 2.5 m past sees them under it.
+        assert!(patch_covers(
             &corners,
             1.0,
             up,
             Vec2::new(10.0, 10.0),
             Vec2::new(10.0, 10.8)
+        ));
+        assert!(!patch_covers(
+            &corners,
+            1.0,
+            up,
+            Vec2::new(10.0, 10.0),
+            Vec2::new(10.0, 13.0)
         ));
         // Turned to face +x, the long side lies along y.
         let east = Vec2::new(1.0, 0.0);
@@ -950,7 +988,7 @@ mod rules {
             1.0,
             east,
             Vec2::new(10.0, 10.0),
-            Vec2::new(11.2, 10.0)
+            Vec2::new(14.0, 10.0)
         ));
     }
 

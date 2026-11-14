@@ -271,7 +271,7 @@ pub struct Route {
     /// the path from its end for such a cell and keeps only it, and 0x00A4D1F0 answers 6 and notes the cell for it
     /// (a cell of kind 7 first on the path). The cell's middle, the one nearest the stretch's end; `points` is then
     /// empty, as the engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
-    /// ([`WalkGrid::stamper`]), the object the scripts are then told to use.
+    /// ([`crate::move_update::path_blocker`]), the object the scripts are then told to use.
     pub barred: Option<Vec2>,
 }
 
@@ -336,8 +336,7 @@ pub struct WalkGrid {
     pub clearance: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
     pub levels: Arc<Vec<GridLevel>>,
-    /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8): what
-    /// CCCreature::PathBlocker finds by a footprint holding the point (CCPlaceable::Covers).
+    /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8).
     stampers: HashMap<(i32, i32), u32>,
     /// Each placeable's patch on this grid, by its object: what it was stamped with. Kept with the cells it wrote, so a grid
     /// read again (an area entered or returned to, a save loaded into the area shown) starts with none, as the engine's

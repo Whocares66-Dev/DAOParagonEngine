@@ -115,6 +115,12 @@ pub trait Data {
     fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
         self.placeable_state(appearance, 0).map(|_| i32::MAX)
     }
+    /// A placeable's walk-grid patch for a state (`CCPlaceable` +0x690, its `.pwk`'s patches by state, indexed by the state
+    /// +0x658): what `CCPlaceable::Covers` (0x0074DC40) tests a point against, whether or not the appearance is ever stamped
+    /// on the grid. None where the appearance has no patches, the state is past them, or the host cannot say.
+    fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::movement::walkgrid::WalkPatch> {
+        None
+    }
     /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80): none
     /// where there is none (its id 0) or the host cannot say.
     fn placeable_transition(&self, _appearance: i32, _from: i32, _to: i32) -> Option<PlaceableTransition> {
