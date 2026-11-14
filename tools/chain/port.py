@@ -160,8 +160,13 @@ def cargo(*args, cwd, env):
         shutil.rmtree(os.path.join(env["CARGO_TARGET_DIR"], "debug", "incremental"), ignore_errors=True)
         rc, out = build()
     if fails_by_itself(out, declared) and not STOP:
-        STOP.append("the build fails by itself, not by the batch's code, in %s:\n%s" % (cwd, "\n".join(
-            l for l in out.splitlines() if re.search(r"^error|= note|rust-lld|panicked|LNK\d", l))[-FINDINGS:]))
+        # The whole output kept: on 2026-11-14 a native step under daolib-sys's build script failed in one slot and the
+        # message kept only the panic line, so what failed and why was lost (a rerun passed and overwrote its logs).
+        kept = os.path.join(RECORDS, "build-fails-by-itself-%s.log" % time.strftime("%m%d-%H%M%S"))
+        with open(kept, "w", encoding="utf-8") as f:
+            f.write("cargo %s\nin %s\n\n%s" % (" ".join(args), cwd, out))
+        STOP.append("the build fails by itself, not by the batch's code, in %s (the whole output: %s):\n%s" % (cwd, kept, "\n".join(
+            l for l in out.splitlines() if re.search(r"^error|= note|rust-lld|panicked|LNK\d|CMake Error|vcpkg|failed", l))[-FINDINGS:]))
     return rc, out
 
 
