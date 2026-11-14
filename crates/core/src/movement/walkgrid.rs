@@ -100,6 +100,10 @@ const KIND_DOOR: u8 = 7;
 /// 0x00A455EA).
 const KIND_WALL: u8 = 8;
 
+/// The coarse levels' diagonal step, in cells: the double at 0x00B55040, the square root of two (`FMUL` at 0x00A45723 in
+/// `MapSuperAbstractionSearchEnvironment::Cost` 0x00A45670, at 0x00A4588C in the first level's 0x00A457E0).
+const COARSE_DIAGONAL: f64 = std::f64::consts::SQRT_2;
+
 /// How far a goal that is not free is looked for free ground, back toward the start, in metres
 /// (RequestPath 0x0073EA80, the constant at 0x00AE1998).
 pub const GOAL_REACH: f32 = 2.0;
@@ -1589,19 +1593,21 @@ impl WalkGrid {
             .collect()
     }
 
-    /// The octile distance in cells the coarse levels share, a diagonal costing `diagonal`.
-    fn octile(a: (i32, i32), b: (i32, i32), diagonal: f32) -> f32 {
+    /// The octile distance in cells the coarse levels share, a diagonal costing [`COARSE_DIAGONAL`]: the diagonal steps times
+    /// the double, plus the straight steps, rounded to a float once (0x00A45723-0x00A4572B, 0x00A4588C-0x00A4589C).
+    fn octile(a: (i32, i32), b: (i32, i32)) -> f32 {
         let (dr, dc) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
-        dr.min(dc) as f32 * diagonal + (dr.max(dc) - dr.min(dc)) as f32
+        (f64::from(dr.min(dc)) * COARSE_DIAGONAL + f64::from(dr.max(dc) - dr.min(dc))) as f32
     }
 
-    /// What a coarse step onto a node (not the goal, at a distance) adds to its octile cost: `side` for a placeable counter on its
-    /// cell, and again for a cell of kind over 7, of kind 6, or crowded (the first level's slot 2, 0x00A457E0, with `side` twice
-    /// the block's cells; the second level's `MapSuperAbstractionSearchEnvironment::Cost` 0x00A45670, `side` twice
-    /// `SuperBlockCells`, 0x00A457C0 and 0x00A4575B). Only the first level also minds a wide mover's neighbours
+    /// A coarse step's cost onto a node (not the goal, at a distance), `cost` its octile cost so far: `side` added for a
+    /// placeable counter on its cell, and again for a cell of kind over 7, of kind 6, or crowded, each added and rounded to a
+    /// float in turn (the first level's slot 2, 0x00A457E0, with `side` twice the block's cells; the second level's
+    /// `MapSuperAbstractionSearchEnvironment::Cost` 0x00A45670, `side` twice `SuperBlockCells`, 0x00A457C0 and 0x00A4575B,
+    /// each `FSTP float` at 0x00A4576E and 0x00A457CE). Only the first level also minds a wide mover's neighbours
     /// (`neighbours`, 0x00A45A3E); the second level's has no neighbour scan (0x00A45670 to 0x00A457DD).
-    fn coarse_penalty(&self, at: (i32, i32), side: f32, m: Mover, neighbours: bool) -> f32 {
-        let mut cost = 0.0;
+    fn coarse_penalty(&self, cost: f32, at: (i32, i32), side: f32, m: Mover, neighbours: bool) -> f32 {
+        let mut cost = cost;
         if self.placeable_counter(at.0, at.1) != 0 {
             cost += side;
         }
@@ -1639,6 +1645,28 @@ impl WalkGrid {
         )
     }
 
+    /// `Pathfinding::MapAbstraction::SuperBlockCells` (0x00A49CB0): a second-level block's side in cells, twice the first
+    /// level's (`MOV EAX, [ECX]` / `ADD EAX, EAX`); 0 on a grid with no coarse level.
+    pub fn super_block_cells(&self) -> i32 {
+        self.levels.first().map_or(0, |first| first.block_cells * 2)
+    }
+
+    /// `Pathfinding::MapSuperAbstractionSearchEnvironment::Cost` (0x00A45670): the second level's cost of a step between two
+    /// super nodes at their places `from` and `to` (row, column; `SuperEntranceCell` 0x00A49F70, its first out the column,
+    /// its second the row). The octile distance ([`Self::octile`]); and, onto a node that is not the goal
+    /// (`onto_goal`, 0x00A4571F) and at a distance (0x00A4573B-0x00A45742), twice [`Self::super_block_cells`] more for a
+    /// placeable counter on the `to` cell (0x00A4574F) and again for a kind over 7, a kind 6 or a crowd ring on it
+    /// (0x00A45783-0x00A457AF), with no neighbour scan ([`Self::coarse_penalty`]).
+    pub fn map_super_abstraction_cost(&self, from: (i32, i32), to: (i32, i32), onto_goal: bool) -> f32 {
+        let cost = Self::octile(from, to);
+        if onto_goal || cost == 0.0 {
+            return cost;
+        }
+        let side = (self.super_block_cells() * 2) as f32; // ADD EAX, EAX at 0x00A45760 and 0x00A457C0
+        // The mover is not read without the neighbour scan.
+        self.coarse_penalty(cost, to, side, Mover::default(), false)
+    }
+
     /// The second level's route between two super nodes (0x00A4D8E0 over MapSuperAbstractionSearchEnvironment, vtable
     /// 0xB592CC, with the generic A* 0x00A53440): a step costs the octile distance in cells (the diagonal the
     /// square root of two, the double 0xB55040, not the fine level's 1.5) between the nodes' places with
@@ -1668,21 +1696,12 @@ impl WalkGrid {
                 (e.row, e.column)
             }
         };
-        // Twice `SuperBlockCells` (0x00A49CB0, the second level's block cells), added as 0x00A4575B doubles it.
-        let side = second.block_cells as f32 + second.block_cells as f32; // ADD EAX, EAX at 0x00A4575B
         coarse_astar(
             from,
             to,
             |n| second.blocks[n.0 as usize][n.1 as usize].edges.clone(),
-            |a, b| {
-                let cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
-                if b != to && cost != 0.0 {
-                    cost + self.coarse_penalty(place(b), side, m, false)
-                } else {
-                    cost
-                }
-            },
-            |n| Self::octile(place(n), goal, std::f32::consts::SQRT_2),
+            |a, b| self.map_super_abstraction_cost(place(a), place(b), b == to),
+            |n| Self::octile(place(n), goal),
             m.budget,
             &self.clock,
         )
@@ -1754,16 +1773,16 @@ impl WalkGrid {
             to,
             |n| self.get_successors(n, mask),
             |a, b| {
-                let mut cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
+                let mut cost = Self::octile(place(a), place(b));
                 if b != to && cost != 0.0 {
                     if level.blocks[b.0 as usize].len() != 1 {
                         cost += 1.0;
                     }
-                    cost += self.coarse_penalty(place(b), side, m, true);
+                    cost = self.coarse_penalty(cost, place(b), side, m, true);
                 }
                 cost
             },
-            |n| Self::octile(place(n), to_cell, std::f32::consts::SQRT_2),
+            |n| Self::octile(place(n), to_cell),
             m.budget,
             &self.clock,
         )
@@ -5222,6 +5241,180 @@ pub(crate) mod tests {
         assert_eq!(g.find_child_entrance((1, 0), 0), None);
     }
 
+    /// Fixture: the first level's block side in cells for the super cost's tests.
+    const SUPER_TEST_BLOCK_CELLS: i32 = 4;
+
+    /// A 10 by 10 open grid with a first level of [`SUPER_TEST_BLOCK_CELLS`]-cell blocks (no entrances: the cost reads only
+    /// the side and the cells).
+    fn super_cost_grid() -> WalkGrid {
+        let mut g = make(vec![0u8; 100], 10);
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: SUPER_TEST_BLOCK_CELLS,
+            columns: 3,
+            rows: 3,
+            blocks: Vec::new(),
+        }]);
+        g
+    }
+
+    /// The penalty a charge adds in `MapSuperAbstractionSearchEnvironment::Cost` (0x00A45670): twice `SuperBlockCells`
+    /// (0x00A49CB0, itself twice the first level's block cells).
+    fn super_side(g: &WalkGrid) -> f32 {
+        (2 * g.super_block_cells()) as f32
+    }
+
+    /// Sets a cell's placeable counter (bits 4-5) to 1.
+    fn set_placeable_counter(g: &mut WalkGrid, (r, c): (i32, i32)) {
+        g.bytes[(r * g.columns + c) as usize] |= 1 << 4;
+    }
+
+    /// Sets a cell's crowd ring counter (bits 6-7) to 1.
+    fn set_ring(g: &mut WalkGrid, (r, c): (i32, i32)) {
+        g.bytes[(r * g.columns + c) as usize] |= 1 << 6;
+    }
+
+    /// `SuperBlockCells` (0x00A49CB0): twice the first level's block cells (`MOV EAX, [ECX]` / `ADD EAX, EAX`).
+    #[test]
+    fn super_block_cells_0x00a49cb0_is_twice_the_first_levels_block() {
+        assert_eq!(super_cost_grid().super_block_cells(), 2 * SUPER_TEST_BLOCK_CELLS);
+    }
+
+    /// 0x00A45670: the octile distance, the diagonal steps times the double sqrt(2) at 0x00B55040 plus the straight ones,
+    /// rounded to a float once (0x00A4572B).
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_is_the_octile_distance_rounded_once() {
+        let g = super_cost_grid();
+        // 3 diagonal steps and 2 straight: rows 1 to 4, columns 1 to 6; either way round.
+        let expected = (3.0 * std::f64::consts::SQRT_2 + 2.0) as f32;
+        assert_eq!(g.map_super_abstraction_cost((1, 1), (4, 6), false), expected);
+        assert_eq!(g.map_super_abstraction_cost((4, 6), (1, 1), false), expected);
+        assert_eq!(g.map_super_abstraction_cost((1, 1), (1, 6), false), 5.0);
+    }
+
+    /// 0x00A45670: a step onto the goal (0x00A4571F) is the bare distance, whatever its cell holds.
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_onto_the_goal_is_the_bare_distance() {
+        let mut g = super_cost_grid();
+        let to = (5, 5);
+        g.set_kind(to.0, to.1, KIND_WALL);
+        set_placeable_counter(&mut g, to);
+        assert_eq!(g.map_super_abstraction_cost((5, 1), to, true), 4.0);
+    }
+
+    /// 0x00A45670: a step of no distance (0x00A45739-0x00A45742) costs 0, whatever its cell holds.
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_no_distance_costs_nothing() {
+        let mut g = super_cost_grid();
+        let at = (5, 5);
+        g.set_kind(at.0, at.1, KIND_WALL);
+        set_placeable_counter(&mut g, at);
+        assert_eq!(g.map_super_abstraction_cost(at, at, false), 0.0);
+    }
+
+    /// 0x00A45670: a placeable counter on the cell stepped onto adds twice `SuperBlockCells` (0x00A4574F, 0x00A4575B).
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_a_placeable_counter_adds_twice_super_block_cells() {
+        let mut g = super_cost_grid();
+        let to = (5, 5);
+        set_placeable_counter(&mut g, to);
+        assert_eq!(g.map_super_abstraction_cost((5, 1), to, false), 4.0 + super_side(&g));
+    }
+
+    /// 0x00A45670: kind 8 and up, kind 6, or a crowd ring on the cell (0x00A45783-0x00A457B6) adds twice `SuperBlockCells`
+    /// once, all three together included; kinds 5 and 7 and the rest add nothing.
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_a_wall_a_stamp_or_a_ring_adds_once() {
+        let from = (5, 1);
+        let to = (5, 5);
+        let side = super_side(&super_cost_grid());
+        for kind in 0..16u8 {
+            let mut g = super_cost_grid();
+            g.set_kind(to.0, to.1, kind);
+            let charged = kind >= KIND_WALL || kind == 6;
+            let expected = if charged { 4.0 + side } else { 4.0 };
+            assert_eq!(g.map_super_abstraction_cost(from, to, false), expected, "kind {kind}");
+        }
+        let mut g = super_cost_grid();
+        set_ring(&mut g, to);
+        assert_eq!(g.map_super_abstraction_cost(from, to, false), 4.0 + side, "a ring");
+        g.set_kind(to.0, to.1, 6);
+        assert_eq!(
+            g.map_super_abstraction_cost(from, to, false),
+            4.0 + side,
+            "a ring on a stamp: once"
+        );
+        g.set_kind(to.0, to.1, KIND_WALL);
+        assert_eq!(
+            g.map_super_abstraction_cost(from, to, false),
+            4.0 + side,
+            "a ring on a wall: once"
+        );
+    }
+
+    /// 0x00A45670: the placeable counter's charge and the cell's are both made, each added and rounded to a float in turn
+    /// (0x00A4576E, 0x00A457CE).
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_both_charges_add_in_turn() {
+        let mut g = super_cost_grid();
+        let (from, to) = ((1, 1), (4, 6));
+        set_placeable_counter(&mut g, to);
+        g.set_kind(to.0, to.1, KIND_WALL);
+        let side = super_side(&g);
+        let distance = (3.0 * std::f64::consts::SQRT_2 + 2.0) as f32;
+        let once = distance + side;
+        assert_eq!(g.map_super_abstraction_cost(from, to, false), once + side);
+    }
+
+    /// 0x00A45670 has no neighbour scan (no `CanStepOnto` between 0x00A45670 and 0x00A457DD): a cell beside walls costs
+    /// the bare distance.
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_minds_no_neighbours() {
+        let mut g = super_cost_grid();
+        let to = (5, 5);
+        for (dr, dc) in [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)] {
+            g.set_kind(to.0 + dr, to.1 + dc, KIND_WALL);
+        }
+        assert_eq!(g.map_super_abstraction_cost((5, 1), to, false), 4.0);
+    }
+
+    /// 0x00A45670 reads the cell of the node stepped onto (0x00A4574D, 0x00A45779), not the one stepped from; and as (row,
+    /// column): a charge at (2, 7) is not read for a node at (7, 2).
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_reads_the_to_cell_alone() {
+        let mut g = super_cost_grid();
+        let charged = (2, 7);
+        g.set_kind(charged.0, charged.1, KIND_WALL);
+        let side = super_side(&g);
+        assert_eq!(g.map_super_abstraction_cost(charged, (2, 3), false), 4.0, "leaving it");
+        assert_eq!(
+            g.map_super_abstraction_cost((2, 3), charged, false),
+            4.0 + side,
+            "onto it"
+        );
+        assert_eq!(
+            g.map_super_abstraction_cost((7, 6), (7, 2), false),
+            4.0,
+            "the transposed cell"
+        );
+    }
+
+    /// The super route's A* (over 0x00A45670) weighs a charged node against a detour: a step onto a stamped cell costs more
+    /// than a longer step onto open ground, as long as the detour is under twice `SuperBlockCells` longer.
+    #[test]
+    fn map_super_abstraction_cost_0x00a45670_makes_a_short_detour_cheaper_than_a_charged_node() {
+        let mut g = super_cost_grid();
+        let from = (5, 1);
+        let (stamped, open) = ((5, 4), (8, 4));
+        g.set_kind(stamped.0, stamped.1, 6);
+        let charged = g.map_super_abstraction_cost(from, stamped, false);
+        let detour = g.map_super_abstraction_cost(from, open, false);
+        assert!(
+            detour > g.map_super_abstraction_cost(from, stamped, true),
+            "the detour is longer"
+        );
+        assert!(detour < charged);
+    }
+
     fn block_at(g: &WalkGrid, column: i32, row: i32) -> u32 {
         (column + g.levels[0].columns * row) as u32
     }
@@ -5779,17 +5972,17 @@ pub(crate) mod tests {
         /// Fixture: a cell far from any blocked one.
         const FAR: (i32, i32) = (5, 5);
 
-        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, narrow, true), NONE);
-        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, true), SIDE);
+        assert_eq!(g.coarse_penalty(NONE, ENTRANCE, SIDE, narrow, true), NONE);
+        assert_eq!(g.coarse_penalty(NONE, ENTRANCE, SIDE, wide, true), SIDE);
         // The entrance cell itself kind 8 costs both; a cell with no blocked neighbour costs neither.
-        assert_eq!(g.coarse_penalty(NEXT_TO, SIDE, narrow, true), SIDE);
-        assert_eq!(g.coarse_penalty(FAR, SIDE, wide, true), NONE);
+        assert_eq!(g.coarse_penalty(NONE, NEXT_TO, SIDE, narrow, true), SIDE);
+        assert_eq!(g.coarse_penalty(NONE, FAR, SIDE, wide, true), NONE);
         // The neighbour term and the cell's own are one charge, not two.
         g.set_kind(12, 12, 8);
-        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, true), SIDE);
+        assert_eq!(g.coarse_penalty(NONE, ENTRANCE, SIDE, wide, true), SIDE);
         // The second level's cost (0x00A45670) has no neighbour scan: a wide mover beside a kind 8 cell pays nothing for it.
         g.set_kind(12, 12, 0);
-        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, false), NONE);
+        assert_eq!(g.coarse_penalty(NONE, ENTRANCE, SIDE, wide, false), NONE);
     }
 
     #[test]
