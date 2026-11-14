@@ -4362,6 +4362,101 @@ mod sight_tests {
         assert!(close(given.from, Vec3::new(7.0, 8.0, 0.5 + DEFAULT_HEAD)), "{given:?}");
     }
 
+    /// `Combat::LineOfSight` (0x0067C750): a start the caller gives (0x0067C789, MeleeRingSpot's) is the ray's start as given,
+    /// jumping past the sideways shift (to 0x0067C87F) whatever the shift and wherever the target, then raised by the head.
+    #[test]
+    fn line_of_sight_0x0067c750_takes_a_given_start_unshifted() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(me).unwrap().creature.head = Some(1.5);
+        let foe = creature(&mut w, area, 1, Vec3::new(4.0, 0.0, 0.0));
+        let (a, t) = (w.get(me).unwrap(), w.get(foe).unwrap());
+        for shift in [0.0, 0.35, 0.5] {
+            let ray = sight_ray(a, t, Some(Vec3::new(1.0, 2.0, 3.0)), shift);
+            assert!(close(ray.from, Vec3::new(1.0, 2.0, 4.5)), "{shift}: {ray:?}");
+        }
+    }
+
+    /// `Combat::LineOfSight` (0x0067C750) with no start: a creature attacker (slot 0x10, 0x0067C7B1 not taken) starts from its
+    /// place moved by its ranged sight offset along normalize(normalize(dir) x UnitZ), the target due +x putting the shift on -y;
+    /// an attacker that is no creature (0x0067C7B1 taken) starts from its place unshifted.
+    #[test]
+    fn line_of_sight_0x0067c750_shifts_only_a_creature_attackers_start() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::new(1.0, 1.0, 0.0));
+        let foe = creature(&mut w, area, 1, Vec3::new(5.0, 1.0, 0.0));
+        let trap = w.add(ObjectType::Placeable, "trap", "trap", area, Vec3::new(1.0, 1.0, 0.0));
+        let (a, t, p) = (w.get(me).unwrap(), w.get(foe).unwrap(), w.get(trap).unwrap());
+        let shifted = sight_ray(a, t, None, 0.5).from;
+        assert!(close(shifted, Vec3::new(1.0, 0.5, DEFAULT_HEAD)), "{shifted:?}");
+        let plain = sight_ray(p, t, None, 0.5).from;
+        assert!(
+            (plain.x - 1.0).abs() < 1e-5 && (plain.y - 1.0).abs() < 1e-5,
+            "{plain:?}"
+        );
+    }
+
+    /// `Combat::LineOfSight` (0x0067C750): the start is raised by the attacker's own `GetHeight(1)` (slot 0x1B0: 0x0067C8AC at a
+    /// creature, 0x0067C90D at anything else), its head node's height, at either kind of target.
+    #[test]
+    fn line_of_sight_0x0067c750_raises_the_start_by_the_attackers_head() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::new(0.0, 0.0, 2.0));
+        w.get_mut(me).unwrap().creature.head = Some(2.4);
+        let foe = creature(&mut w, area, 1, Vec3::new(0.0, 3.0, 0.0));
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(0.0, 3.0, 0.0));
+        let f = Functions::new(&mut w);
+        for target in [foe, chest] {
+            let ray = attack_sight_ray(&f, me, target).unwrap();
+            assert!((ray.from.z - 4.4).abs() < 1e-5, "{ray:?}");
+        }
+    }
+
+    /// `Combat::LineOfSight` at a creature (0x0067C88C not taken): the ray goes to its place raised by its own `GetHeight(1)`
+    /// (0x0067C89A, not the attacker's), under mask 0x24 (0x0067C896), the unraised place the end a hit near which is let through.
+    #[test]
+    fn line_of_sight_0x0067c750_sees_a_creature_eye_to_eye_under_0x24() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let ogre = creature(&mut w, area, 1, Vec3::new(0.0, 4.0, 1.0));
+        w.get_mut(ogre).unwrap().creature.head = Some(3.0);
+        let ray = attack_sight_ray(&Functions::new(&mut w), me, ogre).unwrap();
+        assert!(close(ray.to, Vec3::new(0.0, 4.0, 4.0)), "{ray:?}");
+        assert_eq!(ray.end, Vec3::new(0.0, 4.0, 1.0));
+        assert_eq!(ray.mask, CREATURE_SIGHT_MASK);
+        assert_eq!(CREATURE_SIGHT_MASK, 0x24);
+    }
+
+    /// `Combat::LineOfSight` (0x0067C750): the ray ignores the id its caller passes, which every caller gives as the target's
+    /// (0x0053CC40 of the target before each call): QueueAimFireIfSeen (0x007A4DF3) asks the sight with the target ignored.
+    #[test]
+    fn line_of_sight_0x0067c750_ignores_the_target() {
+        struct IgnoresOnly(u32);
+        impl crate::world::game::Data for IgnoresOnly {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn attack_line_of_sight(&self, _: Vec3, _: Vec3, ignore: u32, _: Vec3, _: u32) -> Option<bool> {
+                Some(ignore == self.0)
+            }
+        }
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let foe = creature(&mut w, area, 1, Vec3::new(3.0, 0.0, 0.0));
+        let (data, other) = (IgnoresOnly(foe), IgnoresOnly(me));
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(crate::combat::ability::queue_aim_fire_if_seen(&f, me, foe, Vec3::ZERO));
+        f.data = Some(&other);
+        assert!(!crate::combat::ability::queue_aim_fire_if_seen(&f, me, foe, Vec3::ZERO));
+    }
+
     /// `CCCreature::GetHeight(1)` (0x006A1A30): the argument 1 (0x006A1A69 taken) passes the appearance's height (0x006A1A63) by
     /// for the head node's height above the model's place (0x006A1AF6 found); with no model, animation base or node (0x006A1A8F,
     /// 0x006A1A9D, 0x006A1AAE, 0x006A1AF6 taken) 1.75 (0x00B0F44C). A tall creature's eye is its own, not perception's 1.8.
