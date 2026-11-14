@@ -562,7 +562,9 @@ impl<N> MovementController<N> {
     /// (`StopMovement`, 0x006A9430). The desired facing (`SetDesiredFacing` 0x00A638B0) is the walk's own turn toward its way
     /// (walk.rs): INFERRED (#169), a standing creature's turn to the heading before it sets off is not the controller's.
     pub fn give_drive(&mut self, apply: &crate::drive::Apply) {
-        let direction = apply.direction;
+        // `SetDesiredDirection` stores `Vector3::Normalized` (0x00451A30, called at 0x007A23D5) of what it is given:
+        // (1, 0) for a direction of 1 mm or less.
+        let direction = apply.direction.normalized();
         self.running = apply.run;
         if !self.driven || self.desired != Some(direction) {
             self.path.clear();
@@ -1290,6 +1292,51 @@ mod steering_tests {
             crate::drive::Mover::Moving,
             "given and not yet stepped counts as moving"
         );
+    }
+
+    fn drive_toward(direction: Vec2) -> crate::drive::Apply {
+        crate::drive::Apply {
+            direction,
+            facing: Vec2::Y,
+            run: false,
+        }
+    }
+
+    /// `SetDesiredDirection` (0x007A23C0) stores `Vector3::Normalized` (0x00451A30, called at 0x007A23D5) of what it is
+    /// given at +0x7C: a longer direction is stored unit.
+    #[test]
+    fn set_desired_direction_0x007a23c0_stores_the_direction_normalized() {
+        let mut walker = MovementController::<()>::default();
+        walker.give_drive(&drive_toward(Vec2::new(0.0, 3.0)));
+        assert_eq!(walker.move_dir, Vec2::Y);
+        assert_eq!(walker.desired, Some(Vec2::Y));
+        walker.give_drive(&drive_toward(Vec2::new(3.0, 4.0)));
+        assert_eq!(walker.move_dir, Vec2::new(0.6, 0.8));
+        assert_eq!(walker.desired, Some(Vec2::new(0.6, 0.8)));
+    }
+
+    /// 0x00451A30's fallback: a direction whose squared length is 1e-6 or less, zero included, is stored as (1, 0).
+    #[test]
+    fn set_desired_direction_0x007a23c0_stores_no_direction_as_x() {
+        let mut walker = MovementController::<()>::default();
+        walker.give_drive(&drive_toward(Vec2::ZERO));
+        assert_eq!(walker.move_dir, Vec2::X);
+        assert_eq!(walker.desired, Some(Vec2::X));
+        walker.give_drive(&drive_toward(Vec2::new(0.0, 5e-4)));
+        assert_eq!(walker.move_dir, Vec2::X);
+        assert_eq!(walker.desired, Some(Vec2::X));
+    }
+
+    /// The store (`MOVAPS` at 0x007A23E0) replaces the old direction whole: nothing of a blended heading is kept.
+    #[test]
+    fn set_desired_direction_0x007a23c0_replaces_the_direction_whole() {
+        let mut walker = MovementController::<()> {
+            move_dir: Vec2::new(0.6, 0.8),
+            ..Default::default()
+        };
+        walker.give_drive(&drive_toward(Vec2::new(-2.0, 0.0)));
+        assert_eq!(walker.move_dir, Vec2::new(-1.0, 0.0));
+        assert_eq!(walker.desired, Some(Vec2::new(-1.0, 0.0)));
     }
 
     /// The creature's +0xB20 as the drive reads it: each state its own, an idle controller with a way counted as moving.
