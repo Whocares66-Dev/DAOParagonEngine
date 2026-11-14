@@ -2636,6 +2636,40 @@ mod controller_tests {
         assert!(included(&w, c));
     }
 
+    /// `SetControllerInteractionCount` (0x0069EBB0) ends in `ApplyControllerInteraction` (JMP at 0x0069EBC1): the flag is applied by
+    /// the set itself, from the byte just stored.
+    #[test]
+    fn set_controller_interaction_count_0x0069ebb0_applies_the_flag_from_the_byte_it_stores() {
+        let (mut w, c) = shown_creature();
+        apply_controller_interaction(&mut w, c, 0);
+        set_controller_interaction_count(&mut w, c, 2);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 2);
+        assert!(included(&w, c));
+    }
+
+    /// A count of 0 switches the controller off (EXCLUDE) and 1 switches it on again (INCLUDE), as sub-action 53 and the
+    /// interact end handler (0x007472E0) use it.
+    #[test]
+    fn set_controller_interaction_count_0x0069ebb0_zero_excludes_and_one_includes_again() {
+        let (mut w, c) = shown_creature();
+        set_controller_interaction_count(&mut w, c, 0);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert!(!included(&w, c));
+        set_controller_interaction_count(&mut w, c, 1);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
+        assert!(included(&w, c));
+    }
+
+    /// A hidden creature (+0x1AC clear, 0x0069EB77) is EXCLUDEd by a count of 1, which is stored all the same.
+    #[test]
+    fn set_controller_interaction_count_0x0069ebb0_stores_but_excludes_a_hidden_creature() {
+        let (mut w, c) = shown_creature();
+        crate::party::set_visibility_target(&mut w, c, false);
+        set_controller_interaction_count(&mut w, c, 1);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
+        assert!(!included(&w, c));
+    }
+
     /// The flag is written only when the function runs: a later hide leaves it INCLUDE until the next call.
     #[test]
     fn apply_controller_interaction_0x0069eb60_flag_stays_until_the_next_call() {
