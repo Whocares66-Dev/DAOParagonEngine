@@ -732,7 +732,7 @@ impl Functions<'_> {
         let held: Vec<i32> = match kind {
             0 => [abilities::TALENT, abilities::SPELL, abilities::SKILL, abilities::ITEM]
                 .into_iter()
-                .flat_map(|k| c.abilities.of_type(k, &type_of))
+                .flat_map(|k| c.abilities.of_type(k, type_of))
                 .collect(),
             abilities::TALENT..=abilities::ITEM => c.abilities.of_type(kind, type_of),
             _ => c.abilities.of_type(abilities::TALENT, type_of),
