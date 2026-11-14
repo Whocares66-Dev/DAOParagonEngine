@@ -133,16 +133,6 @@ pub fn slot_length(slot: usize) -> f32 {
         .map_or(SLOT_LENGTH_PAST, |(x, y)| (x * x + y * y).sqrt())
 }
 
-/// A walking slot's offset as `PartyFollow::SlotLocation` reads it (`s_walkFormation + slot * 0x10`, 0x00760667-0x00760671),
-/// unbounded: the arrival formation follows the walking one in the exe's data (0x00C0D240 + 11 x 0x10 = 0x00C0D2F0), so
-/// slots 11 to 21 read the arrival's. None past that, where the exe reads data no table here holds.
-fn walking_read(slot: usize) -> Option<(f32, f32)> {
-    WALKING
-        .get(slot)
-        .or_else(|| ARRIVAL.get(slot.checked_sub(SLOTS)?))
-        .copied()
-}
-
 /// A slot with the sides swapped (0x007605E2-0x00760611): 0 and 1, then 3 and 4, 5 and 6, ...
 fn swap(slot: usize) -> usize {
     match slot {
@@ -791,13 +781,17 @@ const TRAINING_MOVE: i32 = 0x431;
 /// 0.1 m of the controlled creature's walk's goal, does nothing. The movers are the selected
 /// creatures whose effects disable neither their movement nor their input; with none, nothing
 /// more. Else the controlled creature to `point`, and each other mover to its walking slot about
-/// it (`slot_raw` from the controlled creature, slots 11 to 21 reading the arrival table as the exe does; the
-/// party's sides), turned the way from the
+/// it (`slot_of` from the controlled creature; the party's sides), turned the way from the
 /// controlled creature to it; all player's orders (flag 6), run as `run` (the party's run/walk
 /// toggle, +0x4A8) says. Each other mover's start is put off min(slot + 1, movers) x 300 ms, each
 /// 300 ms more where the controlled creature is farther from the point than the last mover, a fifth of
 /// that while the controlled creature's combat state is 1. A point behind the controlled creature
 /// swaps the sides.
+///
+/// Left: a mover whose slot is outside the walking table (negative, or past 10) is given no order. The exe reads
+/// `s_walkFormation + slot * 0x10` unbounded there (0x00760667-0x00760671: the arrival table for 11 to 21, other data
+/// beyond), but the game selects only party members behind a controlled party member (`Party::Select` 0x00639E50, the
+/// drag's list 0x007121E0, 0x006377E0 for a controlled creature leaving), whose slots are their party indices less one.
 pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
@@ -842,11 +836,16 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
         return;
     }
     // The way from the controlled creature to the point in 3-D, its orientation vector (+0x130) where the point is exactly
-    // where it stands (0x00638A9F-0x00638AC0); the sides swap only for a way strictly behind it (0x00638B0D `TEST AH, 0x41`),
-    // so a click on its own spot swaps nothing. The slots are turned by the way's bearing alone (`SlotOffsetLocation`
-    // 0x00A38A40, `Vector3::ToAngle`).
+    // where it stands (0x00638A9F-0x00638AC0), else made a unit vector by `Vector3::Normalized` (0x00451A30 at 0x00638AD5),
+    // which answers (1, 0, 0) for a way a millimetre long or under; the sides swap only for a way strictly behind it
+    // (0x00638B0D `TEST AH, 0x41`), so a click on its own spot swaps nothing. The slots are turned by the way's bearing
+    // alone (`SlotOffsetLocation` 0x00A38A40, `Vector3::ToAngle`).
     let way = point - from;
-    let way = if way == Vec3::ZERO { orientation } else { way };
+    let way = if way == Vec3::ZERO {
+        orientation
+    } else {
+        way.normalized()
+    };
     if orientation.dot(way) < 0.0 {
         flip_sides(f.world);
     }
@@ -862,7 +861,12 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
     let count = movers.len() as i32;
     // Every mover's start is put off 300 ms more when the controlled creature is farther from the point on the ground
     // than the movers' last creature is (0x00638B4B-0x00638BDE: strictly, the squared distances, z counted as 0), else none's.
-    let ground_off = |at: Vec3| (at.x - point.x) * (at.x - point.x) + (at.y - point.y) * (at.y - point.y);
+    // Each difference is single precision (`SUBPS`), its squares summed on the x87 stack and the sum stored as a float
+    // (0x00638B80, 0x00638BC1) before the compare, as `distance_2d` takes its sum.
+    let ground_off = |at: Vec3| {
+        let (dx, dy) = (f64::from(at.x - point.x), f64::from(at.y - point.y));
+        (dx * dx + dy * dy) as f32
+    };
     let leader_off = ground_off(from);
     let last_off = movers
         .last()
@@ -874,23 +878,17 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
         if member == leader {
             continue;
         }
-        // The exe's count as it stands (0x00638C57), the delay's below too; its walking offset is read past the table's 11
-        // entries as the exe reads it ([`walking_read`]). A negative slot or one past 21 reads exe data no table here holds
-        // (0x00C0D220, 0x00C0D3A0 and on): such a mover is left where it is.
-        let slot = slot_raw(f.world, member, leader);
-        let Some((x, y)) = usize::try_from(slot)
-            .ok()
-            .and_then(|s| walking_read(if swapped { swap(s) } else { s }))
-        else {
+        let Some(slot) = slot_of(f.world, member, leader).filter(|s| *s < SLOTS) else {
             continue;
         };
+        let (x, y) = WALKING[if swapped { swap(slot) } else { slot }];
         let spot = Vec3::new(
             point.x + x * way.y + y * way.x,
             point.y - x * way.x + y * way.y,
             point.z,
         );
         let spot = ground.and_then(|g| g(spot, point)).unwrap_or(spot);
-        let mut delay = (slot + 1).min(count) * STAGGER_MS + extra;
+        let mut delay = (slot as i32 + 1).min(count) * STAGGER_MS + extra;
         if fighting {
             delay /= 5;
         }
@@ -2490,6 +2488,10 @@ mod tests {
         let (kind, spot, _) = goal(&w, f[0]).unwrap();
         assert_eq!(kind, MOVE_TO_LOCATION);
         assert!(near(spot, Vec3::new(9.0, 1.5, 2.0)), "{spot:?}");
+        // MoveToLocation(spot, run, 0.0, 1, delay) at 0x00638CCE: the player's order, run as asked, distance 0.
+        let c = w.get(f[0]).unwrap().commands.front().unwrap().clone();
+        assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN));
+        assert_eq!(c.floats.first(), Some(&0.0));
     }
 
     /// `CCParty::MoveGroupTo` 0x00638B25 then 0x00638C83: a point behind the controlled creature swaps the sides first, and
@@ -2502,28 +2504,6 @@ mod tests {
         // Going south, slot 1's (1.5, -1.0) is to the west and a metre short (north) of the point.
         let (_, spot, _) = goal(&w, f[0]).unwrap();
         assert!(near(spot, Vec3::new(-1.5, -9.0, 0.0)), "{spot:?}");
-    }
-
-    /// `CCParty::MoveGroupTo` 0x00638C57: the slot is GetFollowerSlot's count as it stands, a non-party follower's after the
-    /// party (every id in the list counted); `SlotLocation` reads the walking table past its 11 entries, into the arrival
-    /// table that follows it (0x00C0D240 + 11 x 0x10 = 0x00C0D2F0): slot 11 is the arrival's first. Its delay is
-    /// min(slot + 1, movers) x 300.
-    #[test]
-    fn move_group_to_0x006389f0_reads_a_slot_past_the_walking_table_from_the_arrival_one() {
-        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let area = w.get(f[0]).unwrap().area;
-        let mouse = w.add(ObjectType::Creature, "mouse", "", area, Vec3::new(0.0, -20.0, 0.0));
-        w.party_state.non_party.extend(9000..9010);
-        w.party_state.non_party.push(mouse);
-        assert_eq!(members_in_order(&w).len(), 2);
-        crate::party::selection::set_selection_list(&mut w, &[hero, mouse], true);
-        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
-        let (x, y) = ARRIVAL[0];
-        let (_, spot, _) = goal(&w, mouse).unwrap();
-        assert!(near(spot, Vec3::new(x, 10.0 + y, 0.0)), "{spot:?}");
-        // Slot 11 of two movers, the last (the mouse) farther from the point than the controlled creature: 2 x 300.
-        assert_eq!(delay_of(&w, mouse), Some(2 * STAGGER_MS));
     }
 
     /// `CCParty::MoveGroupTo` 0x00638BD5 (`FCOMPP / TEST AH, 0x41`): the extra 300 ms only for the controlled creature strictly
@@ -2563,6 +2543,129 @@ mod tests {
         assert!(near(goal(&w, f[1]).unwrap().1, Vec3::new(x, 10.0 + y, 0.0)));
         assert!(asked.borrow().iter().all(|&(_, toward)| toward == point));
         assert_eq!(asked.borrow().len(), 2);
+    }
+
+    /// An effect whose flags disable the creature's input: `GetSelectionFiltered(0x81)` leaves it out.
+    fn disable_input(w: &mut World, o: u32) {
+        w.get_mut(o).unwrap().effects.push(crate::EffectData {
+            flags: crate::effects::FLAG_DISABLE_INPUT,
+            ..crate::EffectData::default()
+        });
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638A53, 0x00638A62: with every selected creature filtered out nobody is ordered, the
+    /// controlled creature neither.
+    #[test]
+    fn move_group_to_0x006389f0_orders_nobody_with_no_mover_left() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        disable_input(&mut w, hero);
+        disable_input(&mut w, f[0]);
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+        assert!(w.get(hero).unwrap().commands.is_empty());
+        assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638A86: with a mover left the controlled creature is ordered to the point though the
+    /// filter left it out; the count is the filtered list's (one mover: min(0 + 1, 1) x 300).
+    #[test]
+    fn move_group_to_0x006389f0_orders_the_controlled_creature_though_it_is_filtered_out() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        disable_input(&mut w, hero);
+        let point = Vec3::new(0.0, 10.0, 0.0);
+        group_move(&mut commands(&mut w), point, true, None);
+        assert_eq!(goal(&w, hero).map(|g| g.1), Some(point));
+        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS));
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638AD5 (`Vector3::Normalized` 0x00451A30): a way a millimetre long or under, not exactly
+    /// none, is (1, 0, 0): a controlled creature looking west has the point behind it (the sides swap) and the slots are
+    /// turned east, whatever the way really was (here north).
+    #[test]
+    fn move_group_to_0x006389f0_takes_a_way_under_a_millimetre_as_east() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(5.0, 5.0, 0.0);
+        w.get_mut(hero).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        let point = Vec3::new(5.0, 5.0005, 0.0);
+        group_move(&mut commands(&mut w), point, true, None);
+        assert!(w.party_state.follow.swapped);
+        // Going east with the sides swapped, slot 1's (1.5, -1.0) is south of the point and a metre short (west) of it.
+        let (_, spot, _) = goal(&w, f[0]).unwrap();
+        assert!(near(spot, Vec3::new(point.x - 1.0, point.y - 1.5, 0.0)), "{spot:?}");
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638A9F-0x00638AC0: a point exactly where the controlled creature stands takes its
+    /// orientation vector for the way: nothing swaps, and the slots are turned the way it looks (west).
+    #[test]
+    fn move_group_to_0x006389f0_takes_the_orientation_for_a_point_on_its_own_spot() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let at = Vec3::new(5.0, 5.0, 0.0);
+        w.get_mut(hero).unwrap().position = at;
+        w.get_mut(hero).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        group_move(&mut commands(&mut w), at, true, None);
+        assert!(!w.party_state.follow.swapped);
+        // Going west, slot 0's (-1.5, -1.0) is south of the point and a metre short (east) of it.
+        let (_, spot, _) = goal(&w, f[0]).unwrap();
+        assert!(near(spot, Vec3::new(6.0, 3.5, 0.0)), "{spot:?}");
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638C2E: the controlled creature is passed over in the loop: its one order is the point's.
+    #[test]
+    fn move_group_to_0x006389f0_gives_the_controlled_creature_no_slot_order() {
+        let (mut w, _) = group(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let point = Vec3::new(0.0, 10.0, 0.0);
+        group_move(&mut commands(&mut w), point, true, None);
+        let orders = &w.get(hero).unwrap().commands;
+        assert_eq!(orders.len(), 1);
+        assert_eq!(orders[0].location.unwrap().position, point);
+        assert_eq!(orders[0].ints[MOVE_DELAY], 0);
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638C88-0x00638C94: a mover's start is put off min(slot + 1, movers) x 300 ms: slots 0, 1
+    /// and 2 of four movers 300, 600 and 900; slot 2 of two movers 600.
+    #[test]
+    fn move_group_to_0x006389f0_puts_each_start_off_by_its_slot_up_to_the_movers() {
+        let (mut w, f) = group(3, Vec3::new(0.0, -20.0, 0.0));
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+        let delays = [f[0], f[1], f[2]].map(|o| delay_of(&w, o));
+        assert_eq!(delays, [Some(STAGGER_MS), Some(2 * STAGGER_MS), Some(3 * STAGGER_MS)]);
+
+        let (mut w, f) = group(3, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        crate::party::selection::set_selection_list(&mut w, &[hero, f[2]], true);
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+        assert_eq!(delay_of(&w, f[2]), Some(2 * STAGGER_MS));
+        assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638BD5-0x00638BDE: the controlled creature strictly farther from the point than the
+    /// movers' last puts every start off 300 ms more.
+    #[test]
+    fn move_group_to_0x006389f0_adds_the_extra_wait_for_a_controlled_creature_farther_off() {
+        let (mut w, f) = group(2, Vec3::new(0.0, 9.0, 0.0));
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+        assert_eq!(delay_of(&w, f[0]), Some(2 * STAGGER_MS));
+        assert_eq!(delay_of(&w, f[1]), Some(3 * STAGGER_MS));
+    }
+
+    /// `CCParty::MoveGroupTo` 0x00638BE8 (`IsInCombat` 0x006A2580), 0x00638CA7-0x00638CB7: while the controlled creature's
+    /// combat state is 1 each delay is a fifth; a mover's own combat state does not count.
+    #[test]
+    fn move_group_to_0x006389f0_waits_a_fifth_while_the_controlled_creature_fights() {
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS));
+
+        let (mut w, f) = group(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
+        assert_eq!(delay_of(&w, f[0]), Some(STAGGER_MS / 5));
     }
 
     /// `QueueMoveToLocation`'s arguments with nothing set: walked, no distance, no delay, at the back, override 0 (no clear).
