@@ -833,7 +833,9 @@ mod tests {
         use crate::combat::aoe::AoeData;
         use crate::commands::Location;
         use crate::math::Vec3;
-        use crate::script_commands::{ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_PARTY};
+        use crate::script_commands::{
+            ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY,
+        };
         use crate::test_support::{call, world};
         use crate::vm::functions::Functions;
         use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, ObjectType, Value, World};
@@ -961,8 +963,7 @@ mod tests {
         fn prepare_0x0065c760_on_the_party_puts_an_area_of_effects_creator_in_its_place() {
             let (mut w, area) = world();
             let hero = w.hero();
-            let a = aoe(&mut w, area, OBJECT_INVALID);
-            w.get_mut(a).unwrap().aoe.as_mut().unwrap().creator = hero;
+            let a = aoe(&mut w, area, hero);
             let effect = handle(&mut w, kind());
             call(
                 &mut w,
@@ -976,6 +977,31 @@ mod tests {
                 .find(|e| e.kind == KIND)
                 .expect("the hero is not the creator given, so is not left out");
             assert_eq!(e.creator, hero);
+        }
+
+        /// `Engine_ApplyEffectOnObject` (0x0065CA20) leaves the creator to Prepare, whose SetCreatorFromObjectId (0x0079F410)
+        /// reads +0x4AC once: an area of effect made by another area of effect stands for that one, not for its creator in
+        /// turn; an id of no object (GetObjectById null, `JZ` at 0x0079F426) is stored as given.
+        #[test]
+        fn prepare_0x0065c760_on_an_object_replaces_an_area_of_effect_once_and_keeps_an_unknown_id() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let inner = aoe(&mut w, area, caster);
+            let outer = aoe(&mut w, area, inner);
+            let unknown = 0x7654_3210;
+            assert!(w.get(unknown).is_none());
+            for (given, stored) in [(outer, inner), (unknown, unknown), (OBJECT_INVALID, OBJECT_INVALID)] {
+                let effect = handle(&mut w, kind());
+                call(
+                    &mut w,
+                    hero,
+                    ENGINE_APPLY_EFFECT_ON_OBJECT,
+                    &[I(3), effect, O(caster), F(0.0), O(given), I(0)],
+                );
+                let e = w.get(caster).unwrap().effects.last().cloned().unwrap();
+                assert_eq!((e.kind, e.creator), (KIND, stored));
+            }
         }
     }
 
