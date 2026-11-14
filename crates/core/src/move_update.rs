@@ -1405,10 +1405,11 @@ mod search_tests {
 
     /// A walker on the second waypoint of a path from `from` to `to`.
     fn walking(from: Vec2, to: Vec2) -> MovementController<()> {
-        let mut walker = MovementController::<()>::default();
-        walker.path = vec![from.extend(0.0), to.extend(0.0)];
-        walker.next = 1;
-        walker
+        MovementController::<()> {
+            path: vec![from.extend(0.0), to.extend(0.0)],
+            next: 1,
+            ..Default::default()
+        }
     }
 
     /// An approach whose first run is over, walking to `goal`.
