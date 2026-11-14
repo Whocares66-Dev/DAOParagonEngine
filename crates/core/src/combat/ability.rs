@@ -2749,6 +2749,100 @@ mod abilities_tests {
         assert_eq!(reason(can_use(&mut w, c, ITEM, "gen_im_potion")), Err(Some(0)));
     }
 
+    /// The instances asked are the creature's own (`GetInstanceList(4)` of its party data, 0x0062AA96): another pool member's
+    /// instance and a usable item of the ability in the pack give a creature with none no use of it.
+    #[test]
+    fn party_can_use_item_0x0062aa80_another_members_instance_does_not_count() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let d = creature(&mut w, area);
+        set_follower_state(&mut w, c, 1);
+        set_follower_state(&mut w, d, 1);
+        let potion = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
+        w.party_state.item_abilities.insert(
+            d,
+            vec![ItemInstance {
+                ability: ITEM,
+                tag: "gen_im_potion".into(),
+                item: potion,
+            }],
+        );
+        assert_eq!(reason(can_use(&mut w, d, ITEM, "gen_im_potion")), Ok(None));
+        assert_eq!(
+            reason(can_use(&mut w, c, ITEM, "gen_im_potion")),
+            Err(Some(REASON_NO_ITEM))
+        );
+    }
+
+    /// The instance is `FindInList`'s (0x0062AAAA): an empty tag takes the ability's first instance, whatever its tag, and a
+    /// tag asked matches without case.
+    #[test]
+    fn party_can_use_item_0x0062aa80_an_empty_tag_takes_the_first_instance() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        set_follower_state(&mut w, c, 1);
+        let broken = item(&mut w, c, 1, ITEM, "a", None);
+        w.get_mut(broken).unwrap().item.as_mut().unwrap().damaged = true;
+        let good = item(&mut w, c, 1, ITEM, "b", None);
+        w.party_state.item_abilities.insert(
+            c,
+            vec![
+                ItemInstance {
+                    ability: ITEM,
+                    tag: "a".into(),
+                    item: broken,
+                },
+                ItemInstance {
+                    ability: ITEM,
+                    tag: "b".into(),
+                    item: good,
+                },
+            ],
+        );
+        assert_eq!(reason(can_use(&mut w, c, ITEM, "")), Err(Some(0)));
+        assert_eq!(reason(can_use(&mut w, c, ITEM, "B")), Ok(None));
+    }
+
+    /// The instance's `SourceItem` must be an item (`GetItemById` 0x005D5870 answers null for an object of another type,
+    /// tested at 0x0062AACC): an instance holding a creature's id is refused, reason 0.
+    #[test]
+    fn party_can_use_item_0x0062aa80_a_source_that_is_no_item_is_refused() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let other = creature(&mut w, area);
+        set_follower_state(&mut w, c, 1);
+        w.party_state.item_abilities.insert(
+            c,
+            vec![ItemInstance {
+                ability: ITEM,
+                tag: "gen_im_potion".into(),
+                item: other,
+            }],
+        );
+        assert_eq!(reason(can_use(&mut w, c, ITEM, "gen_im_potion")), Err(Some(0)));
+    }
+
+    /// The item tested is the instance's own (`SourceItem` +0xB8, 0x0062AAB3), not another of the ability and tag in the
+    /// pack: an instance holding a damaged potion is refused though a sound one lies beside it.
+    #[test]
+    fn party_can_use_item_0x0062aa80_tests_the_instances_item_alone() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        set_follower_state(&mut w, c, 1);
+        let broken = item(&mut w, c, 1, ITEM, "gen_im_potion", None);
+        w.get_mut(broken).unwrap().item.as_mut().unwrap().damaged = true;
+        item(&mut w, c, 1, ITEM, "gen_im_potion", None);
+        w.party_state.item_abilities.insert(
+            c,
+            vec![ItemInstance {
+                ability: ITEM,
+                tag: "gen_im_potion".into(),
+                item: broken,
+            }],
+        );
+        assert_eq!(reason(can_use(&mut w, c, ITEM, "gen_im_potion")), Err(Some(0)));
+    }
+
     /// The use conditions write each failed weapon test's reason through the pointer at once (melee 0x0071C41D after
     /// 0x0071C41B, shield 0x0071C43C after 0x0071C43A, dual after 0x0071C458), and a later test that passes does not take it
     /// back: the last flag decides (0x0071C4A4) or a two-handed weapon passes them all (0x0071C47A). So an ability that passes
