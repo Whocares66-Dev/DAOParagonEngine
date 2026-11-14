@@ -283,8 +283,8 @@ pub(crate) fn set_weapon_state(
 }
 
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only where the
-/// weapons are not as asked, the creature has the clip and its own layer has no weight yet (0x00696B99; the other row's clip
-/// does not matter). Whether the clip was played.
+/// weapons are not as asked, the creature has the clip, an override or additive one, and its own layer has no weight yet
+/// (0x00696B99; the other row's clip does not matter). Whether the clip was played.
 pub(super) fn play_overlay_animation(
     world: &paragon_core::World,
     performer: &mut Performer,
@@ -299,8 +299,8 @@ pub(super) fn play_overlay_animation(
     let row = paragon_core::performing::overlay_row(drawn);
     let blocked = paragon_core::performing::overlay_blocked(performer.drawing.map(|d| (d.1, now - d.0)), drawn);
     if was != drawn
-        && !blocked
         && let Some((node, seconds)) = performer.clips.get(&row).copied()
+        && paragon_core::performing::play_overlay_animation(performer.kinds.of(node), false, blocked)
     {
         player.play(node).set_weight(0.0);
         performer.upper = Some((node, now, seconds));
@@ -404,20 +404,13 @@ pub(super) fn additive_animations(
             if paragon_core::animation::rows::get_anim_state(data, set.row()) == 1 {
                 continue;
             }
-            // CCObject::PlayOverlayAnimation (0x00696B50) plays only a row of State 1 or 2, and, unforced, one whose weight is 0.
-            if !matches!(paragon_core::animation::rows::get_anim_state(data, *row), 1 | 2) {
-                continue;
-            }
-            if !*force
-                && performer
-                    .clips
-                    .get(row)
-                    .and_then(|&(node, _)| player.animation(node))
-                    .is_some_and(|a| a.weight() != 0.0)
-            {
-                continue;
-            }
             if let Some(&(node, length)) = performer.clips.get(row) {
+                // CCObject::PlayOverlayAnimation (0x00696B50): an override or additive clip, and, unforced, one whose weight
+                // is 0 (a clip not playing has none).
+                let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0);
+                if !paragon_core::performing::play_overlay_animation(performer.kinds.of(node), *force, weighted) {
+                    continue;
+                }
                 if let Some((old, ..)) = performer.flinch.take() {
                     player.stop(old);
                 }

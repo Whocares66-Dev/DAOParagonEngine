@@ -5,6 +5,7 @@
 //!
 //! The rules were moved from the app as they were; each keeps the reading it was ported from.
 
+use crate::animation::clip_set::Sampling;
 use crate::animation::trees::TreeSet;
 use crate::commands::animation::TABLE_ANIMATIONS;
 use crate::commands::{
@@ -372,6 +373,15 @@ pub fn sheathing_drawn(command: &CommandData, was: bool) -> bool {
 /// The draw or sheathe over the legs (`0x007A4F90` with its overlay set): row 108 or 109 on the upper body.
 pub fn overlay_row(drawn: bool) -> i32 {
     if drawn { 108 } else { 109 }
+}
+
+/// `CCObject::PlayOverlayAnimation` (0x00696B50): whether a row's clip is played over what the object plays. The clip must
+/// be one its tree flags as an override or an additive clip (`AnimBase::GetAnimationState` 0x00A5E8A0 answering 1 or 2: the
+/// clip's own flags, not the row's `State` column; 0x00696B67, 0x00696B74), and, unless `force`, its row must not already
+/// have weight (`GetWeightById` 0x00A5F810 compared with 0.0 at 0x00696B8E: `weighted` is that weight not 0, a NaN too).
+/// A played clip goes on at speed 1 to weight 1 over the caller's blend (the animation base's slot 0x58, 0x00696BC5).
+pub fn play_overlay_animation(sampling: Sampling, force: bool, weighted: bool) -> bool {
+    matches!(sampling, Sampling::Override | Sampling::Additive) && (force || !weighted)
 }
 
 /// `CCObject::PlayOverlayAnimation` (0x00696B50) not forced declines a clip whose own layer has weight (0x00696B99: `GetWeightById(row)
@@ -1127,6 +1137,61 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PlayOverlayAnimation` 0x00696B50: a clip its tree flags override (`GetAnimationState` 1, 0x00696B6A) is played.
+    #[test]
+    fn play_overlay_animation_plays_an_override_clip() {
+        assert!(play_overlay_animation(Sampling::Override, false, false));
+    }
+
+    /// 0x00696B74: a clip flagged additive (`GetAnimationState` 2) is played.
+    #[test]
+    fn play_overlay_animation_plays_an_additive_clip() {
+        assert!(play_overlay_animation(Sampling::Additive, false, false));
+    }
+
+    /// 0x00696B77: a normal clip (state 0) returns before the force byte is read: not played, forced or not, with weight or not.
+    #[test]
+    fn play_overlay_animation_never_plays_a_normal_clip_even_forced() {
+        for force in [false, true] {
+            for weighted in [false, true] {
+                assert!(!play_overlay_animation(Sampling::Normal, force, weighted));
+            }
+        }
+    }
+
+    /// 0x00696B8E: unforced, an override or additive clip whose row has weight (`GetWeightById` not 0.0) is declined.
+    #[test]
+    fn play_overlay_animation_unforced_declines_a_row_with_weight() {
+        assert!(!play_overlay_animation(Sampling::Override, false, true));
+        assert!(!play_overlay_animation(Sampling::Additive, false, true));
+    }
+
+    /// 0x00696B99: the `JP` jumps on an unordered compare, so a NaN weight declines too; a caller's `weight != 0.0` is true
+    /// for a NaN, which is the `weighted` that declines.
+    #[test]
+    fn play_overlay_animation_unforced_declines_a_nan_weight() {
+        let weight = f32::NAN;
+        assert!(!play_overlay_animation(Sampling::Override, false, weight != 0.0));
+        // Only exactly 0 lets it through.
+        let weight = 0.0_f32;
+        assert!(play_overlay_animation(Sampling::Override, false, weight != 0.0));
+    }
+
+    /// 0x00696B7E: forced, the weight is not read: an override or additive clip with weight is played.
+    #[test]
+    fn play_overlay_animation_forced_plays_whatever_the_weight() {
+        assert!(play_overlay_animation(Sampling::Override, true, true));
+        assert!(play_overlay_animation(Sampling::Additive, true, true));
+    }
+
+    /// The flags are the clip's (`Sampling::of`, AnimationIsAdditive and AnimationIsOverride), whichever wins: a clip with
+    /// both is played as with either (0x00A5E8F9 answers 1 before 0x00A5E913 is asked).
+    #[test]
+    fn play_overlay_animation_takes_a_clip_with_both_flags() {
+        assert!(play_overlay_animation(Sampling::of(true, true), false, false));
+        assert!(!play_overlay_animation(Sampling::of(false, false), true, false));
+    }
 
     /// `IsAnimationActive` 0x00694E20: row 0 has no weight (`GetWeightById` 0x00A5F817), even as the movement controller's recorded 0.
     #[test]
