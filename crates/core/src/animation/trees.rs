@@ -1570,6 +1570,21 @@ mod weapon_tree_tests {
         assert!(applied.trees.is_empty() && applied.ask_body_overlay);
     }
 
+    /// 0x006B79C2: the ask's blend is the float at 0x00B0F26C, 0.05, and it is what the overlay's asks take a wield ask at.
+    #[test]
+    fn apply_wield_model_trees_asks_the_overlay_at_its_blend_0x006b79c2() {
+        use crate::animation::body_overlay::{OverlayAsks, Step};
+        assert_eq!(WIELD_BODY_OVERLAY_BLEND, 0.05);
+        let mut asks = OverlayAsks::default();
+        assert_eq!(
+            asks.ask(0.2, 0.0, false, true),
+            Step::Make {
+                weight: 0.2,
+                blend: WIELD_BODY_OVERLAY_BLEND
+            }
+        );
+    }
+
     /// 0x006B79D5: without bit 0x10, the WieldModelOverlay tree follows the WieldModel tree where named, and no overlay is asked.
     #[test]
     fn apply_wield_model_trees_without_bit_0x10_applies_the_overlay_tree_0x006b79d5() {
