@@ -7,17 +7,19 @@
 //!
 //! Read: a ring has 40 places of 9 degrees (`0x007CB400`), place i from 9i degrees clockwise from
 //! +Y, fixed to the world; its radius is the creature's `PerSpace` + 1.2 + 0.1; its centre is the
-//! creature's position plus `MeleeRingOffset` (clamped to 0.5) along its facing (`0x006A3060`); a
+//! creature's position plus its ring offset (`MeleeRingOffset` clamped to +-0.5, times 0.6, `0x006AC2A0`)
+//! along its facing (`0x006A3060`); a
 //! claim releases the attacker's places, tries the place under the attacker's bearing from the
 //! centre and then the ones either side of it alternately (-1, +1, -2, +2, ...), takes a run of
 //! 1 + 2m free places (m from the attacker's width), a point at the radius `(R - 0.1)` + the
-//! attacker's `PerSpace` + its own `MeleeRingOffset` on the ray through the place's middle, writes
+//! attacker's `PerSpace` + its own ring offset on the ray through the place's middle, writes
 //! the attacker over the run and a margin of two places each side. The places the ring's disabled
 //! arc (`MeleeRingDisabledStart` and `End`, degrees from the facing) covers are not free.
 //!
 //! Rings 1 to 9 (`0x006AC2A0`, DAOLib dev/TURN_BASED.md, "Rings 1-9's anchor"): for N = 1..9 the
-//! tables 124 + N (`meleering1` to `9`) by the appearance row: a table the install lacks is skipped, a
-//! missing row (no `CrustID`) ends the loop. A ring's radius is its `Radius` + 1.2 + 0.1, its centre the
+//! tables 124 + N (`meleering1` to `9`) by the appearance row: a table the install lacks is skipped (its
+//! index filled with an unbuilt ring, no places and radius 0, where a later table gives one), a
+//! missing row (no `CrustID`) ends the loop, and a column a row lacks keeps the ring before's value. A ring's radius is its `Radius` + 1.2 + 0.1, its centre the
 //! position of the creature's first crust node of that id (an MMH `crst` node's `MMHNodeCrustHookID`, 40
 //! to 43 for the dragons), animated, as the host last placed it (`CreatureData::crust_nodes`; the
 //! creature's position where it has none, or the id is 0), with an offset of 0. The arc: a bearing runs
@@ -106,8 +108,13 @@ const RUN_CENTRE: i32 = 1;
 const RUN_PER_COVERED: i32 = 2;
 /// What the ring's radius adds to the personal space (1.2 and the 0.1 `0x007CB400` adds).
 const RING_EXTRA: f32 = MELEE_REACH + 0.1;
-/// The most `MeleeRingOffset` moves a centre (`0x00C02204`).
+/// The bound `MeleeRingOffset` is clamped to, either way (`s_meleeRingOffsetLimit`, the float at `0x00C02204`;
+/// `CreateMeleeRings` 0x006AC346..0x006AC393).
 const MOST_OFFSET: f32 = 0.5;
+/// The share of the clamped `MeleeRingOffset` ring 0 keeps as its offset (+0x24): the double at `0x00B0F500`, multiplied at
+/// 0x006AC39E by `CreateMeleeRings` (the same double `SetupMovementPath` scales the personal space by,
+/// [`crate::movement::path_search::RADIUS_FACTOR`]).
+const OFFSET_SHARE: f32 = 0.6;
 /// Places each side of a claimed run that are marked as its margin: `MarkMargin` (0x007CB920) takes the larger of two statics,
 /// both 1 (0x00C111D0, 0x00C111CC), and its loops run to it inclusive, so two places outward from each end.
 const MARGIN: i32 = 2;
@@ -322,8 +329,11 @@ fn place_direction(place: i32) -> Vec2 {
 }
 
 /// One ring's data from the appearance (ring 0, apr_base) or the meleering row (rings 1 to 9).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 struct RingData {
+    /// Whether the ring was built (`MeleeRing::BuildPlaces` 0x007CB400): false for one `MeleeRings::At` (0x007CCC30) made
+    /// only to fill the index of a meleering table the install lacks, which has no place and a stored radius of 0.
+    built: bool,
     /// `PerSpace` (ring 0) or `Radius`, before the 1.2 + 0.1.
     space: f32,
     offset: f32,
@@ -341,9 +351,12 @@ fn ring_data(f: &Functions<'_>, object: u32) -> RingData {
         f.data
             .and_then(|d| d.m2da_float(TABLE_APPEARANCE, column, appearance, ""))
     };
+    // `CreateMeleeRings` (0x006AC2A0) reads ring 0's columns into zeroed locals (0x006AC2D8..0x006AC2F4), so a missing one is
+    // 0; the offset is clamped to the limit either way (0x006AC346..0x006AC393), then scaled (0x006AC39E) and stored at +0x24.
     RingData {
+        built: true,
         space: per_space(f, object),
-        offset: float("MeleeRingOffset").unwrap_or(0.0).clamp(-MOST_OFFSET, MOST_OFFSET),
+        offset: float("MeleeRingOffset").unwrap_or(0.0).clamp(-MOST_OFFSET, MOST_OFFSET) * OFFSET_SHARE,
         start: float("MeleeRingDisabledStart").unwrap_or(0.0),
         end: float("MeleeRingDisabledEnd").unwrap_or(0.0),
         always: float("MeleeRingUpdateAlways").is_some_and(|v| v != 0.0),
@@ -351,14 +364,21 @@ fn ring_data(f: &Functions<'_>, object: u32) -> RingData {
     }
 }
 
-/// A creature's rings' data, ring 0 first (`0x006AC2A0`): rings 1 to 9 from the tables 125 to 133 by the
-/// appearance row, a missing table skipped and a missing row ending them.
+/// A creature's rings' data, ring 0 first, as `CCCreature::CreateMeleeRings` (0x006AC2A0) builds them: rings 1 to 9 from the
+/// tables 125 to 133 by the appearance row (0x006AC3F0..0x006AC4D8). A table the install lacks is skipped (0x006AC409) and a
+/// row with no `CrustID` ends them (0x006AC42D); ring N is `MeleeRings::At(N)` (0x006AC489), which fills the index of a table
+/// skipped before it with an unbuilt ring. The `Radius`, the arc's two ends and `MeleeRingUpdateAlways` are read into the
+/// same locals ring 0's personal space, ends and flag were read into, never cleared between rings: a column a row lacks keeps
+/// the ring before's value (ring 0's personal space for the radius). A ring 1 to 9's offset is the constructor's 0
+/// (`MeleeRing::MeleeRing` 0x007CBF30; +0x24 is not written).
 fn ring_datas(f: &Functions<'_>, object: u32) -> Vec<RingData> {
-    let mut out = vec![ring_data(f, object)];
+    let first = ring_data(f, object);
+    let mut out = vec![first];
     let appearance = f.world.get(object).map_or(0, |o| o.appearance);
     let Some(data) = f.data else {
         return out;
     };
+    let mut last = RingData { offset: 0.0, ..first };
     for n in 1..=MOST_RINGS {
         let table = TABLE_MELEERING + n;
         if data.m2da_rows(table, "").is_none() {
@@ -367,15 +387,20 @@ fn ring_datas(f: &Functions<'_>, object: u32) -> Vec<RingData> {
         let Some(crust) = data.m2da_int(table, "CrustID", appearance, "") else {
             break;
         };
-        let float = |column: &str| data.m2da_float(table, column, appearance, "").unwrap_or(0.0);
-        out.push(RingData {
-            space: float("Radius"),
+        let float = |column: &str, kept: f32| data.m2da_float(table, column, appearance, "").unwrap_or(kept);
+        last = RingData {
+            built: true,
+            space: float("Radius", last.space),
             offset: 0.0,
-            start: float("MeleeRingDisabledStart"),
-            end: float("MeleeRingDisabledEnd"),
-            always: float("MeleeRingUpdateAlways") != 0.0,
+            start: float("MeleeRingDisabledStart", last.start),
+            end: float("MeleeRingDisabledEnd", last.end),
+            always: data
+                .m2da_float(table, "MeleeRingUpdateAlways", appearance, "")
+                .map_or(last.always, |v| v != 0.0),
             crust,
-        });
+        };
+        out.resize(n as usize, RingData::default());
+        out.push(last);
     }
     out
 }
@@ -446,7 +471,8 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
                 .map_or(anchor.position, |(_, at)| *at);
             Geom {
                 centre: Vec3::new(ax + fx * data.offset, ay + fy * data.offset, az + fz * data.offset),
-                radius: ring_radius(data.space),
+                // An unbuilt ring keeps the constructor's radius, 0 (0x007CBF30).
+                radius: if data.built { ring_radius(data.space) } else { 0.0 },
                 data,
             }
         })
@@ -663,6 +689,10 @@ fn claim_in_ring(
     claim: bool,
     fits: &dyn Fn(Vec2) -> Option<f32>,
 ) -> Option<Vec3> {
+    // An unbuilt ring has no place to walk (its count 0, `MeleeRing::MeleeRing` 0x007CBF30).
+    if !g.data.built {
+        return None;
+    }
     // A ring disabled whole answers false at once.
     let disabled = disabled_places(&g.data, face)?;
     let centre = g.centre.xy();
@@ -1399,7 +1429,7 @@ mod tests {
         let a = of_row(&mut world, OFFSET_ATTACKER_ROW, Vec3::new(0.0, 5.0, 0.0));
         let got = ask(&mut world, a, target, false).unwrap();
         assert!(
-            (got.length() - stand(PLAIN_SPACE, ATTACKER_OFFSET)).abs() < 1e-4,
+            (got.length() - stand(PLAIN_SPACE, ATTACKER_OFFSET * OFFSET_SHARE)).abs() < 1e-4,
             "{got:?}"
         );
     }
@@ -2340,6 +2370,8 @@ mod tests {
     const HAND_ROW: i32 = 8;
     /// Fixture: ring 0's `MeleeRingOffset`, under [`MOST_OFFSET`].
     const CENTRE_OFFSET: f32 = 0.4;
+    /// Ring 0's offset as `CreateMeleeRings` stores it (+0x24): [`CENTRE_OFFSET`] times [`OFFSET_SHARE`] (0x006AC39E).
+    const STORED_OFFSET: f32 = CENTRE_OFFSET * OFFSET_SHARE;
     /// Fixture: ring 1's `CrustID`.
     const HAND: i32 = 40;
 
@@ -2401,7 +2433,7 @@ mod tests {
             vec![],
         );
         let got = centre_of(&mut world, c, Vec3::new(1.0, 10.0, 3.0));
-        assert!(near(got, Vec3::new(1.0, 2.0 + CENTRE_OFFSET, 3.0)), "{got:?}");
+        assert!(near(got, Vec3::new(1.0, 2.0 + STORED_OFFSET, 3.0)), "{got:?}");
     }
 
     /// 0x006A3060: a ring of a nonzero crust id is centred on the world position of the creature's first node of that id
@@ -2456,7 +2488,7 @@ mod tests {
             vec![],
         );
         let got = centre_of(&mut world, c, Vec3::new(0.0, 10.0, 0.0));
-        assert!(near(got, Vec3::new(0.0, 2.0 * CENTRE_OFFSET, CENTRE_OFFSET)), "{got:?}");
+        assert!(near(got, Vec3::new(0.0, 2.0 * STORED_OFFSET, STORED_OFFSET)), "{got:?}");
     }
 
     /// 0x006A313E stores the centre in the ring: a creature that moves, turns or whose nodes move after it keeps its centres
@@ -2475,11 +2507,11 @@ mod tests {
         o.position = Vec3::new(10.0, 0.0, 0.0);
         o.orientation = Vec3::new(1.0, 0.0, 0.0);
         let from = Vec3::new(0.0, 10.0, 0.0);
-        assert!(near(centre_of(&mut world, c, from), Vec3::new(0.0, CENTRE_OFFSET, 0.0)));
+        assert!(near(centre_of(&mut world, c, from), Vec3::new(0.0, STORED_OFFSET, 0.0)));
         update_melee_ring_centre(&mut world, c);
         assert!(near(
             centre_of(&mut world, c, from),
-            Vec3::new(10.0 + CENTRE_OFFSET, 0.0, 0.0)
+            Vec3::new(10.0 + STORED_OFFSET, 0.0, 0.0)
         ));
 
         let hand = centred(
@@ -2493,6 +2525,258 @@ mod tests {
         assert!(near(centre_of(&mut world, hand, from), Vec3::new(5.0, 0.0, 0.0)));
         update_melee_ring_centre(&mut world, hand);
         assert!(near(centre_of(&mut world, hand, from), Vec3::new(7.0, 0.0, 0.0)));
+    }
+
+    /// Fixture: apr_base rows for `CreateMeleeRings`: a wide creature, offsets past the limit either way, a ring 0 disabled
+    /// whole, one UpdateAlways, and two with meleering rows.
+    const WIDE_BODY: i32 = 20;
+    const FAR_FORWARD: i32 = 21;
+    const FAR_BACK: i32 = 22;
+    const CLOSED: i32 = 23;
+    const ALWAYS: i32 = 24;
+    /// Fixture: rows 125 and 127 (126 missing, 128 without the row, 129 never reached).
+    const HANDS: i32 = 30;
+    /// Fixture: meleering rows that lack columns.
+    const SPARSE: i32 = 31;
+    /// Fixture: the wide creature's `PerSpace`, and every other row's.
+    const WIDE: f32 = 0.5;
+    const HUMAN: f32 = 0.35;
+    /// Fixture: an offset past [`MOST_OFFSET`].
+    const PAST_LIMIT: f32 = 2.0;
+    /// Fixture: the meleering `Radius` values.
+    const LEFT_RADIUS: f32 = 0.3;
+    const RIGHT_RADIUS: f32 = 0.5;
+    const SPARSE_RADIUS: f32 = 0.2;
+    /// Fixture: [`SPARSE`]'s ring 0 arc.
+    const SPARSE_START: f32 = 90.0;
+    const SPARSE_END: f32 = 180.0;
+    /// Fixture: the crust ids.
+    const LEFT: i32 = 40;
+    const RIGHT: i32 = 41;
+    const NEVER: i32 = 42;
+
+    struct BuildTables;
+
+    impl crate::world::game::Data for BuildTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if column != "CrustID" {
+                return None;
+            }
+            match (table - TABLE_MELEERING, row) {
+                (1, HANDS | SPARSE) => Some(LEFT),
+                (3, HANDS | SPARSE) => Some(RIGHT),
+                (5, HANDS | SPARSE) => Some(NEVER),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if table == TABLE_APPEARANCE {
+                return match (column, row) {
+                    ("PerSpace", WIDE_BODY | HANDS | SPARSE) => Some(WIDE),
+                    ("PerSpace", _) => Some(HUMAN),
+                    ("MeleeRingOffset", FAR_FORWARD | HANDS) => Some(PAST_LIMIT),
+                    ("MeleeRingOffset", FAR_BACK) => Some(-PAST_LIMIT),
+                    ("MeleeRingDisabledEnd", CLOSED | HANDS) => Some(FULL_TURN),
+                    ("MeleeRingDisabledStart", SPARSE) => Some(SPARSE_START),
+                    ("MeleeRingDisabledEnd", SPARSE) => Some(SPARSE_END),
+                    ("MeleeRingUpdateAlways", ALWAYS | SPARSE) => Some(1.0),
+                    _ => None,
+                };
+            }
+            match (table - TABLE_MELEERING, column, row) {
+                (1, "Radius", HANDS) => Some(LEFT_RADIUS),
+                (3, "Radius", HANDS) => Some(RIGHT_RADIUS),
+                (3, "Radius", SPARSE) => Some(SPARSE_RADIUS),
+                (1 | 3, "MeleeRingDisabledStart" | "MeleeRingDisabledEnd" | "MeleeRingUpdateAlways", HANDS) => {
+                    Some(0.0)
+                }
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            matches!(table - TABLE_MELEERING, 1 | 3 | 4 | 5).then_some(1)
+        }
+    }
+
+    /// A creature of apr_base `row` at `at` facing +Y, with crust nodes `nodes`.
+    fn built(world: &mut World, row: i32, at: Vec3, nodes: Vec<(i32, Vec3)>) -> u32 {
+        let c = creature(world, at);
+        let o = world.get_mut(c).unwrap();
+        o.appearance = row;
+        o.orientation = Vec3::new(0.0, 1.0, 0.0);
+        o.creature.crust_nodes = nodes;
+        c
+    }
+
+    fn with_build<T>(world: &mut World, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
+        let mut f = Functions::new(world);
+        f.data = Some(&BuildTables);
+        run(&mut f)
+    }
+
+    /// 0x006AC3B0..0x006AC3C4: ring 0's radius is the creature's personal space (slot 0x9C) + 1.2, and `BuildPlaces` adds 0.1;
+    /// an attacker stands at that radius less the 0.1 plus its own space.
+    #[test]
+    fn create_melee_rings_0x006ac2a0_ring_0_is_the_personal_space_wide() {
+        let mut world = World::default();
+        let t = built(&mut world, WIDE_BODY, Vec3::ZERO, vec![]);
+        let a = built(&mut world, 0, Vec3::new(0.0, 5.0, 0.0), vec![]);
+        let (radius, spot) = with_build(&mut world, |f| {
+            let (_, r) = nearest_usable_ring(f, t, Vec3::new(0.0, 5.0, 0.0)).unwrap();
+            (r, melee_ring_spot(f, a, t, true, &|_| Some(0.0)).unwrap())
+        });
+        assert!((radius - (WIDE + RING_EXTRA)).abs() < 1e-5, "{radius}");
+        assert!(
+            (spot.length() - (WIDE + RING_EXTRA - 0.1 + HUMAN)).abs() < 1e-4,
+            "{spot:?}"
+        );
+    }
+
+    /// 0x006AC346..0x006AC39E: ring 0's offset is `MeleeRingOffset` clamped to the limit (0x00C02204) either way, times the 0.6 at
+    /// 0x00B0F500: the centre moves that far along the facing, and as an attacker the creature stands that much farther out.
+    #[test]
+    fn create_melee_rings_0x006ac2a0_ring_0_offset_is_clamped_then_scaled() {
+        let mut world = World::default();
+        let forward = built(&mut world, FAR_FORWARD, Vec3::ZERO, vec![]);
+        let back = built(&mut world, FAR_BACK, Vec3::new(20.0, 0.0, 0.0), vec![]);
+        let plain = built(&mut world, 0, Vec3::new(40.0, 0.0, 0.0), vec![]);
+        let attacker = built(&mut world, FAR_FORWARD, Vec3::new(40.0, 5.0, 0.0), vec![]);
+        let stored = MOST_OFFSET * OFFSET_SHARE;
+        let (f_centre, b_centre, spot) = with_build(&mut world, |f| {
+            (
+                nearest_usable_ring(f, forward, Vec3::ZERO).unwrap().0,
+                nearest_usable_ring(f, back, Vec3::ZERO).unwrap().0,
+                melee_ring_spot(f, attacker, plain, true, &|_| Some(0.0)).unwrap(),
+            )
+        });
+        assert!(near(f_centre, Vec3::new(0.0, stored, 0.0)), "{f_centre:?}");
+        assert!(near(b_centre, Vec3::new(20.0, -stored, 0.0)), "{b_centre:?}");
+        let out = apart(spot, Vec2::new(40.0, 0.0));
+        assert!(
+            (out - (HUMAN + RING_EXTRA - 0.1 + HUMAN + stored)).abs() < 1e-4,
+            "{out}"
+        );
+    }
+
+    /// 0x006AC2D8..0x006AC3ED: ring 0's arc and UpdateAlways come from the apr_base row, a column it lacks 0: a row whose arc is
+    /// the whole circle has no usable ring and no place; a row with neither column is open. An UpdateAlways ring is kept and
+    /// refreshed with nobody claiming it (`RefreshMeleeRing` 0x006AC583).
+    #[test]
+    fn create_melee_rings_0x006ac2a0_ring_0_arc_and_always_are_the_appearances() {
+        let mut world = World::default();
+        let closed = built(&mut world, CLOSED, Vec3::ZERO, vec![]);
+        let open = built(&mut world, WIDE_BODY, Vec3::new(20.0, 0.0, 0.0), vec![]);
+        let always = built(&mut world, ALWAYS, Vec3::new(40.0, 0.0, 0.0), vec![]);
+        let a = built(&mut world, 0, Vec3::new(0.0, 5.0, 0.0), vec![]);
+        with_build(&mut world, |f| {
+            assert!(nearest_usable_ring(f, closed, Vec3::ZERO).is_none());
+            assert!(melee_ring_spot(f, a, closed, true, &|_| Some(0.0)).is_none());
+            assert!(nearest_usable_ring(f, open, Vec3::ZERO).is_some());
+            refresh_melee_ring(f, always, &RingWalls::open());
+            refresh_melee_ring(f, open, &RingWalls::open());
+        });
+        assert!(world.melee.by_target.contains_key(&always));
+        assert!(!world.melee.by_target.contains_key(&open));
+    }
+
+    /// 0x006AC3F0..0x006AC4CF: ring N (`MeleeRings::At(N)`) from `meleering`N's row: its radius `Radius` + 1.2 + 0.1, centred on
+    /// its `CrustID` node with no offset (ring 0's offset does not reach it). A table the install lacks (126) is skipped and the
+    /// next present one is still ring 3 at index 3; a table without the row (128) ends the rings, so 129 is never read.
+    #[test]
+    fn create_melee_rings_0x006ac2a0_rings_1_to_9_are_the_meleering_rows_at_their_index() {
+        let mut world = World::default();
+        let (left_at, right_at) = (Vec3::new(10.0, 0.0, 0.0), Vec3::new(-10.0, 0.0, 0.0));
+        let t = built(&mut world, HANDS, Vec3::ZERO, vec![(LEFT, left_at), (RIGHT, right_at)]);
+        let a = built(&mut world, 0, Vec3::new(15.0, 0.0, 0.0), vec![]);
+        let b = built(&mut world, 0, Vec3::new(-15.0, 0.0, 0.0), vec![]);
+        let (sa, sb, count) = with_build(&mut world, |f| {
+            (
+                melee_ring_spot(f, a, t, true, &|_| Some(0.0)).unwrap(),
+                melee_ring_spot(f, b, t, true, &|_| Some(0.0)).unwrap(),
+                ring_geoms(f, t).len(),
+            )
+        });
+        assert_eq!(
+            world.melee.holders(t, 1).iter().map(|(h, _)| *h).collect::<Vec<_>>(),
+            [a]
+        );
+        assert_eq!(
+            world.melee.holders(t, 3).iter().map(|(h, _)| *h).collect::<Vec<_>>(),
+            [b]
+        );
+        assert!(
+            (apart(sa, left_at.xy()) - (LEFT_RADIUS + RING_EXTRA - 0.1 + HUMAN)).abs() < 1e-4,
+            "{sa:?}"
+        );
+        assert!(
+            (apart(sb, right_at.xy()) - (RIGHT_RADIUS + RING_EXTRA - 0.1 + HUMAN)).abs() < 1e-4,
+            "{sb:?}"
+        );
+        assert_eq!(count, 4, "rings 0, 1, the unbuilt 2 and 3; none from 129");
+    }
+
+    /// `MeleeRings::At(3)` (0x006AC489) after a skipped table 126 fills index 2 with an unbuilt ring (`MeleeRing::MeleeRing`
+    /// 0x007CBF30): no place to claim, but its arc is 0 and its radius 0, centred on the creature, so it is the nearest usable
+    /// ring from a point beside the creature.
+    #[test]
+    fn create_melee_rings_0x006ac2a0_a_skipped_tables_index_is_an_unbuilt_ring() {
+        let mut world = World::default();
+        let at = Vec3::new(3.0, 4.0, 0.0);
+        let nodes = vec![(LEFT, Vec3::new(13.0, 4.0, 0.0)), (RIGHT, Vec3::new(-7.0, 4.0, 0.0))];
+        let t = built(&mut world, HANDS, at, nodes);
+        let a = built(&mut world, 0, Vec3::new(3.0, 4.5, 0.0), vec![]);
+        let (nearest, spot) = with_build(&mut world, |f| {
+            (
+                nearest_usable_ring(f, t, Vec3::new(3.0, 4.5, 0.0)).unwrap(),
+                melee_ring_spot(f, a, t, true, &|_| Some(0.0)),
+            )
+        });
+        assert!(near(nearest.0, at) && nearest.1 == 0.0, "{nearest:?}");
+        assert!(spot.is_some());
+        assert!(world.melee.holders(t, 2).is_empty(), "the unbuilt ring has no place");
+    }
+
+    /// 0x006AC445..0x006AC481: rings 1 to 9 read `Radius`, the arc's ends and UpdateAlways into ring 0's locals, never cleared: a
+    /// column a row lacks keeps the ring before's value, ring 0's personal space for the radius, across a skipped table too.
+    #[test]
+    fn create_melee_rings_0x006ac2a0_a_missing_column_keeps_the_ring_befores() {
+        let mut world = World::default();
+        let t = built(&mut world, SPARSE, Vec3::ZERO, vec![]);
+        let geoms = with_build(&mut world, |f| ring_geoms(f, t));
+        assert_eq!(geoms.len(), 4);
+        for i in [1, 3] {
+            let d = geoms[i].data;
+            assert_eq!((d.start, d.end, d.always), (SPARSE_START, SPARSE_END, true), "ring {i}");
+        }
+        assert!(
+            (geoms[1].radius - (WIDE + RING_EXTRA)).abs() < 1e-5,
+            "ring 1 keeps ring 0's space"
+        );
+        assert!((geoms[3].radius - (SPARSE_RADIUS + RING_EXTRA)).abs() < 1e-5);
+    }
+
+    /// 0x006AC4E1..0x006AC501: every ring's centre is made from the creature as it stands when its rings are made: one never
+    /// made since is placed where it stands now, ring 0 on its position and ring 1 on its node as they are.
+    #[test]
+    fn create_melee_rings_0x006ac2a0_every_centre_is_made_from_where_it_stands() {
+        let mut world = World::default();
+        let t = built(&mut world, HANDS, Vec3::ZERO, vec![(LEFT, Vec3::new(10.0, 0.0, 0.0))]);
+        let o = world.get_mut(t).unwrap();
+        o.position = Vec3::new(1.0, 1.0, 0.0);
+        o.creature.crust_nodes = vec![(LEFT, Vec3::new(11.0, 1.0, 0.0))];
+        let geoms = with_build(&mut world, |f| ring_geoms(f, t));
+        assert!(near(
+            geoms[0].centre,
+            Vec3::new(1.0, 1.0 + MOST_OFFSET * OFFSET_SHARE, 0.0)
+        ));
+        assert!(near(geoms[1].centre, Vec3::new(11.0, 1.0, 0.0)));
+        assert!(
+            near(geoms[2].centre, Vec3::new(1.0, 1.0, 0.0)),
+            "the unbuilt ring on the position"
+        );
     }
 
     /// The disabled arc is clockwise from the facing, as the places are: the broodmother's (75 to -67) closes

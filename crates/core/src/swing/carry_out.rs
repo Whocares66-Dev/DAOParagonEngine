@@ -363,7 +363,7 @@ impl AttackState {
             // Slot 33 (InMeleeReach) is asked at the first run, and on later runs only of a target that is no creature
             // (0x007AA893); a creature's approach ends by the band of its place alone ([`crate::on_place`], the move
             // update's WithinBand of the place, 0x007A9130). InMeleeReach is only the early way out (0x007AA749 on the
-            // first run, 0x007AA8CF before each re-path): a wolf's place (its `MeleeRingOffset` 0.4 in the stand radius)
+            // first run, 0x007AA8CF before each re-path): a wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius)
             // lies outside InMeleeReach by design, and the swing's InStrikingReach, a metre wider, lets the blow land from
             // there (DAOLib dev/TURN_BASED.md).
             let in_reach = crate::approach::reach_asked(f.world, self.approach.begun, target)

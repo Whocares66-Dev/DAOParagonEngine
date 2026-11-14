@@ -720,7 +720,8 @@ pub const STRIKING_EXTRA: f32 = 1.0;
 /// target is a creature (its type byte is 6); else the distance in x and y from the attacker's position to the target's
 /// slot 29 point is at most both personal spaces + 1.2 + 1.0. Slot 29 of `CCCreature` (`CCCreature::GetStrikePoint`, `0x006A4EA0`) is the creature's
 /// position overridden by the centre of the nearest usable melee ring (`MeleeRings::NearestUsableRing`, `0x007CC1A0`; [`crate::combat::melee_ring::striking_point`]),
-/// which for an offset 0 (the humans) is the position and for a wolf is 0.4 m along its facing (DAOLib dev/TURN_BASED.md,
+/// which for an offset 0 (the humans) is the position and for a wolf is 0.6 of its `MeleeRingOffset` 0.4 along its facing
+/// (`CreateMeleeRings` 0x006AC39E; DAOLib dev/TURN_BASED.md,
 /// "Slot 29 (vtable +0x74) is not the position for a creature"). That is 1 m more lenient than `InMeleeReach`'s
 /// centres, which the approach arrives by.
 pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
@@ -2628,7 +2629,8 @@ mod tests {
     }
 
     /// InStrikingReach measures to the target's slot 29 point (`CCCreature::GetStrikePoint`, 0x006A4EA0): the centre of its nearest usable melee ring,
-    /// a wolf's 0.4 m along its facing. Reach 0.35 + 0.45 + 1.2 + 1.0 = 3.0.
+    /// a wolf's 0.24 m along its facing (0.6 of its `MeleeRingOffset` 0.4, `CreateMeleeRings` 0x006AC39E). Reach
+    /// 0.35 + 0.45 + 1.2 + 1.0 = 3.0.
     #[test]
     fn striking_reach_is_to_the_rings_centre() {
         let (mut world, _, attacker, target) = fight(1, 0);
@@ -2640,7 +2642,7 @@ mod tests {
             f.data = Some(&Wolves);
             in_striking_reach(&f, attacker, target)
         };
-        // Facing 90 degrees the centre is 0.4 toward the attacker (-x): 2.8 away; facing 270, 3.6.
+        // Facing 90 degrees the centre is 0.24 toward the attacker (-x): 2.96 away; facing 270, 3.44.
         assert!(reaches(90.0));
         assert!(!reaches(270.0));
         // A disabled whole circle (360 degrees) is not used: the position, 3.2, is out.
