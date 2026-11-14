@@ -42,7 +42,7 @@ POLL = 120  # seconds between looks at origin/master while gated batches wait fo
 MASTER_LOOKBACK = 2000  # origin/master's commits searched for a gated item's subject
 SUBJECT = 100  # characters of an agent's commit subject, at most
 UNKNOWN = "?"  # the file an item with no files named stands in: such items wait for one another
-VERDICTS = ("next", "close", "user", "fixed")
+VERDICTS = ("next", "close", "keep", "user", "fixed")
 DONE = ("recorded", "failed")
 SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "summary", "question", "commit"],
                      "properties": {"verdict": {"type": "string", "enum": list(VERDICTS)}, "summary": {"type": "string"},
@@ -52,7 +52,8 @@ TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(python tools/chain/packe
          "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
          "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)"]
 ANSWER = """
-Answer with `verdict`: `next` to go on to the next stage, or the item's end: `close` (the reason in `summary`), `user`
+Answer with `verdict`: `next` to go on to the next stage, or the item's end: `close` (the reason in `summary`), `keep` (left open,
+nothing to do now: the reason in `summary`), `user`
 (the question for the user in `question`, standing alone) or `fixed` (the commit's one-line subject in `commit`). The
 `summary` is what you found and did, as the record will keep it. Empty strings for the fields your verdict does not
 use."""
@@ -273,7 +274,7 @@ def work(it, k, wt, env):
         rec.setdefault("answers", []).append({"stage": name, **a})
         if v == "next" and n + 1 < len(k["stages"]):
             rec["stage"] = n + 1
-        elif v in ("close", "user"):
+        elif v in ("close", "keep", "user"):
             discard(wt)
             rec.update(state="verdict", verdict=v, summary=a["summary"], question=a.get("question", ""))
         elif v == "fixed":

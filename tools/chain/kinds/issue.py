@@ -77,6 +77,8 @@ def body(r):
         return "**Fixed** in %s.\n\n%s\n\nChecks passed:%s\n" % (r["commit"], r["summary"], checks or " the gate's train.")
     if r["verdict"] == "close":
         return "**Closed:** %s\n" % r["summary"]
+    if r["verdict"] == "keep":
+        return "**Kept open:** %s\n" % r["summary"]
     return "**Needs a decision:** %s\n\n%s\n" % (r["question"], r["summary"])
 
 

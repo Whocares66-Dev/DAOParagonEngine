@@ -127,6 +127,13 @@ class Verdicts(Records):
         record.assert_called_once()
         self.assertEqual(len(prompts), 1)
 
+    def test_keep_records_at_once_and_asks_no_one(self):
+        rec, _, _, discard, commit, record = self.work([answer("keep", "a vanilla bug kept for parity")])
+        self.assertEqual((rec["verdict"], rec["question"]), ("keep", ""))
+        discard.assert_called_once()
+        commit.assert_not_called()
+        record.assert_called_once()
+
     def test_user_keeps_the_question_for_the_user(self):
         rec, _, _, _, _, record = self.work([answer("user", question="Keep vanilla's double hit?")])
         self.assertEqual((rec["verdict"], rec["question"]), ("user", "Keep vanilla's double hit?"))

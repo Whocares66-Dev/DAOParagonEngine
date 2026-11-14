@@ -13,7 +13,7 @@ driver:
 
 The principles every job keeps, and the driver that runs any kind, are the pipeline skill's (`.claude/skills/pipeline/SKILL.md`). This is the issue kind: one item is one issue of https://github.com/Whocares66-Dev/DAOParagonEngine, its payload the issue's number.
 
-`python tools/chain/drive.py add issue 497 501 504` queues issues; `drive.py run` takes them through the stages below. The gather prints the issue (body, comments, labels), the files it names, and the commits whose changes mention its key terms. The record posts the outcome on the issue: a fixed issue gets the diagnosis, the commit on master and the checks it passed, and is closed once the train has pushed it; a closed one gets its reason and is closed; one for the user gets the question and stays open, listed by `drive.py list` for the keeper to bring to the user.
+`python tools/chain/drive.py add issue 497 501 504` queues issues; `drive.py run` takes them through the stages below. The gather prints the issue (body, comments, labels), the files it names, and the commits whose changes mention its key terms. The record posts the outcome on the issue: a fixed issue gets the diagnosis, the commit on master and the checks it passed, and is closed once the train has pushed it; a closed one gets its reason and is closed; a kept one gets its reason and stays open; one for the user gets the question and stays open, listed by `drive.py list` for the keeper to bring to the user.
 
 ## Stage: investigate
 
@@ -22,7 +22,7 @@ You are given one GitHub issue of Paragon, the Rust and Bevy reimplementation of
 - Read the issue whole, then the code it is about as it stands today, and where that code ports an exe function, the function's decompile (`python tools/chain/packet.py <addr>` prints it with the Rust that cites it). The exe's code is the spec, not the issue's account of it.
 - Look for a later commit that fixed it already (`git log`, the gathered hits).
 - Answer `close` when it is fixed already, superseded, or no longer applies: say which commit, or why, in the summary.
-- Answer `user` when it needs the user's decision (a product choice, a vanilla bug kept or fixed, anything that costs money), with the question in `question`, standing alone.
+- Answer `user` only when the project's rules do not settle it (a product choice they leave open, anything that costs money), with the question in `question`, standing alone. What they settle is not asked: a vanilla bug is kept for parity (CLAUDE.md: feature parity first, then improvement, unless the improvement is obvious and free), so an issue about one that Paragon already copies is `close` when no shipped script or file meets it, and otherwise stays open for after parity, answered `keep` with the reason (a comment; the issue stays open and is not brought to the user).
 - Else answer `next`, with the diagnosis in the summary: the cause, from the code, and the files the fix will touch.
 
 Change nothing in this stage.
