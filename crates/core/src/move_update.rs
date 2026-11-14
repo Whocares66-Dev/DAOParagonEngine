@@ -1019,6 +1019,84 @@ mod search_tests {
         assert_eq!(world.path_blockers.get(&object), Some(&door));
     }
 
+    /// RequestPath's calls run from a fresh search to its first answer other than a search still going.
+    fn search_to_answer(
+        world: &mut World,
+        ctx: &PathContext<'_>,
+        g: &mut WalkGrid,
+        object: u32,
+        from: Vec2,
+        to: Vec2,
+    ) -> Answer {
+        let mut search = None;
+        let mut last = Answer::Searching;
+        for _ in 0..20 {
+            last = request_path(
+                world,
+                ctx,
+                g,
+                &mut search,
+                PathCall {
+                    object,
+                    follower: 0,
+                    level: None,
+                    from,
+                    to,
+                },
+            );
+            if !matches!(last, Answer::Searching | Answer::Path { done: false, .. }) {
+                break;
+            }
+        }
+        last
+    }
+
+    /// `Pathfinding::Path::GetBarredPosition` (0x00A476B0): the position RunLeg writes through it on answering 6 (0x00A4D712,
+    /// the barred cell's) is the one PathBlocker reads back (0x006A7E3F): a 2 m patch over that position is the blocker, one
+    /// 2.5 m off it (within reach, and first in the area's list) is not.
+    #[test]
+    fn get_barred_position_0x00a476b0_gives_path_blocker_the_cell_the_search_barred() {
+        let mut g = walled(None);
+        for row in 1..=4 {
+            g.set_kind(row, 8, 7);
+        }
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let (mut world, area, object) = area_with_creature();
+        world.get_mut(object).unwrap().position = a.extend(0.0);
+        g.place_creature(
+            object,
+            CreatureStamp {
+                position: a,
+                personal_space: 0.5,
+                ghost: false,
+                soft: false,
+            },
+        );
+        let ctx = PathContext {
+            data: Some(&Patches),
+            ..context(&nowhere)
+        };
+        let Answer::Barred(at) = search_to_answer(&mut world, &ctx, &mut g, object, a, b) else {
+            panic!("the shut cells bar the way");
+        };
+        assert_eq!(
+            world.path_blockers.get(&object),
+            Some(&crate::OBJECT_INVALID),
+            "no placeable yet"
+        );
+        let barred = at.extend(g.ground(at));
+        let aside = placeable(&mut world, area, SMALL, barred - Vec3::new(2.5, 0.0, 0.0));
+        let over = placeable(&mut world, area, SMALL, barred);
+        assert_eq!(
+            search_to_answer(&mut world, &ctx, &mut g, object, a, b),
+            Answer::Barred(at),
+            "the same cell"
+        );
+        assert_eq!(world.path_blockers.get(&object), Some(&over));
+        assert_ne!(over, aside);
+        assert_eq!(path_blocker(&world, Some(&Patches), object, barred), over);
+    }
+
     /// `CCObject::RequestPath` (0x0073EA80) lifts the stamp of the creature the path holds at +0x94, the walk's target, with
     /// the mover's about the straight walk and the search (0x0073ED68-0x0073ED87) and puts it back after (0x0073EF80-
     /// 0x0073EF98): a target standing on the line does not refuse the straight walk to it, where the same creature that is
