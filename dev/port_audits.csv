@@ -175,16 +175,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0051F6E0,GuiFSCommand::SetValueUnicode,changed,True,False,b1-1113-153023-18144,4.34,10.9
 0x0051F910,GuiFSCommand::EraseVectorRange<std::wstring>,changed,False,True,b5-1113-025718-28440,0.61,2.4
 0x0051FA40,GuiFSCommand::PopContext,changed,True,True,b5-1113-025718-28440,1.96,6.1
-0x00520870,GuiFSCommand::GetM2DAValueByIndex,changed,True,,fork-fscommand,,
+0x00520870,GuiFSCommand::GetM2DAValueByIndex,changed,True,False,b1-1113-160309-18144,3.36,6.7
 0x00520F80,GuiFSCommand::Get2DAValueByRowIndexColumnHash,changed,True,,fork-fscommand,,
-0x00521120,GuiFSCommand::Get2DAValueByRowIndexColumnName,changed,True,,fork-fscommand,,
-0x00521320,GuiFSCommand::Get2DAValueByColumnName,changed,True,,fork-fscommand,,
+0x00521120,GuiFSCommand::Get2DAValueByRowIndexColumnName,cannot,False,False,b1-1113-160309-18144,1.74,3.0
+0x00521320,GuiFSCommand::Get2DAValueByColumnName,cannot,False,False,b1-1113-160309-18144,0.9,0.9
 0x00522DC0,GUI::GUIManager::StopGUISound,cannot,True,False,b1-1113-012715-46964,2.19,7.1
 0x00523900,GUI::GUISystem::SetGuiVisible,cannot,False,False,b3-1113-103538-30288,0.83,2.2
 0x00523940,GUI::GUISystem::HandleMessage_SetCursorMessage,changed,True,True,b2-1112-211435-10424,2.54,3.4
 0x00523960,GUI::GUISystem::SetCursor,changed,True,False,b2-1112-211435-10424,1.54,6.1
 0x005239B0,GUI::GUISystem::SetDefaultCursorName,changed,False,True,b1-1113-024740-28440,0.57,2.1
-0x00523CB0,GUI::GUISystem::HideScreen,same,False,,fork-screens,,
+0x00523CB0,GUI::GUISystem::HideScreen,changed,True,False,b1-1113-160309-18144,2.38,4.0
 0x00523D50,GUI::GUISystem::RegisterHandler_SetCursorMessage,changed,False,True,b2-1112-155009-33992,0.76,3.0
 0x00524240,GUI::GUISystem::GUISystem,changed,True,False,b2-1113-024712-28440,3.81,12.0
 0x00524650,GUI::GUISystem::GetSelectionBox,same,False,True,b2-1113-024712-28440,0.49,2.0
@@ -548,6 +548,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069FCC0,CreaturePoolRef::Ensure,changed,False,True,b2-1112-231527-10424,0.53,2.2
 0x006A3CD0,CCCreature::ClearRootMotionFlags,changed,True,False,b2-1114-091713-38240,2.83,5.3
 0x006A53D0,CCCreature::ClearByte_0x250,changed,False,True,b5-1114-091713-38240,0.84,3.0
+0x006A6D90,CCCreature::SetBodyOverlayWeightSlot0,changed,False,True,b5-1114-101342-26000,1.35,3.0
+0x006A6F60,CCCreature::SetBodyOverlayWeightSlot1,changed,False,True,b5-1114-101342-26000,0.64,1.6
 0x006A7520,CCCreature::UpdateTerrainTilt,changed,True,False,b4-1112-174614-48028,8.16,24.5
 0x006A9140,CCCreature::GetDeathblowAttackAnimationId,changed,False,True,b5-1114-091713-38240,0.86,3.0
 0x006A9600,CCItem::GetReservationCount,changed,False,True,b2-1114-091713-38240,0.6,2.0
@@ -558,6 +560,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B9ED0,CCCreature::CCCreature,changed,True,True,b3-1114-100225-26000,2.17,2.9
 0x006BB890,CCCreature::UpdateMovement,changed,True,True,b4-1114-091713-38240,2.78,6.4
 0x006BC050,CCCreature::HandleMessage_UnequipItemMessage,changed,True,True,b2-1112-221055-10424,6.25,6.6
+0x006BF8A0,CCCreature::GetKillerDeathAnimation,changed,False,True,b5-1114-101342-26000,1.15,2.8
 0x006C04C0,CCCreature::OnModelLoaded,changed,True,False,b3-1112-180823-48028,10.57,20.3
 0x006C2390,CameraRig::StartShake,changed,False,True,b1-1112-195647-49168,4.8,5.0
 0x006C23F0,CameraRigBehaviour::CameraRigBehaviour,changed,True,True,b3-1112-175739-48028,1.03,4.0

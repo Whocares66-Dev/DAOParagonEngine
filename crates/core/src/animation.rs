@@ -646,7 +646,8 @@ mod animation_tests {
     }
 
     /// 0x006BF900 to 0x006BF965: the killer is the creator of the first death effect (type 7) the creature holds. An effect of
-    /// another type ahead of it is passed over, and a later death effect's creator is not read.
+    /// another type ahead of it is passed over (the TypeIs(7) matcher), and the record is the first collected one's creator
+    /// (`*local_78`, 0x006BF963), so a later death effect's creator gives nothing.
     #[test]
     fn get_killer_death_animation_reads_the_first_death_effects_creator() {
         let (mut w, area) = world();
