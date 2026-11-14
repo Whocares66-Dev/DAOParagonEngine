@@ -1060,6 +1060,7 @@ mod tests {
         shot.impacts[0] = Impact {
             at: 3.0,
             hand: None,
+            main_hand: true,
             done: false,
         };
         shot.until = 2.5;
