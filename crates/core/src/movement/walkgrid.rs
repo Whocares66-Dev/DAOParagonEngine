@@ -7231,11 +7231,13 @@ pub(crate) mod tests {
         assert!(g.same_bytes(&want));
     }
 
-    /// The patch's CellKind (0x00A49070 at 0x00A46E18): a cell the patch holds no byte for reads 9, which mode 0 writes.
+    /// The patch's CellKind (0x00A49070 at 0x00A46E18): a patch with no cell bytes (`TEST ESI, ESI` at 0x00A49074) reads
+    /// 9 for every cell, which mode 0 writes.
     #[test]
     fn stamp_patch_0x00a46cc0_a_patch_cell_with_no_byte_reads_9() {
         let mut g = patch_level(&[]);
-        g.stamp(PATCH_OWNER, &stamp_patch(2, 1, vec![3]), PATCH_AT, Vec2::Y);
-        assert_eq!([g.kind(4, 4), g.kind(4, 5)], [3, OFF_GRID]);
+        g.stamp(PATCH_OWNER, &stamp_patch(2, 1, Vec::new()), PATCH_AT, Vec2::Y);
+        assert_eq!([g.kind(4, 4), g.kind(4, 5)], [OFF_GRID, OFF_GRID]);
+        assert_eq!(g.kind(4, 6), 0);
     }
 }
