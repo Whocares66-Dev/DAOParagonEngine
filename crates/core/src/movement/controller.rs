@@ -84,6 +84,17 @@ pub fn displacement(feet: Vec3, to: Vec2, ground_normal: Vec3, slide: &mut Slide
 mod tests {
     use super::*;
 
+    /// `CreatePhysicsController` (0x006B1ED0) fills the descriptor with the slope limit cos(the double at 0x00AF70A8, 60
+    /// degrees as 1.0471967458724976) stored as a float (0x006B203D) plus the double 1e-6 at 0x00AE09B0, a float's 1e-6
+    /// widened, stored as a float (0x006B204B); the skin width 0.1 (0x00B0F28C) and the step offset 0.5 (0x00B0F2A4).
+    #[test]
+    fn the_descriptor_has_the_slope_limit_of_sixty_degrees_and_a_millionth_the_skin_and_the_step() {
+        let cos = 1.047_196_745_872_497_6_f64.cos() as f32;
+        assert_eq!((f64::from(cos) + f64::from(1e-6_f32)) as f32, SLOPE_LIMIT);
+        assert_eq!(SKIN, 0.1);
+        assert_eq!(STEP_OFFSET, 0.5);
+    }
+
     const LEVEL: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
     #[test]

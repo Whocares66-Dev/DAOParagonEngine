@@ -73,21 +73,20 @@ impl Controller {
     /// (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the cylinder h - 2 s - 0.2, at
     /// least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder / 2 + 0.1 over the feet (+0x784,
     /// 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor is the exe's compare: a NaN keeps
-    /// the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099).
+    /// the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099). The exe's constants are doubles (0.6 at
+    /// 0x00B0F500, 0.1 at 0x00AE7D70, 0.2 at 0x00AF7608, 0.5 at 0x00AE70F8) and each of s, the cylinder and the centre is
+    /// rounded to a float where it is stored (0x006B202E, 0x006B20A1, 0x006B20C3), so the sums are made in f64 here.
     pub fn new(height: f32, personal_space: f32) -> Self {
         let h = get_controller_height(height);
-        let s = 0.6 * personal_space;
+        let s = (f64::from(personal_space) * 0.6) as f32;
         let radius = if s < LEAST_RADIUS { LEAST_RADIUS } else { s };
-        let cylinder = h - (s + s) - 0.2;
-        let cylinder = if cylinder < radius + 0.1 {
-            radius + 0.1
-        } else {
-            cylinder
-        };
+        let least = f64::from(radius) + 0.1;
+        let cylinder = f64::from(h) - (f64::from(s) + f64::from(s)) - 0.2;
+        let cylinder = (if cylinder < least { least } else { cylinder }) as f32;
         Controller {
             radius,
             height: cylinder,
-            above: s + cylinder * 0.5 + 0.1,
+            above: (f64::from(s) + f64::from(cylinder) * 0.5 + 0.1) as f32,
         }
     }
 
@@ -734,9 +733,70 @@ mod tests {
         assert_eq!(f.controller_of(hero), Controller::new(1.0, 0.2));
     }
 
+    /// A host whose apr_base rows give one Height and one PerSpace.
+    struct Apr {
+        height: f32,
+        space: f32,
+    }
+    impl crate::world::game::Data for Apr {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            match column {
+                "Height" => Some(self.height),
+                "PerSpace" => Some(self.space),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Each floor of an active party member is its own compare (0x006B1FF2 for the height against 1.426, 0x006B200D for
+    /// PerSpace against 0.35): a value under its floor takes it, one over is kept, whatever the other is; a creature
+    /// outside the party (the JZ at 0x006B1FEC) takes both as they are.
+    #[test]
+    fn each_party_floor_applies_alone_and_none_to_a_creature_outside_the_party() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        let other = w.add(ObjectType::Creature, "other", "other", w.module(), Vec3::ZERO);
+        let of = |w: &mut crate::World, who: u32, height: f32, space: f32| {
+            let host = Apr { height, space };
+            let mut f = Functions::new(w);
+            f.data = Some(&host);
+            f.controller_of(who)
+        };
+        assert_eq!(of(&mut w, hero, 1.0, 0.5), Controller::new(PARTY_HEIGHT, 0.5));
+        assert_eq!(of(&mut w, hero, 1.6, 0.2), Controller::new(1.6, PARTY_SPACE));
+        assert_eq!(of(&mut w, hero, 1.6, 0.5), Controller::new(1.6, 0.5));
+        assert_eq!(of(&mut w, other, 1.0, 0.2), Controller::new(1.0, 0.2));
+        assert_ne!(Controller::new(1.0, 0.2), Controller::new(PARTY_HEIGHT, PARTY_SPACE));
+    }
+
+    /// The party's PerSpace floor is a compare an unordered value fails (the JP at 0x006B2018 skips the store): a party
+    /// member's NaN PerSpace is not floored at 0.35, and its sizes are NaN.
+    #[test]
+    fn a_party_members_nan_personal_space_is_not_floored() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        let host = Apr {
+            height: 1.6,
+            space: f32::NAN,
+        };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&host);
+        let c = f.controller_of(hero);
+        assert!(c.radius.is_nan());
+        assert!(c.height.is_nan());
+        assert!(c.above.is_nan());
+    }
+
+    /// 0x006B2059..0x006B207A: s = 0.6 PerSpace at or over 0.1 is the radius itself. A human, its height capped at 1.7, of
+    /// PerSpace 0.5: radius 0.3, cylinder max(1.7 - 0.6 - 0.2, 0.4) = 0.9, centre 0.3 + 0.45 + 0.1.
     #[test]
     fn the_capsule_is_sized_as_the_engine_sizes_it() {
-        // A human: height capped at 1.7, personal space 0.5: cr 0.3, ch max(1.7 - 0.8, 0.4) = 0.9, c 0.3 + 0.45 + 0.1.
         let c = Controller::new(1.9, 0.5);
         assert!((c.radius - 0.3).abs() < 1e-6);
         assert!((c.height - 0.9).abs() < 1e-6);
