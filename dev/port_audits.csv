@@ -823,7 +823,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A50F0,CSSubActionHandler::ApproachGoalMoved,changed,True,True,b5-1114-104351-26000,2.4,4.7
 0x007A51F0,CSSubActionHandler::TurnToward,changed,True,False,b4-1114-105008-26000,5.05,7.7
 0x007A5450,CSSubActionHandler::ChooseAwayGoal,changed,True,False,b4-1114-105008-26000,5.93,8.9
+0x007A59C0,CSSubActionHandler::ApproachTargetValid,changed,True,True,b4-1114-112142-26000,1.26,3.4
 0x007A6CA0,CSSubActionHandler::SetApproachGoal,changed,True,True,b5-1114-104351-26000,2.28,5.1
+0x007A9130,CSSubActionHandler::MoveUpdate,changed,True,False,b4-1114-112142-26000,7.63,13.1
 0x007ABEC0,PartyTacticEntry::Reset,changed,True,True,b3-1112-151136-22880,1.72,3.5
 0x007AC000,PartyTactics::TargetTypeToAbilityTargetBit,changed,False,True,b1-1112-152258-22880,0.62,2.3
 0x007ACDF0,PartyTacticEntry::RefreshItem,changed,True,True,b1-1112-152258-22880,2.05,4.4
@@ -1051,6 +1053,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A5BA10,CDataArrays::SetString,changed,True,False,b3-1112-232147-10424,1.75,3.9
 0x00A61280,AnimBase::ApplyModelOpacity,changed,True,False,b5-1113-004659-46964,7.44,18.7
 0x00A62640,MovementPath::Step,failed,False,True,b2-1112-150928-31268,6.6,6.1
+0x00A626F0,MovementPath::Direct,changed,True,True,b4-1114-112142-26000,1.95,5.6
 0x00A62960,MovementPath::Cancel,changed,False,True,b3-1114-104050-26000,4.38,9.1
 0x00A62990,MovementPath::SetStart,changed,False,True,b3-1114-104050-26000,1.44,2.7
 0x00A629C0,MovementPath::SetGoal,changed,False,True,b3-1114-104050-26000,2.07,4.6

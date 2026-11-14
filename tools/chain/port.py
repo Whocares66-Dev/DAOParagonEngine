@@ -523,6 +523,12 @@ def batch_check(wt, env, log, tests, since):
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", cwd=wt)
     if rc:
         found.append("the lint flags:\n" + out[-FINDINGS:])
+    # The rules guard (principle 14), as the gate runs it: seconds, no build. Met first at the train, a batch's two dead
+    # #[allow]s failed train 112512 and held three good batches through a three-build bisect.
+    rc, out = sh(sys.executable, os.path.join(HERE, "rules.py"), since, log + ".diff", cwd=wt)
+    if rc:
+        found.append("the rules guard refuses (only the keeper changes what counts as an error: take it out, or say in "
+                     "your answer why the rule is wrong):\n" + out[-FINDINGS:])
     compiled = True
     for p in packages:
         clippy = ("clippy", "--keep-going", "-p", p, "--all-targets")
