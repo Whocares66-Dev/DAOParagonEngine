@@ -139,6 +139,8 @@ class TestRegion(unittest.TestCase):
         self.assertEqual(self.kinds_in("/// The header's temporary `Attribute<short>` is the exe's.\npub fn f() {}"), [])
         self.assertEqual(self.kinds_in("fn bare() -> Entity {\n    Entity::PLACEHOLDER\n}"), [], "Bevy's constant is an API's name")
         self.assertEqual(self.kinds_in("// A placeholder until it is read.\nfn f() {}"), [(1, "GUESS")])
+        # CLAUDE.md's own marker for what cannot be read yet (dev/inferences.csv, #169) is not a guess word.
+        self.assertEqual(self.kinds_in("/// The fade's length: inferred (#169).\npub fn f() {}"), [])
 
     def test_a_named_constant_with_no_address_is_not_flagged(self):
         src = "/// The reach.\npub const FAR: f32 = 1.5;"

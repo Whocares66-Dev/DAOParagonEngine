@@ -3,10 +3,11 @@
     python lint.py <patch> [--all] [--tree <worktree>] [--no-ghidra]   # exit 1 if anything is flagged
 
 Flags, on added lines of .rs files:
-- GUESS: a guess word (INFERRED, TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned,
-  guess, fudge, hack, workaround, not read). The porter has the function's decompile: it says what the exe does, or
-  it does not port. The flag names the word. ("temporary" is not one: a C++ temporary is what the exe has; nor is
-  Bevy's own `Entity::PLACEHOLDER`, an API's name.)
+- GUESS: a guess word (TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned, guess, fudge,
+  hack, workaround, not read). The porter has the function's decompile: it says what the exe does, or it does not
+  port. The flag names the word. ("temporary" is not one: a C++ temporary is what the exe has; nor is Bevy's own
+  `Entity::PLACEHOLDER`, an API's name; nor is `inferred`, the marker CLAUDE.md asks for on what cannot be read yet,
+  each listed in dev/inferences.csv for #169.)
 - NUMBER-NOT-IN-FUNCTION: a number with an exe address (0x00XXXXXX) on its line or in the comment lines just above it
   (for a multi-line const or static, above its first line; it counts once) that the exe does not hold there: a false
   citation. None of the cited
@@ -29,7 +30,7 @@ import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GUESS = re.compile(r"\b(INFERRED|TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|for now|placeholder|stand-in|fitted|tuned|"
+GUESS = re.compile(r"\b(TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|for now|placeholder|stand-in|fitted|tuned|"
                    r"guess\w*|fudge|hack|workaround|not read)\b", re.I)
 # Bevy's constant for an entity not yet known: an API's name, not a guess of ours.
 BEVY_NO_ENTITY = "Entity::PLACEHOLDER"
