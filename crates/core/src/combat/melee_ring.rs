@@ -248,10 +248,9 @@ impl Ring {
         let h = (run.len() as i32 - 1) >> 1;
         for i in 0..MARGIN {
             for p in [place - h - 1 - i, place + h + 1 + i] {
-                // `WrapPlaceIndex`: a margin more than a turn below place 0 names no place of the ring.
-                let Some(p) = wrapped_place(p) else {
-                    continue;
-                };
+                // `WrapPlaceIndex` (0x007CAFF0): the run ends where a place faces away, about a quarter turn each way, so h is
+                // near 10 at most and the margin within one wrap of the ring.
+                let p = wrap_place_index(p) as usize;
                 if self.guard[p] == OBJECT_INVALID {
                     self.guard[p] = who;
                 }
@@ -562,11 +561,6 @@ pub fn wrap_place_index(index: i32) -> i32 {
     } else {
         index
     }
-}
-
-/// [`wrap_place_index`] as a place of the ring's arrays: none where it is still out of range.
-fn wrapped_place(index: i32) -> Option<usize> {
-    usize::try_from(wrap_place_index(index)).ok()
 }
 
 /// `MeleeRing::PlaceFree` (0x007CAED0): a place is free to `attacker` when it is not in the disabled arc (+8, 0x007CAED4),
