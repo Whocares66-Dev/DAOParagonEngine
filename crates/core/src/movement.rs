@@ -2695,6 +2695,68 @@ mod controller_tests {
         assert!(included(&w, c));
     }
 
+    /// A count above 0 on a shown creature: `SETG` (0x0069EBD7) gives 1, INCLUDE.
+    #[test]
+    fn refresh_controller_interaction_0x0069ebd0_includes_a_shown_creature_with_a_count_above_zero() {
+        let (mut w, c) = shown_creature();
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 1);
+        apply_controller_interaction(&mut w, c, 0);
+        refresh_controller_interaction(&mut w, c);
+        assert!(included(&w, c));
+    }
+
+    /// The whole dword is compared (CMP dword at 0x0069EBD0): a count of 256, whose low byte is 0, is INCLUDE; 0 is EXCLUDE.
+    #[test]
+    fn refresh_controller_interaction_0x0069ebd0_compares_the_whole_count_not_its_low_byte() {
+        let (mut w, c) = shown_creature();
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 256);
+        apply_controller_interaction(&mut w, c, 0);
+        refresh_controller_interaction(&mut w, c);
+        assert!(included(&w, c));
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 0);
+        refresh_controller_interaction(&mut w, c);
+        assert!(!included(&w, c));
+    }
+
+    /// A hidden creature (+0x1AC clear, 0x0069EB77 inside the call) is EXCLUDE whatever its count.
+    #[test]
+    fn refresh_controller_interaction_0x0069ebd0_excludes_a_hidden_creature() {
+        let (mut w, c) = shown_creature();
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 3);
+        apply_controller_interaction(&mut w, c, 1);
+        crate::party::set_visibility_target(&mut w, c, false);
+        refresh_controller_interaction(&mut w, c);
+        assert!(!included(&w, c));
+    }
+
+    /// The count is read, never written (0x0069EBD0 only CMPs it).
+    #[test]
+    fn refresh_controller_interaction_0x0069ebd0_leaves_the_count_as_it_is() {
+        let (mut w, c) = shown_creature();
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -3);
+        refresh_controller_interaction(&mut w, c);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], -3);
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 300);
+        refresh_controller_interaction(&mut w, c);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 300);
+    }
+
+    /// `SetVisible` (0x006AA890) refreshes through it (CALL at 0x006AA8DD): a hide is EXCLUDE; a show is INCLUDE for a count above
+    /// 0, and EXCLUDE still for a count of -1 (the signed compare, not the low byte 0xFF).
+    #[test]
+    fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
+        let (mut w, c) = shown_creature();
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 1);
+        crate::set_visible(&mut w, c, false, 0.0, 0.0);
+        assert!(!included(&w, c));
+        crate::set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(included(&w, c));
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -1);
+        crate::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(!included(&w, c));
+    }
+
     /// `AdjustControllerInteractionCount` (0x006A0E30) writes the count whole and applies whether it is above 0, only where that
     /// changed (the JZ at 0x006A0E5D): 1 to 0 applies EXCLUDE; 0 to -1 applies nothing; back up to 1 applies INCLUDE; 1 to 2
     /// applies nothing.
