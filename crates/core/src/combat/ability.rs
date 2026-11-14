@@ -507,11 +507,14 @@ pub struct Refusal {
     pub why: String,
 }
 
-/// The cost `CanUseAbility` (0x0071CE90) compares with the current mana or stamina: `cost * (fatigue * 0.01 + 1.0)`, in
-/// doubles (0.00999999977648 at 0x00AE7FF0, 1.0 at 0x00ADE218), with no rounding and no difficulty term; the scripts' own
-/// `Ability_GetAbilityCost` rounds and divides by the difficulty's use modifier, and is the scripts'.
+/// The cost `CanUseAbility` (0x0071CE90) compares with the current mana or stamina: `cost * (fatigue * 0.01 + 1.0)`, with no
+/// rounding to a whole number and no difficulty term; the scripts' own `Ability_GetAbilityCost` rounds and divides by the
+/// difficulty's use modifier, and is the scripts'. The multiplier is worked in doubles (0.00999999977648 at 0x00AE7FF0, 1.0
+/// at 0x00ADE218) and stored as a float (`FSTP float` at 0x0071D061), then multiplied by the float cost and stored as a
+/// float again (0x0071D069, 0x0071D06D): two floats' product is exact in the FPU, so one f32 multiply rounds it the same.
 fn engine_cost(cost: f32, fatigue: f32) -> f32 {
-    (f64::from(cost) * (f64::from(fatigue) * f64::from(0.01_f32) + 1.0)) as f32
+    let multiplier = (f64::from(fatigue) * f64::from(0.01_f32) + 1.0) as f32;
+    multiplier * cost
 }
 
 /// `CreatureAbilities::CanUseItem` (0x0062AA80): the instance of the ability and `tag` in the creature's list (`FindInList`
@@ -549,8 +552,9 @@ fn can_use_item(f: &mut Functions<'_>, creature: u32, ability: i32, tag: &str) -
 /// 6. the use conditions, every bit asked ([`crate::combat::use_conditions`], `ForScript_CanUseConditionedAbility`
 ///    0x0071C310 with 0x7FFFFFFF, 0x0071D108), which write their reason through the same pointer, a failed weapon test's
 ///    even when the conditions pass (melee's at 0x0071C41D, shield's at 0x0071C43C);
-/// 7. the cooldown under `tag` above 0 (`ForScript_GetRemainingCooldown` 0x0071CE60, 0x0071D126), writing nothing, so the
-///    conditions' stray reason is the refusal's;
+/// 7. the cooldown above 0 (`ForScript_GetRemainingCooldown` 0x0071CE60, 0x0071D126), under `tag` for an item ability and
+///    under the empty tag for any other (the tag is copied into the function's string only in the type-4 branch,
+///    0x0071CF08), writing nothing, so the conditions' stray reason is the refusal's;
 /// 8. conjuring this ability already (0x0071D15D, 0x0071D162): [`REASON_CASTING`]; `conjuring` is the ability the caster's
 ///    use is conjuring (the host's), none for a command's own check (its builder runs once the use before it is over).
 ///
@@ -624,12 +628,19 @@ pub fn can_use_ability(
             format!("the ability's conditions are not met (reason {written:?})"),
         ));
     }
-    // The cooldown kept under the (ability, tag) asked, whatever the ability's type (`CooldownManager::Find` 0x0071CE78 matches
-    // both, the tag without case): a cooldown under another tag is another entry (0x0071C250).
+    // The cooldown kept under (ability, tag) (`CooldownManager::Find` 0x0071C250 matches both, the tag without case): a
+    // cooldown under another tag is another entry. The tag looked under is the function's own string, which takes the
+    // asked tag only for an item ability (`operator=` at 0x0071CF08, inside the type-4 branch); any other type looks
+    // under the empty tag whatever was asked (the string pushed at 0x0071D112).
+    let cooldown_tag = if ability_type == ITEM_TYPE {
+        tag.to_ascii_lowercase()
+    } else {
+        String::new()
+    };
     let left = o
         .creature
         .cooldowns
-        .get(&(ability, tag.to_ascii_lowercase()))
+        .get(&(ability, cooldown_tag))
         .map_or(0.0, |c| c.remaining(world.now));
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
@@ -3123,6 +3134,14 @@ mod engine_cost_tests {
         assert_eq!(engine_cost(15.0, 25.0), 18.75);
         assert_eq!(engine_cost(15.0, 0.0), 15.0);
     }
+
+    /// The multiplier is stored as a float before the cost multiplies it (`FSTP float` at 0x0071D061): fatigue 7 makes
+    /// 1.0699999...4 in doubles, the float 8975811 / 2^23, and 5 times that is 11219764 / 2^21 (5.3500004), where the
+    /// unrounded multiplier would give 11219763 / 2^21 (5.3499999).
+    #[test]
+    fn the_multiplier_is_a_float_before_the_cost_multiplies_it() {
+        assert_eq!(engine_cost(5.0, 7.0), 11_219_764.0 / 2_097_152.0);
+    }
 }
 
 /// The use of an ability, its contracts: whether a creature may use it (`CCCreatureStats::CanUseAbility` 0x0071CE90, with
@@ -3166,6 +3185,8 @@ mod abilities_tests {
     const MODE: i32 = 36;
     const COSTLY: i32 = 37;
     const SUSTAINED: i32 = 38;
+    /// An ability with no type or conditions in the rows, costing 5.
+    const COSTS_FIVE: i32 = 39;
 
     impl Data for Rows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
@@ -3203,6 +3224,7 @@ mod abilities_tests {
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
             match (table, column, row) {
                 (1, "Cost", COSTLY) => Some(50.0),
+                (1, "Cost", COSTS_FIVE) => Some(5.0),
                 _ => None,
             }
         }
@@ -3627,6 +3649,179 @@ mod abilities_tests {
             can_use_ability(&mut f, c, SPELL, "", Some(ITEM)).map_err(|r| r.reason),
             Ok(None)
         );
+    }
+
+    /// A cooldown above 0 under (ability, tag) for `c`, from now (1.0) to 5.0.
+    fn cool(w: &mut World, c: u32, ability: i32, tag: &str) {
+        w.now = 1.0;
+        w.get_mut(c).unwrap().creature.cooldowns.insert(
+            (ability, tag.into()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 4.0,
+            },
+        );
+    }
+
+    /// Ability 0 is refused at once (0x0071CED6 jumps to the exit with EAX 0, 0x0071CF3D), nothing written.
+    #[test]
+    fn can_use_ability_0x0071ce90_ability_0_is_refused_with_nothing_written() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        assert_eq!(reason(can_use(&mut w, c, 0, "")), Err(None));
+        assert_eq!(reason(can_use(&mut w, c, 0, "tag")), Err(None));
+    }
+
+    /// An active modal ability (the +0xF8 vector, 0x0071CF9C) is usable at once (0x0071D17F, EAX 1) with nothing written:
+    /// neither a disabling effect, a cost above the mana nor a cooldown refuses it.
+    #[test]
+    fn can_use_ability_0x0071ce90_an_active_modal_ability_passes_every_later_test() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((crate::MANA_STAMINA, CURRENT), 0.0);
+        flags(&mut w, c, crate::effects::FLAG_DISABLE_INPUT);
+        cool(&mut w, c, COSTLY, "");
+        assert!(can_use(&mut w, c, COSTLY, "").is_err());
+        w.get_mut(c).unwrap().creature.modal.push(COSTLY);
+        assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Ok(None));
+    }
+
+    /// The disable test is `(4 << AbilityType | 0x80) & GetEffectsFlags` (0x0071CFA7-0x0071CFC3): the type's own bit or the
+    /// input's (0x80) refuses with 0x36A90 (0x0071CFCD) and status −8; another type's bit does not.
+    #[test]
+    fn can_use_ability_0x0071ce90_the_types_bit_or_the_inputs_disables() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        flags(&mut w, c, crate::effects::FLAG_DISABLE_INPUT);
+        let refusal = can_use(&mut w, c, MELEE_SHIELD, "").unwrap_err();
+        assert_eq!(refusal.reason, Some(REASON_DISABLED));
+        assert_eq!(refusal.status, super::DISABLED);
+        w.get_mut(c).unwrap().effects.clear();
+        // An ability with no row is type 0 (4 << 0 = 4): a spell's bit (4 << 2) does not stop it; a talent (type 1) is
+        // stopped by 4 << 1.
+        flags(&mut w, c, super::disabled_mask(2));
+        assert_eq!(reason(can_use(&mut w, c, 999, "")), Ok(None));
+        w.get_mut(c).unwrap().effects.clear();
+        flags(&mut w, c, super::disabled_mask(1));
+        assert_eq!(reason(can_use(&mut w, c, RANGED, "")), Err(Some(REASON_DISABLED)));
+    }
+
+    /// The cost (0x0071CFEB-0x0071D06D) is Cost × (fatigue's modifier × 0.01 + 1.0), the multiplier stored as a float first
+    /// (0x0071D061): Cost 5 at fatigue 7 is 11219764 / 2^21. It is refused only above property 8's current (`TEST AH, 0x41`
+    /// at 0x0071D0B0: equal passes), so a mana of exactly that passes and the float 5.35 (11219763 / 2^21) is refused.
+    #[test]
+    fn can_use_ability_0x0071ce90_the_cost_with_fatigue_against_the_current_mana() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((super::FATIGUE, crate::world::properties::MODIFIER), 7.0);
+        let set_mana = |w: &mut World, v: f32| {
+            w.get_mut(c)
+                .unwrap()
+                .properties
+                .insert((crate::MANA_STAMINA, CURRENT), v);
+        };
+        set_mana(&mut w, 11_219_764.0 / 2_097_152.0);
+        assert_eq!(reason(can_use(&mut w, c, COSTS_FIVE, "")), Ok(None));
+        set_mana(&mut w, 5.35);
+        assert!(reason(can_use(&mut w, c, COSTS_FIVE, "")).is_err());
+        // No fatigue: 5 against 5 passes.
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((super::FATIGUE, crate::world::properties::MODIFIER), 0.0);
+        set_mana(&mut w, 5.0);
+        assert_eq!(reason(can_use(&mut w, c, COSTS_FIVE, "")), Ok(None));
+    }
+
+    /// The cost's refusal is `0x5BDCC - ClassHasMana` (0x0071D0DF-0x0071D0ED): 0x5BDCB for a class whose `BUsesMana` is set
+    /// (a mage, class 2, in these rows), 0x5BDCC for any other (a warrior, class 1).
+    #[test]
+    fn can_use_ability_0x0071ce90_the_cost_refusal_is_mana_or_stamina_by_the_class() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((crate::MANA_STAMINA, CURRENT), 1.0);
+        w.get_mut(c).unwrap().properties.insert((27, BASE), 2.0);
+        assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Err(Some(REASON_NO_MANA)));
+        w.get_mut(c).unwrap().properties.insert((27, BASE), 1.0);
+        assert_eq!(
+            reason(can_use(&mut w, c, COSTLY, "")),
+            Err(Some(super::REASON_NO_STAMINA))
+        );
+    }
+
+    /// Blood Magic (10700, `MOV [ESP+0x14], 0x29CC` at 0x0071D0C0) in the modal set excuses a cost above the mana
+    /// (0x0071D0CF), and the later tests still run: a cooldown still refuses.
+    #[test]
+    fn can_use_ability_0x0071ce90_blood_magic_excuses_the_cost_alone() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((crate::MANA_STAMINA, CURRENT), 0.0);
+        w.get_mut(c).unwrap().creature.modal.push(super::BLOOD_MAGIC);
+        assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Ok(None));
+        cool(&mut w, c, COSTLY, "");
+        assert_eq!(reason(can_use(&mut w, c, COSTLY, "")), Err(None));
+    }
+
+    /// Failed use conditions refuse (0x0071D108) with the reason they wrote through the same pointer (ESI pushed at
+    /// 0x0071D0F8), before the cooldown is asked.
+    #[test]
+    fn can_use_ability_0x0071ce90_failed_conditions_refuse_with_their_reason() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        cool(&mut w, c, RANGED, "");
+        assert_eq!(reason(can_use(&mut w, c, RANGED, "")), Err(Some(crate::REASON_RANGED)));
+    }
+
+    /// A cooldown above 0 refuses (0x0071D126) and writes nothing: with no stray reason of the conditions, none is written.
+    #[test]
+    fn can_use_ability_0x0071ce90_a_cooldown_refuses_and_writes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        assert_eq!(reason(can_use(&mut w, c, SPELL, "")), Ok(None));
+        cool(&mut w, c, SPELL, "");
+        let refusal = can_use(&mut w, c, SPELL, "").unwrap_err();
+        assert_eq!(refusal.reason, None);
+        assert_eq!(refusal.status, super::FAILED);
+    }
+
+    /// The tag is copied into the function's string only for an item ability (0x0071CF08, inside the type-4 branch), and
+    /// the cooldown is looked up under that string (0x0071D112): a spell asked with a tag is refused by its cooldown under
+    /// the empty tag and not by one under the tag asked.
+    #[test]
+    fn can_use_ability_0x0071ce90_a_non_item_ability_looks_up_its_cooldown_under_no_tag() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        cool(&mut w, c, SPELL, "slot_tag");
+        assert_eq!(reason(can_use(&mut w, c, SPELL, "slot_tag")), Ok(None));
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        cool(&mut w, c, SPELL, "");
+        assert_eq!(reason(can_use(&mut w, c, SPELL, "slot_tag")), Err(None));
+    }
+
+    /// An item ability looks up its cooldown under the tag asked (the string assigned at 0x0071CF08), without case
+    /// (`CooldownManager::Find` 0x0071C250): a cooldown under its tag refuses it, one under the empty tag does not.
+    #[test]
+    fn can_use_ability_0x0071ce90_an_item_ability_looks_up_its_cooldown_under_the_tag() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        cool(&mut w, c, ITEM, "");
+        assert_eq!(reason(can_use(&mut w, c, ITEM, "potion")), Ok(None));
+        cool(&mut w, c, ITEM, "potion");
+        assert_eq!(reason(can_use(&mut w, c, ITEM, "POTION")), Err(None));
     }
 
     /// The builder's checks before CanUseAbility (0x00743F50): the caster there, alive and a creature (0x00743FA4, 0x00743FAC,
