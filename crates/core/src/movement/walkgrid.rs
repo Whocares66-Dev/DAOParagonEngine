@@ -4070,23 +4070,35 @@ pub(crate) mod tests {
         assert_eq!(spot, Some(user));
     }
 
-    /// `GetPatchUseSpot` (0x0074DFB0): the two side spots are the centre along the facing and back by InteractRadius +
-    /// PersonalSpace + 0.5 + |facing . direction| (0x0074E473-0x0074E57B), the facing first negated where that dot is
-    /// negative (0x0074E4B3) so the near spot is on the line's side. With the line spot blocked 0x0074F240 takes the near
-    /// one, and with its retry the far one alone.
-    #[test]
-    fn get_patch_use_spot_0x0074dfb0_the_side_spots_follow_the_facing_turned_to_the_line() {
+    /// Fixture for the side spots: a grid whose line spot is blocked, a user whose way from the centre (3, -1) has the dot
+    /// -1/sqrt(10) with the facing +y, the centre, and the side spots' distance from it for [`plain_ring`]: PersonalSpace
+    /// 0.5 + InteractRadius 0 + 0.5 + |facing . direction|.
+    fn side_spot_case() -> (WalkGrid, Vec2, Vec2, f32) {
         let mut g = make(vec![0u8; 400], 20);
         let centre = Vec2::new(5.25, 5.25);
-        // The way to the user (3, -1): its dot with the facing +y is -1/sqrt(10), so the facing is turned to -y.
         let user = Vec2::new(8.25, 4.25);
         let way = (user - centre).normalized();
         let line = Vec2::new(5.75, 5.25 + way.y / way.x * 0.5) + way * 0.5;
         let (row, column) = g.cell_of(line);
         g.set_kind(row, column, BLOCKED_KIND);
-        let along = 0.5 + 0.0 + 0.5 + way.y.abs();
+        (g, user, centre, 0.5 + 0.0 + 0.5 + way.y.abs())
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): the near side spot is the centre moved along the facing by InteractRadius +
+    /// PersonalSpace + 0.5 + |facing . direction| (0x0074E473-0x0074E540), the facing first negated where that dot is
+    /// negative (0x0074E4B3) so the spot is on the line's side: here -y. With the line spot blocked 0x0074F240 takes it.
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_the_near_side_spot_follows_the_facing_turned_to_the_line() {
+        let (g, user, centre, along) = side_spot_case();
         let near_side = spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, plain_ring(), &|_| true);
         assert!(near(near_side, centre - Vec2::Y * along), "{near_side:?}");
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): the far side spot is the centre moved the same distance the other way along the
+    /// turned facing (0x0074E543-0x0074E57B, `FCHS`): here +y. 0x0074F240's retry takes the far one alone.
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_the_far_side_spot_is_the_near_one_mirrored_in_the_centre() {
+        let (g, user, centre, along) = side_spot_case();
         let retry = UseRing {
             retry: true,
             ..plain_ring()
