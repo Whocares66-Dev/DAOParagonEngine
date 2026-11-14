@@ -1326,7 +1326,8 @@ pub(super) fn play_rows(
 
 /// The animation requests queued on creatures (`CCObject::Play` of a row whose Type has bit 2) as `CCObject::UpdateMovement`
 /// (0x00697C90) runs them: a request not yet started is played on the creature's base at its speed and weight 1.0 (the base's
-/// slot 0x58), a held one's end taken off it (slot 0x60; `paragon_core::animation::play::Requests::update`).
+/// slot 0x58), a held one's end taken off it (slot 0x60), only while the creature is active and its playing animation is not 0
+/// (`paragon_core::animation::play::Requests::update_movement`; none with no [`ClipSet`]).
 pub(super) fn animation_requests(
     time: Res<Time>,
     install: Res<crate::world::level::Install>,
@@ -1340,19 +1341,19 @@ pub(super) fn animation_requests(
         &AnimationGraphHandle,
         &crate::world::level::ClipRest,
         &crate::world::level::ClipTree,
+        Option<&ClipSet>,
     )>,
 ) {
     if world.0.animation_requests.is_empty() {
         return;
     }
-    for (object, mut performer, mut player, graph, rest, tree) in &mut creatures {
-        if !world.0.get(object.0).is_some_and(|o| o.active) {
-            continue;
-        }
+    for (object, mut performer, mut player, graph, rest, tree, set) in &mut creatures {
+        let active = world.0.get(object.0).is_some_and(|o| o.active);
         let Some(requests) = world.0.animation_requests.get_mut(&object.0) else {
             continue;
         };
-        for step in requests.update(true, time.delta_secs()) {
+        // GetPlayingAnimation 0x006956B0: the recorded +0x13C, none without a base.
+        for step in requests.update_movement(active, set.and_then(ClipSet::row), time.delta_secs()) {
             match step {
                 paragon_core::animation::play::RequestStep::Start { row, speed } => {
                     let Some((node, _)) = load_row(

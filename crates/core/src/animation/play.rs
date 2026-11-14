@@ -67,6 +67,21 @@ impl Requests {
         }
     }
 
+    /// `CCObject::UpdateMovement` (0x00697C90): the queues are passed ([`update`](Self::update)) only for an `active` object
+    /// (+0x2C5, 0x00697CA1) whose playing animation (`GetPlayingAnimation` 0x006956B0, `playing`: none with no animation base,
+    /// else the base's +0x13C) is not 0 (0x00697CC2), so not before the first play nor over the movement tree's row 0; the
+    /// requests wait as they are. An animation to read means a base to hand the requests to, so the pass's own base tests
+    /// (0x00697D35, 0x00697E24, 0x00697E93) hold.
+    ///
+    /// Left to its own port: the call before the test (0x00697CB7, slot +0x118) is `ApplyRootMotion` (`CCObject`'s 0x00695980,
+    /// `CCCreature`'s 0x006A3150), the frame's root motion, which touches no request.
+    pub fn update_movement(&mut self, active: bool, playing: Option<i32>, dt: f32) -> Vec<RequestStep> {
+        match playing {
+            Some(row) if active && row != 0 => self.update(true, dt),
+            _ => Vec::new(),
+        }
+    }
+
     /// The queues' pass in `CCObject::UpdateMovement` (0x00697C90), for an object that is active and has a playing animation
     /// (`GetPlayingAnimation` not 0), `base` whether it has an animation base (+0x154), `dt` the frame's seconds. A request
     /// not yet started, with a base to start it on, is started (0x00697D3D, 0x00697E2C; a held one's timer takes its mode). A
@@ -427,5 +442,158 @@ mod tests {
                 RequestStep::Start { row: 4, speed: 1.0 }
             ]
         );
+    }
+
+    /// A playing row other than the movement tree's 0: the pause row.
+    const PLAYING: Option<i32> = Some(PAUSE);
+
+    /// One request waiting in each queue.
+    fn queued() -> Requests {
+        let mut r = Requests::default();
+        r.queue_play_request(20, false, 1.0);
+        r.queue_play_request(21, true, 0.5);
+        r
+    }
+
+    /// 0x00697CA1: an inactive object's queues are left as they are.
+    #[test]
+    fn update_movement_does_nothing_for_an_inactive_object() {
+        let mut r = queued();
+        let before = r.clone();
+        assert!(r.update_movement(false, PLAYING, 0.1).is_empty());
+        assert_eq!(r, before);
+    }
+
+    /// 0x00697CC2: with no playing animation (no base) nothing is started, counted down or removed.
+    #[test]
+    fn update_movement_does_nothing_without_a_playing_animation() {
+        let mut r = queued();
+        let before = r.clone();
+        assert!(r.update_movement(true, None, 0.1).is_empty());
+        assert_eq!(r, before);
+        r.update_movement(true, PLAYING, 0.1);
+        let started = r.clone();
+        assert!(r.update_movement(true, None, 0.1).is_empty());
+        assert_eq!(r, started);
+    }
+
+    /// 0x00697CC2 tests the playing animation against 0: over the movement tree's row 0 no queue is passed, started
+    /// requests included.
+    #[test]
+    fn update_movement_does_nothing_over_the_movement_tree() {
+        let mut r = queued();
+        let before = r.clone();
+        assert!(r.update_movement(true, Some(0), 0.1).is_empty());
+        assert_eq!(r, before);
+        r.update_movement(true, PLAYING, 0.1);
+        let started = r.clone();
+        assert!(r.update_movement(true, Some(0), 0.1).is_empty());
+        assert_eq!(r, started);
+    }
+
+    /// 0x00697D3D, 0x00697E2C: a request not yet started is handed to the base at its row and speed, and is not counted down
+    /// on that pass (the jumps at 0x00697D71, 0x00697E66).
+    #[test]
+    fn update_movement_starts_a_request_without_counting_it_down() {
+        let mut r = Requests::default();
+        r.queue_play_request(20, false, 0.5);
+        assert_eq!(
+            r.update_movement(true, PLAYING, 0.1),
+            [RequestStep::Start { row: 20, speed: 0.5 }]
+        );
+        assert!(r.once[0].started);
+        assert_eq!(r.once[0].timer, 0);
+    }
+
+    /// 0x00697CFA, 0x00697DE2: each queue is walked last to first, the once-queue before the held one.
+    #[test]
+    fn update_movement_walks_each_queue_from_its_end_once_queue_first() {
+        let mut r = Requests::default();
+        r.queue_play_request(1, true, 1.0);
+        r.queue_play_request(2, false, 1.0);
+        r.queue_play_request(3, true, 1.0);
+        r.queue_play_request(4, false, 1.0);
+        let started: Vec<i32> = r
+            .update_movement(true, PLAYING, 0.1)
+            .into_iter()
+            .filter_map(|s| match s {
+                RequestStep::Start { row, .. } => Some(row),
+                RequestStep::Stop { .. } => None,
+            })
+            .collect();
+        assert_eq!(started, [4, 2, 3, 1]);
+    }
+
+    /// 0x00697D7C: a started once-request's timer gains `ftol(dt * -1000.0)`, truncated toward zero; at 0 it is kept, below
+    /// 0 it leaves the queue with no stop (0x00697D8A).
+    #[test]
+    fn update_movement_counts_down_a_once_request_and_drops_it_unstopped() {
+        let mut r = Requests::default();
+        r.queue_play_request(20, false, 1.0);
+        r.update_movement(true, PLAYING, 0.1);
+        r.once[0].timer = 150;
+        assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
+        // 62.5 ms is truncated to 62.
+        assert_eq!(r.once[0].timer, 88);
+        r.once[0].timer = 62;
+        assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
+        assert_eq!(r.once[0].timer, 0);
+        assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
+        assert!(r.once.is_empty());
+    }
+
+    /// 0x00697E63: a held request's timer takes its mode when it is started.
+    #[test]
+    fn update_movement_starts_a_held_timer_at_its_mode() {
+        let mut r = Requests::default();
+        r.queue_play_request(21, true, 1.0);
+        r.held[0].mode = 150;
+        assert_eq!(
+            r.update_movement(true, PLAYING, 0.1),
+            [RequestStep::Start { row: 21, speed: 1.0 }]
+        );
+        assert_eq!(r.held[0].timer, 150);
+    }
+
+    /// 0x00697E79: a started held request's timer falls by `ftol(dt * 1000.0)`, truncated toward zero.
+    #[test]
+    fn update_movement_counts_down_a_held_request_by_whole_milliseconds() {
+        let mut r = Requests::default();
+        r.queue_play_request(21, true, 1.0);
+        r.held[0].mode = 150;
+        r.update_movement(true, PLAYING, 0.1);
+        assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
+        assert_eq!(r.held[0].timer, 88);
+    }
+
+    /// 0x00697E89: a held request below 0 after the countdown is taken off the base and leaves on that pass; at 0 it stays.
+    #[test]
+    fn update_movement_stops_a_held_request_below_zero() {
+        let mut r = Requests::default();
+        r.queue_play_request(21, true, 1.0);
+        r.held[0].mode = 62;
+        r.update_movement(true, PLAYING, 0.1);
+        assert!(r.update_movement(true, PLAYING, 0.0625).is_empty());
+        assert_eq!(r.held[0].timer, 0);
+        assert_eq!(
+            r.update_movement(true, PLAYING, 0.0625),
+            [RequestStep::Stop { row: 21 }]
+        );
+        assert!(r.held.is_empty());
+    }
+
+    /// 0x00697E73, 0x00697E89: mode -1 skips only the countdown; its -1 is below 0, so it is stopped on the pass after its
+    /// start, even a pass of no time, and not while no animation plays.
+    #[test]
+    fn update_movement_stops_a_mode_minus_one_request_on_the_next_pass() {
+        let mut r = Requests::default();
+        r.queue_play_request(21, true, 1.0);
+        assert_eq!(r.held[0].mode, -1);
+        r.update_movement(true, PLAYING, 0.1);
+        assert_eq!(r.held[0].timer, -1);
+        assert!(r.update_movement(true, Some(0), 0.0).is_empty());
+        assert_eq!(r.held.len(), 1);
+        assert_eq!(r.update_movement(true, PLAYING, 0.0), [RequestStep::Stop { row: 21 }]);
+        assert!(r.held.is_empty());
     }
 }
