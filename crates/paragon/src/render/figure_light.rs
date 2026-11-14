@@ -12,16 +12,8 @@
 //!   (+0x6C, the rooms' `_lc` lamps of affect domain 1) into group +0x10, three at most; the figures' dynamic
 //!   lights (+0x84, an effect's: vfx.rs) into group +0; the probes (+0x3C) into group +0x20. The flat ambient is
 //!   not asked for (its one call site, 0x00465587, passes 0), so a figure's ambient is its probe's alone.
-//! - **The score.** A point light's (`ObjectNodePointLight::Score`, 0x0053D280, ID 7628; its reach is the getter 0x0053C870, read too by `LightState::Fill`): with reach its radius
-//!   plus the sphere's radius, none past the reach or for a light failing the room test, else
-//!   |intensity| (reach - distance), a layout lamp's intensity being 1. A probe's (`ObjectNodeLightProbe::Score`,
-//!   0x0053D3E0, ID 7629): one over its distance (1e-5 at none), none failing the room test. The best non-zero
-//!   ones are kept, the group's capacity at most (std::sort descending, 0x00463B40).
-//! - **The room test** (0x0053D210, ID 7627): a light passes for an object in no room (-1), a light with no room
-//!   (+0x188 null), the light's own room (+0x168), or a room in its room's list (CRoom +0xC0, which
-//!   CRoom::vfunction4 reads from the room definition's EnvRoomLightVisList, 3164, at 0x005D3C73); an empty list
-//!   passes nothing more, a list of the one entry -1 everything. INFERRED: a layout lamp's or probe's room is the
-//!   room whose `.rml` placed its layout.
+//! - **The score and the room test** in front of it are core's (`paragon_core::light_choice`). INFERRED:
+//!   a layout lamp's or probe's room is the room whose `.rml` placed its layout.
 //! - **Held lights and their fades** (ChooseFor, 0x0046A430, 0x0046A470): a light still chosen keeps its slot
 //!   (one fading out fades back in from where it was, its time 0.25 s less what it had run); one no longer
 //!   chosen fades out and holds its slot until its fade ends; a newcomer takes a free slot only, fading in. A
@@ -50,14 +42,8 @@ use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::light_choice::{PointLightNode, SHADED_SUN, STATIC_LIGHTS, ease_sun, light_subset_of};
 use paragon_core::light_group::{Candidate, LightGroup};
-
-/// The figures' static lights a mesh takes (the state's +0x1F4).
-const STATIC_LIGHTS: usize = 3;
-/// A fade's rate, a second's share of it (0x00BF29AC): a fade takes 0.25 s (core's `light_group::FADE_RATE`).
-const FADE_RATE: f32 = paragon_core::light_group::FADE_RATE;
-/// The share of the sun left to a figure in the sun's shade (0x00AE7BD8).
-const SHADED_SUN: f32 = 0.1;
 
 pub struct FigureLightPlugin;
 
@@ -76,53 +62,37 @@ impl Plugin for FigureLightPlugin {
     }
 }
 
-/// Whether a light of `light_room` passes the room test for an object in `object_room` (0x0053D210), by the rooms'
-/// light lists (`LevelLights::light_vis`).
-pub(crate) fn room_passes(
-    light_vis: &HashMap<i32, Vec<i32>>,
-    light_room: Option<i32>,
-    object_room: Option<i32>,
-) -> bool {
-    let (Some(object), Some(light)) = (object_room, light_room) else {
-        return true;
-    };
-    if object == light {
-        return true;
+/// A level's lamp as core's scores read it.
+impl PointLightNode for LevelLamp {
+    fn position(&self) -> paragon_core::math::Vec3 {
+        self.at.core()
     }
-    match light_vis.get(&light).map(Vec::as_slice) {
-        Some([-1]) => true,
-        Some(list) => list.contains(&object),
-        None => false,
+    fn reach(&self) -> f32 {
+        self.radius
     }
+    fn version(&self) -> u8 {
+        self.version
+    }
+    fn color(&self) -> paragon_core::math::Vec3 {
+        self.colour.core()
+    }
+    fn room(&self) -> Option<i32> {
+        self.room
+    }
+}
+
+/// The rooms' light lists (`LevelLights::light_vis`) as core's room test asks for them.
+fn lists<'a>(light_vis: &'a HashMap<i32, Vec<i32>>) -> impl Fn(i32) -> Option<&'a [i32]> + 'a {
+    move |room| light_vis.get(&room).map(Vec::as_slice)
 }
 
 /// `ObjectNodePointLight::Reach` (0x0053C870): a point light's reach, its radius (+0x1B0) as stored.
 pub(crate) fn reach(lamp: &LevelLamp) -> f32 {
-    lamp.radius
-}
-
-/// A lamp's score for a body of that centre and radius (`ObjectNodePointLight::Score`, 0x0053D280; 0 is none): none past
-/// the reach (the lamp's radius plus the body's); Version 0 gives |intensity| * (reach - d), a layout lamp's intensity
-/// being 1; Version 1 gives (reach - d) / reach * |intensity| * brightness (0x0053D390-0x0053D3CA; f is 1 / reach,
-/// `Math::ReciprocalNR` 0x004CB490), brightness the mean of the colour's |r|, |g| and |b| (RefreshBrightness 0x0053CE60, which
-/// `LightList::RefreshBrightness` 0x00462790 runs over the level's lists each frame from `BeginUpdate` 0x00462800; here it
-/// is read where the score is);
-/// another Version leaves the stored score alone, which is 0 for a node that has never scored.
-fn score(lamp: &LevelLamp, at: Vec3, size: f32) -> f32 {
-    let reach = reach(lamp) + size;
-    let d = lamp.at.distance(at);
-    if d > reach {
-        return 0.0;
-    }
-    match lamp.version {
-        0 => reach - d,
-        1 => (reach - d) / reach * (lamp.colour.abs().element_sum() / 3.0),
-        _ => 0.0,
-    }
+    PointLightNode::reach(lamp)
 }
 
 /// The candidates `LightList::ChooseFor` (0x00463E40) takes of `lamps` for a body of that centre and radius (the game's
-/// space) in that room: every lamp, with the score it has for the body (0 for one that fails the room test, 0x0053D210).
+/// space) in that room (core's `light_choice::candidates`).
 pub(crate) fn candidates(
     lamps: &[LevelLamp],
     light_vis: &HashMap<i32, Vec<i32>>,
@@ -130,27 +100,10 @@ pub(crate) fn candidates(
     size: f32,
     room: Option<i32>,
 ) -> Vec<Candidate> {
-    lamps
-        .iter()
-        .enumerate()
-        .map(|(id, lamp)| Candidate {
-            id,
-            version: lamp.version,
-            score: if room_passes(light_vis, lamp.room, room) {
-                score(lamp, at, size)
-            } else {
-                0.0
-            },
-            marked: false,
-        })
-        .collect()
+    paragon_core::light_choice::candidates(lamps, lists(light_vis), at.core(), size, room)
 }
 
-/// The lamps a fresh group of the static capacity chooses (`LightList::ChooseFor`, core's `LightGroup::choose`), best
-/// first: sorted by `LightBefore` (0x00461EB0, std::sort 0x00463B40), marked first (a cutscene model's lamps; none here),
-/// then the lower Version, then the higher score. Exact ties keep the file's order here; the engine's std::sort leaves them
-/// in an order of its own. The level's props (`ChooseForLevel`) and a figure's mesh (`ChooseForMoving`)
-/// choose through it alike.
+/// The lamps a fresh group of the static capacity chooses, best first (core's `light_choice::choose`).
 pub(crate) fn choose(
     lamps: &[LevelLamp],
     light_vis: &HashMap<i32, Vec<i32>>,
@@ -158,9 +111,7 @@ pub(crate) fn choose(
     size: f32,
     room: Option<i32>,
 ) -> Vec<usize> {
-    let mut group = LightGroup::new(STATIC_LIGHTS);
-    group.choose_for(&candidates(lamps, light_vis, at, size, room), false, 0.0);
-    group.slots().iter().map(|slot| slot.id).collect()
+    paragon_core::light_choice::choose(lamps, lists(light_vis), at.core(), size, room)
 }
 
 /// The fills ChooseForMoving would choose afresh for a body there: the best three.
@@ -175,25 +126,19 @@ pub(crate) fn best_probe(lights: &LevelLights, at: Vec3, room: Option<i32>) -> O
     nearest_probe(&lights.probes, &lights.light_vis, at, room)
 }
 
-/// Of `probes`, the one of the best score (`ObjectNodeLightProbe::Score`, 0x0053D3E0: one over the distance, none
-/// failing the room test) for a body at `at` in `room`, as ChooseForMoving and ChooseForLevel (0x00464310) choose
-/// their probe group (+0x20) from the probes (+0x3C).
+/// Of `probes`, the one of the best score for a body at `at` in `room` (core's `light_choice::nearest_probe`).
 pub(crate) fn nearest_probe(
     probes: &[crate::world::level::LevelProbe],
     light_vis: &HashMap<i32, Vec<i32>>,
     at: Vec3,
     room: Option<i32>,
 ) -> Option<usize> {
-    probes
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| room_passes(light_vis, p.room, room))
-        .map(|(i, p)| (1.0 / p.at.distance(at).max(1e-5), i))
-        .fold(None, |best: Option<(f32, usize)>, (s, i)| match best {
-            Some((b, _)) if b >= s => best,
-            _ => Some((s, i)),
-        })
-        .map(|(_, i)| i)
+    paragon_core::light_choice::nearest_probe(
+        probes.iter().map(|p| (p.at.core(), p.room)),
+        lists(light_vis),
+        at.core(),
+        room,
+    )
 }
 
 /// The irradiance of a state with no probe: `Math::Matrix4x4f::GetZero`'s (0x004D33C0) zero matrix, thrice
@@ -205,12 +150,9 @@ const LAYOUT_LAMP_INTENSITY: f32 = 1.0;
 /// The ambient register's w (`FLD1` at 0x0046B2B0, stored at 0x0046B2B2).
 const AMBIENT_W: f32 = 1.0;
 
-/// A held light's colour register in `LightState::Fill` (0x0046B260, 0x0046B47A-0x0046B4DB and 0x0046B5FF-0x0046B660):
-/// the light's flicker (+0x1BC) times its intensity (+0x1B4), that times its slot's fade weight (`LightSlot::Weight`
-/// 0x0046A470), and each of its rgb (`ObjectNodeLight::Color` 0x0053CD90) times that one factor. Color's w goes to the
-/// register as it is (0x0046B4DE, 0x0046B663).
+/// A held light's colour register in `LightState::Fill` (core's `light_choice::register_colour`), on Bevy's vector.
 pub(crate) fn register_colour(rgb: Vec3, flicker: f32, intensity: f32, weight: f32) -> Vec3 {
-    rgb * (flicker * intensity * weight)
+    paragon_core::light_choice::register_colour(rgb.core(), flicker, intensity, weight).glam()
 }
 
 /// `LightState::Fill` (0x0046B260): a figure mesh's light registers from its state. The ambient register's w is 1
@@ -290,14 +232,6 @@ impl Default for LightLayout {
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldSubset(pub i32);
 
-/// The subset a figure is shaded by: the one a cut set, else the walk grid's under it.
-fn subset_of(held: Option<&HeldSubset>, under: impl FnOnce() -> Option<usize>) -> Option<usize> {
-    match held {
-        Some(HeldSubset(index)) => usize::try_from(*index).ok(),
-        None => under(),
-    }
-}
-
 /// What a figure is lit by in its place: its room and the share of the sun its cell gives it.
 #[derive(Clone, Copy)]
 struct Place {
@@ -372,16 +306,13 @@ fn light_figures(
             });
             let shaded = lights.sun_occluded_char
                 && layout.light_occlusion // LightSubsetOf 0x004622C0
-                && subset_of(held, || grid.as_ref().and_then(|g| g.0.light_subset(at.truncate().core()))) // GetLightSubset CALL 0x00A49010 at 0x00A468CD, 0x007CF450's held index otherwise
+                && light_subset_of(held.map(|h| h.0), || grid.as_ref().and_then(|g| g.0.light_subset(at.truncate().core()))) // GetLightSubset CALL 0x00A49010 at 0x00A468CD, 0x007CF450's held index otherwise
                     .is_some_and(|s| !lights.sun_subsets.get(s).copied().unwrap_or(false));
             let target = if shaded { SHADED_SUN } else { 1.0 };
             let mut seen = share.map_or_else(Default::default, |s| s.1);
-            let share = match share {
-                _ if seen.at_once(stamp) => target, // 0x004645C8, given to SetSunOf at 0x004645FF
-                Some(SunShare(was, _)) if *was < target => (*was + step * FADE_RATE).min(target),
-                Some(SunShare(was, _)) => (*was - step * FADE_RATE).max(target),
-                None => target,
-            };
+            // The at-once: 0x004645C8, given to SetSunOf at 0x004645FF.
+            let at_once = seen.at_once(stamp);
+            let share = ease_sun(share.map(|s| s.0), at_once, target, step);
             commands.entity(figure).insert(SunShare(share, seen));
             Place { room, share }
         });
@@ -501,6 +432,7 @@ fn light_figures(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::light_group::FADE_RATE;
 
     fn lamp(version: u8, radius: f32, x: f32) -> LevelLamp {
         LevelLamp {
@@ -514,33 +446,6 @@ mod tests {
             period: 0.0,
             period_delta: 0.0,
         }
-    }
-
-    #[test]
-    fn a_lower_version_sorts_before_a_higher_score() {
-        // 0: Version 1 and very near, 1: Version 0 farther, 2: Version 0 nearer than 1.
-        let lamps = [lamp(1, 10.0, 0.0), lamp(0, 10.0, 5.0), lamp(0, 10.0, 2.0)];
-        assert_eq!(choose(&lamps, &HashMap::new(), Vec3::ZERO, 0.0, None), [2, 1, 0]);
-    }
-
-    #[test]
-    fn a_version_one_scores_by_the_share_of_its_reach_times_its_brightness() {
-        let l = lamp(1, 10.0, 5.0);
-        assert!((score(&l, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
-        assert_eq!(score(&lamp(2, 10.0, 5.0), Vec3::ZERO, 0.0), 0.0);
-        assert_eq!(score(&lamp(0, 10.0, 11.0), Vec3::ZERO, 0.0), 0.0);
-    }
-
-    /// A subset a cut set on the model (`SetModelPlace` 0x007CF450) is the one it is shaded by, -1 none; with none set the grid's applies.
-    #[test]
-    fn a_held_subset_replaces_the_one_under_the_figure() {
-        /// Fixture: the subset under the figure.
-        const UNDER: usize = 5;
-        /// Fixture: the subset a cut set.
-        const SET: usize = 2;
-        assert_eq!(subset_of(None, || Some(UNDER)), Some(UNDER));
-        assert_eq!(subset_of(Some(&HeldSubset(SET as i32)), || Some(UNDER)), Some(SET));
-        assert_eq!(subset_of(Some(&HeldSubset(-1)), || Some(UNDER)), None);
     }
 
     /// `LightState::Reset` (0x0046A4E0): a new figure's state holds no lights (its registers zeroed, 0x0046A50C).
@@ -657,30 +562,6 @@ mod tests {
             assert_eq!(params.light_position_reach[i], Vec4::ZERO);
             assert_eq!(params.light_color[i], Vec4::ZERO);
         }
-    }
-
-    /// 0x0046B47A-0x0046B4DB: an effect light's colour is its rgb times its flicker times its intensity times its weight.
-    #[test]
-    fn fill_0x0046b260_scales_a_light_by_flicker_intensity_and_weight() {
-        let (flicker, intensity) = (0.5, 3.0);
-        assert_eq!(
-            register_colour(Vec3::new(1.0, 2.0, 4.0), flicker, intensity, 0.25),
-            Vec3::new(0.375, 0.75, 1.5)
-        );
-        assert_eq!(register_colour(Vec3::ONE, 1.0, 1.0, 0.0), Vec3::ZERO);
-    }
-
-    /// 0x0046B607-0x0046B660: flicker times intensity, that times the weight, is one factor each channel is multiplied by;
-    /// not the channel by each in turn, which rounds otherwise.
-    #[test]
-    fn fill_0x0046b260_multiplies_each_channel_by_the_one_factor() {
-        let (flicker, intensity, weight) = (0.7_f32, 1.3_f32, 0.9_f32);
-        let factor = flicker * intensity * weight;
-        let rgb = Vec3::new(0.1, 0.3, 0.7);
-        assert_eq!(
-            register_colour(rgb, flicker, intensity, weight),
-            Vec3::new(rgb.x * factor, rgb.y * factor, rgb.z * factor)
-        );
     }
 
     /// 0x0046B758-0x0046B803: a held probe gives its cube and its red, green and blue irradiance matrices.

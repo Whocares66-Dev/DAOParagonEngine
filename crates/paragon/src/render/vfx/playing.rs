@@ -12,15 +12,7 @@ use std::sync::Arc;
 /// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
 pub(crate) const PHASES: [i32; 4] = [500, 502, 501, 503];
 
-pub(crate) const CAST: usize = 0;
-
-pub(crate) const IMPACT: usize = 1;
-
-pub(crate) const DURATION: usize = 2;
-
-pub(crate) const CESSATION: usize = 3;
-
-pub(crate) const DONE: usize = 4;
+pub(crate) use paragon_core::visual_effect::{CAST, CESSATION, DONE, DURATION, IMPACT};
 
 /// The blend rate a phase's clip fades in at and the duration's fades out at (the float 3.0 at 0x00AE7130: 0x007E995C,
 /// 0x007E99DF): a weight moves by it per second (0x00815130, 0x008151F0; so a whole fade is about a third of a second,
@@ -129,31 +121,30 @@ pub(crate) struct Leaving {
     weight: f32,
 }
 
-/// The first phase from `from` the tree has (0x007EAC30 advances past the ones it lacks); a
-/// stopping effect skips to its cessation. An effect whose tree has no phase at all keeps a
-/// clipless duration while it lasts (its emitters at their blueprint's values).
-pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> usize {
-    let phases = &effect.asset.phases;
-    if phases.iter().all(Option::is_none) {
-        return if stopping { DONE } else { DURATION };
-    }
-    let from = if stopping { from.max(CESSATION) } else { from };
-    (from..DONE).find(|&p| phases[p].is_some()).unwrap_or(DONE)
+/// Which of the four phases an effect's tree has a clip for.
+fn phases_of(asset: &EffectAsset) -> [bool; DONE] {
+    std::array::from_fn(|phase| asset.phases[phase].is_some())
 }
 
-/// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update: an unstarted effect ([`VisualEffect::hold`], the
-/// exe's phase 0) starts at the first phase its tree has, the cast among them (`SetPhase(1)` at 0x007EAC40, then 2, 3, 4); a
-/// started one goes on to the first later phase it has. The phase's clip plays from its start (`PlayPhaseAnimation`
-/// 0x007E9950), the cast's and the impact's left stopped outright (`StopPhaseAnimation` 0x007EAC68, 0x007EACA0, 0x007EACE5,
-/// 0x007EACF1); the duration's, left for the cessation, fades out (`FadeOutPhaseAnimation` 0x007EACFD). Which phase a tree
-/// without one gets is [`next_phase`]'s.
+/// Each phase's clip's length as its file gives it, 0 for a phase the tree lacks.
+fn seconds_of(asset: &EffectAsset) -> [f32; DONE] {
+    std::array::from_fn(|phase| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds))
+}
+
+/// The first phase from `from` the effect's tree has (core's `visual_effect::next_phase`).
+pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> usize {
+    paragon_core::visual_effect::next_phase(phases_of(&effect.asset), from, stopping)
+}
+
+/// `CCVisualEffect::AdvancePhase` (0x007EAC30) asked from outside the update (core's `visual_effect::advance_phase`): the
+/// phase's clip plays from its start (`PlayPhaseAnimation` 0x007E9950), and the duration's, left for the cessation, fades
+/// out.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn advance_phase(effect: &mut VisualEffect) {
     let held = std::mem::take(&mut effect.hold);
-    let in_duration = !held && effect.phase == DURATION;
-    let from = if held { CAST } else { effect.phase + 1 };
-    effect.phase = next_phase(effect, from, false);
-    if in_duration && effect.phase == CESSATION && effect.asset.phases[DURATION].is_some() {
+    let (phase, fades) = paragon_core::visual_effect::advance_phase(phases_of(&effect.asset), effect.phase, held);
+    effect.phase = phase;
+    if fades {
         effect.leaving = Some(Leaving {
             time: effect.time,
             weight: effect.weight,
@@ -177,35 +168,15 @@ pub(crate) fn start_held_effect(effect: &mut VisualEffect) {
     }
 }
 
-/// `GetStopMode` (0x007E9AD0): 1 for a tree with an impact and no duration, a clip of no length counting as none; else 2.
+/// `GetStopMode` (0x007E9AD0) answering 1 for the effect's tree (core's `visual_effect::impact_only`).
 fn impact_only(asset: &EffectAsset) -> bool {
-    let seconds = |phase: usize| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds);
-    seconds(DURATION) <= 0.0 && seconds(IMPACT) > 0.0
+    paragon_core::visual_effect::impact_only(seconds_of(asset))
 }
 
-/// What FitDurationToVisual (0x0079FA70, once the effect has started; AgeEffect 0x007A0B10) makes of an effect's duration
-/// for its visual, for a visual effect (type 4) without its flag 5 (0x0079F380): instant with a duration clip, or
-/// lasting with an impact only, it becomes temporary, for the impact and duration clips; temporary, it ends the
-/// cessation's length early, an impact-only one no later than its clips. None: unchanged.
+/// What FitDurationToVisual (0x0079FA70) makes of an effect's duration for its visual (core's
+/// `visual_effect::fitted_duration`).
 pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
-    const INSTANT: i32 = 1;
-    let only = impact_only(asset);
-    match duration_type {
-        INSTANT if only => return None,
-        INSTANT | paragon_core::DURATION_TEMPORARY => {}
-        _ if !only => return None,
-        _ => {}
-    }
-    let seconds = |phase: usize| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds.max(0.0));
-    let clips = seconds(IMPACT) + seconds(DURATION);
-    if duration_type != paragon_core::DURATION_TEMPORARY {
-        return Some((paragon_core::DURATION_TEMPORARY, clips));
-    }
-    let lasting = if only { duration.min(clips) } else { duration };
-    Some((
-        paragon_core::DURATION_TEMPORARY,
-        (lasting - seconds(CESSATION)).max(0.0),
-    ))
+    paragon_core::visual_effect::fitted_duration(seconds_of(asset), duration_type, duration)
 }
 
 /// The stop (`VfxManager::StopEffect` 0x0079E3E0; its `immediate` case is [`end`]'s callers): an effect done (its phase 5,

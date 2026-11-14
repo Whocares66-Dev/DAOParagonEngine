@@ -111,14 +111,14 @@ unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (A
 0x0073EF10,crates/core/src/movement/walkgrid.rs,"walk_line: RequestPath's ends carry the creature's z and the command's; the rule is given the ends on the grid (x and y) and takes each end's z as GroundHeight under it","RequestPath 0x0073EA80's callers' z for both ends, passed through to WalkGrid::find_route_on so walk_line takes them as the exe does"
 0x00A4BB00,crates/core/src/movement/walksmooth.rs,"the reading marks them): 0x00A4BB00 is the obtuse test, and the point written",seed
 0x007E9170,crates/paragon/src/render/arrows.rs,the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.,seed
-0x00586770,crates/paragon/src/render/cloth.rs,"0x00586770), never seeded in the game; the seed is inferred.",seed
+0x00586770,crates/core/src/cloth_wind.rs,"0x00586770), never seeded in the game; the seed is inferred.",seed
 0x0058E4B5,crates/paragon/src/render/cloth.rs,see the module).,seed
 0x008304F0,crates/paragon/src/render/cloth.rs,"which vertices the attachments hold (the game attaches to the physics shapes of the object,",seed
 0x00868490,crates/paragon/src/render/distortion_mask.rs,"the order of the draws in the mask (the farthest first by the centre of each draw's bounds, as the",seed
 0x005D3C73,crates/paragon/src/render/figure_light.rs,a layout lamp's or probe's room is the,seed
 0x0046B260,crates/paragon/src/render/figure_light.rs,t in seconds of the frame's time.,seed
-0x0045FAE0,crates/paragon/src/render/frame.rs,"an effect required stays on once loaded (nothing Paragon runs disables its dependents, 0x0045FAE0);",seed
-0x0052AE80,crates/paragon/src/render/frame.rs,"mode 2 (GUIBookback::Close, its movie's outro over): once the fade-out has drawn itself away.",seed
+0x0045FAE0,crates/core/src/frame_effects/lists.rs,"an effect required stays on once loaded (nothing Paragon runs disables its dependents, 0x0045FAE0);",seed
+0x0052AE80,crates/core/src/frame_effects/lists.rs,"mode 2 (GUIBookback::Close, its movie's outro over): once the fade-out has drawn itself away.",seed
 unknown,crates/paragon/src/render/frame_draw.rs,"sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again is unread.",seed
 0x006A7D30,crates/paragon/src/render/glow.rs,+0x238/+0x428 and the slot 28 taken as the object active and,seed
 0x0055FC3E,crates/paragon/src/render/lamp_flicker.rs,the controller is updated every frame by the frame's seconds whatever the lamp's visibility (the owner's,seed

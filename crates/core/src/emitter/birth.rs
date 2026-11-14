@@ -68,7 +68,7 @@ const SIGNED_SHIFT: f64 = 1.0;
 const CYLINDER_HALF: f64 = 0.5;
 /// A draw's scale to [0, 1] (the double at 0x00AF7EB0, loaded at 0x0053E5A1): it holds 1/32767 as a float, widened, a little
 /// under the double 1/32767.
-const CYLINDER_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
+pub(crate) const CYLINDER_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
 /// Pi as a float, held as a double (0x00AF14C8, `FMUL` at 0x0053E60A): the turn about the axis is 2u times it.
 const CYLINDER_PI: f64 = 3.141_592_741_012_573_2;
 

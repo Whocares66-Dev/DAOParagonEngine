@@ -73,7 +73,7 @@ impl LightSim {
 
     /// One `Update` of the controller (0x008156E0), made first if the variation is above 0 (0x0055FC08), then the
     /// factor the colour register is multiplied by (1.0 for a steady light).
-    pub(crate) fn tick(&mut self, dt: f64, seed: &mut RandomWaveSeed) -> f32 {
+    pub(crate) fn tick(&mut self, dt: f64, seed: &mut paragon_core::random_wave::RandomWaveSeed) -> f32 {
         let (variation, period, delta) = self.wave;
         if self.flicker.is_none() && variation > 0.0 {
             self.flicker = Some((RandomWave::new(1.0, variation, period, delta, seed), 1.0));
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn a_light_without_variation_is_steady() {
         for steady in [0.0, -0.5, f32::NAN] {
-            let mut seed = RandomWaveSeed(0);
+            let mut seed = paragon_core::random_wave::RandomWaveSeed(0);
             let mut light = sim(steady);
             for _ in 0..10 {
                 assert_eq!(light.tick(0.016, &mut seed), 1.0);
@@ -360,9 +360,9 @@ mod tests {
     /// value 1.0 is its base, with the light's variation, period and period delta; the constructor takes three draws.
     #[test]
     fn a_flickering_light_waves_about_one_with_its_own_values() {
-        let mut seed = RandomWaveSeed(0);
+        let mut seed = paragon_core::random_wave::RandomWaveSeed(0);
         let mut light = sim(0.3);
-        let mut reference_seed = RandomWaveSeed(0);
+        let mut reference_seed = paragon_core::random_wave::RandomWaveSeed(0);
         let mut reference = RandomWave::new(1.0, 0.3, 0.075, 0.025, &mut reference_seed);
         for _ in 0..50 {
             assert_eq!(
@@ -381,9 +381,9 @@ mod tests {
     /// cycle takes no more.
     #[test]
     fn making_the_controller_takes_three_draws() {
-        let mut seed = RandomWaveSeed(0);
+        let mut seed = paragon_core::random_wave::RandomWaveSeed(0);
         sim(0.3).tick(0.0, &mut seed);
-        let mut reference = RandomWaveSeed(0);
+        let mut reference = paragon_core::random_wave::RandomWaveSeed(0);
         RandomWave::new(1.0, 0.3, 0.075, 0.025, &mut reference);
         assert_ne!(seed.0, 0);
         assert_eq!(seed.0, reference.0);
@@ -505,7 +505,7 @@ mod tests {
 
     #[test]
     fn a_light_with_variation_flickers_within_it() {
-        let mut seed = RandomWaveSeed(0);
+        let mut seed = paragon_core::random_wave::RandomWaveSeed(0);
         let mut light = sim(0.3);
         let seen: Vec<f32> = (0..200).map(|_| light.tick(0.016, &mut seed)).collect();
         assert!(seen.iter().all(|v| (0.7 - 1e-4..=1.3 + 1e-4).contains(v)));

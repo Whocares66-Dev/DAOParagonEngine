@@ -13,71 +13,7 @@ use paragon_core::emitter::model_for_size;
 pub use paragon_core::emitter::tag;
 use std::sync::Arc;
 
-/// A phase's clip: its length, the channels bound to what they drive, its events' emitters.
-pub(crate) struct PhaseClip {
-    pub(crate) length: f32,
-    /// As the file gives it: `GetStopMode` (0x007E9AD0) and FitDurationToVisual (0x0079FA70) count a clip of no length
-    /// as none.
-    pub(crate) seconds: f32,
-    pub(crate) channels: Vec<Channel>,
-    /// Event 16's bursts: when, and the emitter name the event's text gives (empty: every burst emitter), matched as it
-    /// fires (`trigger_emitter_burst`).
-    pub(crate) events: Vec<(f32, String)>,
-}
-
-impl PhaseClip {
-    /// Time quantised to a 16-bit share of the clip's length, as its keys are.
-    pub(crate) fn quantised(&self, time: f32) -> f32 {
-        (time / self.length * 65535.0).floor() / 65535.0 * self.length
-    }
-
-    /// Its value for what a channel drives, where it keys that.
-    pub(crate) fn value(&self, item: usize, parameter: u32, time: f32) -> Option<[f32; 4]> {
-        self.channels
-            .iter()
-            .find(|c| c.item == item && c.parameter == parameter)
-            .map(|c| c.sample(time))
-    }
-}
-
-pub(crate) struct Channel {
-    pub(crate) item: usize,
-    pub(crate) parameter: u32,
-    pub(crate) keys: Vec<(f32, [f32; 4])>,
-}
-
-impl Channel {
-    /// The value at a time: linear between the keys, flat past the ends; rotations by nlerp's
-    /// sibling, slerp (0x004CBC10 blends them so as rotations).
-    fn sample(&self, t: f32) -> [f32; 4] {
-        let keys = &self.keys;
-        let Some(first) = keys.first() else { return [0.0; 4] };
-        if t <= first.0 || keys.len() == 1 {
-            return first.1;
-        }
-        let at = keys.partition_point(|k| k.0 <= t);
-        if at >= keys.len() {
-            return keys[keys.len() - 1].1;
-        }
-        let (a, b) = (keys[at - 1], keys[at]);
-        let s = ((t - a.0) / (b.0 - a.0).max(1e-6)).clamp(0.0, 1.0);
-        if matches!(self.parameter, tag::ROTATION | tag::GOB_ROTATION) {
-            let q = Quat::from_array(a.1).slerp(Quat::from_array(b.1), s);
-            return q.to_array();
-        }
-        std::array::from_fn(|i| a.1[i] + (b.1[i] - a.1[i]) * s)
-    }
-}
-
-/// One step of the tree's weighted mean of a channel (0x00810E30: (acc W + v w) / (W + w); a rotation's by the running slerp,
-/// 0x00811130).
-pub(crate) fn blend_value(parameter: u32, acc: [f32; 4], v: [f32; 4], total: f32, w: f32) -> [f32; 4] {
-    let s = w / (total + w);
-    if matches!(parameter, tag::ROTATION | tag::GOB_ROTATION) {
-        return Quat::from_array(acc).slerp(Quat::from_array(v), s).to_array();
-    }
-    std::array::from_fn(|i| acc[i] + (v[i] - acc[i]) * s)
-}
+pub(crate) use paragon_core::visual_effect::{Channel, PhaseClip, blend_value};
 
 /// An effect read once: its row, its model's parts, its phases' clips, each emitter's material.
 pub struct EffectAsset {
@@ -401,21 +337,9 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
     })
 }
 
-/// vfx_base's Tint as the row loader takes it (0x007E9EF2, 0x007EA5D5): `wcstoul(s, 0, 0)`, so
-/// decimal, `0x` hex or `0` octal, read as 0xAARRGGBB and made (R, G, B, A) / 255; 0 for none.
+/// vfx_base's Tint as the row loader takes it (core's `visual_effect::tint_of`), as the materials' colour.
 fn tint_of(text: &str) -> Option<Vec4> {
-    let s = text.trim();
-    let value = if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        u32::from_str_radix(hex, 16).ok()?
-    } else if s.len() > 1 && s.starts_with('0') {
-        u32::from_str_radix(&s[1..], 8).ok()?
-    } else {
-        s.parse::<u32>().ok()?
-    };
-    (value != 0).then(|| {
-        let [a, r, g, b] = value.to_be_bytes();
-        Vec4::new(f32::from(r), f32::from(g), f32::from(b), f32::from(a)) / 255.0
-    })
+    paragon_core::visual_effect::tint_of(text).map(Vec4::from_array)
 }
 
 /// The emitter blueprint's post-load (0x00561E30, ID 8425) walks its age map (0x00560620, ID 8402) and halves every
@@ -456,26 +380,4 @@ pub(crate) fn node_mesh_files(bytes: &[u8]) -> HashMap<String, String> {
         stack.extend(node.list(CHILDREN));
     }
     found
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_rows_tint() {
-        // Heal (90091) 4283203583 = 0xFF4C7FFF, light blue; War Cry 0xFFCC0000; none.
-        let heal = tint_of("4283203583").unwrap();
-        assert_eq!((heal * 255.0).round(), Vec4::new(76.0, 127.0, 255.0, 255.0));
-        assert_eq!(tint_of("0xFFCC0000").unwrap(), Vec4::new(0.8, 0.0, 0.0, 1.0));
-        assert_eq!(tint_of("0"), None);
-        assert_eq!(tint_of(""), None);
-    }
-
-    /// The tree's weighted mean: a lone clip is itself whatever its weight; the fade moves between two.
-    #[test]
-    fn channels_blend_by_weight() {
-        let v = blend_value(tag::BIRTH_RATE, [10.0, 0.0, 0.0, 0.0], [0.0; 4], 0.75, 0.25);
-        assert!((v[0] - 7.5).abs() < 1e-5);
-    }
 }

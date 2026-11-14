@@ -1,6 +1,8 @@
-//! The frame-buffer effects' files as the engine parses them (#392, moved from the app's render/frame.rs, which holds the
-//! effects' instances and draws them): a target's size, a runtime resource's value, a float resource's default and the
-//! effects' sort by layer.
+//! The frame-buffer effects' files as the engine parses them (#392): a target's size, a runtime resource's value, a float
+//! resource's default and the effects' sort by layer. The lists of the effects' instances and the frame's plan are [`lists`]; the
+//! drawing is the app's (render/frame_draw.rs).
+
+pub mod lists;
 
 /// What an engine's value (`runtime`) comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

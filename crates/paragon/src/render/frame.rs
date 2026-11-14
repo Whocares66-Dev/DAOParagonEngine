@@ -4,20 +4,7 @@
 //!
 //! - **A program** (`Program`) is an effect's file made ready: its float and vector resources, its targets, and its
 //!   `EndFrame` stage as steps: a copy, or a draw of a material's semantic into a surface.
-//! - **The three lists** (`FrameEffects`), run in this order at the program's `trigger endframe` (TriggerEvent 0x00456E70):
-//!   the manager 0x00C1EAB0, what materials name and effects require (`requires`, queued by 0x00457AA0 and added by
-//!   0x004578D0 at 0x004574DF: da_distortion, named by DistortionMaskDiffuse.mat, one of the materials the renderer loads at
-//!   its start, and through it da_copybackbuffer, so the back buffer's copy is fresh on every area), the area's own list (`area+0x5F4`, the `.arl`'s), then the manager 0x00C1EAC4, what the game
-//!   switches on itself (the GUI's blur 0x0064C630, a conversation's and a cut's da_dof). So da_dof and da_blurdesaturate run
-//!   after the area's da_hsvmatrix, whatever their layers.
-//! - **Each list is sorted by layer** with the game's sort (0x00456900): ties come out reversed, so an `.arl`'s da_bloom and
-//!   da_fade draw da_fade first, as a frame capture of the Fade saw (#206).
-//! - **An effect runs** (0x00456C10, 0x004600B0) when available or the frame effects are on (byte 0x00C1E8B5,
-//!   VideoOptions.EnableFrameBufferEffects), it is enabled, and its `minlod` is not above the detail setting (0x00BF22C8).
-//! - **Its values**: a float set from an `.arl` is not clamped (LoadFBEffectFromGFF 0x00457DF0 calls SetValue 0x0045ED90, as the engine's
-//!   own sets do); only a file's own `value` is, by a range written before it (SetAttribute 0x0045DDE0). `effect_time` counts real seconds since the effect was switched on, unclamped (0x0045EEE0).
-//!   An area made current eases its effects' floats from the old area's same-named ones over 2 s (0x0067E392,
-//!   BlendValuesFrom 0x00456EE0, 0x00AE1998; the ramp 0x0045E0C0, 0x0045F080), and a ramp moves only while its effect runs.
+//! - **The three lists**, what runs of them and their values are core's (`paragon_core::frame_effects::lists`).
 //!
 //! Only the `EndFrame` stages are driven. The other events fall inside Bevy's main pass: da_copybackbuffer's StaticGeomEnd
 //! copy, da_distortion and da_depth belong to the draw-order program (#293) and Paragon's distortion family keeps its
@@ -50,10 +37,8 @@
 //! load's own texture (`paragon_core::frame_target`, through `file_read` and `loaded`). Every shipped target is shared and A8R8G8B8 (the depth
 //! one, R32F, is not driven), so a target's format is the frame's.
 //!
-//! INFERRED (#169): an effect required stays on once loaded (nothing Paragon runs disables its dependents, 0x0045FAE0);
-//! a target's size follows the window where the game bakes `.width` at parse (whether a resize parses again is unread;
-//! frame_draw.rs); an instance of a cut or a conversation is sorted as it is added, where only the GUI blur's Add
-//! (0x0064C9FE) was read to pass the sort; the blur is switched off (ScreenFade mode 2, GUIBookback::Close 0x007170A5) 1 s into its fade-out, when it draws nothing.
+//! INFERRED (#169): a target's size follows the window where the game bakes `.width` at parse (whether a resize parses
+//! again is unread; frame_draw.rs).
 
 use crate::render::frame_draw::{Input, SEMANTICS};
 use bevy::prelude::*;
@@ -64,18 +49,19 @@ use daolib_sys::{
     FrameEffectResourceKind, Index,
 };
 use paragon_core::frame_effects::RenderTarget;
-use paragon_core::frame_effects::{Float, Ramp};
-pub(crate) use paragon_core::frame_effects::{
-    Runtime, engine_value, fb_eclipse_resource_set_attribute, float_default, parse_size, sort_by_layer,
+#[cfg(test)]
+use paragon_core::frame_effects::Runtime;
+pub use paragon_core::frame_effects::lists::CutEffect;
+pub(crate) use paragon_core::frame_effects::lists::{
+    Draw, PlannedStep, PlannedValue, Program, Source, Step, Surface, TargetSize, Texture,
 };
-use paragon_core::frame_target::{self, Created, SharedTargets};
+use paragon_core::frame_effects::lists::{EffectFiles, FloatResource, Grade, Instance, Owner};
+pub(crate) use paragon_core::frame_effects::{
+    engine_value, fb_eclipse_resource_set_attribute, float_default, parse_size,
+};
+use paragon_core::frame_target::{self, SharedTargets};
 use std::collections::HashMap;
 use std::sync::Arc;
-
-/// The least difference that starts a ramp (0x0045EDC0).
-const RAMP_LEAST: f32 = 1e-6;
-/// 0x00AE1998: the seconds an area's effects ease from the area before's.
-const AREA_BLEND_SECONDS: f32 = 2.0;
 
 /// The camera the frame effects draw over: the vanilla path's (render_path.rs).
 #[derive(Component, ExtractComponent, Clone, Copy, Debug, Default)]
@@ -103,63 +89,6 @@ impl Plugin for FramePlugin {
         )
         .add_systems(PostUpdate, (cache_frame_parameters, tick));
     }
-}
-
-/// A surface a step draws to or copies.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Surface {
-    BackBuffer,
-    Target(Arc<str>),
-}
-
-/// A texture a draw reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Texture {
-    None,
-    Target(Arc<str>),
-    SaturateMask,
-    EffectMask,
-    Curve,
-}
-
-/// Where a parameter takes its value from when its filter runs (the assignment parser 0x00460590).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Source {
-    Literal(f32),
-    Float(usize),
-    Vector(usize),
-    Runtime(Runtime),
-    TargetSize(Arc<str>, bool),
-}
-
-/// A filter's `run`: a semantic drawn over the full-screen quad (FBIRunSemantic 0x0045D890).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Draw {
-    pub semantic: usize,
-    pub into: Surface,
-    pub inputs: [Texture; 2],
-    pub values: Vec<Source>,
-}
-
-/// A step of an effect's `EndFrame` stage.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Step {
-    Copy { source: Surface, destination: Surface },
-    Draw(Draw),
-}
-
-/// A render target an effect names, sized by its attributes: a shared one is shared by name between effects
-/// (0x00458E50), any other is each instance's own (FBRenderTargetResource::Create 0x00461C00).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct TargetSize {
-    pub name: Arc<str>,
-    pub width: String,
-    pub height: String,
-    /// `shared="true"`, either word in any case (flag 0x10, ParseAttribute 0x00461640).
-    pub shared: bool,
-    /// Whether the target makes a texture of its own: it gives a `format`, or a `depth` other than `backbuffer` (flags 1
-    /// and 2, ParseAttribute 0x00461640, tested by Create 0x00461C00 at 0x00461C5E).
-    pub own_texture: bool,
 }
 
 /// A target resource as FBRenderTargetResource::Create 0x00461C00 reads it: its name and the flags its attributes set
@@ -203,286 +132,79 @@ fn file_read(
         .map(|e| Arc::new(compile(e)))
 }
 
-/// A load's own copy of a program read. The engine reads the file anew at each load (LoadEffectFile 0x0045F1D0 makes a
-/// builder each time, 0x0045F28C), so FBRenderTargetResource::Create 0x00461C00 runs for each load's own resources: a
-/// shared target is the one registered under its name at the file's reading (adopted at 0x00461C54), and an unshared
-/// one, never registered (0x00461DC6), makes a texture of its own (0x00461D03), which only that load's instance draws
-/// into and reads. The copy has each unshared target renamed to its own texture's name throughout.
-fn loaded(program: Arc<Program>, shared_targets: &mut SharedTargets) -> Arc<Program> {
-    if program.targets.iter().all(|t| t.shared) {
-        return program;
-    }
-    let mut own = Arc::unwrap_or_clone(program);
-    let mut renamed: HashMap<Arc<str>, Arc<str>> = HashMap::new();
-    for target in own.targets.iter().filter(|t| !t.shared) {
-        let created = shared_targets.fb_render_target_resource_create(&frame_target::RenderTarget {
-            name: &target.name,
-            shared: target.shared,
-            own_texture: target.own_texture,
-        });
-        if let Created::Made(texture) = created {
-            renamed.insert(target.name.clone(), texture.into());
-        }
-    }
-    let rename = |name: &mut Arc<str>| {
-        if let Some(to) = renamed.get(name) {
-            *name = to.clone();
-        }
-    };
-    let surface = |s: &mut Surface| {
-        if let Surface::Target(name) = s {
-            rename(name);
-        }
-    };
-    for target in &mut own.targets {
-        rename(&mut target.name);
-    }
-    for step in &mut own.steps {
-        match step {
-            Step::Copy { source, destination } => {
-                surface(source);
-                surface(destination);
-            }
-            Step::Draw(draw) => {
-                surface(&mut draw.into);
-                for input in &mut draw.inputs {
-                    if let Texture::Target(name) = input {
-                        rename(name);
-                    }
-                }
-                for value in &mut draw.values {
-                    if let Source::TargetSize(name, _) = value {
-                        rename(name);
-                    }
-                }
-            }
-        }
-    }
-    Arc::new(own)
-}
+/// What reads an effect's file for the lists: the install's `<name>.ffx.xml` through DAOLib's reader and [`compile`].
+#[derive(Default)]
+pub struct InstallFiles(pub Option<Arc<Index>>);
 
-#[derive(Clone, Debug)]
-struct FloatResource {
-    name: String,
-    value: f32,
-}
-
-/// An effect's file made ready.
-#[derive(Clone, Debug)]
-pub(crate) struct Program {
-    pub id: String,
-    layer: i32,
-    min_lod: i32,
-    available: bool,
-    floats: Vec<FloatResource>,
-    vectors: Vec<(String, Vec4)>,
-    requires: Vec<String>,
-    pub targets: Vec<TargetSize>,
-    pub steps: Vec<Step>,
-}
-
-/// Who holds an instance in the last list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Owner {
-    Game,
-    Book,
-    Dialogue,
-    Cut(usize, usize),
-}
-
-/// An effect in a list: its values live, as a `FrameBufferEffect` holds them.
-#[derive(Debug)]
-pub(crate) struct Instance {
-    pub program: Arc<Program>,
-    floats: Vec<Float>,
-    vectors: Vec<Vec4>,
-    enabled: bool,
-    /// `effect_time`.
-    time: f32,
-    owner: Owner,
-}
-
-impl Instance {
-    fn new(program: Arc<Program>, owner: Owner) -> Self {
-        Self {
-            floats: program
-                .floats
-                .iter()
-                .map(|f| Float {
-                    value: f.value,
-                    ramp: None,
-                })
-                .collect(),
-            vectors: program.vectors.iter().map(|(_, v)| *v).collect(),
-            program,
-            enabled: true,
-            time: 0.0,
-            owner,
-        }
-    }
-
-    fn float_at(&self, name: &str) -> Option<usize> {
-        self.program.floats.iter().position(|f| f.name == name)
-    }
-
-    /// SetValue 0x0045ED90, by SetFloatParameter 0x0045E5D0's exact lookup: at once, no clamp, a ramp stopped. A runtime
-    /// `Time` is written directly (kind 5 at +0x30, ScreenFade 0x0064C420's and the cut's).
-    fn set_value(&mut self, name: &str, value: f32) {
-        if let Some(at) = self.float_at(name) {
-            self.floats[at] = Float { value, ramp: None };
-        } else if name == "Time" {
-            self.time = value;
-        }
-    }
-
-    /// An `.arl`'s value (LoadFBEffectFromGFF 0x00457DF0 calls SetValue 0x0045ED90): as given, no clamp to the file's range;
-    /// only a file's own `value` attribute is clamped (SetAttribute 0x0045DDE0, see `float_default`).
-    fn set_from_layout(&mut self, name: &str, value: f32) {
-        if let Some(at) = self
-            .program
-            .floats
-            .iter()
-            .position(|f| f.name.eq_ignore_ascii_case(name))
-        {
-            self.floats[at] = Float { value, ramp: None };
-        }
-    }
-
-    fn get(&self, name: &str) -> f32 {
-        self.float_at(name).map_or(0.0, |at| self.floats[at].get_value())
-    }
-
-    /// FBFloat32Resource::BlendFrom 0x0045EDC0 (FrameBufferEffect::BlendFrom 0x0045F8A0 walks the resources): from the other's current value to this one's, where they differ.
-    fn blend_from(&mut self, other: &Instance, duration: f32) {
-        for (at, resource) in self.program.floats.iter().enumerate() {
-            let Some(there) = other.float_at(&resource.name) else {
-                continue;
-            };
-            let from = other.floats[there].get_value();
-            if (from - self.floats[at].value).abs() > RAMP_LEAST {
-                // FloatRamp::Begin 0x0045E0C0: it runs only for a duration above 0 (0x0045E0E5); else it stops at its
-                // end, the value.
-                self.floats[at].ramp = (duration > 0.0).then_some(Ramp {
-                    from,
-                    duration,
-                    elapsed: 0.0,
-                });
+impl EffectFiles for InstallFiles {
+    fn load_effect_file(&mut self, name: &str, shared_targets: &mut SharedTargets) -> Option<Arc<Program>> {
+        let install = self.0.as_ref()?;
+        let read = install
+            .read_shipped(&format!("{name}.ffx.xml"))
+            .and_then(|bytes| daolib_sys::read_frame_effects(&bytes));
+        match read {
+            Ok(effects) => file_read(name, effects, shared_targets),
+            Err(e) => {
+                warn!("{name}.ffx.xml: {e}");
+                None
             }
         }
     }
 }
 
-/// An AFBE action's effect this frame (0x007D4500): its parameters at this frame's time, and whether its actor enables it.
-#[derive(Clone, Debug, Default)]
-pub struct CutEffect {
-    pub actor: usize,
-    pub action: usize,
-    pub effect: String,
-    pub enabled: bool,
-    pub floats: Vec<(String, f32)>,
-    /// A vector parameter's element.
-    pub vectors: Vec<(String, usize, f32)>,
-}
-
-/// `FrameBufferEffects::BlendValuesFrom` 0x00456EE0: each effect of the list, in order, eases its floats over `t` from the
-/// effect `FrameBufferEffects::Find` 0x00456CA0 gives in the other list (the first whose name equals its own without
-/// regard to case); an effect the other list lacks is left as it is. `FrameBufferEffect::BlendFrom` 0x0045F8A0 then blends
-/// only when the two names are exactly equal (`std::operator==` at 0x0045F8C1), so a first match that differs in case
-/// blends nothing, though an exact one follows it.
-///
-/// Left: the return on a null `other` (0x00456EE5), the game's state before any area's list was made current
-/// (`CCArea::SelectFrameBufferEffects` 0x0067E350); here that is an empty `other`, which blends nothing either.
-fn blend_values_from(list: &mut [Instance], other: &[Instance], t: f32) {
-    for instance in list {
-        let Some(from) = other
-            .iter()
-            .find(|o| o.program.id.eq_ignore_ascii_case(&instance.program.id))
-        else {
-            continue;
-        };
-        if from.program.id == instance.program.id {
-            instance.blend_from(from, t);
-        }
-    }
-}
-
-/// ScreenFade's state +0x10 for off (`SetBlurState` 0x0064C420 mode 2).
-const BLUR_OFF: u8 = 2;
-
-/// The area's list's place among the three lists, in the order they run (0x00456E70).
-const AREA_LIST: usize = 1;
-
-/// One of the three lists, in the order they run (0x00456E70).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum List {
-    First,
-    Area,
-    Last,
-}
-
-/// Where an instance sits: its list and its place in it.
-type Slot = (List, usize);
-
-/// `UpdateDependencies` 0x0045F870's flag bits (each tested on `BL` at 0x0045F87B, 0x0045F885 and 0x0045F891): 1 calls
-/// `EnableDependencies` 0x0045F310, 2 calls `ReleaseRequirements` 0x0045FAE0, 4 calls `DetachFromRequirements` 0x0045F680.
-/// `SetEnabled` 0x0045FA10 passes 1 on a rising edge (0x0045FA50) and 2 on a falling edge (0x0045FA34).
-const UPDATE_ENABLE: u8 = 1;
-/// See `UPDATE_ENABLE`: bit 2 (`0x02`).
-const UPDATE_RELEASE: u8 = 0b10;
-
-/// The game's frame effects: its three lists, the engine's values and the area's curve.
+/// The game's frame effects: core's three lists over the install's files, and the area's curve.
 #[derive(Resource)]
 pub struct FrameEffects {
-    install: Option<Arc<Index>>,
-    library: HashMap<String, Option<Arc<Program>>>,
-    /// The shared targets registered by name and the count of the textures made (0x00C1EA80, 0x00C1EDAC):
-    /// FBRenderTargetResource::Create 0x00461C00's.
-    shared_targets: SharedTargets,
-    first: Vec<Instance>,
-    area: Vec<Instance>,
-    last: Vec<Instance>,
-    /// The detail setting (0x00BF22C8) against an effect's `minlod`.
-    detail: i32,
-    /// 0x00C1E8B5: the frame effects on, as the options say.
-    on: bool,
-    /// The area's list's own switch (`FrameBufferEffects+0x10`, the byte `Draw` 0x00456C10 tests first at 0x00456C14, for the object
-    /// 0x00C1E8B0 points to: the area's, `SelectFrameBufferEffects` 0x0067E350). 1 from the constructor (0x0045730E), a cut's load
-    /// stores its CutsceneEnableLevelFBEs there and its teardown a 1 (0x007E2149).
-    area_enabled: bool,
-    /// ApplicationTime (`g_graphics+0x40`): seconds from the start, held while paused.
-    application_time: f64,
-    /// FrameTime (`g_graphics+0x3C`): the last frame's real seconds, paused or not (0x0052AE8B).
-    frame_time: f32,
-    pub(crate) near: f32,
-    /// `scene_focalplane` (g_sceneFocalPlane 0x00BF2200): the scene camera's far plane as last cached
-    /// ([`cache_frame_parameters`]), kept as it was in a frame with no camera.
-    pub(crate) focal_plane: f32,
-    /// ScreenFade's state +0x10: 0 in, 1 out, 2 off.
-    book_state: u8,
+    lists: paragon_core::frame_effects::lists::FrameEffects<InstallFiles>,
     pub(crate) curve: Handle<Image>,
     default_curve: Handle<Image>,
 }
 
-impl Default for FrameEffects {
-    fn default() -> Self {
+impl FrameEffects {
+    /// The lists over `files`, with the frame effects' switch and the detail level the options give at the start, and no
+    /// curve yet; the focal plane is the area camera's far plane until a camera gives its own.
+    fn over(files: InstallFiles, on: bool, detail: i32) -> Self {
         Self {
-            install: None,
-            library: HashMap::new(),
-            shared_targets: SharedTargets::default(),
-            first: Vec::new(),
-            area: Vec::new(),
-            last: Vec::new(),
-            detail: 2,
-            on: true,
-            area_enabled: true,
-            application_time: 0.0,
-            frame_time: 0.0,
-            near: 0.15,
-            focal_plane: crate::render::dof::FOCAL_PLANE,
-            book_state: BLUR_OFF,
+            lists: paragon_core::frame_effects::lists::FrameEffects {
+                files,
+                on,
+                detail,
+                focal_plane: crate::render::dof::FOCAL_PLANE,
+                ..Default::default()
+            },
             curve: Handle::default(),
             default_curve: Handle::default(),
         }
+    }
+}
+
+impl Default for FrameEffects {
+    fn default() -> Self {
+        let start = paragon_core::frame_effects::lists::FrameEffects::<InstallFiles>::default();
+        Self::over(InstallFiles::default(), start.on, start.detail)
+    }
+}
+
+impl std::ops::Deref for FrameEffects {
+    type Target = paragon_core::frame_effects::lists::FrameEffects<InstallFiles>;
+    fn deref(&self) -> &Self::Target {
+        &self.lists
+    }
+}
+
+impl std::ops::DerefMut for FrameEffects {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.lists
+    }
+}
+
+/// An area's row as core's lists take it.
+fn grade_of(grade: &AreaGrade) -> Grade {
+    Grade {
+        brightness: grade.brightness,
+        contrast: grade.contrast,
+        hue: grade.hue,
+        saturation: grade.saturation,
     }
 }
 
@@ -505,7 +227,7 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
                     .split_whitespace()
                     .map(|p| p.parse::<f32>().unwrap_or(0.0));
                 let mut next = || parts.next().unwrap_or(0.0);
-                vectors.push((resource.id.clone(), Vec4::new(next(), next(), next(), next())));
+                vectors.push((resource.id.clone(), [next(), next(), next(), next()]));
             }
             // A target's attributes as ParseAttribute 0x00461640 reads them; one with no size is the back buffer's
             // (0x0045D9D0).
@@ -664,31 +386,7 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
     }
 }
 
-/// A value a draw's uniform takes when the frame's size is known (frame_draw.rs).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum PlannedValue {
-    Literal(f32),
-    Width,
-    Height,
-    TargetWidth(Arc<str>),
-    TargetHeight(Arc<str>),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct PlannedDraw {
-    pub semantic: usize,
-    pub into: Surface,
-    pub inputs: [Texture; 2],
-    pub values: Vec<PlannedValue>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum PlannedStep {
-    Copy { source: Surface, destination: Surface },
-    Draw(PlannedDraw),
-}
-
-/// This frame's effects, for the render world.
+/// This frame's effects, for the render world: core's plan with the curve drawn through.
 #[derive(Resource, Clone, Debug, Default)]
 pub(crate) struct FramePlan {
     pub targets: Vec<TargetSize>,
@@ -697,540 +395,38 @@ pub(crate) struct FramePlan {
 }
 
 impl FrameEffects {
-    /// An effect loaded by its file's name, for one instance: the file is read once and kept (`file_read`), and each load
-    /// has its own unshared targets (`loaded`).
-    fn program(&mut self, name: &str) -> Option<Arc<Program>> {
-        let key = name.to_ascii_lowercase();
-        let read = if let Some(found) = self.library.get(&key) {
-            found.clone()
-        } else {
-            let shared_targets = &mut self.shared_targets;
-            let read = self.install.as_ref().and_then(|install| {
-                let read = install
-                    .read_shipped(&format!("{name}.ffx.xml"))
-                    .and_then(|bytes| daolib_sys::read_frame_effects(&bytes));
-                match read {
-                    Ok(effects) => file_read(name, effects, shared_targets),
-                    Err(e) => {
-                        warn!("{name}.ffx.xml: {e}");
-                        None
-                    }
-                }
-            });
-            self.library.insert(key, read.clone());
-            read
-        };
-        read.map(|program| loaded(program, &mut self.shared_targets))
-    }
-
-    /// What a program requires, loaded into the first list once (0x004578D0 → 0x004574DF, re-sorted at 0x00457571), and on.
-    fn load_requirements(&mut self, program: &Program) {
-        for name in program.requires.clone() {
-            if self.first.iter().any(|i| i.program.id.eq_ignore_ascii_case(&name)) {
-                continue;
-            }
-            if let Some(required) = self.program(&name) {
-                self.load_requirements(&required.clone());
-                self.first.push(Instance::new(required, Owner::Game));
-                sort_by_layer(&mut self.first, |i| i.program.layer);
-            }
-        }
-    }
-
-    /// A material's EffectParameter at its load (MaterialEffectParamTemp::Build 0x00509FB0): the effect it names queued
-    /// into the first list if not there (0x00457AA0, 0x004578D0) and found again (0x00509FFA). Found or loaded, it is given
-    /// `SetEnabled(true)` (0x0050A015): one a release had switched off rises again, and one loaded here, which starts off
-    /// (the constructor 0x00461400 clears +4), is switched on by that same rising edge, so `UpdateDependencies(1)` switches
-    /// back on a requirement already in the list but off.
-    ///
-    /// Left: the material's own parameter bound to the effect's resource (FindResource at 0x0050A00A, the switch at
-    /// 0x0050A030, the +0x20 store at 0x0050A0D8, the cleared reference at 0x0050A108), which is the material's drawing
-    /// state: the distortion family binds the effect's mask itself (distortion_mask.rs). The request's file field
-    /// (+0x40, 0x00509FEA): `program` reads the file named after the effect. A name no file gives: the exe goes on with
-    /// a null effect (0x0050A00A), and nothing is switched here.
-    fn load_named_by_material(&mut self, name: &str) {
-        // FindFrameBufferEffect 0x00456E60: the first list (0x00C1EAB0), by name without regard to case.
-        let found = |first: &[Instance]| first.iter().position(|i| i.program.id.eq_ignore_ascii_case(name));
-        if found(&self.first).is_none()
-            && let Some(program) = self.program(name)
-        {
-            self.load_requirements(&program.clone());
-            let mut instance = Instance::new(program, Owner::Game);
-            instance.enabled = false;
-            self.first.push(instance);
-            sort_by_layer(&mut self.first, |i| i.program.layer);
-        }
-        if let Some(at) = found(&self.first) {
-            self.set_enabled((List::First, at), true);
-        }
-    }
-
-    /// FrameBufferEffectManager::Add 0x00457400 on the last list, with the sort: every caller that adds to it passes 1 (the
-    /// blur, the colour fade, a conversation's line, a cut's action), so it always sorts.
-    fn add_last(&mut self, instance: Instance) {
-        self.load_requirements(&instance.program.clone());
-        self.last.push(instance);
-        sort_by_layer(&mut self.last, |i| i.program.layer);
-    }
-
-    /// Part of `CutscenePlayer::Load` (0x007E2117 to 0x007E214E) and the cut player's teardown: the byte put in the area's
-    /// list's switch.
-    pub fn set_area_enabled(&mut self, enabled: bool) {
-        self.area_enabled = enabled;
-    }
-
-    /// The area's list's switch now (for the tests: the draw reads the field).
-    #[cfg(test)]
-    pub fn area_enabled(&self) -> bool {
-        self.area_enabled
-    }
-
-    /// The area's list made anew (LoadFile 0x004582B0, ApplyAreaDataGrade 0x0067AFD0): the file's order, sorted once; the
-    /// row's values over da_hsvmatrix's; then, once made current, its floats eased from the old list's (0x0067E392).
-    /// LoadFile switches each effect it loads on (`SetEnabled(true)`, 0x00458351 and 0x004583F6) before adding it. A new
-    /// effect starts off (the constructor 0x00461400 clears +4, and the file's builder ends each effect with
-    /// `SetEnabled(false)`, 0x00469D20), so that is a rising edge: `effect_time` starts at 0, and `UpdateDependencies(1)`
-    /// switches its requirements back on where they were off.
-    ///
-    /// Left: the file's own reading, which is DAOLib's layout reader's and gives this one list. That is the size and
-    /// `GFF ` `V4.0` checks (0x004582D3 to 0x004582F5), the list field without a list (0x00458394), and the root's single
-    /// effect, field 0xBCF (0x00458325), which the exe takes instead of the list 0xBD2 and adds with the sort
-    /// (0x0045835D): the reader reads only 0xBD2, so a file holding 0xBCF needs it to hand that effect over as the one
-    /// element, which sorted once ends the same.
+    /// The area's list made anew from the level's `.arl` effects and the area's row (core's `set_area`).
     fn set_area(&mut self, effects: &[FrameEffect], grade: Option<&AreaGrade>) {
-        let mut area = Vec::with_capacity(effects.len());
-        for effect in effects {
-            if let Some(program) = self.program(&effect.name) {
-                self.load_requirements(&program.clone());
-                let mut instance = Instance::new(program, Owner::Game);
-                for (name, value) in &effect.parameters {
-                    instance.set_from_layout(name, *value);
-                }
-                area.push(instance);
-            }
-        }
-        sort_by_layer(&mut area, |i| i.program.layer);
-        let old = std::mem::replace(&mut self.area, area);
-        for at in 0..self.area.len() {
-            self.update_dependencies((List::Area, at), UPDATE_ENABLE);
-        }
-        self.apply_grade(grade);
-        blend_values_from(&mut self.area, &old, AREA_BLEND_SECONDS);
+        let grade = grade.map(grade_of);
+        self.lists.set_area(
+            effects.iter().map(|e| (e.name.as_str(), e.parameters.as_slice())),
+            grade.as_ref(),
+        );
     }
 
-    /// The area's row of areadata.gda over its list's da_hsvmatrix, where it has one (0x0067AFD0): an area's list without
-    /// one has no matrix and no curve drawn.
+    /// The area's row over its list's da_hsvmatrix (core's `apply_grade`).
     fn apply_grade(&mut self, grade: Option<&AreaGrade>) {
-        let Some(grade) = grade else { return };
-        if let Some(matrix) = self.area.iter_mut().find(|i| i.program.id == "da_hsvmatrix") {
-            matrix.set_value("Brightness", grade.brightness);
-            matrix.set_value("Contrast", grade.contrast);
-            matrix.set_value("Hue", grade.hue);
-            matrix.set_value("Saturation", grade.saturation);
-        }
+        self.lists.apply_grade(grade.map(grade_of).as_ref());
     }
 
-    /// The frame effects' switch (0x00C1E8B5), as the options last gave it (for the tests: the draw reads the field).
-    #[cfg(test)]
-    pub fn frame_effects_enabled(&self) -> bool {
-        self.on
-    }
-
-    /// The frame effects' detail level (0x00BF22C8), which an effect's `minlod` is held against (for the tests: the draw
-    /// reads the field).
-    #[cfg(test)]
-    pub fn detail(&self) -> i32 {
-        self.detail
-    }
-
-    /// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370). A changed
-    /// `VideoOptions.EnableFrameBufferEffects` (0x005E1A10, `JZ` over the store when unchanged) has its byte (the client
-    /// option at +0x4C0, 0x005E1A1E) stored as the switch (0x005E1A23). Then a changed `VideoOptions.GraphicsDetailLevel`
-    /// (0x005E1B65, `JZ` over the call when unchanged) goes through `SetGraphicsDetailLevel` (0x005E1B77), which stores the
-    /// level (0x00458ED3, 0x00BF22C8). Nothing else writes either, so each holds the option last applied, and the option
-    /// differing from it is the option changed. True where either was stored. The options are applied by the interface's
-    /// options (ui/options_menu.rs), so a build without it keeps the start values.
+    /// The frame effects' part of `CClientOptions::ApplyChangedOptions` (0x005E1370; core's rule), from the options as
+    /// they now stand. The options are applied by the interface's options (ui/options_menu.rs), so a build without it
+    /// keeps the start values.
     #[cfg(any(feature = "gui", test))]
     pub fn apply_changed_options(&mut self, options: &crate::ui::options::Options) -> bool {
         let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
         let detail = crate::render::shadow::detail_of(options);
-        if on == self.on && detail == self.detail {
-            return false;
-        }
-        self.on = on;
-        self.detail = detail;
-        true
+        self.lists.apply_changed_options(on, detail)
     }
 
-    /// The frame effects' switch is SSFBEffectsEnabled::IsEnabled's byte (0x0046F670, 0x00C1E8B5).
-    fn runs(on: bool, detail: i32, instance: &Instance) -> bool {
-        (on || instance.program.available) && instance.enabled && instance.program.min_lod <= detail
-    }
-
-    fn list(&self, list: List) -> &Vec<Instance> {
-        match list {
-            List::First => &self.first,
-            List::Area => &self.area,
-            List::Last => &self.last,
-        }
-    }
-
-    fn instance(&self, (list, at): Slot) -> &Instance {
-        &self.list(list)[at]
-    }
-
-    fn instance_mut(&mut self, (list, at): Slot) -> &mut Instance {
-        match list {
-            List::First => &mut self.first[at],
-            List::Area => &mut self.area[at],
-            List::Last => &mut self.last[at],
-        }
-    }
-
-    /// The effects `at` requires: each its program's `requires` names, the one in the first list, where `load_requirements`
-    /// put it (the manager 0x00C1EAB0, 0x004574DF). This is the exe's requirements vector (+0x74); the graph is these names
-    /// and the lists, not a second copy of it.
-    fn requirements(&self, at: Slot) -> Vec<Slot> {
-        self.instance(at)
-            .program
-            .requires
-            .iter()
-            .filter_map(|name| {
-                let found = self.first.iter().position(|i| i.program.id.eq_ignore_ascii_case(name));
-                found.map(|k| (List::First, k))
-            })
-            .collect()
-    }
-
-    /// Whether an effect other than `except` that requires `required` is enabled, over the first, area and last lists: the scan
-    /// of the dependents vector (+0x64) that skips `this` (0x0045FB87) and ORs the enabled bytes (+4), stopping at the first
-    /// enabled (0x0045FB91). The dependents are the instances whose program requires it, so `DetachFromRequirements`
-    /// 0x0045F680 (flag 4, which removes an effect from each requirement's dependents when it is destroyed) is the effect's
-    /// removal from its list.
-    fn dependents_enabled(&self, required: &str, except: Slot) -> bool {
-        [List::First, List::Area, List::Last].into_iter().any(|list| {
-            self.list(list).iter().enumerate().any(|(k, i)| {
-                (list, k) != except && i.enabled && i.program.requires.iter().any(|n| n.eq_ignore_ascii_case(required))
-            })
-        })
-    }
-
-    /// `FrameBufferEffect::SetEnabled` 0x0045FA10: the byte stored; nothing more if it did not change. On a rising edge the Start
-    /// event (slot 4 with 0, Run 0x004600B0, whose BroadcastEvent puts `effect_time` to 0 where the effect runs) then
-    /// `UpdateDependencies(1)` (0x0045FA50). On a falling edge the Stop event (slot 4 with 1, 0x0045FA2E) then
-    /// `UpdateDependencies(2)` (0x0045FA34). Run tests the byte first (0x004600B3), already cleared for the Stop event, so
-    /// that event does nothing to port.
-    fn set_enabled(&mut self, at: Slot, enabled: bool) {
-        let (on, detail) = (self.on, self.detail);
-        let was = std::mem::replace(&mut self.instance_mut(at).enabled, enabled);
-        if enabled == was {
-            return;
-        }
-        if enabled {
-            let instance = self.instance_mut(at);
-            if Self::runs(on, detail, instance) {
-                instance.time = 0.0;
-            }
-            self.update_dependencies(at, UPDATE_ENABLE);
-        } else {
-            self.update_dependencies(at, UPDATE_RELEASE);
-        }
-    }
-
-    /// `UpdateDependencies` 0x0045F870: bit 1, then bit 2, each its own call (bit 4 is `dependents_enabled`'s note).
-    fn update_dependencies(&mut self, at: Slot, flags: u8) {
-        if flags & UPDATE_ENABLE != 0 {
-            self.enable_dependencies(at);
-        }
-        if flags & UPDATE_RELEASE != 0 {
-            self.release_requirements(at);
-        }
-    }
-
-    /// `EnableDependencies` 0x0045F310: each requirement not enabled (0x0045F355) is given `SetEnabled(true)` and
-    /// `UpdateDependencies(1)`, which recurses; nothing is switched off.
-    fn enable_dependencies(&mut self, at: Slot) {
-        for required in self.requirements(at) {
-            if !self.instance(required).enabled {
-                self.set_enabled(required, true);
-                self.update_dependencies(required, UPDATE_ENABLE);
-            }
-        }
-    }
-
-    /// `ReleaseRequirements` 0x0045FAE0: each requirement no other dependent has enabled (0x0045FB97) is given
-    /// `SetEnabled(false)` and `UpdateDependencies(2)`.
-    fn release_requirements(&mut self, at: Slot) {
-        for required in self.requirements(at) {
-            let id = self.instance(required).program.id.clone();
-            if !self.dependents_enabled(&id, at) {
-                self.set_enabled(required, false);
-                self.update_dependencies(required, UPDATE_RELEASE);
-            }
-        }
-    }
-
-    /// The area's own list is what the script commands name effects in (`Framebuffer.cpp` asks the object in 0x00C1E8B0, which
-    /// an area made current sets to `area+0x5F4`; DAOLib dev/FRAME_EFFECTS.md): `FrameBufferEffects::Find` 0x00456CA0 takes the first
-    /// whose name equals the given one without regard to case.
-    fn find_area(&mut self, effect: &str) -> Option<&mut Instance> {
-        self.area.iter_mut().find(|i| i.program.id.eq_ignore_ascii_case(effect))
-    }
-
-    /// `find_area`'s place.
-    fn area_slot(&self, effect: &str) -> Option<Slot> {
-        let at = self
-            .area
-            .iter()
-            .position(|i| i.program.id.eq_ignore_ascii_case(effect))?;
-        Some((List::Area, at))
-    }
-
-    /// `FB_SetEffectResource`: the effect found, its resource by `FindResource`, and only a float
-    /// (type 3) given the value, by `FBFloat32Resource::SetValue` 0x0045ED90: as given, no clamp, a ramp stopped.
-    pub fn script_set_resource(&mut self, effect: &str, resource: &str, value: f32) {
-        if let Some(instance) = self.find_area(effect)
-            && instance.float_at(resource).is_some()
-        {
-            // The value is loaded (FLD at 0x00651960, whose operand is 0x00651962) and SetValue called (CALL 0x0045ED90 at
-            // 0x0065196A) only for a resource found whose type is 3 (0x0065195A, 0x0065195E).
-            instance.set_value(resource, value);
-        }
-    }
-
-    /// `FB_SetEffectEnabled`: the effect found is given `FrameBufferEffect::SetEnabled` 0x0045FA10.
-    pub fn script_set_enabled(&mut self, effect: &str, enabled: bool) {
-        // An effect not found (Find returned 0, tested at 0x00651A45) is ignored.
-        if let Some(at) = self.area_slot(effect) {
-            self.set_enabled(at, enabled); // CALL 0x0045FA10 at 0x00651A52
-        }
-    }
-
-    fn book(&mut self) -> Option<&mut Instance> {
-        self.last.iter_mut().find(|i| i.owner == Owner::Book)
-    }
-
-    fn book_slot(&self) -> Option<Slot> {
-        let at = self.last.iter().position(|i| i.owner == Owner::Book)?;
-        Some((List::Last, at))
-    }
-
-    /// ScreenFade::SetBlurState 0x0064C420, on the blur behind a full-screen screen: 0 fade in, unless already (enabled
-    /// through SetEnabled 0x0045FA10, its Run(0) putting `effect_time` to 0), 1 fade out from the time now, over 1 s
-    /// (HSLMatrixFade), 2 off.
-    pub fn set_blur_state(&mut self, mode: u8) {
-        let state = self.book_state;
-        if let Some(at) = self.book_slot() {
-            match mode {
-                0 => {
-                    if state != 0 {
-                        self.set_enabled(at, true);
-                        self.instance_mut(at).set_value("FadeDirection", 0.0);
-                    }
-                }
-                // Mode 1 again while it is the state does nothing but store it (0x0064C48E).
-                1 if state != 1 => {
-                    let book = self.instance_mut(at);
-                    let now = book.time;
-                    book.set_value("FadeOutStart", now);
-                    book.set_value("FadeDirection", 1.0);
-                }
-                1 => {}
-                // Mode 2: SetEnabled(false) when the state is not already 2 (`SetBlurState` 0x0064C420, the `mode == 2` test).
-                _ => {
-                    if state != BLUR_OFF {
-                        self.set_enabled(at, false);
-                    }
-                }
-            }
-        }
-        self.book_state = mode;
-    }
-
-    /// The conversation's own da_dof (GameModeDialog's instance): in the last list on a line with no cut (0x0068E6EB), out
-    /// otherwise (0x0068E2A5); its values set once, with SetValue, so unclamped.
-    pub fn set_dialogue(&mut self, parameters: Option<&[(String, f32)]>) {
-        let at = self.last.iter().position(|i| i.owner == Owner::Dialogue);
-        match (parameters, at) {
-            (None, Some(at)) => {
-                self.last.remove(at);
-            }
-            (Some(parameters), None) => {
-                if let Some(program) = self.program("da_dof") {
-                    let mut instance = Instance::new(program, Owner::Dialogue);
-                    for (name, value) in parameters {
-                        instance.set_value(name, *value);
-                    }
-                    self.add_last(instance);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// A cut's live AFBE actions (0x007D4500): each its own instance in the last list, added on its first live frame, every
-    /// parameter set each frame, enabled by its actor, removed once no longer live (0x007D47DB).
-    pub fn set_cut_effects(&mut self, effects: &[CutEffect]) {
-        self.last
-            .retain(|i| !matches!(i.owner, Owner::Cut(a, x) if !effects.iter().any(|e| e.actor == a && e.action == x)));
-        for effect in effects {
-            let owner = Owner::Cut(effect.actor, effect.action);
-            if !self.last.iter().any(|i| i.owner == owner)
-                && let Some(program) = self.program(&effect.effect)
-            {
-                self.add_last(Instance::new(program, owner));
-            }
-            if let Some(at) = self.last.iter().position(|i| i.owner == owner) {
-                self.set_enabled((List::Last, at), effect.enabled);
-                let instance = &mut self.last[at];
-                for (name, value) in &effect.floats {
-                    instance.set_value(name, *value);
-                }
-                for (name, element, value) in &effect.vectors {
-                    if let Some(at) = instance.program.vectors.iter().position(|(n, _)| n == name)
-                        && *element < 4
-                    {
-                        instance.vectors[at][*element] = *value;
-                    }
-                }
-            }
-        }
-    }
-
-    /// The frame's start for every effect that runs (Run 0x004600B0's BroadcastEvent): `effect_time` adds the frame's real
-    /// seconds (0x0045EEE0), a ramp its own (0x0045F4B0). ApplicationTime adds them too, held while the game is paused
-    /// (0x0052AE80, 0x005D55E3); a cutscene doesn't hold it (0x00692B5B), and Paragon's doesn't pause Time<Virtual>.
-    fn begin_frame(&mut self, real: f32, paused: bool) {
-        self.frame_time = real;
-        if !paused {
-            self.application_time += f64::from(real);
-        }
-        let (on, detail) = (self.on, self.detail);
-        let area_enabled = self.area_enabled;
-        for (at, list) in [&mut self.first, &mut self.area, &mut self.last]
-            .into_iter()
-            .enumerate()
-        {
-            // `Draw` (0x00456C14) passes no event to a list whose switch is off, the frame's start included.
-            if at == AREA_LIST && !area_enabled {
-                continue;
-            }
-            for instance in list.iter_mut().filter(|i| Self::runs(on, detail, i)) {
-                instance.time += real;
-                for float in &mut instance.floats {
-                    if let Some(ramp) = float.ramp.as_mut()
-                        && !ramp.advance(real)
-                    {
-                        float.ramp = None;
-                    }
-                }
-            }
-        }
-        // INFERRED: mode 2 (GUIBookback::Close, its movie's outro over): once the fade-out has drawn itself away.
-        if self.book_state == 1
-            && let Some(book) = self.book()
-            && book.time - book.get("FadeOutStart") >= 1.0
-        {
-            self.set_blur_state(2);
-        }
-    }
-
-    /// The source's value in an instance, now.
-    fn value_of(&self, instance: &Instance, source: &Source, out: &mut Vec<PlannedValue>) {
-        let literal = match source {
-            Source::Literal(v) => *v,
-            Source::Float(at) => instance.floats[*at].get_value(),
-            Source::Vector(at) => {
-                out.extend(instance.vectors[*at].to_array().map(PlannedValue::Literal));
-                return;
-            }
-            Source::TargetSize(name, height) => {
-                out.push(if *height {
-                    PlannedValue::TargetHeight(name.clone())
-                } else {
-                    PlannedValue::TargetWidth(name.clone())
-                });
-                return;
-            }
-            Source::Runtime(Runtime::BackBufferWidth) => {
-                out.push(PlannedValue::Width);
-                return;
-            }
-            Source::Runtime(Runtime::BackBufferHeight) => {
-                out.push(PlannedValue::Height);
-                return;
-            }
-            Source::Runtime(Runtime::EffectTime) => instance.time,
-            Source::Runtime(Runtime::FocalPlane) => self.focal_plane,
-            Source::Runtime(Runtime::ApplicationTime) => self.application_time as f32,
-            Source::Runtime(Runtime::FrameTime) => self.frame_time,
-            Source::Runtime(Runtime::CameraNear) => self.near,
-        };
-        out.push(PlannedValue::Literal(literal));
-    }
-
-    /// The frame's steps: the three lists in order (0x00456E70), what runs of each, in its order.
+    /// The frame's steps (core's plan) and the curve they are drawn through.
     pub(crate) fn plan(&self) -> FramePlan {
-        let mut plan = FramePlan {
+        let plan = self.lists.plan();
+        FramePlan {
+            targets: plan.targets,
+            steps: plan.steps,
             curve: self.curve.clone(),
-            ..default()
-        };
-        // The area's list is drawn only with its own switch on (`Draw` 0x00456C14).
-        let area: &[Instance] = if self.area_enabled { &self.area } else { &[] };
-        for instance in self
-            .first
-            .iter()
-            .chain(area)
-            .chain(&self.last)
-            .filter(|i| Self::runs(self.on, self.detail, i))
-        {
-            // An effect with no EndFrame steps (da_distortion here) makes no target of this plan.
-            for target in instance
-                .program
-                .targets
-                .iter()
-                .filter(|_| !instance.program.steps.is_empty())
-            {
-                if !plan.targets.iter().any(|t| t.name == target.name) {
-                    plan.targets.push(target.clone());
-                }
-            }
-            for step in &instance.program.steps {
-                plan.steps.push(match step {
-                    Step::Copy { source, destination } => PlannedStep::Copy {
-                        source: source.clone(),
-                        destination: destination.clone(),
-                    },
-                    Step::Draw(draw) => {
-                        let mut values = Vec::with_capacity(draw.values.len());
-                        for source in &draw.values {
-                            self.value_of(instance, source, &mut values);
-                        }
-                        PlannedStep::Draw(PlannedDraw {
-                            semantic: draw.semantic,
-                            into: draw.into.clone(),
-                            inputs: draw.inputs.clone(),
-                            values,
-                        })
-                    }
-                });
-            }
         }
-        // An unshared target is its instance's own texture, made at its load (Create 0x00461C00 at 0x00461D03) and kept
-        // as long as the instance is, running or not; the render world lets go of one no plan names.
-        for target in self
-            .first
-            .iter()
-            .chain(&self.area)
-            .chain(&self.last)
-            .flat_map(|i| &i.program.targets)
-            .filter(|t| !t.shared)
-        {
-            if !plan.targets.iter().any(|t| t.name == target.name) {
-                plan.targets.push(target.clone());
-            }
-        }
-        plan
     }
 }
 
@@ -1289,12 +485,11 @@ fn frame_buffer_effects_startup(
     mut images: ResMut<Assets<Image>>,
 ) {
     let options = crate::ui::options::load();
-    let mut effects = FrameEffects {
-        install: Some(install.0.clone()),
-        detail: (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3),
-        on: options.number("VideoOptions.EnableFrameBufferEffects") != 0.0,
-        ..default()
-    };
+    let mut effects = FrameEffects::over(
+        InstallFiles(Some(install.0.clone())),
+        options.number("VideoOptions.EnableFrameBufferEffects") != 0.0,
+        (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3),
+    );
     if let Some(curve) = load_curve(&install.0, &mut images, DEFAULT_COLOR_CURVE) {
         effects.default_curve = curve.clone();
         effects.curve = curve;
@@ -1381,15 +576,8 @@ fn tick(real: Res<Time<Real>>, game: Res<Time<Virtual>>, effects: Option<ResMut<
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ramp(from: f32, duration: f32, elapsed: f32) -> Ramp {
-        Ramp {
-            from,
-            duration,
-            elapsed,
-        }
-    }
     use daolib_sys::read_frame_effects;
+    use paragon_core::frame_effects::lists::{List, Slot, blend_values_from};
 
     const BLOOM: &str = r#"<Effect id="da_bloom" layer="10" minlod="0">
         <resources>
@@ -1541,24 +729,6 @@ mod tests {
         assert!(plan.targets.iter().any(|t| t.name.as_ref() == "Copied"));
     }
 
-    /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only, and only where the effect runs.
-    #[test]
-    fn enabling_restarts_the_time_on_the_edge() {
-        let mut effects = FrameEffects::default();
-        let mut i = Instance::new(named("da_fade", 10, 0, false), Owner::Cut(0, 0));
-        i.time = FIXTURE_TIME;
-        effects.last.push(i);
-        let at = (List::Last, 0);
-        effects.set_enabled(at, true);
-        assert_eq!(effects.last[0].time, FIXTURE_TIME, "already enabled: no edge");
-        effects.set_enabled(at, false);
-        assert_eq!(effects.last[0].time, FIXTURE_TIME);
-        effects.set_enabled(at, true);
-        assert_eq!(effects.last[0].time, 0.0);
-    }
-
-    /// Fixture: an `effect_time` the edge test expects kept or reset.
-    const FIXTURE_TIME: f32 = 3.0;
     /// Fixture: a layer for the graph's effects.
     const FIXTURE_LAYER: i32 = 5;
 
@@ -1684,41 +854,6 @@ mod tests {
         assert!(!effects.frame_effects_enabled());
     }
 
-    /// `minlod` above the detail is skipped (0x004600B9), and with the frame effects off only an available effect runs
-    /// (0x00456C70): da_colorfade alone in the game's files.
-    #[test]
-    fn what_runs() {
-        let run = |p: Arc<Program>, on, detail, enabled| {
-            let mut i = Instance::new(p, Owner::Game);
-            i.enabled = enabled;
-            FrameEffects::runs(on, detail, &i)
-        };
-        assert!(run(named("da_fade", 10, 1, false), true, 1, true));
-        assert!(!run(named("da_fade", 10, 1, false), true, 0, true));
-        assert!(!run(named("da_bloom", 10, 0, false), false, 2, true));
-        assert!(run(named("da_colorfade", 40, 0, true), false, 2, true));
-        assert!(!run(named("da_bloom", 10, 0, false), true, 2, false));
-    }
-
-    /// An `.arl`'s value and the engine's are both set as given (SetValue 0x0045ED90 through LoadFBEffectFromGFF
-    /// 0x00457DF0); only a file's own default is clamped, and only by a range written before it (SetAttribute 0x0045DDE0).
-    #[test]
-    fn who_clamps() {
-        let mut i = Instance::new(named("x", 0, 0, false), Owner::Game);
-        i.set_from_layout("value", 20.0);
-        assert_eq!(i.get("Value"), 20.0);
-        i.set_value("Value", -3.0);
-        assert_eq!(i.get("Value"), -3.0);
-        let attrs = |list: &[(&str, &str)]| {
-            list.iter()
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(float_default(&attrs(&[("value", "9"), ("range", "0 2")])), 9.0);
-        assert_eq!(float_default(&attrs(&[("range", "0 2"), ("value", "9")])), 2.0);
-        assert_eq!(float_default(&attrs(&[("range", "0 2"), ("value", "-9")])), 0.0);
-    }
-
     /// The source the bloom's blur takes for fWindowWidth, its WindowWidth resource's attributes and kind as given.
     fn window_width_source(attributes: &str, kind: Option<FrameEffectResourceKind>) -> Source {
         let text = BLOOM.replace(r#"value="backbuffer_width""#, attributes);
@@ -1784,94 +919,11 @@ mod tests {
         assert_eq!(i.get("Kept"), 9.0);
     }
 
-    /// An area's floats ease over 2 s from the old list's (0x0067E392), moving only while the effect runs.
-    #[test]
-    fn an_area_eases_from_the_last() {
-        let mut effects = FrameEffects::default();
-        let p = named("da_bloom", 10, 0, false);
-        effects.area = vec![Instance::new(p.clone(), Owner::Game)];
-        let mut new = vec![Instance::new(p, Owner::Game)];
-        new[0].set_value("Value", 2.0);
-        blend_values_from(&mut new, &effects.area, AREA_BLEND_SECONDS);
-        effects.area = new;
-        assert_eq!(effects.area[0].get("Value"), 1.0);
-        effects.begin_frame(1.0, false);
-        assert!((effects.area[0].get("Value") - 1.5).abs() < 1e-6);
-        effects.area[0].enabled = false;
-        effects.begin_frame(0.5, false);
-        assert!((effects.area[0].get("Value") - 1.5).abs() < 1e-6);
-        effects.area[0].enabled = true;
-        effects.begin_frame(1.0, false);
-        assert_eq!(effects.area[0].get("Value"), 2.0);
-        assert!(effects.area[0].floats[0].ramp.is_none());
-    }
-
     /// An instance of an effect named "x" with one float, `Value`, set to `value`.
     fn holding(value: f32) -> Instance {
         let mut i = Instance::new(named("x", 0, 0, false), Owner::Game);
         i.set_value("Value", value);
         i
-    }
-
-    /// BlendFrom 0x0045EDC0: values apart by more than 1e-6 (0x00AE7714) start a ramp from the other's value to this one's
-    /// over the duration (FloatRamp::Begin 0x0045E0C0).
-    #[test]
-    fn a_blend_ramps_from_the_others_value_to_this_ones() {
-        let mut effects = FrameEffects::default();
-        let mut this = holding(3.0);
-        this.blend_from(&holding(1.0), 2.0);
-        assert_eq!(this.get("Value"), 1.0);
-        effects.area = vec![this];
-        effects.begin_frame(1.0, false);
-        assert!((effects.area[0].get("Value") - 2.0).abs() < 1e-6);
-        effects.begin_frame(1.0, false);
-        assert_eq!(effects.area[0].get("Value"), 3.0);
-    }
-
-    /// Values within 1e-6 start nothing (0x0045EDFD), and a ramp already running keeps on.
-    #[test]
-    fn a_blend_within_the_least_changes_nothing() {
-        let mut this = holding(2.0);
-        this.blend_from(&holding(2.0 + RAMP_LEAST / 2.0), 2.0);
-        assert!(this.floats[0].ramp.is_none());
-        assert_eq!(this.get("Value"), 2.0);
-        this.blend_from(&holding(0.0), 2.0);
-        this.floats[0].ramp.as_mut().expect("ramp").elapsed = 1.0;
-        this.blend_from(&holding(2.0), 2.0);
-        let ramp = this.floats[0].ramp.expect("still running");
-        assert_eq!((ramp.from, ramp.elapsed), (0.0, 1.0));
-        assert_eq!(this.get("Value"), 1.0);
-    }
-
-    /// The other's value is its current one (GetValue 0x0045EDB0): partway along its ramp, not the ramp's end.
-    #[test]
-    fn a_blend_starts_from_the_others_current_value() {
-        let mut other = holding(3.0);
-        other.floats[0].ramp = Some(Ramp {
-            from: 1.0,
-            duration: 2.0,
-            elapsed: 1.0,
-        });
-        let mut this = holding(5.0);
-        this.blend_from(&other, 2.0);
-        assert_eq!(this.get("Value"), 2.0);
-        assert_eq!(this.floats[0].ramp.expect("ramp").from, 2.0);
-    }
-
-    /// This float's own value (+0x2C) is compared, not its current one: an other equal to its end starts nothing while
-    /// it ramps.
-    #[test]
-    fn a_blend_compares_this_ones_own_value() {
-        let mut this = holding(4.0);
-        this.floats[0].ramp = Some(Ramp {
-            from: 0.0,
-            duration: 2.0,
-            elapsed: 1.0,
-        });
-        assert_eq!(this.get("Value"), 2.0);
-        this.blend_from(&holding(4.0), 2.0);
-        assert_eq!(this.floats[0].ramp.expect("ramp").from, 0.0);
-        assert_eq!(this.get("Value"), 2.0);
     }
 
     /// An other with no float of this name blends nothing (0x0045EDC7, 0x0045EDCF: no resource, or not a float).
@@ -1883,7 +935,7 @@ mod tests {
                     name: "Other".to_owned(),
                     value: 9.0,
                 }],
-                vectors: vec![("Value".to_owned(), Vec4::splat(9.0))],
+                vectors: vec![("Value".to_owned(), [9.0; 4])],
                 ..(*named("x", 0, 0, false)).clone()
             }),
             Owner::Game,
@@ -1892,23 +944,6 @@ mod tests {
         this.blend_from(&other, 2.0);
         assert!(this.floats[0].ramp.is_none());
         assert_eq!(this.get("Value"), 3.0);
-    }
-
-    /// FloatRamp::Begin 0x0045E0C0 runs a ramp only for a duration above 0 (0x0045E0E5): else the value is this one's at
-    /// once and a running ramp stops.
-    #[test]
-    fn a_blend_of_no_duration_sets_the_value_at_once() {
-        for duration in [0.0, -1.0] {
-            let mut this = holding(3.0);
-            this.blend_from(&holding(1.0), duration);
-            assert!(this.floats[0].ramp.is_none());
-            assert_eq!(this.get("Value"), 3.0);
-            this.blend_from(&holding(1.0), 2.0);
-            assert_eq!(this.get("Value"), 1.0);
-            this.blend_from(&holding(1.0), duration);
-            assert!(this.floats[0].ramp.is_none());
-            assert_eq!(this.get("Value"), 3.0);
-        }
     }
 
     /// FrameBufferEffect::BlendFrom 0x0045F8A0 walks every resource (the loop back at 0x0045F9F9), pairing each with the
@@ -1946,122 +981,21 @@ mod tests {
     #[test]
     fn a_blend_leaves_a_vector_as_it_is() {
         let program = Arc::new(Program {
-            vectors: vec![("Tint".to_owned(), Vec4::splat(1.0))],
+            vectors: vec![("Tint".to_owned(), [1.0; 4])],
             ..(*named("x", 0, 0, false)).clone()
         });
         let mut this = Instance::new(program.clone(), Owner::Game);
         let mut other = Instance::new(program, Owner::Game);
-        this.vectors[0] = Vec4::new(1.0, 2.0, 3.0, 4.0);
-        other.vectors[0] = Vec4::new(5.0, 6.0, 7.0, 8.0);
+        this.vectors[0] = [1.0, 2.0, 3.0, 4.0];
+        other.vectors[0] = [5.0, 6.0, 7.0, 8.0];
         this.set_value("Value", 3.0);
         other.set_value("Value", 1.0);
         let mut list = vec![this];
         let other = [other];
         blend_values_from(&mut list, &other, 2.0);
-        assert_eq!(list[0].vectors[0], Vec4::new(1.0, 2.0, 3.0, 4.0));
-        assert_eq!(other[0].vectors[0], Vec4::new(5.0, 6.0, 7.0, 8.0));
+        assert_eq!(list[0].vectors[0], [1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(other[0].vectors[0], [5.0, 6.0, 7.0, 8.0]);
         assert_eq!(list[0].floats[0].ramp.map(|r| (r.from, r.duration)), Some((1.0, 2.0)));
-    }
-
-    /// A blend leaves this float's own value (+0x2C): the ramp ends at it.
-    #[test]
-    fn a_blend_keeps_this_ones_own_value() {
-        let mut this = holding(3.0);
-        this.blend_from(&holding(-4.0), 2.0);
-        assert_eq!(this.floats[0].value, 3.0);
-        assert_eq!(this.get("Value"), -4.0);
-        this.floats[0].ramp.as_mut().expect("ramp").elapsed = 2.0;
-        assert_eq!(this.get("Value"), 3.0);
-    }
-
-    /// The ramp ends once time / duration is 1 or more (0x0045F0DB); the float then reads its own value (GetValue
-    /// 0x0045EDB0), through begin_frame.
-    #[test]
-    fn a_ramp_ends_at_a_ratio_of_one() {
-        let mut r = ramp(0.0, 2.0, 1.0);
-        assert!(!r.advance(1.0));
-        let mut r = ramp(0.0, 2.0, 1.0);
-        assert!(r.advance(0.5));
-        let mut effects = FrameEffects::default();
-        let mut i = holding(5.0);
-        i.floats[0].ramp = Some(ramp(1.0, 2.0, 1.0));
-        effects.first.push(i);
-        effects.begin_frame(1.0, false);
-        assert!(effects.first[0].floats[0].ramp.is_none());
-        assert_eq!(effects.first[0].get("Value"), 5.0);
-    }
-
-    /// FBFloat32Resource::OnEvent 0x0045F4B0: the frame's start (event 2) moves a running ramp on by the frame's
-    /// seconds (g_effectDeltaTime 0x00C1E8B8), its value along it.
-    #[test]
-    fn the_frames_start_advances_a_running_ramp_by_the_frames_seconds() {
-        let mut effects = FrameEffects::default();
-        let mut i = holding(6.0);
-        i.floats[0].ramp = Some(ramp(2.0, 4.0, 0.0));
-        effects.first.push(i);
-        effects.begin_frame(1.0, false);
-        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 1.0);
-        assert_eq!(effects.first[0].get("Value"), 3.0);
-        effects.begin_frame(0.5, false);
-        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 1.5);
-        assert_eq!(effects.first[0].get("Value"), 3.5);
-    }
-
-    /// A ramp that has ended (its running byte at +0x54 clear, 0x0045F4B7) is not advanced: the value stays.
-    #[test]
-    fn the_frames_start_leaves_an_ended_ramp() {
-        let mut effects = FrameEffects::default();
-        effects.first.push(holding(6.0));
-        effects.begin_frame(1.0, false);
-        assert!(effects.first[0].floats[0].ramp.is_none());
-        assert_eq!(effects.first[0].get("Value"), 6.0);
-    }
-
-    /// Only event 2 advances (0x0045F4B5): Start (event 0, from SetEnabled 0x0045FA10) leaves the ramp where it is.
-    #[test]
-    fn another_event_does_not_move_the_ramp() {
-        let mut effects = FrameEffects::default();
-        let mut i = holding(6.0);
-        i.floats[0].ramp = Some(ramp(2.0, 4.0, 1.0));
-        effects.first.push(i);
-        effects.set_enabled((List::First, 0), false);
-        effects.set_enabled((List::First, 0), true);
-        assert_eq!(effects.first[0].floats[0].ramp.expect("ramp").elapsed, 1.0);
-        assert_eq!(effects.first[0].get("Value"), 3.0);
-    }
-
-    /// A frame carrying the ramp to its duration or past stops it at the target (Advance clears the running byte at
-    /// 0x0045F0E0), and later frames do not advance it (0x0045F4B7).
-    #[test]
-    fn a_ramp_carried_past_its_duration_stops_at_the_target() {
-        let mut effects = FrameEffects::default();
-        let mut i = holding(6.0);
-        i.floats[0].ramp = Some(ramp(2.0, 4.0, 3.0));
-        effects.first.push(i);
-        effects.begin_frame(5.0, false);
-        assert!(effects.first[0].floats[0].ramp.is_none());
-        assert_eq!(effects.first[0].get("Value"), 6.0);
-        effects.begin_frame(1.0, false);
-        assert!(effects.first[0].floats[0].ramp.is_none());
-        assert_eq!(effects.first[0].get("Value"), 6.0);
-    }
-
-    /// A ramp with no duration above 0, or a time not short of it, is left as it is (0x0045F08A, 0x0045F099).
-    #[test]
-    fn a_ramp_not_running_forward_does_not_move() {
-        for (duration, elapsed) in [(0.0, 0.0), (-1.0, 0.0), (2.0, 2.0), (2.0, 3.0)] {
-            let mut r = ramp(0.0, duration, elapsed);
-            assert!(r.advance(1.0));
-            assert_eq!(r.elapsed, elapsed);
-        }
-    }
-
-    /// A ratio that is not a number does not end the ramp (0x0045F0DB's parity jump).
-    #[test]
-    fn an_unordered_ratio_keeps_the_ramp() {
-        let mut r = ramp(0.0, 2.0, 0.0);
-        assert!(r.advance(f32::NAN));
-        assert!(r.elapsed.is_nan());
     }
 
     /// SetAreaColorCurve 0x00458990: a curve the install has is loaded under the area's own name (0x004589BB).
@@ -2218,19 +1152,6 @@ mod tests {
         i.floats[0].ramp.as_ref().map(|r| (r.from, r.duration))
     }
 
-    /// BlendValuesFrom 0x00456EE0: each effect of the list blends from the other list's effect of its name (Find at
-    /// 0x00456F39), over the time given (0x00456F42, BlendFrom 0x00456F4E), whatever the other list's order.
-    #[test]
-    fn blend_values_from_0x00456ee0_blends_each_effect_from_the_other_lists_of_its_name_over_t() {
-        let mut list = vec![valued("da_bloom", 2.0), valued("da_fade", 3.0)];
-        let other = vec![valued("da_fade", 5.0), valued("da_bloom", 1.0)];
-        blend_values_from(&mut list, &other, 0.75);
-        assert_eq!(ramp_of(&list[0]), Some((1.0, 0.75)));
-        assert_eq!(ramp_of(&list[1]), Some((5.0, 0.75)));
-        assert_eq!(list[0].get("Value"), 1.0, "a ramp starts at the other's value");
-        assert_eq!(list[1].get("Value"), 5.0);
-    }
-
     /// Find 0x00456CA0 compares the names by EqualsNoCase 0x004C0A50 and gives its first match, but BlendFrom 0x0045F8A0
     /// wants the names exactly equal (std::operator== at 0x0045F8C1, out at 0x0045F8C8): a first match differing in case
     /// blends nothing, though an exact one follows it.
@@ -2259,44 +1180,6 @@ mod tests {
         let other = vec![valued("da_bloom", 1.0), valued("DA_BLOOM", 4.0)];
         blend_values_from(&mut list, &other, 2.0);
         assert_eq!(ramp_of(&list[0]), Some((1.0, 2.0)));
-    }
-
-    /// Find finding nothing skips BlendFrom (JZ 0x00456F40): the effect keeps its value, with no ramp.
-    #[test]
-    fn blend_values_from_0x00456ee0_leaves_an_effect_the_other_list_lacks() {
-        let mut list = vec![valued("da_bloom", 2.0), valued("da_fade", 3.0)];
-        let other = vec![valued("da_fade", 5.0)];
-        blend_values_from(&mut list, &other, 2.0);
-        assert_eq!(ramp_of(&list[0]), None);
-        assert_eq!(list[0].get("Value"), 2.0);
-        assert_eq!(
-            ramp_of(&list[1]),
-            Some((5.0, 2.0)),
-            "the effect after it is still visited"
-        );
-    }
-
-    /// BlendFrom is called on this list's effect (ECX at 0x00456F47) with the other's as its argument: the other list is
-    /// only read.
-    #[test]
-    fn blend_values_from_0x00456ee0_leaves_the_other_list_as_it_was() {
-        let mut list = vec![valued("da_bloom", 2.0)];
-        let other = vec![valued("da_bloom", 1.0)];
-        blend_values_from(&mut list, &other, 2.0);
-        assert_eq!(ramp_of(&other[0]), None);
-        assert_eq!(other[0].get("Value"), 1.0);
-    }
-
-    /// An empty list walks nothing (0x00456F2E), and an empty other list finds nothing (0x00456D0A).
-    #[test]
-    fn blend_values_from_0x00456ee0_blends_nothing_with_an_empty_list() {
-        let mut list = vec![valued("da_bloom", 2.0)];
-        blend_values_from(&mut list, &[], 2.0);
-        assert_eq!(ramp_of(&list[0]), None);
-        assert_eq!(list[0].get("Value"), 2.0);
-        let mut empty: Vec<Instance> = Vec::new();
-        blend_values_from(&mut empty, &[valued("da_bloom", 1.0)], 2.0);
-        assert!(empty.is_empty());
     }
 
     /// `effect_time` while on; ScreenFade's three states (0x0064C420), a second open starting its time over only through the off state.
@@ -2484,91 +1367,6 @@ mod tests {
         assert!(effects.first.iter().all(|i| i.enabled));
     }
 
-    /// An effect copying into a target `name` sized `width` by `height`.
-    fn copying_into(id: &str, name: &str, width: &str, height: &str) -> Arc<Program> {
-        Arc::new(Program {
-            steps: vec![Step::Copy {
-                source: Surface::BackBuffer,
-                destination: Surface::Target(name.into()),
-            }],
-            targets: vec![TargetSize {
-                name: name.into(),
-                width: width.to_owned(),
-                height: height.to_owned(),
-                shared: true,
-                own_texture: true,
-            }],
-            ..Arc::into_inner(named(id, 0, 0, false)).expect("one holder")
-        })
-    }
-
-    /// RegisterSharedTarget 0x00458E50 stores a target under its name (0x00458E5A-0x00458E6C), and an effect naming it
-    /// finds that one: two effects naming one target make one target of the frame, which both copy into.
-    #[test]
-    fn effects_naming_one_target_share_it() {
-        let mut effects = FrameEffects::default();
-        effects
-            .first
-            .push(Instance::new(copying_into("a", "Shared", "4", "4"), Owner::Game));
-        effects
-            .first
-            .push(Instance::new(copying_into("b", "Shared", "4", "4"), Owner::Game));
-        let plan = effects.plan();
-        assert_eq!(plan.targets.len(), 1);
-        assert_eq!(plan.targets[0].name.as_ref(), "Shared");
-        let into: Vec<&Surface> = plan
-            .steps
-            .iter()
-            .map(|s| match s {
-                PlannedStep::Copy { destination, .. } => destination,
-                PlannedStep::Draw(_) => panic!("a copy was planned"),
-            })
-            .collect();
-        assert_eq!(
-            into,
-            [&Surface::Target("Shared".into()), &Surface::Target("Shared".into())]
-        );
-    }
-
-    /// One entry a name (0x00458E64, the map's operator[]): targets of different names are each their own.
-    #[test]
-    fn targets_of_different_names_are_each_their_own() {
-        let mut effects = FrameEffects::default();
-        effects
-            .first
-            .push(Instance::new(copying_into("a", "One", "4", "4"), Owner::Game));
-        effects
-            .first
-            .push(Instance::new(copying_into("b", "Two", "4", "4"), Owner::Game));
-        let plan = effects.plan();
-        let names: Vec<&str> = plan.targets.iter().map(|t| t.name.as_ref()).collect();
-        assert_eq!(names, ["One", "Two"]);
-    }
-
-    /// Create 0x00461C00 registers a shared target only when its name is not yet registered (0x00461C3C-0x00461C54
-    /// adopts the registered one instead): the first effect's target is the one the name keeps, its size with it.
-    #[test]
-    fn a_registered_name_keeps_its_first_target() {
-        let mut effects = FrameEffects::default();
-        effects
-            .first
-            .push(Instance::new(copying_into("a", "Shared", "4", "8"), Owner::Game));
-        effects
-            .first
-            .push(Instance::new(copying_into("b", "Shared", "16", "32"), Owner::Game));
-        let plan = effects.plan();
-        assert_eq!(
-            plan.targets,
-            [TargetSize {
-                name: "Shared".into(),
-                width: "4".to_owned(),
-                height: "8".to_owned(),
-                shared: true,
-                own_texture: true,
-            }]
-        );
-    }
-
     /// An effect `id` of one render target T, sized 4 by 4 with the extra attributes `attributes`, that copies the back
     /// buffer into T at EndFrame.
     fn target_effect(id: &str, attributes: &str) -> Arc<Program> {
@@ -2712,63 +1510,6 @@ mod tests {
         let names: Vec<&str> = plan.targets.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(names, ["T"]);
         assert_eq!(copied_into(&plan), [&Surface::Target("T".into()); 3]);
-    }
-
-    /// Create 0x00461C00: a load's unshared target is its own texture wherever the effect names it: as what a draw goes
-    /// into, as a draw's texture and as a size read, and as a copy's source; a shared target beside it keeps its name.
-    #[test]
-    fn create_0x00461c00_names_a_loads_own_texture_wherever_the_target_is_named() {
-        let target = |name: &str, shared: bool| TargetSize {
-            name: name.into(),
-            width: "4".to_owned(),
-            height: "4".to_owned(),
-            shared,
-            own_texture: true,
-        };
-        let read = Program {
-            targets: vec![target("Own", false), target("Common", true)],
-            steps: vec![
-                Step::Draw(Draw {
-                    semantic: 0,
-                    into: Surface::Target("Own".into()),
-                    inputs: [Texture::Target("Own".into()), Texture::Target("Common".into())],
-                    values: vec![
-                        Source::TargetSize("Own".into(), false),
-                        Source::TargetSize("Common".into(), true),
-                    ],
-                }),
-                Step::Copy {
-                    source: Surface::Target("Own".into()),
-                    destination: Surface::Target("Common".into()),
-                },
-            ],
-            ..Arc::into_inner(named("x", 0, 0, false)).expect("one holder")
-        };
-        let mut shared = SharedTargets::default();
-        let own = loaded(Arc::new(read), &mut shared);
-        let texture = own.targets[0].name.clone();
-        assert_ne!(texture.as_ref(), "Own");
-        assert_eq!(own.targets[1].name.as_ref(), "Common");
-        assert_eq!(
-            own.steps,
-            [
-                Step::Draw(Draw {
-                    semantic: 0,
-                    into: Surface::Target(texture.clone()),
-                    inputs: [Texture::Target(texture.clone()), Texture::Target("Common".into())],
-                    values: vec![
-                        Source::TargetSize(texture.clone(), false),
-                        Source::TargetSize("Common".into(), true),
-                    ],
-                }),
-                Step::Copy {
-                    source: Surface::Target(texture),
-                    destination: Surface::Target("Common".into()),
-                },
-            ]
-        );
-        // The unshared target registered nothing.
-        assert!(!shared.is_registered("Own"));
     }
 
     /// An effect "e" whose resources are `lines`.
@@ -2928,48 +1669,6 @@ mod tests {
                 PlannedStep::Draw(_) => panic!("a copy was planned"),
             })
             .collect()
-    }
-
-    /// AdoptShared 0x00461B30: a target whose name is registered takes the registered texture (ResourceHandle::operator=
-    /// at 0x00461B92, from Create 0x00461C00 at 0x00461C54), so every later effect naming it, whatever size it gives,
-    /// copies into the one target of the frame.
-    #[test]
-    fn adopt_shared_0x00461b30_makes_every_effect_naming_a_target_use_one() {
-        let mut effects = FrameEffects::default();
-        for (id, width, height) in [("a", "4", "8"), ("b", "16", "32"), ("c", "4", "8")] {
-            effects
-                .first
-                .push(Instance::new(copying_into(id, "Shared", width, height), Owner::Game));
-        }
-        let plan = effects.plan();
-        assert_eq!(plan.targets.len(), 1);
-        assert_eq!(copied_into(&plan), [&Surface::Target("Shared".into()); 3]);
-    }
-
-    /// AdoptShared 0x00461B30: the adopting target's width and height are the registered texture's (0x00461BBD,
-    /// 0x00461BC2), not its own attributes: whichever later effect names it, the first one's size stays.
-    #[test]
-    fn adopt_shared_0x00461b30_takes_the_registered_targets_size() {
-        let mut effects = FrameEffects::default();
-        for (id, width, height) in [
-            ("a", "BACKBUFFER_WIDTH/2", "BACKBUFFER_HEIGHT/2"),
-            ("b", "8", "8"),
-            ("c", "2", "64"),
-        ] {
-            effects
-                .first
-                .push(Instance::new(copying_into(id, "Shared", width, height), Owner::Game));
-        }
-        assert_eq!(
-            effects.plan().targets,
-            [TargetSize {
-                name: "Shared".into(),
-                width: "BACKBUFFER_WIDTH/2".to_owned(),
-                height: "BACKBUFFER_HEIGHT/2".to_owned(),
-                shared: true,
-                own_texture: true,
-            }]
-        );
     }
 
     /// An effect of two targets and a float whose filters, one a list of `lines`, each draw GenerateAppliedLightMask
@@ -3550,86 +2249,6 @@ mod tests {
         assert_eq!(sizes, [(800, 600), (64, 600), (800, 32)]);
     }
 
-    /// 0x0045D9F2-0x0045D9FA: the back buffer's width and height are what `backbuffer_width` and `backbuffer_height`
-    /// resolve to in a size (ParseSize 0x0045DA20 matches them in any case).
-    #[test]
-    fn the_back_buffer_words_are_its_width_and_height() {
-        assert_eq!(parse_size("backbuffer_width", 800, 600), 800);
-        assert_eq!(parse_size("backbuffer_height", 800, 600), 600);
-        assert_eq!(parse_size("BackBuffer_Height", 800, 600), 600);
-    }
-
-    /// AdvanceApplicationTime 0x0052AE80 stores the frame's seconds as the frame time before the pause test (FST at
-    /// 0x0052AE8B): replaced each frame, paused or not.
-    #[test]
-    fn advance_application_time_0x0052ae80_the_frame_time_is_the_last_step() {
-        let mut effects = FrameEffects::default();
-        effects.begin_frame(1.0, false);
-        effects.begin_frame(0.25, false);
-        assert_eq!(effects.frame_time, 0.25);
-        effects.begin_frame(0.5, true);
-        assert_eq!(effects.frame_time, 0.5);
-    }
-
-    /// Not paused, the application time adds each frame's seconds (FADD at 0x0052AE90).
-    #[test]
-    fn advance_application_time_0x0052ae80_sums_unpaused_steps() {
-        let mut effects = FrameEffects::default();
-        for step in [1.0, 0.5, 0.25] {
-            effects.begin_frame(step, false);
-        }
-        assert_eq!(effects.application_time, 1.75);
-    }
-
-    /// Paused, the step is dropped (FSTP ST0 at 0x0052AE99), and the sum resumes from the held value.
-    #[test]
-    fn advance_application_time_0x0052ae80_holds_while_paused_and_resumes() {
-        let mut effects = FrameEffects::default();
-        effects.begin_frame(1.0, false);
-        effects.begin_frame(2.0, true);
-        effects.begin_frame(3.0, true);
-        assert_eq!(effects.application_time, 1.0);
-        effects.begin_frame(0.5, false);
-        assert_eq!(effects.application_time, 1.5);
-    }
-
-    /// The sum is a double (FSTP double at 0x0052AE93): a step a float sum would lose still counts.
-    #[test]
-    fn advance_application_time_0x0052ae80_sums_in_a_double() {
-        let mut effects = FrameEffects {
-            application_time: 16_777_216.0,
-            ..Default::default()
-        };
-        effects.begin_frame(1.0, false);
-        assert_eq!(effects.application_time, 16_777_217.0);
-    }
-
-    /// ApplicationTime holds while paused, an effect's own time doesn't (0x0052AE80 against 0x0045EEE0).
-    #[test]
-    fn the_two_clocks() {
-        let mut effects = FrameEffects::default();
-        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
-        effects.begin_frame(1.0, false);
-        effects.begin_frame(1.0, true);
-        assert_eq!(effects.application_time, 1.0);
-        assert_eq!(effects.first[0].time, 2.0);
-    }
-
-    /// FrameTime (usage 0x2B, 0x004F88ED) is `g_graphics+0x3C`, which AdvanceApplicationTime stores before its pause test
-    /// (0x0052AE8B): the last frame's seconds, paused or not, while ApplicationTime holds.
-    #[test]
-    fn frame_time_is_the_last_frames_seconds_even_paused() {
-        let mut effects = FrameEffects::default();
-        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
-        effects.begin_frame(0.5, false);
-        effects.begin_frame(0.25, true);
-        let mut out = Vec::new();
-        let i = &effects.first[0];
-        effects.value_of(i, &Source::Runtime(Runtime::FrameTime), &mut out);
-        effects.value_of(i, &Source::Runtime(Runtime::ApplicationTime), &mut out);
-        assert_eq!(out, vec![PlannedValue::Literal(0.25), PlannedValue::Literal(0.5)]);
-    }
-
     /// An app with the frame effects, one effect in the first list, both frame systems and a real clock stepping `step`
     /// seconds a frame.
     fn frame_app(step: f32) -> App {
@@ -3712,31 +2331,6 @@ mod tests {
         assert_eq!(app.world().resource::<FrameEffects>().first[0].time, 0.75);
     }
 
-    /// Start (event 0, through Run 0x004600B0 from SetEnabled 0x0045FA10) puts `effect_time` to 0 (0x0045EFD2).
-    #[test]
-    fn start_puts_effect_time_to_zero() {
-        let mut effects = FrameEffects::default();
-        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
-        effects.begin_frame(3.0, false);
-        effects.set_enabled((List::First, 0), false);
-        assert_eq!(effects.first[0].time, 3.0);
-        effects.set_enabled((List::First, 0), true);
-        assert_eq!(effects.first[0].time, 0.0);
-        effects.begin_frame(0.5, false);
-        assert_eq!(effects.first[0].time, 0.5);
-    }
-
-    /// `effect_time` keeps adding, unclamped and unwrapped, until a Start.
-    #[test]
-    fn effect_time_counts_without_bound() {
-        let mut effects = FrameEffects::default();
-        effects.first.push(Instance::new(named("x", 0, 0, false), Owner::Game));
-        for _ in 0..1000 {
-            effects.begin_frame(10.0, false);
-        }
-        assert_eq!(effects.first[0].time, 10000.0);
-    }
-
     /// BeginFrame adds onto the current value (0x0045EF9C): a time written directly (ScreenFade 0x0064C420) counts on
     /// from it.
     #[test]
@@ -3747,39 +2341,6 @@ mod tests {
         effects.first[0].set_value("Time", 1.0);
         effects.begin_frame(0.25, false);
         assert_eq!(effects.first[0].time, 1.25);
-    }
-
-    /// Only an effect that runs gets BeginFrame (Run 0x004600B0): a disabled one's time holds, and one whose minlod is above
-    /// the detail.
-    #[test]
-    fn effect_time_holds_where_the_effect_does_not_run() {
-        let mut effects = FrameEffects::default();
-        effects
-            .first
-            .push(Instance::new(named("off", 0, 0, false), Owner::Game));
-        effects
-            .first
-            .push(Instance::new(named("high", 0, 3, false), Owner::Game));
-        effects.detail = 2;
-        effects.set_enabled((List::First, 0), false);
-        effects.begin_frame(1.0, false);
-        assert_eq!(effects.first[0].time, 0.0);
-        assert_eq!(effects.first[1].time, 0.0);
-        effects.set_enabled((List::First, 1), false);
-        effects.set_enabled((List::First, 1), true);
-        effects.begin_frame(1.0, false);
-        assert_eq!(effects.first[1].time, 0.0);
-    }
-
-    /// backbuffer_width and backbuffer_height are the frame's own size (the driver's mode, 0x0045EF17, 0x0045EF68).
-    #[test]
-    fn the_back_buffer_size_is_the_frames() {
-        let effects = FrameEffects::default();
-        let i = Instance::new(named("x", 0, 0, false), Owner::Game);
-        let mut out = Vec::new();
-        effects.value_of(&i, &Source::Runtime(Runtime::BackBufferWidth), &mut out);
-        effects.value_of(&i, &Source::Runtime(Runtime::BackBufferHeight), &mut out);
-        assert_eq!(out, vec![PlannedValue::Width, PlannedValue::Height]);
     }
 
     /// scene_focalplane is the scene's focal plane (0x00BF2200, 0x0045EFB2).
@@ -3854,59 +2415,5 @@ mod tests {
             order,
             ["da_copybackbuffer", "da_hsvmatrix", "da_dof"].map(|n| Surface::Target(n.into()))
         );
-    }
-
-    /// A cut's CutsceneEnableLevelFBEs off (`Load` 0x007E214E) leaves the area's list undrawn and its clocks still (`Draw` 0x00456C14);
-    /// the other two lists run on, and the teardown's 1 gives it back.
-    #[test]
-    fn the_area_list_has_its_own_switch() {
-        /// Fixture: the layers of the two effects, and a `minlod` any detail passes.
-        const AREA_LAYER: i32 = 20;
-        const MANAGER_LAYER: i32 = 1;
-        const ANY_DETAIL: i32 = 0;
-        let mut effects = FrameEffects::default();
-        effects.area.push(Instance::new(
-            named("da_hsvmatrix", AREA_LAYER, ANY_DETAIL, false),
-            Owner::Game,
-        ));
-        effects.first.push(Instance::new(
-            named("da_copybackbuffer", MANAGER_LAYER, ANY_DETAIL, false),
-            Owner::Game,
-        ));
-        effects.area[0].enabled = true;
-        effects.first[0].enabled = true;
-        effects.set_area_enabled(false);
-        effects.begin_frame(1.0, false);
-        assert_eq!((effects.area[0].time, effects.first[0].time), (0.0, 1.0));
-        assert!(!effects.area_enabled);
-        effects.set_area_enabled(true);
-        effects.begin_frame(1.0, false);
-        assert_eq!(effects.area[0].time, 1.0);
-    }
-
-    /// A cut's action lives while given, each its own instance, enabled by its actor.
-    #[test]
-    fn a_cuts_effects() {
-        let mut effects = FrameEffects::default();
-        effects
-            .library
-            .insert("da_dof".to_owned(), Some(named("da_dof", 5, 0, false)));
-        let live = CutEffect {
-            actor: 1,
-            action: 2,
-            effect: "da_dof".to_owned(),
-            enabled: true,
-            floats: vec![("Value".to_owned(), 0.5)],
-            vectors: Vec::new(),
-        };
-        effects.set_cut_effects(std::slice::from_ref(&live));
-        assert_eq!(effects.last.len(), 1);
-        assert_eq!(effects.last[0].get("Value"), 0.5);
-        let off = CutEffect { enabled: false, ..live };
-        effects.set_cut_effects(std::slice::from_ref(&off));
-        assert_eq!(effects.last.len(), 1);
-        assert!(!effects.last[0].enabled);
-        effects.set_cut_effects(&[]);
-        assert!(effects.last.is_empty());
     }
 }
