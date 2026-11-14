@@ -444,7 +444,9 @@ mod tests {
 #[cfg(test)]
 mod animation_tests {
     use crate::animation::play::{Animation, Played, RequestStep, Requests, play};
-    use crate::animation::{StepRows, animation_step_length, event_time_ms, get_deathblow_attack_animation_id};
+    use crate::animation::{
+        StepRows, animation_step_length, event_time_ms, get_deathblow_attack_animation_id, get_killer_death_animation,
+    };
     use crate::math::Vec3;
     use crate::staging::eyes_local;
     use crate::test_support::{creature, world};
@@ -604,6 +606,103 @@ mod animation_tests {
             .remove(crate::world::creature::WEAPON_RECORD);
         assert_eq!(crate::killer_rows(&w, victim).map(|r| r.0), Some(0));
         assert_eq!(crate::killer_rows(&w, killer).map(|r| r.0), Some(0x152));
+    }
+
+    /// 0x006BF98C to 0x006BF99A and 0x006BF9BA: a killer with one weapon, with a shield (id 1) or without (id 0), gives the death row 0x16C.
+    #[test]
+    fn get_killer_death_animation_of_one_weapon_is_0x16c() {
+        assert_eq!(get_killer_death_animation(0), 0x16C);
+        assert_eq!(get_killer_death_animation(1), 0x16C);
+        let (mut w, area) = world();
+        let (victim, _) = victim_and_killer(&mut w, area, -1, 0);
+        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.1), Some(0x16C));
+    }
+
+    /// 0x006BF99C to 0x006BF9A4: a killer with the two-handed record (id 2) gives 0x16D.
+    #[test]
+    fn get_killer_death_animation_of_two_handed_is_0x16d() {
+        assert_eq!(get_killer_death_animation(2), 0x16D);
+    }
+
+    /// 0x006BF9AB to 0x006BF9B3: a killer with the dual record (id 3) gives 0x16E.
+    #[test]
+    fn get_killer_death_animation_of_dual_weapons_is_0x16e() {
+        assert_eq!(get_killer_death_animation(3), 0x16E);
+    }
+
+    /// 0x006BF8D2 and 0x006BF9B1: any other record, or none, leaves the row 0, not 0x1C past it. A killer created with no
+    /// record gives 0 too.
+    #[test]
+    fn get_killer_death_animation_of_any_other_record_is_0() {
+        assert_eq!(get_killer_death_animation(-1), 0);
+        assert_eq!(get_killer_death_animation(4), 0);
+        let (mut w, area) = world();
+        let (victim, killer) = victim_and_killer(&mut w, area, 0, 2);
+        w.get_mut(killer)
+            .unwrap()
+            .state
+            .remove(crate::world::creature::WEAPON_RECORD);
+        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
+    }
+
+    /// 0x006BF900 to 0x006BF965: the killer is the creator of the first death effect (type 7) the creature holds. An effect of
+    /// another type ahead of it is passed over, and a later death effect's creator is not read.
+    #[test]
+    fn get_killer_death_animation_reads_the_first_death_effects_creator() {
+        let (mut w, area) = world();
+        let (victim, killer) = victim_and_killer(&mut w, area, 0, 3);
+        let other = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        w.get_mut(other)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::WEAPON_RECORD, 2);
+        let effects = &mut w.get_mut(victim).unwrap().effects;
+        effects.insert(
+            0,
+            EffectData {
+                kind: 8,
+                creator: other,
+                ..EffectData::default()
+            },
+        );
+        effects.push(EffectData {
+            kind: 7,
+            creator: other,
+            ..EffectData::default()
+        });
+        // The killer's record 3, not the victim's 0 (0x16C) nor the other creature's 2 (0x16D).
+        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.1), Some(0x16E));
+        assert_eq!(crate::killer_rows(&w, killer).map(|r| r.0), Some(0x152));
+    }
+
+    /// 0x006BF94D, 0x006BF958: no death effect gives 0; 0x006BF976: a first death effect whose creator is no creature
+    /// (`GetCreatureById` 0x005D58C0 answers none) gives 0, and the later death effect from a creature is not tried.
+    #[test]
+    fn get_killer_death_animation_without_a_creature_killer_is_0() {
+        let (mut w, area) = world();
+        let (victim, killer) = victim_and_killer(&mut w, area, 0, 2);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        w.get_mut(door)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::WEAPON_RECORD, 2);
+        let effects = &mut w.get_mut(victim).unwrap().effects;
+        effects.insert(
+            0,
+            EffectData {
+                kind: 7,
+                creator: door,
+                ..EffectData::default()
+            },
+        );
+        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
+        // Only effects of other types: none is a death effect.
+        w.get_mut(victim).unwrap().effects = vec![EffectData {
+            kind: 8,
+            creator: killer,
+            ..EffectData::default()
+        }];
+        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
     }
 
     /// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
