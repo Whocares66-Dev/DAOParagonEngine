@@ -1161,6 +1161,23 @@ mod tests {
         assert_eq!(walker.next, 1);
     }
 
+    /// `MovementController::GetWaypoint` (0x00A62FD0) as `AdvanceAlongPath` (0x00A63F40) reads it: the step goes toward the
+    /// controller's waypoint at its next index, not the path's first or last.
+    #[test]
+    fn the_follower_steps_toward_the_waypoint_at_its_next_index() {
+        let walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(0.0, 4.0, 0.0), Vec3::new(8.0, 4.0, 0.0)],
+            next: 1,
+            ..Default::default()
+        };
+        let path: Vec<Vec2> = walker.path.iter().map(|p| p.xy()).collect();
+        let advance = crate::movement::aim_along_path(Vec2::ZERO, &path, walker.next, 0.0, 1.0, Vec2::new(1.0, 0.0));
+        assert_eq!(advance.position, Vec2::new(0.0, 1.0));
+        assert_eq!(advance.direction, Vec2::new(0.0, 1.0));
+        assert!(!advance.passed);
+        assert!(!advance.done);
+    }
+
     /// An open 20 x 20 walk grid of half-metre cells.
     fn open_grid() -> crate::movement::walkgrid::WalkGrid {
         crate::movement::walkgrid::WalkGrid::new(crate::movement::walkgrid::Grid {
