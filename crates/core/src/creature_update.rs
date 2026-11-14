@@ -397,7 +397,7 @@ const RUSTLE_STEP: f64 = 0.004;
 /// The double 0.8 at 0x00B0F830 added to it (`FADD` at 0x006A567C).
 const RUSTLE_BASE: f64 = 0.8;
 
-/// A creature's vegetation rustle state (`CCCreature::PlayVegetationSound` 0x006A5510): where it last rustled (+0x9F0) and the
+/// A creature's vegetation rustle state (`CCCreature::UpdateVegetationSound` 0x006A5510): where it last rustled (+0x9F0) and the
 /// squared distance past which it rustles again (+0xA00). The creature's member initialiser begins them at
 /// the origin and 1.0, so the first step in vegetation far from the origin rustles.
 #[derive(Clone, Copy, Debug, PartialEq)]

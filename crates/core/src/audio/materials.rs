@@ -50,7 +50,7 @@ pub fn surface_of(sound_byte: u8) -> i32 {
 }
 
 /// The vegetation a creature goes through, a row of sound_vegetation_type: the high half of the ground's sound byte
-/// (`CCCreature::PlayVegetationSound` 0x006A5510), 0 for none.
+/// (`CCCreature::UpdateVegetationSound` 0x006A5510), 0 for none.
 pub fn vegetation_of(sound_byte: u8) -> i32 {
     i32::from(sound_byte >> 4)
 }
@@ -243,7 +243,7 @@ pub fn weapon_action(data: &dyn Data, m: &Materials, left: bool, column: &str) -
     cell_text(data, "sound_weapon_actions", m.hand(left), column)
 }
 
-/// The vegetation's rustle (`CCCreature::PlayVegetationSound` 0x006A5510): the vegetation's row under the creature's size.
+/// The vegetation's rustle (`CCCreature::UpdateVegetationSound` 0x006A5510): the vegetation's row under the creature's size.
 pub fn vegetation(data: &dyn Data, m: &Materials, vegetation: i32) -> Option<String> {
     cell_text(data, "sound_vegetation_type", vegetation, &m.size)
 }

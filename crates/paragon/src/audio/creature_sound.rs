@@ -549,7 +549,8 @@ fn gait_and_vegetation(
         };
         let allowed = movement_sound_allowed(&world.0, so.0, &m);
         let sound = |row| sound_tables::vegetation(&data, &m, row);
-        let random = &mut world.0.random;
+        // The draw is no change of the world's objects for the systems that wait on one (this runs for every creature each frame).
+        let random = &mut world.bypass_change_detection().0.random;
         if let Some(path) = paragon_core::update_vegetation_sound(rustle, at.core(), veg, random, allowed, sound) {
             // 0x006A5644: played at the creature's place, whoever it is.
             play_event(&mut mixer, &listener, &path, at, true, &[], "vegetation");
