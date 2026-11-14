@@ -298,7 +298,7 @@ pub use items::{
     give_placeable_items, give_template_items, make_ammo, move_lone_off_hands, repair_item_gui, shot_fired,
     switch_weapon_set, unequip_item, unequip_item_gui, unequip_sound_row,
 };
-pub use party::flee::{fan_step, flee_goal};
+pub use party::flee::{choose_away_goal, fan_step, flee_goal};
 pub use party::follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update,
     get_follower_would_be_location, group_move, issue_move, jump_spot, move_click, party_after_conversation,

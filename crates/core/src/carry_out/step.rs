@@ -1531,18 +1531,21 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
         // (Direct 0x00A626F0) fails at its first sample.
         let goal = g.with_lifted(object, |grid| {
-            crate::flee_goal(
+            crate::choose_away_goal(
                 here.xy(),
                 there,
                 away,
                 space,
-                &mut |n| world.random_below(n),
+                // The function's own seed (`ChooseAwayGoal::s_randomSeed` 0x00C389D8), not the scripts' `Random`.
+                &mut |n| world.random.away_goal_below(n.max(0) as u32) as i32,
                 // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
                 &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
                 &|p| grid.direct(here.xy(), p, mover),
+                // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
+                &|p| grid.ground(p),
             )
         })?;
-        Some(vec![here, goal.extend(g.ground(goal))])
+        Some(vec![here, goal])
     });
     match path {
         Some(path) if path.len() >= 2 => {

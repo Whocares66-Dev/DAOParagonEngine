@@ -64,6 +64,10 @@ pub struct Randoms {
     symmetric: u32,
     /// `RandomWaitMs::s_seed` (0x00C4C364, 0 at launch; nothing else writes it): the same generator, drawn by the in-the-way wait.
     wait: u32,
+    /// `ChooseAwayGoal::s_randomSeed` (0x00C389D8, read and written only by `CSSubActionHandler::ChooseAwayGoal` 0x007A5450 at
+    /// 0x007A54CE..0x007A54DE and 0x007A5623..0x007A5633): the same generator, drawn for the away goal's spin and jitter. Taken
+    /// as 0 at launch, as the other function-local seeds are.
+    away_goal: u32,
 }
 
 impl Default for Randoms {
@@ -76,6 +80,7 @@ impl Default for Randoms {
             look_at: 0,
             symmetric: 0,
             wait: 0,
+            away_goal: 0,
         }
     }
 }
@@ -170,6 +175,16 @@ impl Randoms {
     pub fn random_wait_ms(&mut self) -> i32 {
         self.wait = self.wait.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT); // 0x00A62AEB, 0x00A62AF1
         (((self.wait >> LCG_SHIFT) & LCG_MASK) % (WAIT_MAX_MS - WAIT_MIN_MS) + WAIT_MIN_MS) as i32
+    }
+
+    /// `CSSubActionHandler::ChooseAwayGoal`'s draw (0x007A5450, inline at 0x007A54CE and 0x007A5623): the next 15 bits of its
+    /// own stream ([`Self::away_goal`]'s) modulo `n`. `n` of 0 answers 0 with no draw.
+    pub fn away_goal_below(&mut self, n: u32) -> u32 {
+        if n == 0 {
+            return 0;
+        }
+        self.away_goal = self.away_goal.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+        ((self.away_goal >> LCG_SHIFT) & LCG_MASK) % n
     }
 
     /// `RandomGenerator::Seed` (0x004E70F0): each seed replaces its word only when it is above its component's
@@ -523,6 +538,19 @@ mod tests {
         let shared = crate::random::Randoms::default().random_below(100);
         assert_eq!(r.random_below(100), shared);
         assert!((0..1000).all(|_| (200..400).contains(&r.random_wait_ms())));
+    }
+
+    /// `ChooseAwayGoal::s_randomSeed` (0x00C389D8): the MSVC generator on a seed of its own, from 0 its first draw the known 38,
+    /// modulo the bound; it moves neither the shared stream nor `Random`.
+    #[test]
+    fn choose_away_goal_0x007a5450_draws_its_own_stream() {
+        let mut r = Randoms::default();
+        assert_eq!(r.away_goal_below(720), 38);
+        assert_eq!(r.away_goal_below(20), 7719 % 20);
+        assert_eq!(r.away_goal_below(0), 0);
+        let mut fresh = Randoms::default();
+        assert_eq!(r.random_below(100000), fresh.random_below(100000));
+        assert_eq!(r.next_word(), fresh.next_word());
     }
 
     /// 0x00AF7EB0 and 0x00AF7EB8 hold 1/32767 and 2/32767 rounded to floats and widened back to doubles: each a little
