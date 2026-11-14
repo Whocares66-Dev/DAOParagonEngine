@@ -214,42 +214,134 @@ mod tests {
         assert_eq!(get_node_length_by_id(ROW, None, false), 0);
     }
 
-    /// `AnimationStepLength`: a death row's length is its own when its TransitionTo loops; a chain sums to the first loop, at
-    /// most 5 rows; a looping row is its own; a row with event 0x1F adds the killer's attack row.
-    #[test]
-    fn the_step_length_sums_to_the_first_loop() {
-        let length = |r: i32| match r {
-            250 => 2700,
-            3 => 900,
+    /// The rows of the step-length tests: 10 runs on into 11 and then the loop 12; 20 is the deathblow attack row, 21 the
+    /// killer's death row.
+    fn step_length(r: i32) -> i32 {
+        match r {
             10 => 1000,
-            11 => 2000,
+            11 => 300,
             12 => 4000,
-            90 => 1500,
-            91 => 700,
+            20 => 500,
+            21 => 800,
             _ => 0,
+        }
+    }
+    fn step_has_node(r: i32) -> bool {
+        (10..=12).contains(&r)
+    }
+    fn step_loops(r: i32) -> bool {
+        r == 12
+    }
+    fn step_next(r: i32) -> i32 {
+        if r == 10 { 11 } else { 12 }
+    }
+    fn no_events(_: i32, _: i32) -> Option<i32> {
+        None
+    }
+    fn never_asked(_: i32, _: i32) -> Option<i32> {
+        panic!("no clip event is asked here")
+    }
+    /// Rows 10 to 12 with a node each, the given events, and a creature whose rows are 20 and 21.
+    fn step_rows(event_ms: &dyn Fn(i32, i32) -> Option<i32>) -> StepRows<'_> {
+        StepRows {
+            length_ms: &step_length,
+            has_node: &step_has_node,
+            loops: &step_loops,
+            transition_to: &step_next,
+            event_ms,
+            killer: Some((20, 21)),
+        }
+    }
+
+    /// 0x006957B8 to 0x006957D0: a looping row is its own length; its events are not asked, its TransitionTo not followed.
+    #[test]
+    fn animation_step_length_0x006957a0_a_looping_row_is_its_own_length() {
+        assert_eq!(animation_step_length(&step_rows(&never_asked), 12), 4000);
+    }
+
+    /// 0x006957EC, 0x00695836 to 0x00695864: event 0x1F adds the deathblow attack row's length, also where 0x20 is there too.
+    #[test]
+    fn animation_step_length_0x006957a0_event_0x1f_adds_the_deathblow_attack_row() {
+        let only = |r: i32, id: i32| (r == 10 && id == 0x1f).then_some(400);
+        assert_eq!(animation_step_length(&step_rows(&only), 10), 1000 + 500);
+        let both = |r: i32, id: i32| (r == 10 && (id == 0x1f || id == 0x20)).then_some(400);
+        assert_eq!(animation_step_length(&step_rows(&both), 10), 1000 + 500);
+    }
+
+    /// 0x006957FA, 0x0069586F to 0x00695891: no event 0x1F but event 0x20 adds the killer's death row's length.
+    #[test]
+    fn animation_step_length_0x006957a0_event_0x20_adds_the_killers_death_row() {
+        let event = |r: i32, id: i32| (r == 10 && id == 0x20).then_some(400);
+        assert_eq!(animation_step_length(&step_rows(&event), 10), 1000 + 800);
+    }
+
+    /// 0x0069584F, 0x00695888: with no creature to ask, an event row is its own length alone, TransitionTo not followed.
+    #[test]
+    fn animation_step_length_0x006957a0_an_event_row_with_no_creature_is_its_own_length() {
+        let e1f = |r: i32, id: i32| (r == 10 && id == 0x1f).then_some(400);
+        let e20 = |r: i32, id: i32| (r == 10 && id == 0x20).then_some(400);
+        for event in [&e1f as &dyn Fn(i32, i32) -> Option<i32>, &e20] {
+            let rows = StepRows {
+                killer: None,
+                ..step_rows(event)
+            };
+            assert_eq!(animation_step_length(&rows, 10), 1000);
+        }
+    }
+
+    /// 0x006957DE and 0x006957FA to 0x0069582B: a row with neither event, or with no node (its events then not asked), sums
+    /// its length and its TransitionTo's on to the first looping row, whose own length is not added.
+    #[test]
+    fn animation_step_length_0x006957a0_other_rows_sum_up_to_the_first_loop() {
+        assert_eq!(animation_step_length(&step_rows(&no_events), 10), 1000 + 300);
+        assert_eq!(animation_step_length(&step_rows(&no_events), 11), 300);
+        let no_node = StepRows {
+            has_node: &|_| false,
+            ..step_rows(&never_asked)
         };
-        let transition = |r: i32| match r {
-            250 => 3,
-            10 => 11,
-            11 => 12,
-            r => r + 1000,
-        };
-        let loops = |r: i32| matches!(r, 3 | 12 | 1000..);
-        let events = |r: i32, id: i32| (r == 90 && id == 0x1f).then_some(100);
+        assert_eq!(animation_step_length(&no_node, 10), 1000 + 300);
+    }
+
+    /// 0x0069581C, 0x00695828: a chain that never reaches a loop sums five rows and no more.
+    #[test]
+    fn animation_step_length_0x006957a0_sums_at_most_five_rows() {
         let rows = StepRows {
-            length_ms: &length,
-            has_node: &|r| r != 0,
-            loops: &loops,
-            transition_to: &transition,
-            event_ms: &events,
-            killer: Some((91, 0)),
+            length_ms: &|r| r,
+            has_node: &|_| false,
+            loops: &|_| false,
+            transition_to: &|r| r * 10,
+            event_ms: &never_asked,
+            killer: None,
         };
-        assert_eq!(animation_step_length(&rows, 250), 2700);
-        assert_eq!(animation_step_length(&rows, 3), 900);
-        assert_eq!(animation_step_length(&rows, 10), 3000);
-        assert_eq!(animation_step_length(&rows, 90), 2200);
-        let alone = StepRows { killer: None, ..rows };
-        assert_eq!(animation_step_length(&alone, 90), 1500);
+        assert_eq!(animation_step_length(&rows, 1), 1 + 10 + 100 + 1000 + 10000);
+        // A loop reached sooner ends it there, its own length not added.
+        let rows = StepRows {
+            loops: &|r| r == 10000,
+            ..rows
+        };
+        assert_eq!(animation_step_length(&rows, 1), 1 + 10 + 100 + 1000);
+    }
+
+    /// 0x006957E9, 0x006957F7: only -1 (none, `GetEventTimeMs` 0x00A38780) is no event; an event at time 0 counts.
+    #[test]
+    fn animation_step_length_0x006957a0_an_event_at_time_zero_counts() {
+        let at_zero = |r: i32, id: i32| {
+            if r == 10 {
+                event_time_ms([(id as u32, 0.0)], 0x1f)
+            } else {
+                None
+            }
+        };
+        assert_eq!(at_zero(10, 0x1f), Some(0));
+        assert_eq!(animation_step_length(&step_rows(&at_zero), 10), 1000 + 500);
+        let missing = |r: i32, id: i32| {
+            if r == 10 {
+                event_time_ms([(5, 0.0)], id as u32)
+            } else {
+                None
+            }
+        };
+        assert_eq!(animation_step_length(&step_rows(&missing), 10), 1000 + 300);
     }
 
     /// `SkipToStateLoop` (0x00696060): a one-shot of the effect's state is skipped to its state's loop, a loop or another
