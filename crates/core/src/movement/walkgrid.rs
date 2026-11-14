@@ -1153,9 +1153,8 @@ impl WalkGrid {
     }
 
     /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is `UnstampTrapPatch`, CALL 0x0074F925): the
-    /// count taken off the placeable's current patch and place, the detected flag left as it is. For the trap-triggered
-    /// event's port to call; nothing sends that event yet.
-    #[allow(dead_code)]
+    /// count taken off the placeable's current patch and place, the detected flag left as it is
+    /// ([`crate::traps::raise_trap_triggered_event`]).
     pub fn spring_trap(&mut self, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
         self.unstamp_trap_patch(patch, at, facing);
     }

@@ -2,15 +2,19 @@
 //! raises of its own, EVENT_TYPE_TRAP_TRIGGERED (16) by a use and EVENT_TYPE_PLACEABLE_COLLISION (77) by a creature
 //! walking into its trigger boxes.
 //!
-//! Not here: the physics sender of event 16 (`CCPlaceable::RaiseTrapTriggeredEvent` 0x0074F900, the creature
-//! controller's trigger shape (mask 0x10) entering a placeable's box (mask 0x04)). Its masks' meaning is not clear
-//! (`CCPlaceable::RaiseTrapTriggeredEvent` 0x0074F900), so nothing raises it; it would sit beside [`PlaceableCollisions`] as a second enter
-//! test with the roles turned, and queue the same event (type 0x10, creator the placeable, object 0 the creature,
-//! no ints).
+//! Not here: the physics sender of event 16's other raise ([`raise_trap_triggered_event`], from
+//! `CPhysicsTriggerReport::OnTrigger` 0x007E96B0: the creature controller's trigger shape (mask 0x10) entering a
+//! placeable's box (mask 0x04)). Its masks' meaning is not clear, so nothing calls the raise yet; the sender would sit
+//! beside [`PlaceableCollisions`] as a second enter test with the roles turned.
 
 use std::collections::HashSet;
 
+use crate::OBJECT_INVALID;
+use crate::commands::Location;
+use crate::math::Vec3;
+use crate::movement::walkgrid::{WalkGrid, WalkPatch};
 use crate::vm::events::{EventData, Queued, gated};
+use crate::world::doors::facing_direction;
 use crate::world::{ObjectType, World};
 
 /// script.ldf's `EVENT_TYPE_TRAP_TRIGGERED`.
@@ -122,10 +126,46 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
     });
 }
 
+/// `CCPlaceable::RaiseTrapTriggeredEvent` (0x0074F900): the trap's count taken off the walk grid first
+/// (`UnstampTrapPatch` 0x0074E640 at 0x0074F925, [`WalkGrid::spring_trap`]: the placeable's current patch, `patch`, at its
+/// place and facing now; nothing where there is no grid or no patch), its detected flag left as it is; then
+/// EVENT_TYPE_TRAP_TRIGGERED queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0 at 0x0074F9B0)
+/// does, to wait for the next drain, with no gate on the event: the placeable its creator and target (0x0074F96E),
+/// `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and `position` its vector 0 (`SetVector(0)` 0x00A5A9B0
+/// at 0x0074F988), no ints.
+pub fn raise_trap_triggered_event(
+    world: &mut World,
+    grid: Option<&mut WalkGrid>,
+    patch: Option<&WalkPatch>,
+    placeable: u32,
+    object: u32,
+    position: Vec3,
+) {
+    if let (Some(grid), Some(p)) = (grid, world.get(placeable)) {
+        grid.spring_trap(patch, p.position.xy(), facing_direction(p.facing()));
+    }
+    let mut e = EventData::new(TRAP_TRIGGERED);
+    e.target = placeable;
+    e.creator = placeable;
+    e.objects = vec![object];
+    // An event's vector is a location's position alone (`SetEventLocation` 0x006585F0 keeps no area or facing).
+    e.locations = vec![Location {
+        area: OBJECT_INVALID,
+        position,
+        facing: 0.0,
+        orientation: None,
+    }];
+    let at = world.now;
+    world.queue_delayed(Queued {
+        at,
+        event: e,
+        script: None,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::Vec3;
 
     fn world() -> (World, u32, u32) {
         let mut world = World::default();
@@ -174,6 +214,95 @@ mod tests {
         let queued = world.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
         assert_eq!((queued.event.creator, queued.event.target), (hero, p));
         assert!(queued.event.objects.is_empty() && queued.event.ints.is_empty() && queued.event.locations.is_empty());
+    }
+
+    /// A placeable standing at (2, 2) over cell (4, 4) of a ten by ten grid of half-metre cells, its one-cell patch, and
+    /// the hero.
+    fn trap() -> (World, u32, u32, WalkGrid, WalkPatch) {
+        let mut world = World::default();
+        let placeable = world.add(ObjectType::Placeable, "plc", "plc", 0, Vec3::new(2.0, 2.0, 0.0));
+        let hero = world.hero();
+        let patch = WalkPatch {
+            columns: 1,
+            rows: 1,
+            cell: 0.5,
+            base: crate::math::Vec2::ZERO,
+            padding: 0.25,
+            cells: vec![1],
+        };
+        (world, placeable, hero, WalkGrid::test_grid(vec![0u8; 100], 10), patch)
+    }
+
+    /// The placeable's place and facing on the ground, as the grid's count takes them.
+    fn placed(world: &World, placeable: u32) -> (crate::math::Vec2, crate::math::Vec2) {
+        let p = world.get(placeable).unwrap();
+        (p.position.xy(), facing_direction(p.facing()))
+    }
+
+    /// `RaiseTrapTriggeredEvent` (0x0074F900) first takes the trap's count off the grid (`UnstampTrapPatch` 0x0074E640 at
+    /// 0x0074F925), at the placeable's current patch, place and facing: a detected trap's count is gone. With no patch for
+    /// its state nothing comes off.
+    #[test]
+    fn raise_trap_triggered_event_0x0074f900_takes_the_traps_count_off_the_grid() {
+        let (mut world, p, hero, mut g, patch) = trap();
+        let clean = g.clone();
+        let (at, facing) = placed(&world, p);
+        g.count_trap(p, Some(&patch), at, facing);
+        assert!(!g.same_bytes(&clean), "counted");
+        let counted = g.clone();
+        raise_trap_triggered_event(&mut world, Some(&mut g), None, p, hero, Vec3::ZERO);
+        assert!(g.same_bytes(&counted), "no patch: nothing off");
+        raise_trap_triggered_event(&mut world, Some(&mut g), Some(&patch), p, hero, Vec3::ZERO);
+        assert!(g.same_bytes(&clean));
+    }
+
+    /// `RaiseTrapTriggeredEvent` (0x0074F900) leaves the trap's detected flag as it is: the grid still has it applied, so
+    /// an undetect (0x0074FBD0) takes the count off again.
+    #[test]
+    fn raise_trap_triggered_event_0x0074f900_leaves_the_detected_flag() {
+        let (mut world, p, hero, mut g, patch) = trap();
+        let (at, facing) = placed(&world, p);
+        g.count_trap(p, Some(&patch), at, facing);
+        raise_trap_triggered_event(&mut world, Some(&mut g), Some(&patch), p, hero, Vec3::ZERO);
+        assert!(g.trap_detected(p));
+    }
+
+    /// `RaiseTrapTriggeredEvent` (0x0074F900): the event is type 16, EVENT_TYPE_TRAP_TRIGGERED (0x0074F962), the placeable
+    /// its creator (0x0074F96E) and its target (AddEventDeltaTime 0x0064ACE0, the id twice).
+    #[test]
+    fn raise_trap_triggered_event_0x0074f900_is_the_placeables_own_event_16() {
+        let (mut world, p, hero, ..) = trap();
+        raise_trap_triggered_event(&mut world, None, None, p, hero, Vec3::ZERO);
+        let queued = world.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
+        assert_eq!(queued.event.kind, TRAP_TRIGGERED);
+        assert_eq!((queued.event.creator, queued.event.target), (p, p));
+    }
+
+    /// `RaiseTrapTriggeredEvent` (0x0074F900): object 0 is the object given (`SetObject(0)` at 0x0074F97A), vector 0 the
+    /// position given (`SetVector(0)` at 0x0074F988), and there are no ints.
+    #[test]
+    fn raise_trap_triggered_event_0x0074f900_carries_the_object_and_the_position() {
+        let (mut world, p, hero, ..) = trap();
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        raise_trap_triggered_event(&mut world, None, None, p, hero, at);
+        let queued = world.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
+        assert_eq!(queued.event.objects, [hero]);
+        assert_eq!(
+            queued.event.locations.iter().map(|l| l.position).collect::<Vec<_>>(),
+            [at]
+        );
+        assert!(queued.event.ints.is_empty());
+    }
+
+    /// `RaiseTrapTriggeredEvent` (0x0074F900) queues the event for the AI master's drain (AddEventDeltaTime 0x0064ACE0, delta
+    /// 0), not run at once, and tests no gate: an event switched off on the placeable is queued all the same.
+    #[test]
+    fn raise_trap_triggered_event_0x0074f900_queues_the_event_ungated() {
+        let (mut world, p, hero, ..) = trap();
+        world.get_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
+        raise_trap_triggered_event(&mut world, None, None, p, hero, Vec3::ZERO);
+        assert_eq!(world.waiting(), 1);
+        assert!(world.has_queued(TRAP_TRIGGERED));
     }
 
     fn set(pairs: &[(u32, u32)]) -> HashSet<(u32, u32)> {
