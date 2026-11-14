@@ -8,47 +8,47 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 
 | Subsystem | Functions | Leads | Named | Read | Reconciled | Ported | Decision | Where | Why |
 |---|---:|---:|---:|---:|---:|---:|---|---|---|
-| Rendering | 3857 | 128 | 3856 | 3186 | 3020 | 444 | partial | render_path.rs, material.rs, shaders/, frame.rs, grade.rs; #25 #26 #32 | Bevy draws; the game's shader families are ported one by one for the vanilla path, Direct3D 9's plumbing is not needed |
-| Game | 2331 | 166 | 2331 | 2123 | 1569 | 1303 | partial | crates/core; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
-| GUI | 2083 | 40 | 2083 | 1803 | 1548 | 436 | deferred | #19 | the user: UI later; the game's GUI is Scaleform movies driven by these |
-| Messaging | 1946 | 0 | 1946 | 191 | 148 | 14 | partial | crates/core (events, commands); #12 #13 | the engine's messages between its client and server halves are what the scripts' events and commands stand on; Paragon has one world, so only what the messages do is needed |
-| Scripting | 1078 | 0 | 1078 | 838 | 77 | 781 | partial | crates/core; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |
-| Data | 960 | 0 | 960 | 70 | 35 | 8 | partial | DAOLib core | the game's formats, read by DAOLib's core, which Paragon links |
-| Core | 818 | 0 | 818 | 392 | 269 | 91 | replaced | Rust and Bevy | threads, memory, strings and containers of the engine's own |
-| unknown | 757 | 0 | 757 | 606 | 510 | 106 | to sort |  | placed by nothing without guessing (addr-lib-agent) |
-| Physics | 742 | 5 | 742 | 162 | 67 | 36 | partial | ground.rs; native/physx_queries.cpp; #306; #21 (perception) | DAOLib reads the assets; CPU PhysX 5.9.1 supplies queries, BVHs and the default SDK capsule controller; DAO displacement wrapper and optional Rust comparison controller remain |
-| World | 713 | 71 | 713 | 374 | 195 | 212 | partial | level.rs, area.rs, transition.rs; #18 | areas, rooms, objects and their transitions |
-| Animation | 583 | 37 | 583 | 326 | 243 | 163 | partial | anim.rs, level.rs; #33 | clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet |
-| Resources | 573 | 46 | 573 | 181 | 115 | 25 | replaced | DAOLib core's index | the archives and the override order, read by core |
-| GameModes | 560 | 18 | 560 | 435 | 343 | 232 | partial | scripting.rs, dialogue.rs | explore, combat, conversation and cutscene modes as the scripts set them |
-| AI | 411 | 24 | 411 | 320 | 150 | 196 | partial | crates/core; #21 | the AI is mostly scripts; what the engine adds is to read |
-| Conversation | 387 | 31 | 387 | 386 | 368 | 225 | partial | dialogue.rs; #15 #29 | conversations played from the .dlg; line cuts and stage cameras not yet |
-| App | 350 | 42 | 350 | 171 | 98 | 61 | replaced | Bevy's App | the application's loop, window and options |
-| Online | 309 | 47 | 309 | 99 | 88 | 10 | not needed |  | EA's online services (DLC store, accounts, telemetry); Paragon reads the player's installed content |
-| Audio | 245 | 19 | 245 | 238 | 126 | 34 | partial | audio/; #30; DAOLib #191 #192 | the banks (.fsb) and projects (.fev) read by core, played in Rust: music, ambience, creature and effect sounds, voice, ducking, occlusion |
-| Input | 195 | 24 | 195 | 159 | 85 | 64 | partial | camera.rs, walk.rs, interact.rs | clicks, the explore camera's keys and wheel |
-| Network | 167 | 36 | 167 | 3 | 2 | 0 | undecided |  | not read: multiplayer remnants or the client/server link |
-| Save | 130 | 11 | 130 | 78 | 60 | 39 | partial | save/; #20 | vanilla's saves loaded (savegame.rs); Paragon's own saved and loaded (saving.rs, JSON) until a .das round trip loses nothing |
-| Camera | 91 | 14 | 91 | 56 | 4 | 63 | done | camera.rs | the explore camera as lib-agent-2 read it, matched in framing against the game |
-| Tools | 35 | 0 | 35 | 2 | 1 | 2 | undecided |  | not read: debug and developer functions |
-| Video | 34 | 0 | 34 | 8 | 3 | 4 | partial | ui/video.rs, native/video.cpp; #94 | the game's Bink movies decoded by FFmpeg (Bink only) and played: the start-up movies, the script command PlayMovie and a cut's movie track |
-| Compiler | 1 | 0 | 0 | 0 | 0 | 0 | **undecided** |  |  |
+| Rendering | 3788 | 42 | 3788 | 3151 | 2990 | 608 | partial | render_path.rs, material.rs, shaders/, frame.rs, grade.rs; #25 #26 #32 | Bevy draws; the game's shader families are ported one by one for the vanilla path, Direct3D 9's plumbing is not needed |
+| Game | 2314 | 91 | 2314 | 2113 | 1565 | 1445 | partial | crates/core; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
+| GUI | 2079 | 17 | 2079 | 1796 | 1541 | 565 | deferred | #19 | the user: UI later; the game's GUI is Scaleform movies driven by these |
+| Messaging | 1940 | 0 | 1940 | 193 | 151 | 27 | partial | crates/core (events, commands); #12 #13 | the engine's messages between its client and server halves are what the scripts' events and commands stand on; Paragon has one world, so only what the messages do is needed |
+| Scripting | 1096 | 0 | 1096 | 856 | 102 | 786 | partial | crates/core; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |
+| Core | 1004 | 0 | 1004 | 536 | 398 | 183 | replaced | Rust and Bevy | threads, memory, strings and containers of the engine's own |
+| Data | 968 | 0 | 968 | 77 | 42 | 27 | partial | DAOLib core | the game's formats, read by DAOLib's core, which Paragon links |
+| Resources | 926 | 15 | 926 | 386 | 284 | 67 | replaced | DAOLib core's index | the archives and the override order, read by core |
+| Physics | 740 | 2 | 740 | 168 | 67 | 62 | partial | ground.rs; native/physx_queries.cpp; #306; #21 (perception) | DAOLib reads the assets; CPU PhysX 5.9.1 supplies queries, BVHs and the default SDK capsule controller; DAO displacement wrapper and optional Rust comparison controller remain |
+| World | 708 | 38 | 708 | 386 | 205 | 265 | partial | level.rs, area.rs, transition.rs; #18 | areas, rooms, objects and their transitions |
+| Animation | 600 | 19 | 600 | 341 | 255 | 210 | partial | anim.rs, level.rs; #33 | clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet |
+| GameModes | 549 | 7 | 549 | 426 | 333 | 246 | partial | scripting.rs, dialogue.rs | explore, combat, conversation and cutscene modes as the scripts set them |
+| AI | 438 | 9 | 438 | 353 | 176 | 239 | partial | crates/core; #21 | the AI is mostly scripts; what the engine adds is to read |
+| Online | 420 | 17 | 420 | 206 | 195 | 14 | not needed |  | EA's online services (DLC store, accounts, telemetry); Paragon reads the player's installed content |
+| Conversation | 391 | 20 | 391 | 390 | 374 | 238 | partial | dialogue.rs; #15 #29 | conversations played from the .dlg; line cuts and stage cameras not yet |
+| Audio | 387 | 20 | 387 | 331 | 165 | 123 | partial | audio/; #30; DAOLib #191 #192 | the banks (.fsb) and projects (.fev) read by core, played in Rust: music, ambience, creature and effect sounds, voice, ducking, occlusion |
+| App | 335 | 23 | 335 | 166 | 91 | 93 | replaced | Bevy's App | the application's loop, window and options |
+| Network | 205 | 2 | 205 | 40 | 39 | 0 | undecided |  | not read: multiplayer remnants or the client/server link |
+| Input | 199 | 19 | 199 | 161 | 87 | 76 | partial | camera.rs, walk.rs, interact.rs | clicks, the explore camera's keys and wheel |
+| Camera | 137 | 5 | 137 | 95 | 16 | 97 | done | camera.rs | the explore camera as lib-agent-2 read it, matched in framing against the game |
+| Save | 134 | 1 | 134 | 82 | 64 | 50 | partial | save/; #20 | vanilla's saves loaded (savegame.rs); Paragon's own saved and loaded (saving.rs, JSON) until a .das round trip loses nothing |
+| unknown | 49 | 0 | 41 | 31 | 27 | 7 | to sort |  | placed by nothing without guessing (addr-lib-agent) |
+| Tools | 35 | 0 | 35 | 2 | 1 | 3 | undecided |  | not read: debug and developer functions |
+| Video | 34 | 0 | 34 | 10 | 3 | 7 | partial | ui/video.rs, native/video.cpp; #94 | the game's Bink movies decoded by FFmpeg (Bink only) and played: the start-up movies, the script command PlayMovie and a cut's movie track |
+| Compiler | 2 | 0 | 1 | 1 | 1 | 0 | **undecided** |  |  |
 
 ## Libraries the game's data depends on
 
 | Subsystem | Functions | Leads | Named | Read | Reconciled | Ported | Decision | Where | Why |
 |---|---:|---:|---:|---:|---:|---:|---|---|---|
-| ThirdParty:Scaleform | 4649 | 0 | 216 | 68 | 53 | 1 | needed | #19 | the whole interface is Flash (AS2) movies: Ruffle with shims for the GFx extensions they call, or a native UI with the movies as reference |
-| ThirdParty:Fesl | 1210 | 0 | 1 | 5 | 0 | 0 | not needed |  | EA's online service library, its servers gone; only the local DLC entitlement matters, and Paragon reads installed content |
-| ThirdParty:PhysX | 1110 | 0 | 335 | 20 | 18 | 1 | partial | native/physx.cmake; native/physx_queries.cpp; #306 | the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 queries, BVHs and SDK character controller; DAOLib retains asset decoding; gameplay dynamics are not simulated yet |
-| ThirdParty:FaceFX | 605 | 0 | 34 | 15 | 9 | 1 | needed | #33 | lip-sync and faces from the game's .fxa/.fxe: a parser and Paragon's own curve evaluation, no open runtime |
+| ThirdParty:Scaleform | 4650 | 0 | 227 | 81 | 53 | 17 | needed | #19 | the whole interface is Flash (AS2) movies: Ruffle with shims for the GFx extensions they call, or a native UI with the movies as reference |
+| ThirdParty:Fesl | 1210 | 0 | 1 | 6 | 0 | 0 | not needed |  | EA's online service library, its servers gone; only the local DLC entitlement matters, and Paragon reads installed content |
+| ThirdParty:PhysX | 1108 | 0 | 333 | 18 | 16 | 0 | partial | native/physx.cmake; native/physx_queries.cpp; #306 | the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 queries, BVHs and SDK character controller; DAOLib retains asset decoding; gameplay dynamics are not simulated yet |
+| ThirdParty:FaceFX | 605 | 0 | 34 | 15 | 9 | 4 | needed | #33 | lip-sync and faces from the game's .fxa/.fxe: a parser and Paragon's own curve evaluation, no open runtime |
 | ThirdParty:libjpeg | 293 | 0 | 0 | 0 | 0 | 0 | replaced | DAOLib core and Rust crates | JPEG images in the game's data |
 | ThirdParty:DirtySDK | 267 | 0 | 0 | 0 | 0 | 0 | not needed |  | EA's networking library, for the online services |
-| ThirdParty:expat | 257 | 0 | 257 | 0 | 0 | 0 | **undecided** |  |  |
+| ThirdParty:expat | 257 | 0 | 257 | 0 | 0 | 1 | **undecided** |  |  |
 | ThirdParty:TinyXML | 104 | 0 | 22 | 22 | 22 | 0 | replaced | DAOLib core | the game's XML files (materials, effects, physics) |
 | ThirdParty:zlib | 50 | 0 | 10 | 10 | 10 | 0 | replaced | DAOLib core and Rust crates | compressed data in the game's formats |
 | ThirdParty:SpeedTree | 2 | 0 | 0 | 0 | 0 | 0 | needed | #31 | trees and grass: the player's x86 speedtreert.dll called once per .spt by a baker, the meshes cached |
 
 ## Nothing to decide
 
-8100 functions: Compiler:AtexitDtors 858, Compiler:DynamicInit 711, Compiler:EHFunclets 1134, Linker:ImportThunk 221, ThirdParty:AMDMultiGPU 5, ThirdParty:ATL 6, ThirdParty:CRT 947, ThirdParty:LogitechLCD 173, ThirdParty:NVAPI 8, ThirdParty:STL 4037.
+6973 functions: Compiler:AtexitDtors 841, Compiler:DynamicInit 711, Compiler:EHFunclets 129, Linker:ImportThunk 221, ThirdParty:AMDMultiGPU 5, ThirdParty:ATL 6, ThirdParty:CRT 949, ThirdParty:LogitechLCD 173, ThirdParty:NVAPI 8, ThirdParty:STL 3930.
