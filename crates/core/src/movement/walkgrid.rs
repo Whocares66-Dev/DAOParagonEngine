@@ -7092,6 +7092,52 @@ pub(crate) mod tests {
         assert_eq!(g.map_abstraction_cost(from, to, OFF_LEVEL, false, m), 5.0);
     }
 
+    /// [`first_cost_grid`]'s level (2 by 2 blocks) with every block's entrances taken away but `one`'s, which keeps one.
+    fn one_entrance_in(one: u32) -> WalkGrid {
+        let mut g = first_cost_grid();
+        let mut level = g.levels[0].clone();
+        for (b, entrances) in level.blocks.iter_mut().enumerate() {
+            entrances.truncate(usize::from(b as u32 == one));
+        }
+        g.levels = Arc::new(vec![level]);
+        g
+    }
+
+    /// The cost of a 4-cell straight step onto `block`: 4 where its `EntranceCount` (0x00A49CC0) is 1, 5 otherwise
+    /// (`MapAbstractionSearchEnvironment::Cost` 0x00A457E0, the caller that reads it, at 0x00A458D0).
+    fn cost_onto(g: &WalkGrid, block: u32) -> f32 {
+        g.map_abstraction_cost((2, 0), (2, 4), block, false, narrow_mover(g))
+    }
+
+    /// 0x00A49CC6-0x00A49CCA: a negative block (the block word -1) is -1, no count, and costs the 1 more.
+    #[test]
+    fn entrance_count_0x00a49cc0_negative_block_has_none() {
+        let g = one_entrance_in(0);
+        assert_eq!(cost_onto(&g, 0), 4.0);
+        assert_eq!(cost_onto(&g, -1i32 as u32), 5.0);
+    }
+
+    /// 0x00A49CCC-0x00A49CD5: the last block, columns * rows - 1, answers its count; columns * rows is off the level.
+    #[test]
+    fn entrance_count_0x00a49cc0_block_at_columns_times_rows_has_none() {
+        let g = one_entrance_in(3);
+        assert_eq!(cost_onto(&g, 3), 4.0);
+        assert_eq!(cost_onto(&g, 4), 5.0);
+    }
+
+    /// 0x00A49CF2: a block on the level answers its own count, the blocks row by row; a count of none is other than 1.
+    #[test]
+    fn entrance_count_0x00a49cc0_answers_the_blocks_own_count() {
+        // Block 2: the second row's first column of a level 2 blocks wide.
+        let g = one_entrance_in(2);
+        assert_eq!(cost_onto(&g, 2), 4.0);
+        for empty in [0, 1, 3] {
+            assert_eq!(cost_onto(&g, empty), 5.0, "block {empty} has no entrances");
+        }
+        // Two entrances are other than 1 as well.
+        assert_eq!(cost_onto(&first_cost_grid(), TWO_ENTRANCES), 5.0);
+    }
+
     /// 0x00A457E0: a placeable counter on the cell stepped onto adds twice the block cells (0x00A458F0-0x00A4590C).
     #[test]
     fn map_abstraction_cost_0x00a457e0_a_placeable_counter_adds_twice_the_block_cells() {
