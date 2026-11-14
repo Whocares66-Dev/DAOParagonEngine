@@ -1656,6 +1656,103 @@ mod tests {
         assert_eq!(list_tactic_items(&party_items, &format!("x {TARGET_ENEMY}")), vec![20]);
     }
 
+    /// `PartyTactics::ListItems` (0x007AF6C0) over these items with abi_base answered by `ability`.
+    fn list_items(ability: &dyn Fn(i32) -> AbilityColumns, party_items: &[(u32, i32)], target: i32) -> Vec<i32> {
+        let tables = Tables::default();
+        Lists {
+            ability,
+            tables: &tables,
+            members: &[],
+            pool: &[],
+            hero: 0,
+            party_items,
+        }
+        .items(target)
+    }
+
+    /// 0x007AF6C0 walks the inventory from index 0 up and pushes each fitting item's id (+0x4) in that order.
+    #[test]
+    fn party_tactics_list_items_lists_the_fitting_ids_in_the_inventory_order() {
+        let ability = |_: i32| -> AbilityColumns { (4, 7, 0, 1, 0) };
+        assert_eq!(
+            list_items(&ability, &[(30, 5), (10, 6), (20, 7)], TARGET_ENEMY),
+            vec![30, 10, 20]
+        );
+    }
+
+    /// 0x007AF790: an item whose ability is 0 is skipped before ABI_base is read, even where a row 0 would fit.
+    #[test]
+    fn party_tactics_list_items_skips_an_item_with_no_ability() {
+        let ability = |_: i32| -> AbilityColumns { (4, 7, 0, 1, 0) };
+        assert_eq!(list_items(&ability, &[(10, 0), (20, 5)], TARGET_SELF), vec![20]);
+    }
+
+    /// 0x007AF7BE: ShowInTactics (0x50A30845) must be nonzero; an ability with no row reads it 0.
+    #[test]
+    fn party_tactics_list_items_needs_show_in_tactics() {
+        let ability = |a| match a {
+            5 => (4, 7, 0, 1, 0),
+            6 => (4, 7, 0, 0, 0),
+            _ => (0, 0, 0, 0, 0),
+        };
+        assert_eq!(
+            list_items(&ability, &[(10, 6), (20, 5), (30, 9)], TARGET_ENEMY),
+            vec![20]
+        );
+    }
+
+    /// 0x007AF7CD: TargetType (0x0F642429) must have the target type's bit; other bits do not stand in for it.
+    #[test]
+    fn party_tactics_list_items_needs_the_target_types_bit() {
+        let ability = |a| match a {
+            5 => (4, BIT_OTHER | BIT_ENEMY, 0, 1, 0),
+            _ => (0, 0, 0, 0, 0),
+        };
+        assert!(list_items(&ability, &[(10, 5)], TARGET_SELF).is_empty());
+        assert_eq!(list_items(&ability, &[(10, 5)], TARGET_ENEMY), vec![10]);
+        assert_eq!(list_items(&ability, &[(10, 5)], 2), vec![10]);
+    }
+
+    /// An empty inventory, or one with nothing fitting, lists nothing; the existence test (null vector) answers false,
+    /// so `ListCommands` (0x007AFE80) does not offer a UseItem command.
+    #[test]
+    fn party_tactics_list_items_with_nothing_fitting_is_empty_and_no_use_item_is_offered() {
+        let ability = |a| match a {
+            5 => (4, BIT_ENEMY, 0, 1, 0),
+            _ => (0, 0, 0, 0, 0),
+        };
+        assert!(list_items(&ability, &[], TARGET_ENEMY).is_empty());
+        assert!(list_items(&ability, &[(10, 5)], TARGET_SELF).is_empty());
+        let mut tables = Tables::default();
+        tables.targets.push(Row {
+            id: TARGET_ENEMY,
+            mask: 4,
+            ..Row::default()
+        });
+        tables.commands.push(Row {
+            id: 7,
+            follower_ai: 1,
+            mask: 4,
+            use_type: 4,
+            use_item: true,
+            ..Row::default()
+        });
+        let offered = |party_items: &[(u32, i32)]| {
+            Lists {
+                ability: &ability,
+                tables: &tables,
+                members: &[],
+                pool: &[],
+                hero: 0,
+                party_items,
+            }
+            .actions(0, TARGET_ENEMY, 0)
+        };
+        assert!(offered(&[]).is_empty());
+        assert!(offered(&[(10, 0)]).is_empty());
+        assert_eq!(offered(&[(10, 0), (11, 5)]), vec![7]);
+    }
+
     /// The hero (1) and three followers (7, 8 and the highest long), with target types Enemy (one row, mask 4) and a
     /// per-follower one (4, mask 2), each with an action (a command of UseType 0 valid for both).
     const TARGETS_HERO: u32 = 1;

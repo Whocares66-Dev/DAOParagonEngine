@@ -2135,6 +2135,56 @@ fn set_tactic_entry_validity() {
     assert_eq!(set(&mut w, 1, 10, 7, -1), 0);
 }
 
+/// [`TacticRows`] with an abi_base row 0 that fits an enemy target as row 60 does.
+struct TacticRowsWithRowZero;
+
+impl crate::world::game::Data for TacticRowsWithRowZero {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        let row = if table == 1 && row == 0 { 60 } else { row };
+        crate::world::game::Data::m2da_int(&TacticRows, table, column, row, file)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `PartyTactics::ListItems` (0x007AF6C0) skips an item whose ability is 0 before ABI_base is read (0x007AF790), so
+/// the validity test refuses Use Item for it even where a row 0 would fit; ability 60 fits.
+#[test]
+fn party_tactics_list_items_skips_an_item_with_no_ability_in_the_validity_test() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
+    let set = |w: &mut World| {
+        w.get_mut(c).unwrap().creature.tactics.remove(&1);
+        let args = [O(c), I(1), I(1), I(3), I(10), I(7), I(-1)];
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_TACTIC_ENTRY,
+            args: 7,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&TacticRowsWithRowZero);
+        machine.run(&script, &mut f).unwrap();
+        w.get(c).unwrap().creature.tactics.get(&1).map_or(0, |t| t.command)
+    };
+    let party = w.party();
+    let i = item(&mut w, c, true);
+    w.get_mut(c).unwrap().inventory.retain(|&x| x != i);
+    w.get_mut(party).unwrap().inventory.push(i);
+    w.get_mut(i).unwrap().item.as_mut().unwrap().ability = 0;
+    assert_eq!(set(&mut w), 0);
+    w.get_mut(i).unwrap().item.as_mut().unwrap().ability = 60;
+    assert_eq!(set(&mut w), 7);
+}
+
 fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let area = world.get(holder).unwrap().area;
     let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);

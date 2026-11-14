@@ -310,8 +310,9 @@ impl Functions<'_> {
             // UseItem set: the item list decides (the jump at 0x007AFFC4).
             4 if int(141, "UseItem", command) != 0 => {
                 // 0x007AF6C0 (`PartyTactics::ListItems`): the party inventory's items (the party's ItemLocation at +0x20C, `ItemLocation::AppendItemsTo`:
-                // the backpack; a worn item is in its creature's own location, Party.md) whose ability (item +0x660) shows in tactics and has the target type's
-                // bit (0x007AC000: Self 1, Enemy 4, any other 2) in its TargetType.
+                // the backpack; a worn item is in its creature's own location, Party.md) whose ability (item +0x660; 0, none, skips the item at
+                // 0x007AF790 before ABI_base is read) shows in tactics and has the target type's bit (0x007AC000: Self 1, Enemy 4, any other 2)
+                // in its TargetType.
                 let bit = match target {
                     1 => 1,
                     3 => 4,
@@ -319,7 +320,9 @@ impl Functions<'_> {
                 };
                 self.world.backpack(self.world.party()).iter().any(|&i| {
                     self.world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| {
-                        ability(i.ability, "ShowIntactics") != 0 && ability(i.ability, "TargetType") & bit != 0
+                        i.ability != 0
+                            && ability(i.ability, "ShowIntactics") != 0
+                            && ability(i.ability, "TargetType") & bit != 0
                     })
                 })
             }
