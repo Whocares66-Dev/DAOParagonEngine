@@ -2579,6 +2579,19 @@ mod tests {
         m
     }
 
+    /// `~CCCreature` (0x006BAFE0) runs `CCParty::Remove(id, 1)`, which works the tracking out again without the member
+    /// (0x00637990): the destroyed member's rank no longer counts, at once.
+    #[test]
+    fn creature_destructor_0x006bafe0_works_the_tracking_out_again_without_the_member() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
+        let m = member(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
+        refresh_survival(&mut w, Some(&Tables));
+        assert_eq!(survival(&w).rank, 3);
+        w.destroy(m);
+        assert_eq!(survival(&w).rank, 1);
+    }
+
     /// The best rank is the highest of 100051 to 100054 over the living members (100054 tested first, 0x00631FD0).
     #[test]
     fn the_rank_is_the_highest_survival_rank_among_the_members() {

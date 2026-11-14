@@ -59,6 +59,12 @@ impl Decays {
         let total = self.total_ms as i32;
         (had || total != TOTAL_MS as i32).then_some(total)
     }
+
+    /// A creature destroyed leaves the pending list (`~CCCreature` 0x006BAFE0: `VectorRemoveValue` 0x004E9640 at
+    /// 0x006BB15D, every copy of its id erased).
+    pub(crate) fn forget(&mut self, creature: u32) {
+        self.pending.retain(|&p| p != creature);
+    }
 }
 
 /// One creature's decay: what the host reads to draw the fade.
@@ -207,18 +213,8 @@ fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
 /// An object off the list and not updated (a pooled creature inactive in its pool, faded out) does not decay at all. This is
 /// the client pass's half, once a frame before the creatures' updates: every creature on the list with its client time.
 pub fn decay_corpses_shown(f: &mut Functions<'_>, seconds: f32) {
-    // An object destroyed (a corpse's end, an area let go) leaves the engine's list with its destructor: ids of objects
-    // that are gone must not count toward the limit, or every corpse made after an area change is cut to delay 0 at once
-    // (a sync-dying ogre of the tower's top was destroyed before its DEATH, which lights the beacon).
-    let world = &*f.world;
-    let stale: Vec<u32> = world
-        .decay
-        .pending
-        .iter()
-        .copied()
-        .filter(|&p| world.get(p).is_none())
-        .collect();
-    f.world.decay.pending.retain(|p| !stale.contains(p));
+    // An object destroyed (a corpse's end, an area let go) has left the list with its destructor (`Decays::forget`), so no
+    // id of one gone counts toward the limit.
     let ids: Vec<u32> = f
         .world
         .ids()
@@ -405,6 +401,18 @@ mod tests {
         // Only the fresh corpse waits; it is not cut to delay 0 and nothing is queued for its destroy.
         assert_eq!(w.decay.pending, [fresh]);
         assert!(!w.get(fresh).unwrap().creature.decay.delay_set);
+    }
+
+    /// `~CCCreature` (0x006BAFE0) takes the creature off the pending list as it goes (`VectorRemoveValue` on 0x00C3552C,
+    /// 0x006BB15D), before any update; the others keep their places.
+    #[test]
+    fn creature_destructor_0x006bafe0_takes_the_corpse_off_the_pending_list() {
+        let mut w = World::default();
+        let all: Vec<u32> = (0..3).map(|_| corpse(&mut w, 0)).collect();
+        run(&mut w, 1.0, 1);
+        assert_eq!(w.decay.pending, all, "fixture: all pending");
+        w.destroy(all[1]);
+        assert_eq!(w.decay.pending, [all[0], all[2]]);
     }
 
     #[test]

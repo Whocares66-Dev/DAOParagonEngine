@@ -1912,6 +1912,48 @@ fn a_creature_destroyed_takes_its_body_bag() {
     assert!(world.get(bag).is_none());
 }
 
+/// `~CCCreature` (0x006BAFE0) runs `RemoveFromArea` (0x006B6E60, CALL 0x006BB143) only where `CCObject::GetArea`
+/// (0x00695CD0) finds an area (0x006BB13F): the creature in one has its path cleared (0x006B6E93), one in none does not.
+#[test]
+fn creature_destructor_0x006bafe0_takes_a_creature_out_of_its_area() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let placed = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let loose = world.add(ObjectType::Creature, "d", "d", world.module(), Vec3::ZERO);
+    world.path_clears.clear();
+    world.destroy(placed);
+    world.destroy(loose);
+    assert_eq!(world.path_clears, [placed]);
+}
+
+/// `~CCCreature` (0x006BAFE0) deletes its inventory (+0xBF0, 0x006BB28F) and equipment (+0xBE0, 0x006BB25F): the items it
+/// holds go with it.
+#[test]
+fn creature_destructor_0x006bafe0_destroys_the_items_it_holds() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let item = world.add(ObjectType::Item, "i", "i", c, Vec3::ZERO);
+    world.get_mut(c).unwrap().inventory.push(item);
+    world.destroy(c);
+    assert!(world.get(item).is_none());
+}
+
+/// `~CCCreature` (0x006BAFE0) ends the creature's barks (`CAmbientDialogManager::Clear(id, 0, 1)`, 0x006BB0F8) and
+/// removes its visual effects (`RemoveEffectsOfObject`, 0x006BB37C), each asked once.
+#[test]
+fn creature_destructor_0x006bafe0_ends_its_barks_and_effects() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.bark_clears.clear();
+    world.vfx_removals.clear();
+    world.destroy(c);
+    let clear = crate::conversation::BarkClear::of(c, true);
+    assert_eq!(world.bark_clears.iter().filter(|b| **b == clear).count(), 1);
+    assert_eq!(world.vfx_removals.iter().filter(|&&v| v == c).count(), 1);
+}
+
 /// SetTag and GetObjectByTag (objects.md): an empty tag and an area refused, "player" kept by
 /// the hero alone; the tag compared exactly, cut at 64; the latest tagged first.
 #[test]

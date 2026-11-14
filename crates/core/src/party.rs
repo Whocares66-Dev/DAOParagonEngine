@@ -1402,6 +1402,59 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
     update_ai_level(world, o);
 }
 
+/// A creature's destructor (`CCCreature::~CCCreature` 0x006BAFE0) takes it out of the party while there is one (the
+/// player app+0xD0 and its party +0x58, 0x006BB103-0x006BB112): `CCParty::Remove(id, 1)` (0x006377E0, CALL 0x006BB120) then
+/// `CCParty::RemoveFromPartyPool(id, 1)` (0x0063B8B0, CALL 0x006BB131). The force (1) skips both refusals, so the active
+/// party's sole member and the hero go too (0x006377FE, 0x0063B8ED).
+///
+/// `Remove`, for a creature in the active list (+0x234, 0x006377F1): it leaves the list (0x00637828), its level-up mark
+/// with it (`SetLevelUp(id, 0)`, 0x0063783A); where it was the controlled creature the active party's first is made the
+/// selection, or none with the list empty (`SetSelection(first, 0, 1)` 0x00637882), else it is taken out of the selection
+/// (0x00637980, as [`left_active_party`]); it is filed under class 1 with no unavailable levels (0x0063791A, 0x00637913), and
+/// the party's tracking is worked out again without it (0x00637990). Its AI level given again (slot 0x154, 0x006378F8) is
+/// taken back by the destructor's own `ClearAILevel` (0x006BB20F), so not given here.
+///
+/// `RemoveFromPartyPool`, for a creature in the pool (+0x244, 0x0063B8CB): it leaves the pool's order (0x0063B92E), its
+/// follower-map entry erased (0x0063B93E) and its party data dropped ([`item_abilities::on_leave_pool`]; `UnregisterAttributes`
+/// 0x00719B70). Its tactics and new backpack (0x006A3710, 0x006A29A0) are the creature's, which goes. Not ported: the party's
+/// hero attribute (+0x1F8) set to -1 where the hero goes (0x0063B983): Paragon's hero is the world's, fixed at its making.
+pub(crate) fn remove_destroyed(world: &mut World, o: u32) {
+    if world.get(world.party()).is_none() {
+        return;
+    }
+    let was_in_pool = in_pool(world, o);
+    if members(world).contains(&o) {
+        let was_controlled = o == controlled(world);
+        world.party_state.joined.retain(|&j| j != o);
+        world.interface.level_up_notices.push((o, false));
+        if was_controlled {
+            let first = members(world).into_iter().find(|&m| m != o).unwrap_or(OBJECT_INVALID);
+            set_selection(world, first, false);
+        } else {
+            world.party_state.selection.retain(|&p| p != o);
+            world.party_state.selection_changed = true;
+        }
+        // Out of the active list is out of the party here (membership is the follower state, [`in_party`]): INVALID, which
+        // the pool's erase below leaves as it is for a creature that goes, so the tracking counts the members left.
+        if let Some(c) = world.get_mut(o) {
+            c.lod_class = crate::world::LOD_CLASS_LEFT;
+            c.unavailable_levels = 0;
+            c.state.insert("follower_state", 0);
+        }
+        crate::combat::perception::refresh_survival(world, None);
+    }
+    if was_in_pool {
+        world.party_state.pooled.retain(|&p| p != o);
+        if let Some(c) = world.get_mut(o) {
+            for key in ["follow_party_leader", "follower_substate", "follower_locked"] {
+                c.state.remove(key);
+            }
+            c.state.insert("follower_state", 0);
+        }
+        item_abilities::on_leave_pool(world, o);
+    }
+}
+
 /// A click's select (Party::Select 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a controllable living creature: `add` false makes
 /// it the selection, so controlled, and sends it ON_SELECT (89, the id its creator and its target, no object); `add`
 /// true (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept.
@@ -1475,8 +1528,9 @@ fn set_controlled(world: &mut World, old: u32) {
 ///
 /// The selection counted and kept is the one read ([`selection`]: the creatures that exist). The exe's two lists hold no
 /// id whose creature is gone: a member destroyed is taken out of them (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`
-/// 0x006377E0), and the observer rebuilds the ids from the creatures (`RebuildSelectionIds` 0x00634260). Paragon's stored
-/// list drops such an id only when read, so it is not counted here and goes as the list is written.
+/// 0x006377E0, [`remove_destroyed`]), and the observer rebuilds the ids from the creatures (`RebuildSelectionIds`
+/// 0x00634260). Paragon's stored list drops the id of a selected creature outside the active party, which `Remove` does not
+/// touch, only when read, so it is not counted here and goes as the list is written.
 ///
 /// Not ported: its answer (AL 1 where it acted, 0x00639E05 and 0x00639E3C, else 0), which no caller reads (0x00639EE0,
 /// 0x006A5F6A, 0x00712D81, 0x007AB4C7); the second list (+0x194, 0x00639E2C), the selection being kept once.
@@ -3279,6 +3333,87 @@ mod tests {
         assert_eq!(members(&w), [hero, a, b]);
         assert_eq!(controlled(&w), hero);
         (w, hero, a, b)
+    }
+
+    /// `~CCCreature` (0x006BAFE0) runs `CCParty::Remove(id, 1)` (CALL 0x006BB120): the controlled member destroyed hands
+    /// control to the active party's first left (`SetSelection` 0x00637882), and it leaves the active list.
+    #[test]
+    fn creature_destructor_0x006bafe0_hands_control_to_the_first_member_left() {
+        let (mut w, hero, a, b) = hero_a_b();
+        set_selection(&mut w, a, false);
+        assert_eq!(controlled(&w), a, "fixture: a controlled");
+        w.destroy(a);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(members(&w), [hero, b]);
+        assert!(!w.party_state.joined.contains(&a));
+    }
+
+    /// 0x006BB114 pushes force 1, which skips `Remove`'s refusal of the active party's sole member (0x006377FE): the sole
+    /// member destroyed leaves the list empty and nobody is controlled (`SetSelection(-1)`, 0x0063787E).
+    #[test]
+    fn creature_destructor_0x006bafe0_removes_the_sole_member_by_force() {
+        let (mut w, _, f) = sole_follower();
+        w.destroy(f);
+        assert!(members(&w).is_empty());
+        assert!(w.party_state.selection.is_empty());
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    /// `Remove` (0x00637980) takes a selected member that is not the controlled one out of the selection list itself
+    /// (not only out of what a read of the selection finds); control stays as it was.
+    #[test]
+    fn creature_destructor_0x006bafe0_takes_a_selected_member_out_of_the_selection() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.party_state.selection = vec![hero, a];
+        w.destroy(a);
+        assert_eq!(w.party_state.selection, [hero]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// `Remove` clears the destroyed member's level-up mark (`Notifications::SetLevelUp(id, 0)`, 0x0063783A).
+    #[test]
+    fn creature_destructor_0x006bafe0_clears_the_members_level_up_mark() {
+        let (mut w, _, a, _) = hero_a_b();
+        w.interface.level_up_notices.clear();
+        w.destroy(a);
+        assert_eq!(w.interface.level_up_notices, [(a, false)]);
+    }
+
+    /// `RemoveFromPartyPool(id, 1)` (CALL 0x006BB131) on a pool member outside the active party: it leaves the pool's order
+    /// and its party data goes (`UnregisterAttributes` 0x00719B70); the active party is not touched and no level-up mark
+    /// is cleared (`Remove` finds it in no active list, 0x006377F8).
+    #[test]
+    fn creature_destructor_0x006bafe0_takes_a_pool_member_out_of_the_pool() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let f = w.add(ObjectType::Creature, "f", "", area, Vec3::ZERO);
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert!(w.party_state.pooled.contains(&f), "fixture: pooled");
+        w.party_state.item_abilities.insert(f, Vec::new());
+        w.interface.auto_level_up.insert(f, 1);
+        w.interface.level_up_notices.clear();
+        w.destroy(f);
+        assert!(!w.party_state.pooled.contains(&f));
+        assert!(!w.party_state.item_abilities.contains_key(&f));
+        assert!(!w.interface.auto_level_up.contains_key(&f));
+        assert_eq!(members(&w), [hero]);
+        assert!(w.interface.level_up_notices.is_empty());
+    }
+
+    /// With no party object (0x006BB109 / 0x006BB110 skip both calls) the party is not touched: the controlled member
+    /// destroyed hands control to nobody, and its level-up mark is left.
+    #[test]
+    fn creature_destructor_0x006bafe0_leaves_the_party_alone_with_no_party_object() {
+        let (mut w, _, a, _) = hero_a_b();
+        set_selection(&mut w, a, false);
+        let party = w.party();
+        w.destroy(party);
+        w.interface.level_up_notices.clear();
+        w.destroy(a);
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert!(w.interface.level_up_notices.is_empty());
     }
 
     /// `CCParty::Remove` 0x006377E0 on a creature not in the active list does nothing and answers true (`006377f8 JZ

@@ -1027,6 +1027,20 @@ mod tests {
         assert_eq!(w.slice.list(2), &[ids[0]]);
     }
 
+    /// `~CCCreature` (0x006BAFE0) clears the creature's AI level (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F):
+    /// it leaves its level's list as it is destroyed, not at the next frame, and the rest keep their order.
+    #[test]
+    fn creature_destructor_0x006bafe0_takes_the_creature_off_its_level_list() {
+        let mut w = crate::world::World::default();
+        let ids = unlevelled(&mut w, 3);
+        for id in &ids {
+            crate::party::set_ai_level(&mut w, *id, 1);
+        }
+        assert_eq!(w.slice.list(1), ids.as_slice(), "fixture: listed");
+        w.destroy(ids[1]);
+        assert_eq!(w.slice.list(1), &[ids[0], ids[2]]);
+    }
+
     /// `VectorRemoveValue` (0x004E9640) is `std::remove` then `erase`: the objects left keep the order they had.
     #[test]
     fn level_list_remove_keeps_the_order_of_the_rest() {
