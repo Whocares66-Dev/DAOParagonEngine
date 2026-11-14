@@ -209,9 +209,20 @@ impl EngineHeap {
         self.sift_up(last);
     }
 
-    /// Replaces an open key's entry by a better one.
+    /// Replaces an open key's entry by a better one and sifts it up from its place, as the fine search's
+    /// `Pathfinding::FineSearch::SiftUpNode` (0x00A55280) does: it scans the list for the node's place (0x00A552BB) and
+    /// sifts up from it (`HeapSiftUp` 0x00A54B80, 0x00A552C8). A key not in the list (unseen or closed) is left alone:
+    /// the scan runs off the end without a sift (0x00A552A1).
     pub fn relax(&mut self, item: HeapItem) {
-        let i = self.at[item.key] as usize;
+        let Some(i) = self
+            .at
+            .get(item.key)
+            .copied()
+            .filter(|&i| i != Self::UNSEEN && i != Self::CLOSED)
+        else {
+            return;
+        };
+        let i = i as usize;
         self.items[i] = item;
         self.sift_up(i);
     }
@@ -594,6 +605,62 @@ mod tests {
         heap.push(fine_node(4, 2, 2));
         heap.push(fine_node(0, 10, 3));
         assert_eq!(pop_order(&mut heap), vec![0, 2, 1, 3]);
+    }
+
+    /// `SiftUpNode` (0x00A55280): an open node deep in the heap is found (0x00A552BB) and, made better than the top, sifted
+    /// up from its place to the top (0x00A552C8): it is the next pop.
+    #[test]
+    fn sift_up_node_0x00a55280_finds_a_node_anywhere_and_raises_it() {
+        let mut heap = EngineHeap::with_keys(0);
+        for (key, h2) in [2, 6, 8, 10, 12, 14, 16].into_iter().enumerate() {
+            heap.push(fine_node(0, h2, key));
+        }
+        heap.relax(fine_node(0, 1, 6));
+        assert_eq!(heap.pop().map(|i| i.key), Some(6));
+        assert_eq!(pop_order(&mut heap), vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    /// `SiftUpNode` (0x00A55280) sifts from the node's own place (0x00A552C5): a node relaxed to tie its parent does not
+    /// pass it, so the shape after the next pop puts the relaxed node first (had it passed, the parent would).
+    #[test]
+    fn sift_up_node_0x00a55280_passes_only_worse_ancestors() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 6, 1));
+        heap.push(fine_node(0, 8, 2));
+        heap.push(fine_node(0, 12, 3));
+        heap.relax(fine_node(0, 6, 3));
+        assert_eq!(pop_order(&mut heap), vec![0, 3, 1, 2]);
+    }
+
+    /// `SiftUpNode` (0x00A55280): a node not in the heap, never pushed or already popped, is not found; the scan runs off
+    /// the end (0x00A552A1) and nothing changes.
+    #[test]
+    fn sift_up_node_0x00a55280_leaves_a_node_not_in_the_heap_alone() {
+        let mut heap = EngineHeap::with_keys(4);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 4, 1));
+        heap.push(fine_node(0, 6, 2));
+        heap.relax(fine_node(0, 0, 3));
+        heap.relax(fine_node(0, 0, 9));
+        assert_eq!(heap.state(3), HeapState::Unseen);
+        assert_eq!(heap.state(9), HeapState::Unseen);
+        assert_eq!(heap.pop().map(|i| i.key), Some(0));
+        heap.relax(fine_node(0, 0, 0));
+        assert_eq!(heap.state(0), HeapState::Closed);
+        assert_eq!(pop_order(&mut heap), vec![1, 2]);
+    }
+
+    /// `SiftUpNode` (0x00A55280): on an empty heap there is nothing to find (0x00A55295, 0x00A552A1).
+    #[test]
+    fn sift_up_node_0x00a55280_does_nothing_on_an_empty_heap() {
+        let mut heap = EngineHeap::with_keys(3);
+        heap.relax(fine_node(0, 2, 1));
+        assert_eq!(heap.state(1), HeapState::Unseen);
+        assert!(heap.pop().is_none());
+        let mut heap = EngineHeap::with_keys(0);
+        heap.relax(fine_node(0, 2, 0));
+        assert!(heap.pop().is_none());
     }
 
     /// `NodeState` (0x00A52470): a node with no record answers unseen (2, 0x00A524BD), whether its key is within the keys
