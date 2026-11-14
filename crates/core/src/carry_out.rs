@@ -1307,6 +1307,53 @@ mod tests {
         }
     }
 
+    /// `SubAction::RemainingMs` (0x007A1AE0, 0x007A1AEF): a timed sub-action has its length less its time index left: a
+    /// swing of 1000 ms with 400 gone resumes with 600 ms.
+    #[test]
+    fn remaining_ms_0x007a1ae0_a_timed_step_has_length_less_time_index_left() {
+        assert_eq!(
+            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 400, 1000))]),
+            Resume::Timed(0.6)
+        );
+        assert_eq!(
+            resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 0, 1500))]),
+            Resume::Timed(1.5)
+        );
+    }
+
+    /// 0x007A1AED `JLE`: a length of 0 is untimed, nothing left whatever its time index.
+    #[test]
+    fn remaining_ms_0x007a1ae0_an_untimed_step_has_nothing_left() {
+        assert_eq!(
+            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 0, 0))]),
+            Resume::Timed(0.0)
+        );
+        assert_eq!(
+            resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 700, 0))]),
+            Resume::Timed(0.0)
+        );
+    }
+
+    /// 0x007A1AED `JLE` is signed: a negative length is untimed too, with nothing left, not a negative length less the
+    /// time index.
+    #[test]
+    fn remaining_ms_0x007a1ae0_a_negative_length_is_untimed() {
+        assert_eq!(
+            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, -500, -100))]),
+            Resume::Timed(0.0)
+        );
+    }
+
+    /// 0x007A1AEF `SUB` with no floor: a time index past the length leaves a negative remainder, which the swing's and the
+    /// conjure's resume floor at 0 themselves; it never wraps into a long wait.
+    #[test]
+    fn remaining_ms_0x007a1ae0_a_time_index_past_the_length_leaves_no_time() {
+        assert_eq!(
+            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 1300, 1000))]),
+            Resume::Timed(0.0)
+        );
+    }
+
     /// The moves set up again (their flag 0 is blanked in the save), the turn keeps its flag and turns on from the
     /// present facing; the move through points keeps its waypoint index.
     #[test]
