@@ -4438,6 +4438,61 @@ mod tests {
         assert_eq!(*l, Location::empty());
     }
 
+    /// The location a GetFollowerWouldBeLocation call keeps, from the value it pushed.
+    fn kept_location(w: &World, got: &[Value]) -> Location {
+        let Value::Engine(crate::vm::value::Engine { id, .. }) = got[0] else {
+            panic!("{got:?}")
+        };
+        let Some(crate::world::EngineData::Location(l)) = w.engine(id) else {
+            panic!("no location")
+        };
+        *l
+    }
+
+    /// `CCParty::GetFollowerFormationPositionForControlled` (0x00632BB0): the follower's slot is taken about the controlled
+    /// creature, `CClientExoApp::GetControlledCreatureId` (0x00632BD6, pushed at 0x00632BE4), not the leader: controlling
+    /// another member moves the answer to its formation.
+    #[test]
+    fn get_follower_formation_position_for_controlled_0x00632bb0_is_about_the_controlled_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
+        w.get_mut(hero).unwrap().area = area;
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::new(10.0, 0.0, 0.0));
+        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
+        let about_hero = crate::party::follow::get_follower_would_be_location(&w, b, hero, None).unwrap();
+        set_selection(&mut w, a, false);
+        assert_eq!(controlled(&w), a);
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(b)]);
+        let l = kept_location(&w, &got);
+        let about_a = crate::party::follow::get_follower_would_be_location(&w, b, a, None).unwrap();
+        assert_eq!((l.area, l.position), (area, about_a));
+        assert_ne!(l.position, about_hero);
+        // The controlled creature itself now answers false (0x00632640's `param_1 != param_2`), the hero does not.
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
+        assert_eq!(kept_location(&w, &got), Location::empty());
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(hero)]);
+        assert_ne!(kept_location(&w, &got), Location::empty());
+    }
+
+    /// `CCParty::GetFollowerFormationPositionForControlled` (0x00632BB0): with nobody controlled the id passed is -1
+    /// (`GetControlledCreatureId` 0x005D5CAE, `OR EAX,-1`), so there is no leader and the answer is the default location.
+    #[test]
+    fn get_follower_formation_position_for_controlled_0x00632bb0_with_nobody_controlled_has_no_leader() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
+        w.get_mut(hero).unwrap().area = area;
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        w.party_state.selection = Vec::new();
+        assert_eq!(controlled(&w), crate::vm::value::OBJECT_INVALID);
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
+        assert_eq!(kept_location(&w, &got), Location::empty());
+    }
+
     #[test]
     fn tactics_rules() {
         let mut w = World::default();
