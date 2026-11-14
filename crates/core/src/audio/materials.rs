@@ -214,10 +214,15 @@ pub fn projectile_hit(data: &dyn Data, material: i32, armour: i32) -> Option<Str
     material_label(data, armour).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
 }
 
-/// A foot down's event (clip event 14): the ground's scuff where the event's text asks for one (`|Scuff`), else the
-/// ground's row under the creature's footstep type.
-pub fn footstep(data: &dyn Data, m: &Materials, surface: i32, scuff: bool) -> Option<String> {
-    if scuff {
+/// The mark in a foot down's text that asks for a scuff (`BuildFootDownSoundKey` 0x006AAAA0 finds the string at
+/// 0x00B0FC1C, case-sensitive, anywhere in the text).
+pub const SCUFF_MARK: &str = "|Scuff";
+
+/// A foot down's event (clip event 14), the key `CCCreature::BuildFootDownSoundKey` (0x006AAAA0) builds: the ground's
+/// scuff where the event's text holds [`SCUFF_MARK`] (the key's +0xC), else the ground's row under the creature's footstep
+/// type (+0x950, the key's +8). `surface` is the row of the ground's sound byte ([`surface_of`], the key's +4).
+pub fn footstep(data: &dyn Data, m: &Materials, surface: i32, text: &str) -> Option<String> {
+    if text.contains(SCUFF_MARK) {
         cell_text(data, "sound_movement_scuffing", surface, "ScuffingSound")
     } else {
         cell_text(data, "sound_movement_footsteps", surface, &m.footstep)
@@ -843,8 +848,8 @@ mod tests {
             .text("sound_vegetation_type", 2, "Unknown", "veg/grass")
             .text("placeable_types", 40, "ClosedToOpened", "door/open");
         let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
-        assert_eq!(footstep(&t, &m, 5, false).as_deref(), Some("fs/large/stone"));
-        assert_eq!(footstep(&t, &m, 5, true).as_deref(), Some("fs/scuff/stone"));
+        assert_eq!(footstep(&t, &m, 5, "").as_deref(), Some("fs/large/stone"));
+        assert_eq!(footstep(&t, &m, 5, SCUFF_MARK).as_deref(), Some("fs/scuff/stone"));
         assert_eq!(foley(&t, &m, " Run ").as_deref(), Some("foley/chain/run"));
         assert_eq!(
             bodyfall(&t, &m, 5),
@@ -854,7 +859,44 @@ mod tests {
         assert_eq!(weapon_action(&t, &m, true, "Swish").as_deref(), Some("fist/swish"));
         assert_eq!(vegetation(&t, &m, 2).as_deref(), Some("veg/grass"));
         assert_eq!(placeable_sound(&t, 40, " ClosedToOpened").as_deref(), Some("door/open"));
-        assert_eq!(footstep(&t, &m, 6, false), None, "a surface the table has no row for");
+        assert_eq!(footstep(&t, &m, 6, ""), None, "a surface the table has no row for");
+    }
+
+    /// `BuildFootDownSoundKey` (0x006AAAA0): the key's scuff flag is `|Scuff` found anywhere in the event's text, case
+    /// and all (0x006AAB33-0x006AAB4A); a scuff reads sound_movement_scuffing by the surface, else sound_movement_footsteps'
+    /// row under the footstep type (+0x950).
+    #[test]
+    fn build_foot_down_sound_key_scuffs_where_the_text_holds_the_mark() {
+        let t = tables()
+            .text("sound_movement_footsteps", 5, "Humanoid_Large", "fs/large/stone")
+            .text("sound_movement_scuffing", 5, "ScuffingSound", "fs/scuff/stone");
+        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
+        assert_eq!(footstep(&t, &m, 5, "Left|Scuff").as_deref(), Some("fs/scuff/stone"));
+        assert_eq!(footstep(&t, &m, 5, "|Scuff|Right").as_deref(), Some("fs/scuff/stone"));
+        assert_eq!(
+            footstep(&t, &m, 5, "Left|scuff").as_deref(),
+            Some("fs/large/stone"),
+            "case-sensitive"
+        );
+        assert_eq!(
+            footstep(&t, &m, 5, "Left Scuff").as_deref(),
+            Some("fs/large/stone"),
+            "the bar is part of it"
+        );
+        assert_eq!(footstep(&t, &m, 5, "Left").as_deref(), Some("fs/large/stone"));
+    }
+
+    /// `GetSurfaceSoundRow` (0x006A0590), the key's surface: the sound byte's low nibble, whatever vegetation is above it.
+    #[test]
+    fn build_foot_down_sound_key_takes_the_surface_from_the_low_nibble() {
+        let t = tables().text("sound_movement_footsteps", 5, "Humanoid_Large", "fs/large/stone");
+        let m = set_sound_materials(&t, &creature(Some(SWORD), CHAIN_MATERIAL, 0xFF));
+        assert_eq!(surface_of(0x05), 5);
+        assert_eq!(surface_of(0xF5), 5);
+        assert_eq!(
+            footstep(&t, &m, surface_of(0x75), "").as_deref(),
+            Some("fs/large/stone")
+        );
     }
 
     /// An impact sounds only for a hand that struck; a cast's event only with `|PlayHit`; the target decides the table.

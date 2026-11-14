@@ -1109,15 +1109,68 @@ mod tests {
         assert!(crate::take_input_group_refreshes(&mut w).is_empty());
     }
 
-    /// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0): no footstep key for the controlled creature of appearance 12 while its
-    /// gait is above 0 (0x006AAB15); any other creature, appearance or a gait of 0 builds it.
+    /// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0): ahead of anything, `ShouldPlayMovementSound` (0x007C4A80, `JZ`
+    /// 0x006AAAE7): a far medium creature in Explore builds no key, whatever it is.
+    #[test]
+    fn build_foot_down_sound_key_needs_should_play_movement_sound_first() {
+        use crate::interface::GameMode::Explore;
+        assert!(!should_play_movement_sound("Medium", 3, Explore));
+        assert!(should_play_movement_sound("Medium", 2, Explore));
+    }
+
+    /// 0x006AAB15: the controlled creature of appearance 12 with its gait above 0 builds no key.
     #[test]
     fn build_foot_down_sound_key_refuses_the_controlled_appearance_12_while_the_gait_is_up() {
-        assert!(!build_foot_down_sound_key(true, 12, 0.1));
-        assert!(build_foot_down_sound_key(true, 12, 0.0));
-        assert!(build_foot_down_sound_key(false, 12, 0.5));
+        assert!(!build_foot_down_sound_key(true, FOOT_DOWN_SILENT_APPEARANCE, 0.1));
+        assert!(!build_foot_down_sound_key(true, FOOT_DOWN_SILENT_APPEARANCE, 1.0));
+    }
+
+    /// 0x006AAB15 not taken for a gait of 0 or below: the key is built.
+    #[test]
+    fn build_foot_down_sound_key_builds_at_a_gait_of_zero_or_below() {
+        assert!(build_foot_down_sound_key(true, FOOT_DOWN_SILENT_APPEARANCE, 0.0));
+        assert!(build_foot_down_sound_key(true, FOOT_DOWN_SILENT_APPEARANCE, -0.5));
+    }
+
+    /// An unordered compare sets C0 and C2: the parity is even and 0x006AAB15's `JNP` is not taken, so a NaN gait builds it.
+    #[test]
+    fn build_foot_down_sound_key_builds_with_a_nan_gait() {
+        assert!(build_foot_down_sound_key(true, FOOT_DOWN_SILENT_APPEARANCE, f32::NAN));
+    }
+
+    /// `JZ` 0x006AAAF6: a creature not controlled builds the key, whatever its appearance or gait.
+    #[test]
+    fn build_foot_down_sound_key_builds_for_one_not_controlled() {
+        assert!(build_foot_down_sound_key(false, FOOT_DOWN_SILENT_APPEARANCE, 0.5));
+        assert!(build_foot_down_sound_key(false, 3, 1.0));
+    }
+
+    /// `JNZ` 0x006AAB06: the controlled creature of another appearance builds the key, whatever its gait.
+    #[test]
+    fn build_foot_down_sound_key_builds_for_another_appearance() {
         assert!(build_foot_down_sound_key(true, 13, 0.5));
-        assert!(build_foot_down_sound_key(true, 12, f32::NAN));
+        assert!(build_foot_down_sound_key(true, 0, 1.0));
+    }
+
+    /// `IsControlled` (0x006A7D30) is the party's controlled creature: a member under control is refused, the hero not
+    /// under control is not.
+    #[test]
+    fn build_foot_down_sound_key_asks_of_the_controlled_creature_not_the_hero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let member = w.add(crate::world::ObjectType::Creature, "m", "m", 1, crate::math::Vec3::ZERO);
+        w.party_state.selection = vec![member];
+        let controlled = crate::party::controlled(&w);
+        assert!(!build_foot_down_sound_key(
+            member == controlled,
+            FOOT_DOWN_SILENT_APPEARANCE,
+            0.5
+        ));
+        assert!(build_foot_down_sound_key(
+            hero == controlled,
+            FOOT_DOWN_SILENT_APPEARANCE,
+            0.5
+        ));
     }
 
     /// `UpdateMovementSoundState` (0x006AD8F0): states 0 and 3 store 0 (0x006AD94A), whatever the gait and the frame.

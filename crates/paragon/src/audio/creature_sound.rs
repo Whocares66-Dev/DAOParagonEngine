@@ -810,9 +810,10 @@ fn clip_sounds(
         match ev.id {
             14 => {
                 // `BuildFootDownSoundKey` (0x006AAAA0) builds no key for the controlled creature of appearance 12 while its
-                // gait is up (0x006AAB15); the sound is not played.
+                // gait is up (0x006AAB15); the sound is not played. `IsControlled` (0x006A7D30) is the party's controlled
+                // creature, not the hero.
                 if !paragon_core::build_foot_down_sound_key(
-                    controlled,
+                    so.0 == paragon_core::controlled(w),
                     w.get(so.0).map_or(0, |o| o.appearance),
                     state.gait,
                 ) {
@@ -822,7 +823,7 @@ fn clip_sounds(
                 if !gap_passed(state.last_foot[foot], now, STEP_GAP_MS) {
                     continue;
                 }
-                let path = sound_tables::footstep(&data, &m, surface, ev.text.contains("|Scuff"));
+                let path = sound_tables::footstep(&data, &m, surface, &ev.text);
                 let walk_run = state.gait;
                 started.borrow_mut().clear();
                 play(path, &[("walk/run", walk_run)], "footstep");
