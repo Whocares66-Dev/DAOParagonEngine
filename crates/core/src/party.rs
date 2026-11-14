@@ -3203,6 +3203,31 @@ mod tests {
         assert!(on_selects(&w).is_empty());
     }
 
+    /// `CCParty::HandleMessage_SelectCharacterMessage` 0x00639F90 is `Select(id, 0)` (0x00639F97 `PUSH 0x0`): the message's
+    /// creature replaces a selection of several, never joins it, and is controlled.
+    #[test]
+    fn select_character_message_0x00639f90_replaces_the_selection() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        select(&mut Functions::new(&mut w), b, false);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// 0x00639F90 takes Select's plain path every time: one ON_SELECT to the message's creature, it the creator and the
+    /// target, even where others were selected with it.
+    #[test]
+    fn select_character_message_0x00639f90_sends_one_on_select() {
+        let (mut w, hero, a, _) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), a, false);
+        assert_eq!(selection(&w), [a]);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        assert_eq!((events[0].creator, events[0].target), (a, a));
+    }
+
     /// 0x00639EBB-0x00639ED7: Shift's count is of the selected creatures. The exe's list holds no id whose creature is gone
     /// (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`; `RebuildSelectionIds` 0x00634260), so an id left in Paragon's stored
     /// list by a destroyed creature is not counted: the one creature selected stays, with no Deselect and no cycle.
