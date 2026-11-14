@@ -1554,6 +1554,66 @@ mod commands_tests {
         ends(&mut w, SUCCESSFUL);
         assert!(w.failed_uses.is_empty());
     }
+
+    /// A wait whose one float tells it apart from the others queued.
+    fn wait(seconds: f32) -> CommandData {
+        CommandData {
+            kind: WAIT,
+            floats: vec![seconds],
+            ..CommandData::default()
+        }
+    }
+
+    /// The floats of the commands still waiting, in their order.
+    fn waiting(w: &World, c: u32) -> Vec<f32> {
+        w.get(c).unwrap().commands.iter().map(|q| q.floats[0]).collect()
+    }
+
+    /// `CCObject::StartNextCommand` (0x0073C7D0): with the queue's count (+0x2D4) at 0 (0x0073C7D3, `JZ 0x0073c802`) nothing is
+    /// popped or started: no command under way, the queue still empty.
+    #[test]
+    fn start_next_command_0x0073c7d0_starts_nothing_with_nothing_waiting() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert!(w.start_next(c).is_none());
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert!(o.commands.is_empty());
+    }
+
+    /// `CCObject::StartNextCommand` (0x0073C7D0): the head of the list at +0x2CC is popped (`PopFront` 0x005671E0 at 0x0073C7E2)
+    /// and started (`Commands::Start` 0x0064A500 at 0x0073C7FD): the first command queued is the one under way, its kind and
+    /// arguments its own.
+    #[test]
+    fn start_next_command_0x0073c7d0_starts_the_first_command_queued() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(c, wait(1.0));
+        w.add_command(c, wait(2.0));
+        let started = w.start_next(c).cloned().expect("the head starts");
+        assert_eq!(started.kind, WAIT);
+        assert_eq!(started.floats, vec![1.0]);
+        let current = w.get(c).unwrap().current.as_ref().expect("under way");
+        assert_eq!((current.kind, current.floats.clone()), (WAIT, vec![1.0]));
+    }
+
+    /// `CCObject::StartNextCommand` (0x0073C7D0) pops one entry only (a single `PopFront`, 0x0073C7E2): the commands behind the
+    /// head stay waiting in their order, and once the head has ended the next start takes the second queued.
+    #[test]
+    fn start_next_command_0x0073c7d0_takes_only_the_head_and_keeps_the_order() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for seconds in [1.0, 2.0, 3.0] {
+            w.add_command(c, wait(seconds));
+        }
+        w.start_next(c);
+        assert_eq!(waiting(&w, c), [2.0, 3.0]);
+        w.complete(c, SUCCESSFUL);
+        w.advance_step();
+        events(&mut w);
+        assert_eq!(w.start_next(c).map(|q| q.floats.clone()), Some(vec![2.0]));
+        assert_eq!(waiting(&w, c), [3.0]);
+    }
 }
 
 /// `CSSubActionHandler::FilterMoveResult` (0x007A3190): which of the move update's answers hold position turns into -8.
