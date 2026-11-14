@@ -4871,6 +4871,71 @@ mod tests {
         assert!(w.party_state.stored_items.is_empty());
     }
 
+    /// `CCObject::FindEventEntry` (0x00697350) finds the target's one record of the type, which holds its listeners in the
+    /// order `RegisterEventListener` (0x0069B270) appended them: every listener of the type, in registration order.
+    #[test]
+    fn find_event_entry_0x00697350_gives_the_types_listeners_in_registration_order() {
+        let mut w = World::default();
+        w.listen(1, 30, 5);
+        w.listen(1, 10, 5);
+        w.listen(1, 20, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![30, 10, 20]);
+    }
+
+    /// No record of the type on the target: the scan runs out and answers null (0x006973A7), so nobody listens.
+    #[test]
+    fn find_event_entry_0x00697350_gives_no_listener_for_a_type_without_a_record() {
+        let mut w = World::default();
+        assert!(w.listeners_of(1, 5).is_empty());
+        w.listen(1, 10, 6);
+        assert!(w.listeners_of(1, 5).is_empty());
+    }
+
+    /// Only the record whose type equals the one asked (0x0069739E) is found: another type's listeners on the same target,
+    /// registered before, between or after, are not among them.
+    #[test]
+    fn find_event_entry_0x00697350_keeps_each_types_listeners_apart() {
+        let mut w = World::default();
+        w.listen(1, 10, 7);
+        w.listen(1, 20, 5);
+        w.listen(1, 30, 3);
+        w.listen(1, 40, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![20, 40]);
+        assert_eq!(w.listeners_of(1, 7), vec![10]);
+        assert_eq!(w.listeners_of(1, 3), vec![30]);
+    }
+
+    /// The records searched are the object's own (ESI+0x29C): another target's listeners of the same type are not found.
+    #[test]
+    fn find_event_entry_0x00697350_reads_only_the_targets_own_records() {
+        let mut w = World::default();
+        w.listen(1, 10, 5);
+        w.listen(2, 20, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![10]);
+        assert_eq!(w.listeners_of(2, 5), vec![20]);
+        assert!(w.listeners_of(3, 5).is_empty());
+    }
+
+    /// `RegisterEventListener` (0x0069B270) appends to the record it finds with no check for the id, so registering twice
+    /// hears twice; `UnregisterEventListener` (0x006983A0) removes every copy from the found record, leaving the other
+    /// listeners in order and other types untouched, and does nothing where no record or no such listener is.
+    #[test]
+    fn find_event_entry_0x00697350_record_found_by_register_and_unregister() {
+        let mut w = World::default();
+        w.listen(1, 10, 5);
+        w.listen(1, 20, 5);
+        w.listen(1, 10, 5);
+        w.listen(1, 10, 6);
+        assert_eq!(w.listeners_of(1, 5), vec![10, 20, 10]);
+        w.unlisten(1, 10, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![20]);
+        assert_eq!(w.listeners_of(1, 6), vec![10]);
+        w.unlisten(1, 10, 9);
+        w.unlisten(1, 99, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![20]);
+        assert_eq!(w.listeners_of(1, 6), vec![10]);
+    }
+
     /// `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with the world timer's frame delta only when it
     /// is above 0 (`FCOM` against 0, `TEST AH, 0x41` / `JNZ` at 0x0064A4D2-0x0064A4DB): the delta itself is handed on, and a
     /// delta of 0, a negative one or a NaN gives no update.
