@@ -844,6 +844,44 @@ mod set_state_tests {
         }
     }
 
+    /// 0x00A6380D: a state equal to the current one leaves the target speed (+0xE4) too, even states 0 and 3, which zero it
+    /// on a change.
+    #[test]
+    fn set_state_0x00a63800_same_state_keeps_the_target_speed() {
+        for s in [Motion::Idle, Motion::Stopping] {
+            let mut w = MovementController::<()> {
+                target_speed: SPEED,
+                ..walker_in(s)
+            };
+            w.set_state(s);
+            assert_eq!(w.target_speed, SPEED, "{s:?} given {s:?}");
+        }
+    }
+
+    /// 0x00A63820: the anim controller is told the new state (`MovementAnimController::SetState` 0x00A69C90, its +0x13C),
+    /// so its update acts on no flags in states 0 and 3 and on the computed ones in 1, 2 and 4 (0x00A6BF09..0x00A6BF22).
+    #[test]
+    fn set_state_0x00a63800_tells_the_anim_controller_the_state() {
+        use crate::movement::{MoveFlags, MoveInput, anim_move_flags};
+        let input = MoveInput {
+            move_direction: Vec3::X,
+            desired_facing: Vec3::X,
+            facing: Vec3::X,
+            ..Default::default()
+        };
+        for (from, to, none) in [
+            (Motion::Idle, Motion::Moving, false),
+            (Motion::Idle, Motion::Turning, false),
+            (Motion::Moving, Motion::Stopping, true),
+            (Motion::Moving, Motion::Idle, true),
+        ] {
+            let mut w = walker_in(from);
+            w.set_state(to);
+            let flags = anim_move_flags(w.motion, &input);
+            assert_eq!(flags == MoveFlags::NONE, none, "{from:?} to {to:?}");
+        }
+    }
+
     /// The constructor's orientation (`CCObject::CCObject`, 0x006999E8) is (0, 1, 0): a facing of 0.
     #[test]
     fn a_new_controller_faces_along_y() {
