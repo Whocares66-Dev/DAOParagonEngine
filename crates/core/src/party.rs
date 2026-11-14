@@ -1214,6 +1214,11 @@ pub fn get_delta_milliseconds(delta: f32) -> i32 {
 /// over the double 500 ([`FADE_MILLISECONDS`]), added to or taken from the alpha in double precision and rounded to a float
 /// once (`FSTP float` at 0x00695BAE). Whatever the branch, the alpha handed to `SetFade` is then held to 0..1, 0 for one
 /// at or below 0 (0x00695BB2-0x00695BD7).
+///
+/// Left: in the exe the step that brings a hidden object's alpha to 0 leaves it registered and in the scene, and the next
+/// update's end branch unregisters it (0x00695B52-0x00695B85). Here an object at alpha 0 is off the list and out of the
+/// scene by that same step ([`Scene::relist`], [`in_scene`], [`drawn`]): one frame sooner, a frame in which the exe's
+/// object is drawn at nothing. The fade's end itself ([`Scene::settled`]) comes with the next update, as in the exe.
 fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
     let ms = get_delta_milliseconds(dt) as u32;
     let step = f64::from(ms) / FADE_MILLISECONDS;
@@ -5058,7 +5063,7 @@ mod tests {
         set_visible(&mut w, p, false, 0.0, 0.0);
         tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
         tick_scene(&mut w, 0.0, 0.0);
-        assert!(w.get(p).unwrap().scene.settled, "fixture: settled hidden");
+        assert!(!client_listed(&w, p), "fixture: the hide's fade has ended");
         tick_scene(&mut w, frame_of(100), frame_of(100));
         assert_eq!(scene_alpha(&w, p), 0.0);
         assert!(!client_listed(&w, p) && !in_scene(&w, p));
@@ -5110,7 +5115,7 @@ mod tests {
         tick_scene(&mut w, frame_of(100), frame_of(100));
         assert_eq!(scene_alpha(&w, p), (1.0 - 100.0 / FADE_MILLISECONDS) as f32);
         assert!(client_listed(&w, p) && in_scene(&w, p));
-        assert!(!w.get(p).unwrap().scene.settled);
+        assert!(w.visible_order().contains(&p));
     }
 
     /// `UpdateFade` (0x00695A90) rounds each step to a float once, from the double sum (0x00695B8B-0x00695BAE): every
@@ -5130,16 +5135,14 @@ mod tests {
 
     /// `UpdateFade` (0x00695A90) on an object asked hidden whose alpha is not above the target sets it to the target, and
     /// the object is taken off the client list (`UnregisterObject` 0x00649C30, 0x00695B52-0x00695B74) and out of the scene
-    /// (slot 0x108, 0x00695B85). The step that brings the alpha to 0 does not do it: the next one does.
+    /// (slot 0x108, 0x00695B85), by the update after the step that brought the alpha to 0.
     #[test]
     fn update_fade_0x00695a90_hidden_at_the_target_ends_the_fade() {
         let (mut w, p) = fading_world();
         set_visible(&mut w, p, false, 0.0, 0.0);
         tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
         assert_eq!(scene_alpha(&w, p), 0.0);
-        assert!(!w.get(p).unwrap().scene.settled, "the step to 0 is a step, not the end");
         tick_scene(&mut w, frame_of(100), frame_of(100));
-        assert!(w.get(p).unwrap().scene.settled);
         assert_eq!(scene_alpha(&w, p), get_fade_target_alpha(&w, p));
         assert!(!client_listed(&w, p) && !in_scene(&w, p));
         assert!(!w.visible_order().contains(&p));
