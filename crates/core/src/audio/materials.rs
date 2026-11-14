@@ -549,6 +549,64 @@ mod tests {
         }
     }
 
+    /// Fixture for `EquipmentVariationTable` (0x00748550): the chest's own worksheet, and the variation the slot holds.
+    const SHEET: i32 = 400;
+    const VARIATION: u8 = 3;
+
+    /// The chest's armour where its base item's worksheet's rows answer 23 and the default worksheet's 24, both at the
+    /// variation and at 0xFF; the materialtypes row alone would give 12.
+    fn armour_by_sheet(t: Cells, base_item: u16, variation: u8) -> i32 {
+        let t = t
+            .int(&SHEET.to_string(), i32::from(VARIATION), "SoundMatType", 23)
+            .int(&SHEET.to_string(), 0xFF, "SoundMatType", 23)
+            .int(
+                &DEFAULT_VARIATION_SHEET.to_string(),
+                i32::from(VARIATION),
+                "SoundMatType",
+                24,
+            )
+            .int(&DEFAULT_VARIATION_SHEET.to_string(), 0xFF, "SoundMatType", 24);
+        let mut o = creature(None, CHAIN_MATERIAL, variation);
+        o.creature.slot_looks.base_item[usize::from(CHEST_APPEARANCE_SLOT)] = base_item;
+        set_sound_materials(&t, &o).armour
+    }
+
+    fn with_sheet() -> Cells {
+        tables().int("bitm_base", i32::from(CHEST), "Variation_Worksheet", SHEET)
+    }
+
+    /// 0x00748567 and 0x007485A9: no variation (0xFF) reads the default worksheet 0x50, though the base item names its own.
+    #[test]
+    fn no_variation_reads_the_default_worksheet() {
+        assert_eq!(armour_by_sheet(with_sheet(), CHEST, 0xFF), 24);
+    }
+
+    /// 0x0074856B and 0x007485A9: no base item (0xFFFF) reads the default worksheet 0x50, whatever the variation.
+    #[test]
+    fn no_base_item_reads_the_default_worksheet() {
+        assert_eq!(armour_by_sheet(with_sheet(), NO_BASE_ITEM, VARIATION), 24);
+    }
+
+    /// 0x00748572 to 0x0074859F: a base item and a variation read the worksheet bitm_base's Variation_Worksheet names.
+    #[test]
+    fn a_base_item_and_variation_read_the_items_worksheet() {
+        assert_eq!(armour_by_sheet(with_sheet(), CHEST, VARIATION), 23);
+    }
+
+    /// 0x0074858F and 0x007485C1: a base item with no Variation_Worksheet cell has no worksheet, not the default one: the
+    /// materialtypes' value stands.
+    #[test]
+    fn a_base_item_without_a_worksheet_reads_no_worksheet() {
+        assert_eq!(armour_by_sheet(tables(), CHEST, VARIATION), 12);
+    }
+
+    /// 0x0074859F: a worksheet number the store has no table for reads nothing: the materialtypes' value stands.
+    #[test]
+    fn a_worksheet_with_no_table_reads_nothing() {
+        let t = tables().int("bitm_base", i32::from(CHEST), "Variation_Worksheet", 999);
+        assert_eq!(armour_by_sheet(t, CHEST, VARIATION), 12);
+    }
+
     /// 0x007485D0 over 0x00748550: the variation's row of the base item's worksheet replaces the armour where above 0; a
     /// slot with no variation reads the default worksheet 0x50.
     #[test]
