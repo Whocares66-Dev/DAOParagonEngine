@@ -986,9 +986,10 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
         .get(owner)
         .map_or_else(Vec::new, |o| o.creature.perceived.clone());
     perceived.sort_unstable();
+    // The walk stops at the owner's own id (0x006AC908 `CMP ESI, EAX; JZ` out of the loop): an id after it is not marked.
     let bodies: Vec<(u32, Vec3, f32)> = perceived
         .into_iter()
-        .filter(|&who| who != owner)
+        .take_while(|&who| who != owner)
         .filter_map(|who| {
             let o = f.world.get(who).filter(|o| o.kind == crate::ObjectType::Creature)?;
             Some((who, o.position, ring_data(f, who).space))
@@ -2777,6 +2778,98 @@ mod tests {
             near(geoms[2].centre, Vec3::new(1.0, 1.0, 0.0)),
             "the unbuilt ring on the position"
         );
+    }
+
+    /// A target at the origin whose ring an attacker from the north has claimed, so `RefreshMeleeRing` keeps it.
+    fn claimed_target(world: &mut World) -> u32 {
+        let target = creature(world, Vec3::new(0.0, 0.0, 0.0));
+        let a = creature(world, Vec3::new(0.0, 5.0, 0.0));
+        spot(world, a, target, &|_| true).unwrap();
+        target
+    }
+
+    fn refresh_open(world: &mut World, owner: u32) {
+        refresh_melee_ring(&mut Functions::new(world), owner, &RingWalls::open());
+    }
+
+    /// 0x006AC51F, CALL 0x006AC54C: a creature whose visible byte (+0x1AC) is clear has its centres made again from where it
+    /// stands; a shown one's are left as they were (the client update's, 0x006BD5F4).
+    #[test]
+    fn refresh_melee_ring_0x006ac510_remakes_the_centres_only_of_a_hidden_creature() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        update_melee_ring_centre(&mut world, target);
+        world.get_mut(target).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        refresh_open(&mut world, target);
+        let centre = |w: &mut World| nearest_usable_ring(&Functions::new(w), target, Vec3::ZERO).unwrap().0;
+        assert!(near(centre(&mut world), Vec3::ZERO), "shown: the centre stays");
+        world.get_mut(target).unwrap().scene = crate::party::Scene::gone();
+        refresh_open(&mut world, target);
+        assert!(
+            near(centre(&mut world), Vec3::new(10.0, 0.0, 0.0)),
+            "hidden: made where it stands"
+        );
+    }
+
+    /// 0x006AC8DE..0x006AC971: the walk over the perceived set (ascending ids) ends at the owner's own id (0x006AC908 JZ
+    /// 0x006AC98B): a body with an id below the owner's is marked, one above it is not.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_the_owners_own_id_ends_the_walk() {
+        let mut world = World::default();
+        let low = creature(&mut world, Vec3::new(1.8, 0.0, 0.0));
+        let target = claimed_target(&mut world);
+        let high = creature(&mut world, Vec3::new(-1.8, 0.0, 0.0));
+        assert!(low < target && target < high);
+        world.get_mut(target).unwrap().creature.perceived = vec![low, target, high];
+        refresh_open(&mut world, target);
+        assert_eq!(creatures_in_ring(&world, target, 0.0, 359.99, false, 0), [low]);
+        // Without its own id in the set, both are walked.
+        world.get_mut(target).unwrap().creature.perceived = vec![low, high];
+        refresh_open(&mut world, target);
+        let mut both = creatures_in_ring(&world, target, 0.0, 359.99, false, 0);
+        both.sort_unstable();
+        assert_eq!(both, [low, high]);
+    }
+
+    /// 0x006AC91E JZ 0x006AC95E: a perceived id that names no creature (a placeable, an id no object has) is passed over and
+    /// the walk goes on to the next.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_skips_an_id_that_is_no_creature() {
+        let mut world = World::default();
+        let area = world.get(world.hero()).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.8, 0.0, 0.0));
+        let target = claimed_target(&mut world);
+        let body = creature(&mut world, Vec3::new(-1.8, 0.0, 0.0));
+        let missing = (1..u32::MAX).find(|id| world.get(*id).is_none()).unwrap();
+        let mut perceived = vec![chest, missing, body];
+        perceived.sort_unstable();
+        world.get_mut(target).unwrap().creature.perceived = perceived.into_iter().filter(|&i| i != target).collect();
+        refresh_open(&mut world, target);
+        assert_eq!(creatures_in_ring(&world, target, 0.0, 359.99, false, 0), [body]);
+    }
+
+    /// 0x006AC920..0x006AC959: a body is marked at its position (+0x120) with its own personal space (slot 0x9C): a wider body
+    /// at the same place covers more of the ring's places.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_marks_a_body_with_its_own_space() {
+        let covered = |row: i32| {
+            let mut world = World::default();
+            let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+            let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+            ask(&mut world, a, target, true).unwrap();
+            let body = of_row(&mut world, row, Vec3::new(1.8, 0.0, 0.0));
+            world.get_mut(target).unwrap().creature.perceived = vec![body];
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&SpotTables);
+            refresh_melee_ring(&mut f, target, &RingWalls::open());
+            world.melee.by_target[&target][0]
+                .body
+                .iter()
+                .filter(|b| **b == body)
+                .count()
+        };
+        let (narrow, wide) = (covered(PLAIN_ROW), covered(WIDE_ROW));
+        assert!(narrow > 0 && wide > narrow, "{narrow} {wide}");
     }
 
     /// The disabled arc is clockwise from the facing, as the places are: the broodmother's (75 to -67) closes
