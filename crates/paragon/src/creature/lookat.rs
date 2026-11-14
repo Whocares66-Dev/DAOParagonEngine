@@ -556,11 +556,18 @@ pub(crate) fn look_at(
             (true, Mode::Returning) => Mode::Returning,
             (true, _) => Mode::Automatic,
         };
-        // An idle twitch queued a twitch for it: the look-at is disabled (`LookAt::Disable` 0x006C9E60 at 0x006AB8D7).
+        // An idle twitch queued a twitch for it, or its animation was paused: the look-at is disabled (`LookAt::Disable`
+        // 0x006C9E60 at 0x006AB8D7, at 0x0069F5AC). Its animation resumed: enabled (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6).
         if let Some(object) = object
             && world.0.look_at_disabled.contains(&object)
         {
             look.aim.disable();
+        }
+        if let Some(object) = object
+            && world.0.look_at_enabled.contains(&object)
+        {
+            let look = &mut *look;
+            look.aim.enable(&mut look.parts);
         }
         if let Some(object) = object {
             for &(_, enabled) in world.0.look_at_asked.iter().filter(|(who, _)| *who == object) {
@@ -766,6 +773,7 @@ pub(crate) fn look_at(
     asked.0.walk_drops.clear();
     asked.0.look_at_asked.clear();
     asked.0.look_at_disabled.clear();
+    asked.0.look_at_enabled.clear();
     asked.0.look_resumes.clear();
 }
 

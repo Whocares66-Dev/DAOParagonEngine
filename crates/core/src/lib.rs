@@ -370,8 +370,9 @@ pub use world::creature::{
 };
 pub use world::creature::{
     appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
-    has_paralyze_effect, has_poison_effect, holder_emits, refresh_shown_in_room, resume_after_cutscene, set_class_rank,
-    set_is_statue, set_shown_in_room, shown_in_its_room, shown_in_room, suspend_for_cutscene, within_camera_range,
+    has_paralyze_effect, has_poison_effect, holder_emits, refresh_shown_in_room, resume_after_cutscene,
+    set_animation_paused, set_class_rank, set_is_statue, set_shown_in_room, shown_in_its_room, shown_in_room,
+    suspend_for_cutscene, within_camera_range,
 };
 pub use world::destroy;
 pub use world::doors;

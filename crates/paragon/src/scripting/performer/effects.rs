@@ -238,6 +238,7 @@ pub(in crate::scripting) fn effect_poses(
         if world.0.creature_dead(object.0) {
             if performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE) {
                 player.resume_all();
+                paragon_core::set_animation_paused(&mut world.0, object.0, false); // 0x0069F590
             }
             continue;
         }
@@ -248,6 +249,7 @@ pub(in crate::scripting) fn effect_poses(
         if !executing {
             if performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE) {
                 player.resume_all();
+                paragon_core::set_animation_paused(&mut world.0, object.0, false); // 0x0069F590
             }
             continue;
         }
@@ -350,6 +352,7 @@ pub(in crate::scripting) fn effect_poses(
                     paragon_core::effect_start_row(&world.0, object.0, &data, transitions.row()).unwrap_or(animation);
                 if shown.is_some_and(|p| p.0 == EFFECT_PARALYZE) {
                     player.resume_all();
+                    paragon_core::set_animation_paused(&mut world.0, object.0, false); // 0x0069F590
                 }
                 // The cast record (#262). Every command's end resets it (`Commands::EndShared` 0x00746900, `World::
                 // end_shared_creature`), the command under way's that the 32 clears among them, so a pose begun from none
@@ -395,7 +398,7 @@ pub(in crate::scripting) fn effect_poses(
                     player.pause_all();
                     // SetAnimationPaused also disables the look-at (`LookAt::Disable` 0x006C9E60 from 0x0069F590): its mode goes
                     // to returning, and the creature's look-at byte (+0x76C, SetLookAtEnabled's) is left as it was.
-                    world.0.look_at_disabled.push(object.0);
+                    paragon_core::set_animation_paused(&mut world.0, object.0, true);
                     performer.pose = Some(Pose {
                         kind,
                         row: 0,
@@ -510,6 +513,7 @@ pub(in crate::scripting) fn effect_poses(
                 if kind == EFFECT_PARALYZE {
                     // Slot 0x4C(0), the animation resumed (0x007AB62D); the 32 ends on the next tick (`end_execute_effect`).
                     player.resume_all();
+                    paragon_core::set_animation_paused(&mut world.0, object.0, false); // 0x0069F590
                     performer.pose = None;
                     continue;
                 }

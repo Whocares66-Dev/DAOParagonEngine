@@ -1741,12 +1741,17 @@ pub struct World {
     /// What scripts and effects asked of a creature's look-at since the host last looked (object, enabled): SetLookAtEnabled
     /// (805: case 0x325 of `ScriptCommand::SetObjectProperty` 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50, which
     /// stores the byte +0x76C that `UpdateLookAt` 0x0069EAF0 tests, after a `ResetToNeutral` when it turns an enabled one off);
-    /// drained by the look-at. A paralysis does not come here: `SetAnimationPaused` 0x0069F590 calls `LookAt::Disable`
-    /// 0x006C9E60, [`World::look_at_disabled`].
+    /// drained by the look-at. A pause does not come here: `SetAnimationPaused` 0x0069F590 calls `LookAt::Disable`
+    /// 0x006C9E60 and `LookAt::Enable` 0x006CAB00 ([`crate::world::creature::set_animation_paused`]).
     pub look_at_asked: Vec<(u32, bool)>,
-    /// The creatures whose look-at an idle twitch queued a twitch for this frame (`LookAt::Disable` 0x006C9E60, called at 0x006AB8D7
-    /// by `UpdateIdleTwitch`): the host disables their look-at ([`crate::animation::look_at::Aim::disable`]).
+    /// The creatures whose look-at was disabled this frame (`LookAt::Disable` 0x006C9E60): an idle twitch queued a twitch for it
+    /// (called at 0x006AB8D7 by `UpdateIdleTwitch`) or its animation was paused (`CCCreature::SetAnimationPaused` 0x0069F590, at
+    /// 0x0069F5AC). The host disables their look-at ([`crate::animation::look_at::Aim::disable`]).
     pub look_at_disabled: Vec<u32>,
+    /// The creatures whose look-at was enabled this frame by the resume of their animation (`LookAt::Enable` 0x006CAB00, called
+    /// at 0x0069F5B6 by `CCCreature::SetAnimationPaused` 0x0069F590): the host enables it
+    /// ([`crate::animation::look_at::Aim::enable`]).
+    pub look_at_enabled: Vec<u32>,
     /// The creatures a play call has just resumed the look-at of (`CCObject::Play`'s slot 0x114, `CCCreature::ClearByte_0x250`
     /// 0x006A53D0, then `ResumeLookAt` 0x006A0040), drained by the look-at.
     pub look_resumes: Vec<u32>,
@@ -1925,6 +1930,7 @@ impl Default for World {
             twitch_resets: Vec::new(),
             look_at_asked: Vec::new(),
             look_at_disabled: Vec::new(),
+            look_at_enabled: Vec::new(),
             look_resumes: Vec::new(),
             idle_plays: Vec::new(),
             statues: Vec::new(),
