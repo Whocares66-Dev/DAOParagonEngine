@@ -707,9 +707,7 @@ impl crate::vm::functions::Functions<'_> {
     /// current).
     pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
         // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
-        if let Some(o) = self.world.get_mut(creature) {
-            o.restore_lod_state();
-        }
+        self.world.restore_lod_state(creature);
         let o = self
             .world
             .get(creature)

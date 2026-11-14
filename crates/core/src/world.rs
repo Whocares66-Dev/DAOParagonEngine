@@ -873,12 +873,16 @@ impl Object {
         self.saved_model_level = model_level;
     }
 
-    /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the kept levels set back
-    /// (`SetUnavailableLevels` at 0x006952CA), +0x424 cleared to 0 (0x006952E2) and +0x428 to [`NO_MODEL_LEVEL`] (0x006952EC).
-    pub fn restore_lod_state(&mut self) {
+    /// The object's own part of `CCObject::RestoreLodState` (0x006952C0, whole in [`World::restore_lod_state`]): the kept
+    /// levels set back (`SetUnavailableLevels` at 0x006952CA), +0x424 cleared to 0 (0x006952E2) and +0x428 to
+    /// [`NO_MODEL_LEVEL`] (0x006952EC). Answers the model level that was kept (+0x428, read at 0x006952D1), which the
+    /// function hands to slot 0x144.
+    pub fn restore_lod_state(&mut self) -> i32 {
+        let model_level = self.saved_model_level;
         self.unavailable_levels = self.saved_unavailable_levels;
         self.saved_unavailable_levels = 0;
         self.saved_model_level = NO_MODEL_LEVEL;
+        model_level
     }
 
     /// `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) on the model `GetEntity` (0x007CF410) gives, here the bound creature's:
@@ -2301,6 +2305,20 @@ impl World {
     /// [`World::model_levels`]), [`NO_MODEL_LEVEL`] for an object with no model (0x00695DE6).
     pub fn get_model_lod_level(&self, object: u32) -> i32 {
         self.model_levels.get(&object).copied().unwrap_or(NO_MODEL_LEVEL)
+    }
+
+    /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's kept levels
+    /// set back and its keeping cleared ([`Object::restore_lod_state`]), and between the two the kept model level handed to
+    /// slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands it to the model as
+    /// a band, [`crate::party::set_band`], as the band pass does). The model level comes back on the restored levels; an
+    /// object with no model ([`World::model_levels`] without it) takes nothing (the null holder at 0x00695E2B).
+    pub fn restore_lod_state(&mut self, object: u32) {
+        let Some(model_level) = self.get_mut(object).map(Object::restore_lod_state) else {
+            return;
+        };
+        if self.model_levels.contains_key(&object) {
+            crate::party::set_band(self, object, Some(model_level));
+        }
     }
 
     /// Whether an object is a creature whose CharType is exactly 1 (`IsHero`, 0x00660A20: the byte +0x7D4 == 1; any
@@ -4197,6 +4215,103 @@ mod lod_state_tests {
         o.save_lod_state(0);
         assert_eq!(o.saved_unavailable_levels, 0b0100 | LEVEL_1_UNAVAILABLE);
         assert_eq!(o.saved_model_level, 0);
+    }
+
+    /// Fixture: a living creature with a model drawn at `level`, in combat so its AI level reads its band (0x007C49B0).
+    fn modelled_creature(w: &mut World, level: i32) -> u32 {
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        w.model_levels.insert(c, level);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        c
+    }
+
+    /// `RestoreLodState` (0x006952C0) puts the levels kept at +0x424 back on the model (`SetUnavailableLevels` at
+    /// 0x006952CA), level 1 included as the save kept it.
+    #[test]
+    fn restore_lod_state_0x006952c0_puts_the_kept_levels_back() {
+        let mut w = World::default();
+        let c = modelled_creature(&mut w, 0);
+        let o = w.get_mut(c).unwrap();
+        o.unavailable_levels = 0b0100;
+        o.save_lod_state(0);
+        o.unavailable_levels = MODEL_LEVELS;
+        w.restore_lod_state(c);
+        assert_eq!(w.get(c).unwrap().unavailable_levels, 0b0100 | LEVEL_1_UNAVAILABLE);
+    }
+
+    /// The kept model level goes to slot 0x144 (0x006952E0, `CCCreature::SetModelLodLevel` 0x0069F180): the creature's band
+    /// is that level again, and its AI level is chosen anew on it (`UpdateAILevel` at 0x0069F1BA).
+    #[test]
+    fn restore_lod_state_0x006952c0_hands_the_kept_level_back_as_the_band() {
+        let mut w = World::default();
+        let c = modelled_creature(&mut w, 0);
+        let level = w.get_model_lod_level(c);
+        w.get_mut(c).unwrap().save_lod_state(level);
+        crate::party::set_band(&mut w, c, Some(3));
+        let far = crate::party::ai_level(&w, c);
+        w.restore_lod_state(c);
+        assert_eq!(crate::party::band(&w, c), Some(0));
+        assert_ne!(crate::party::ai_level(&w, c), far);
+        assert_eq!(crate::party::ai_level(&w, c), crate::party::chosen_ai_level(&w, c));
+    }
+
+    /// The levels are set (0x006952CA) before the band is handed over (0x006952E0): the level the model draws is chosen
+    /// with the restored levels (0x00A5D5D5), not the conversation's.
+    #[test]
+    fn restore_lod_state_0x006952c0_the_band_is_chosen_with_the_restored_levels() {
+        let mut w = World::default();
+        let c = modelled_creature(&mut w, 0);
+        let o = w.get_mut(c).unwrap();
+        o.force_model_level(2);
+        o.save_lod_state(0);
+        // Held at level 3 alone during the conversation.
+        o.force_model_level(3);
+        w.restore_lod_state(c);
+        let o = w.get(c).unwrap();
+        let drawn = crate::model_node::lod_of_band_unavailable(crate::party::band(&w, c), o.unavailable_levels);
+        assert_eq!(drawn, 2);
+    }
+
+    /// After handing over, +0x424 goes to 0 (0x006952E2) and +0x428 to -1 (0x006952EC): a second restore with no save
+    /// sets no level unavailable but level 1 and hands -1 over.
+    #[test]
+    fn restore_lod_state_0x006952c0_clears_what_it_kept() {
+        let mut w = World::default();
+        let c = modelled_creature(&mut w, 2);
+        let o = w.get_mut(c).unwrap();
+        o.unavailable_levels = 0b1000;
+        o.save_lod_state(2);
+        w.restore_lod_state(c);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.saved_unavailable_levels, 0);
+        assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
+        w.restore_lod_state(c);
+        assert_eq!(w.get(c).unwrap().unavailable_levels, 0);
+        assert_eq!(crate::party::band(&w, c), Some(NO_MODEL_LEVEL));
+    }
+
+    /// An object with no model takes no level (the null holder at 0x00695E2B): no band is stored for it.
+    #[test]
+    fn restore_lod_state_0x006952c0_a_creature_with_no_model_takes_no_band() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().save_lod_state(2);
+        w.restore_lod_state(c);
+        assert_eq!(crate::party::band(&w, c), None);
+        assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
+    }
+
+    /// `Conversation::ReleaseLookAt` (0x007F2800) restores at 0x007F2839: the band kept by the bind is the creature's again.
+    #[test]
+    fn restore_lod_state_0x006952c0_is_run_by_the_release() {
+        let mut w = World::default();
+        let c = modelled_creature(&mut w, 2);
+        let level = w.get_model_lod_level(c);
+        w.get_mut(c).unwrap().save_lod_state(level);
+        crate::party::set_band(&mut w, c, Some(3));
+        crate::Functions::new(&mut w).release_look_at(c, None);
+        assert_eq!(crate::party::band(&w, c), Some(2));
     }
 
     /// A constructed object keeps -1 at +0x428 (`CCObject::CCObject` 0x006999A5), and `RestoreLodState` (0x006952EC) puts
