@@ -149,21 +149,27 @@ impl Smoother {
         self.points.extend(goal);
     }
 
-    /// Smooth (0x00A4C790) over `lo..=hi`: the points removed (negative if re-spacing added more).
+    /// `Pathfinding::Pathfinder::Smooth` (0x00A4C790) over `lo..=hi`: the points removed (negative if re-spacing added
+    /// more). Its tail call on the rest after a break (0x00A4C886) is the loop's next turn. It has no guard on the range
+    /// past the vector: a waypoint outside it is the zero vector (Path::GetWaypoint 0x00A47620).
     pub fn smooth(&mut self, grid: &WalkGrid, lo: i64, hi: i64) -> i64 {
         let (mut lo, mut hi, mut total) = (lo, hi, 0);
         'again: loop {
-            hi = hi.min(self.len() - 1);
             if hi - lo < 2 {
                 return total;
             }
-            let at = |s: &Self, i: i64| s.points[i as usize];
-            let mut run = distance_2d(at(self, lo), at(self, lo + 1));
+            // The run's length is stored as a float after each leg (0x00A4C7CC, 0x00A4C803).
+            let mut run = distance_2d(self.waypoint(lo), self.waypoint(lo + 1));
             let mut i = lo + 2;
             while i <= hi {
-                run += distance_2d(at(self, i - 1), at(self, i));
-                let o = octile(at(self, lo), at(self, i));
-                if o > run + TOLERANCE || o < run - TOLERANCE {
+                run += distance_2d(self.waypoint(i - 1), self.waypoint(i));
+                let o = f64::from(octile(self.waypoint(lo), self.waypoint(i)));
+                // The run's bounds kept on the x87 stack (0x00A4C821 to 0x00A4C840). Over the upper bound breaks only
+                // when ordered (`TEST AH, 0x41; JZ`); under the lower one breaks when unordered too (`TEST AH, 0x1; JNZ`),
+                // so a NaN breaks.
+                let length = f64::from(run);
+                let (over, under) = (length + f64::from(TOLERANCE), length - f64::from(TOLERANCE));
+                if o > over || o < under || o.is_nan() || under.is_nan() {
                     let r = self.collapse(grid, lo, i);
                     total += r;
                     (lo, hi) = (i - r, hi - r);
@@ -391,7 +397,7 @@ impl Smoother {
         self.settled - self.base > CORNER_LEAD || self.settled == self.tail
     }
 
-    /// The waypoint at `i` as Path::GetWaypoint answers (0x00A4CEE0 and ComputeTailLength read it so): the zero vector
+    /// The waypoint at `i` as Path::GetWaypoint answers (Smooth, 0x00A4CEE0 and ComputeTailLength read it so): the zero vector
     /// for an index outside the vector, a negative one too.
     fn waypoint(&self, i: i64) -> Vec3 {
         usize::try_from(i)
@@ -651,47 +657,130 @@ mod tests {
         assert!(s.points.windows(2).all(|w| s.walks(&g, w[0], w[1])), "{:?}", s.points);
     }
 
+    /// 0x00A4C79A to 0x00A4C7A7: `last - first < 2` returns 0 before any Collapse, even over a zigzag that one would cut.
     #[test]
-    fn smooth_joins_an_octile_chain_and_shortens_a_zigzag() {
+    fn smooth_of_a_range_under_three_points_returns_zero_and_changes_nothing() {
         let g = open(40);
-        let mover = Mover {
-            size: 4.0,
-            class: 0,
-            budget: None,
-        };
-        // Collinear points are one octile chain: no break, the final collapse leaves the ends.
-        let mut s = Smoother::new(mover, true);
-        s.points = pts(&[
-            (1.0, 1.0),
-            (1.5, 1.0),
-            (2.0, 1.0),
-            (2.5, 1.0),
-            (3.0, 1.0),
-            (3.5, 1.0),
-            (4.0, 1.0),
-        ]);
-        assert_eq!(s.smooth(&g, 0, 6), 5);
-        assert_eq!(s.points.len(), 2);
-        // A zigzag is longer than its octile distance: it breaks the run and is collapsed where it is clear.
-        let mut s = Smoother::new(mover, true);
-        s.points = pts(&[
-            (1.0, 1.0),
-            (1.5, 1.5),
-            (2.0, 1.0),
-            (2.5, 1.5),
-            (3.0, 1.0),
-            (3.5, 1.5),
-            (4.0, 1.0),
-        ]);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.5, 1.5), (2.0, 1.0)]);
         let before = s.points.clone();
-        s.smooth(&g, 0, 6);
-        assert!(s.points.len() <= 4, "{:?}", s.points);
-        assert!(length(&s.points) < length(&before));
-        assert_eq!((s.points[0], *s.points.last().expect("end")), (before[0], before[6]));
-        // Under three points: nothing.
-        let mut s = Smoother::new(mover, true);
-        s.points = pts(&[(1.0, 1.0), (1.5, 1.0)]);
         assert_eq!(s.smooth(&g, 0, 1), 0);
+        assert_eq!(s.smooth(&g, 1, 2), 0);
+        assert_eq!(s.smooth(&g, 2, 2), 0);
+        assert_eq!(s.smooth(&g, 2, 0), 0);
+        assert_eq!(s.points, before);
+    }
+
+    /// 0x00A4C852 to 0x00A4C864: a range whose every prefix is an octile chain (a bend between a diagonal and a straight
+    /// included) is one Collapse(first, last), whose count Smooth returns.
+    #[test]
+    fn smooth_collapses_a_whole_octile_chain_in_one() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.5, 1.5), (2.0, 2.0), (2.5, 2.0), (3.0, 2.0)]);
+        assert_eq!(s.smooth(&g, 0, 4), 3);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (3.0, 2.0)]));
+    }
+
+    /// 0x00A4C833 to 0x00A4C83C, 0x00A4C86D to 0x00A4C886: a straight run off the octile directions is shorter than its
+    /// octile distance; where that is over the run plus [`TOLERANCE`] (at C, two legs summed: 3.354 against 3.621) the
+    /// run first..=C collapses and the rest goes on from C, shifted by the point removed.
+    #[test]
+    fn smooth_breaks_where_the_octile_distance_is_over_the_run_plus_the_tolerance() {
+        let g = open(40);
+        let mut s = small_mover();
+        let (a, b, c) = (flat(1.0, 1.0), flat(2.5, 1.75), flat(4.0, 2.5));
+        let run = distance_2d(a, b) + distance_2d(b, c);
+        assert!(f64::from(octile(a, c)) > f64::from(run) + f64::from(TOLERANCE));
+        s.points = vec![a, b, c, flat(4.0, 3.0), flat(4.0, 3.5)];
+        assert_eq!(s.smooth(&g, 0, 4), 2);
+        assert_eq!(s.points, vec![a, c, flat(4.0, 3.5)]);
+    }
+
+    /// 0x00A4C83E to 0x00A4C847: a detour is longer than its octile distance; under the run less [`TOLERANCE`] it breaks
+    /// at the detour's end, collapses first..=it and goes on from there.
+    #[test]
+    fn smooth_breaks_where_the_octile_distance_is_under_the_run_less_the_tolerance() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (2.0, 2.0), (3.0, 1.0), (3.0, 2.0), (3.0, 3.0)]);
+        assert_eq!(s.smooth(&g, 0, 4), 2);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0)]));
+    }
+
+    /// 0x00A4C839 and 0x00A4C844: both compares are strict, so an octile distance exactly the run less [`TOLERANCE`]
+    /// keeps the run; a little under it breaks.
+    #[test]
+    fn smooth_does_not_break_at_exactly_the_run_less_the_tolerance() {
+        let g = open(40);
+        let t = TOLERANCE;
+        // Out t, back t / 2, out t: the run is 1.5t then 2.5t, the octile distance t / 2 then 1.5t, each exactly t under.
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.0 + t, 1.0), (1.0 + t / 2.0, 1.0), (1.0 + 1.5 * t, 1.0)]);
+        assert_eq!(s.smooth(&g, 0, 3), 2);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (1.0 + 1.5 * t, 1.0)]));
+        // Out 1.25t, back 0.75t: the run 2t, the octile distance t / 2, under: the run breaks at the third point.
+        let mut s = small_mover();
+        s.points = pts(&[
+            (1.0, 1.0),
+            (1.0 + 1.25 * t, 1.0),
+            (1.0 + t / 2.0, 1.0),
+            (1.0 + 1.5 * t, 1.0),
+        ]);
+        assert_eq!(s.smooth(&g, 0, 3), 1);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (1.0 + t / 2.0, 1.0), (1.0 + 1.5 * t, 1.0)]));
+    }
+
+    /// 0x00A4C800 to 0x00A4C818: the octile distance is from the run's first point, not the last leg's: each leg of a
+    /// zigzag is a diagonal (its own octile distance), yet the run breaks at every second point.
+    #[test]
+    fn smooth_measures_the_octile_distance_from_the_run_start() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.5, 1.5), (2.0, 1.0), (2.5, 1.5), (3.0, 1.0)]);
+        assert_eq!(s.smooth(&g, 0, 4), 2);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]));
+    }
+
+    /// 0x00A4C877 to 0x00A4C88D: a Collapse that re-spaces adds points and returns a negative count; the rest goes on
+    /// past them (from i - r) with its end moved as far, and Smooth returns the sum.
+    #[test]
+    fn smooth_returns_the_net_count_with_respaced_points_and_shifts_past_them() {
+        let g = open(40);
+        let mut s = small_mover();
+        // A 6 m detour's ends: k = trunc(6 / SMOOTH_SIZE) points re-spaced between them, r = 1 - k.
+        s.points = pts(&[(1.0, 1.0), (4.0, 4.0), (7.0, 1.0), (7.0, 2.0), (7.0, 3.0)]);
+        let k = (6.0 / SMOOTH_SIZE) as i64;
+        assert_eq!(k, 3);
+        assert_eq!(s.smooth(&g, 0, 4), (1 - k) + 1);
+        let mut want = vec![flat(1.0, 1.0)];
+        for j in (1..=k).rev() {
+            want.push(flat(7.0 - 6.0 * j as f32 / (k + 1) as f32, 1.0));
+        }
+        want.extend([flat(7.0, 1.0), flat(7.0, 3.0)]);
+        assert_eq!(s.points, want);
+    }
+
+    /// 0x00A4C844: an unordered compare sets C0, so a NaN point breaks the run where it is reached.
+    #[test]
+    fn smooth_breaks_on_a_nan_point() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (f32::NAN, 1.0), (2.0, 1.0), (3.0, 1.0), (4.0, 1.0)]);
+        assert_eq!(s.smooth(&g, 0, 4), 2);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (2.0, 1.0), (4.0, 1.0)]));
+    }
+
+    /// Path::GetWaypoint (0x00A47620): Smooth does not clamp its end to the points, and an index past them is the zero
+    /// vector. Here the leg to it breaks the run there, and Collapse of a range past the points does nothing.
+    #[test]
+    fn smooth_reads_the_zero_vector_past_the_points_and_does_not_clamp_its_end() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]);
+        let before = s.points.clone();
+        assert_eq!(s.smooth(&g, 0, 4), 0);
+        assert_eq!(s.points, before);
     }
 
     #[test]
