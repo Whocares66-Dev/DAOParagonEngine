@@ -1707,6 +1707,39 @@ mod tests {
         assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
     }
 
+    /// `CCObject::ForScript_SetPlot` (0x00699FD0): the flag goes into the object's plot byte (+0x2C4), which IsPlot
+    /// (0x00659B10) reads back: a placeable, a trigger and an item set plot answer 1.
+    #[test]
+    fn for_script_set_plot_is_read_back_by_is_plot() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for kind in [ObjectType::Placeable, ObjectType::Trigger, ObjectType::Item] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)]);
+            call(&mut w, c, SET_PLOT, &[O(o), I(1)]);
+            assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(1)]);
+        }
+    }
+
+    /// `CCObject::ForScript_SetPlot` (0x00699FD0) is a single byte store: setting 0 on a plot object makes IsPlot answer
+    /// 0 again, and nothing else of the object changes.
+    #[test]
+    fn for_script_set_plot_replaces_the_flag_and_nothing_else() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        call(&mut w, c, SET_PLOT, &[O(p), I(1)]);
+        let mut before = w.get(p).unwrap().state.clone();
+        call(&mut w, c, SET_PLOT, &[O(p), I(0)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(0)]);
+        before.insert("plot", 0);
+        assert_eq!(w.get(p).unwrap().state, before);
+        call(&mut w, c, SET_PLOT, &[O(p), I(1)]);
+        assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
+    }
+
     /// A save's immortal flag is put back without Health's minimum (seen in the original): a health set to 0 stays 0,
     /// where after `Engine_SetImmortal(1)` it stops at 1.
     #[test]
