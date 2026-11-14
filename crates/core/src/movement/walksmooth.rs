@@ -181,7 +181,15 @@ impl Smoother {
         }
     }
 
-    /// Collapse (0x00A4C2A0) over `lo..=hi`: the net points removed.
+    /// `Pathfinding::Pathfinder::Collapse` (0x00A4C2A0) over `lo..=hi`: the net points removed (negative if re-spacing
+    /// added more). A range of fewer than two steps is left alone. Where the straight walk between the ends passes, the
+    /// points between them go, and ends more than twice [`SMOOTH_SIZE`] apart in x and y get
+    /// `trunc(Distance2D / SMOOTH_SIZE)` points put back, evenly spaced. Where it does not, the range is split at
+    /// `hi - n / 2` and each half collapsed, the second shifted by what the first removed.
+    ///
+    /// The exe has no guard on a range outside the vector (Path::GetWaypoint 0x00A47620 hands it the zero vector there);
+    /// its callers (Smooth 0x00A4C790, CollapseTail 0x00A4C5E0) pass indices of points, so that case is not ported and
+    /// such a range is left alone here.
     pub fn collapse(&mut self, grid: &WalkGrid, lo: i64, hi: i64) -> i64 {
         let n = hi - lo;
         if n < 2 || hi >= self.len() || lo < 0 {
@@ -677,6 +685,51 @@ mod tests {
         s.points = pts(&[(1.0, 1.0), (2.0, 2.0), (2.5, 2.2), (3.0, 2.0), (5.0, 5.0)]);
         assert_eq!(s.collapse(&g, 1, 3), 1);
         assert_eq!(s.points, pts(&[(1.0, 1.0), (2.0, 2.0), (3.0, 2.0), (5.0, 5.0)]));
+    }
+
+    /// 0x00A4C45F to 0x00A4C48C over three points: mid = 2 - 2 / 2 = 1, both halves are under two steps (0x00A4C2B8), so
+    /// the bend stays and 0 is returned.
+    #[test]
+    fn collapse_of_a_blocked_range_of_three_points_keeps_its_bend_and_returns_zero() {
+        // A wall of kind 8 at x 3 to 3.5 from y 0 to 4.
+        let mut g = open(30);
+        for r in 0..8 {
+            g.set_kind(r, 6, 8);
+        }
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.5), (2.0, 5.0), (4.5, 1.5)]);
+        let before = s.points.clone();
+        let mover = Mover {
+            size: 0.25,
+            class: 0,
+            budget: None,
+        };
+        assert!(!g.direct(before[0].xy(), before[2].xy(), mover));
+        assert_eq!(s.collapse(&g, 0, 2), 0);
+        assert_eq!(s.points, before);
+    }
+
+    /// 0x00A4C430 inserts at first + 1 and 0x00A4C448 takes k off last: the ends stay at first and at last less the
+    /// return, and the points after the range move up by the points added.
+    #[test]
+    fn collapse_keeps_the_ends_at_first_and_last_less_the_return_when_it_respaces_inside_a_path() {
+        let g = open(30);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (2.0, 2.0), (7.0, 2.5), (12.0, 2.0), (14.0, 14.0)]);
+        let p = s.points.clone();
+        // k = trunc(10 / SMOOTH_SIZE) = 5 points for the one removed.
+        let r = s.collapse(&g, 1, 3);
+        assert_eq!(r, -4);
+        assert_eq!(s.points.len(), 9);
+        assert_eq!(s.points[0], p[0]);
+        assert_eq!(s.points[1], p[1]);
+        assert_eq!(s.points[(3 - r) as usize], p[3]);
+        assert_eq!(s.points[8], p[4]);
+        assert!(
+            s.points[1..=7]
+                .windows(2)
+                .all(|w| w[1].x > w[0].x && w[0].y == 2.0 && w[1].y == 2.0)
+        );
     }
 
     #[test]
