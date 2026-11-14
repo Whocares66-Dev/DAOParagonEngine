@@ -1544,11 +1544,11 @@ fn approval_after(approval: i32, amount: i32) -> i32 {
 /// matched on its id +0x58) has its approval (+0x68) changed by `amount` (`approval_after`); with no record nothing is
 /// changed. The list's own call that ends it (slot +0x24 on +0x300, 0x00631279) keeps no state Paragon has.
 fn modify_follower_approval(world: &mut World, follower: u32, amount: i32) {
-    if let Some(c) = world.get_mut(follower) {
-        if c.state.get("approval_enabled").copied().unwrap_or(0) != 0 {
-            let v = approval_after(c.state.get("approval").copied().unwrap_or(0), amount);
-            c.state.insert("approval", v);
-        }
+    if let Some(c) = world.get_mut(follower)
+        && c.state.get("approval_enabled").copied().unwrap_or(0) != 0
+    {
+        let v = approval_after(c.state.get("approval").copied().unwrap_or(0), amount);
+        c.state.insert("approval", v);
     }
 }
 
