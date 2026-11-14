@@ -1464,6 +1464,40 @@ fn the_add_in_records_are_the_lists_count_and_each_is_named() {
     );
 }
 
+/// An add-in's title is its Title's text in the game's language, en-us's here, as `AddInRecord::GetLocalizedText`
+/// (0x005EDEE0) gives the credits' list (0x0064D9D1), and never the DefaultText; one with no text in the language has none.
+#[test]
+fn an_add_ins_title_is_its_text_in_the_language() {
+    let Some(game) = game() else { return };
+    let documents = std::env::temp_dir().join(format!("paragon-addin-titles-{}", std::process::id()));
+    std::fs::create_dir_all(documents.join("Settings")).unwrap();
+    std::fs::write(
+        documents.join("Settings").join("AddIns.xml"),
+        concat!(
+            "<AddInsList>\n",
+            "<AddInItem UID=\"paragon_test_a\" Name=\"Test_A\" Enabled=\"0\">\n",
+            "<Title DefaultText=\"Default A\"><en-us>English A</en-us><de-de>Deutsch A</de-de></Title>\n",
+            "</AddInItem>\n",
+            "<AddInItem UID=\"paragon_test_b\" Name=\"Test_B\" Enabled=\"0\">\n",
+            "<Title DefaultText=\"Default B\"><de-de>Deutsch B</de-de></Title>\n",
+            "</AddInItem>\n",
+            "</AddInsList>\n"
+        ),
+    )
+    .unwrap();
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, Some(&documents), Some(&cache)).expect("index");
+    let titles: Vec<(String, String)> = index.addins().into_iter().map(|r| (r.name, r.title)).collect();
+    std::fs::remove_dir_all(&documents).unwrap();
+    assert_eq!(
+        titles,
+        [
+            ("Test_A".to_owned(), "English A".to_owned()),
+            ("Test_B".to_owned(), String::new())
+        ]
+    );
+}
+
 /// Placeables of the install whose shapes are all primitives under one node (one actor: `ObjectNode::CreatePhysicsActors`
 /// 0x0055E310 makes one per node) and carry at least two different masks, with their shapes: the ones whose groups masks
 /// an OR can tell apart from any single shape's.

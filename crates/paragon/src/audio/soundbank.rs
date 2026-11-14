@@ -196,12 +196,14 @@ pub struct SoundBank {
 
 impl SoundBank {
     pub fn new(game: &Path) -> Self {
+        let voice = daolib_sys::voice();
         let folders = [
-            r"modules\single player\audio\sound",
-            r"packages\core\audio\sound",
-            // The voice projects (a line's event holds its `#music:` order), English as the talk tables are.
-            r"modules\single player\audio\vo\en-us\vo",
-            r"packages\core\audio\vo\en-us\vo",
+            r"modules\single player\audio\sound".to_owned(),
+            r"packages\core\audio\sound".to_owned(),
+            // The voice projects (a line's event holds its `#music:` order), in the voice's language (the aliases
+            // CAMP_AUDIO_VO 0x00410916 and AUDIO_VO 0x0041058A).
+            format!(r"modules\single player\audio\vo\{voice}\vo"),
+            format!(r"packages\core\audio\vo\{voice}\vo"),
         ]
         .iter()
         .map(|f| game.join(f))

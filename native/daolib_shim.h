@@ -126,11 +126,21 @@ extern "C"
     dl_index *dl_index_build_quality(const char *game, const char *documents, const char *cache,
                                      const char *archive_copies, const char *textures);
     // The same, with the language the options' Locale gives (+0x118: "en-us", "de-de"; null or "" keeps "en-us"), which
-    // chooses the locale and voice folders and the talk tables' language, and the loaded campaign as AddIns.xml's
-    // ExtendedModuleUID names it (null keeps "Single Player"; "" is none, the main menu).
+    // chooses the locale folders and the talk tables' language, the voice the options' VOLanguage gives (+0x140; null or
+    // "" is the Locale's), which chooses the voice folders, and the loaded campaign as AddIns.xml's ExtendedModuleUID
+    // names it (null keeps "Single Player"; "" is none, the main menu).
     dl_index *dl_index_build_options(const char *game, const char *documents, const char *cache,
                                      const char *archive_copies, const char *textures, const char *language,
-                                     const char *campaign);
+                                     const char *voice, const char *campaign);
+    // The two languages EclipseGame::SetUpFileAliases (0x0040F000) settles at start (core's install::SettledLanguages):
+    // the Locale and VOLanguage given, each checked against the install's talk tables and voice folders, with the
+    // setup's language (dl_setup_language) and en-us as the fallbacks. Both outs are valid until the next call on this
+    // thread.
+    void dl_settled_languages(const char *game, const char *locale, const char *voice, const char *setup,
+                              const char **locale_out, const char **voice_out);
+    // The language the game's setup recorded (core's install::SetupLanguage: HKLM\SOFTWARE\BioWare\Dragon Age's
+    // Language, 0x00402270 and 0x00402390), as its code ("de-de"); "" for none. Valid until the next call on this thread.
+    const char *dl_setup_language(void);
     // The player's Documents folder as the game finds it (SHGetKnownFolderPath FOLDERID_Documents, which
     // follows a redirection such as OneDrive's), UTF-8; "" if there is none. Valid until the next call on
     // this thread.
@@ -141,10 +151,11 @@ extern "C"
     // The add-ins AddIns.xml lists (the exe's add-in manager's list, which IsPRCAvailable counts).
     uint32_t dl_index_addin_count(const dl_index *index);
     // An add-in of that list, in the file's order (the add-in manager's AddInRecord vector, which the credits' entries walk,
-    // 0x0064D7A0): its name (the record's +0x1C, "PRC_CP1_Cailan") and its title (its Title's DefaultText, English; "" if
-    // none). "" past the end. Valid while the index lives.
+    // 0x0064D7A0): its name (the record's +0x1C, "PRC_CP1_Cailan"; valid while the index lives) and its title in a locale
+    // (AddInRecord::GetLocalizedText 0x005EDEE0, core's TitleIn: the Title's text in the locale, en-us's for a locale it
+    // has no slot for, "" where it has none; valid until the next call on this thread). "" past the end.
     const char *dl_index_addin_name(const dl_index *index, uint32_t at);
-    const char *dl_index_addin_title(const dl_index *index, uint32_t at);
+    const char *dl_index_addin_title(const dl_index *index, uint32_t at, const char *locale);
     void dl_index_free(dl_index *index);
     // The resources, by name in lower case, sorted.
     size_t dl_index_resource_count(const dl_index *index);

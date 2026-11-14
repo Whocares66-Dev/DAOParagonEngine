@@ -481,12 +481,22 @@ pub mod ffi {
             copies: *const c_char,
             textures: *const c_char,
             language: *const c_char,
+            voice: *const c_char,
             campaign: *const c_char,
         ) -> *mut Index;
+        pub fn dl_settled_languages(
+            game: *const c_char,
+            locale: *const c_char,
+            voice: *const c_char,
+            setup: *const c_char,
+            locale_out: *mut *const c_char,
+            voice_out: *mut *const c_char,
+        );
+        pub fn dl_setup_language() -> *const c_char;
         pub fn dl_index_whole(index: *const Index, uid: *const c_char) -> i32;
         pub fn dl_index_addin_count(index: *const Index) -> u32;
         pub fn dl_index_addin_name(index: *const Index, at: u32) -> *const c_char;
-        pub fn dl_index_addin_title(index: *const Index, at: u32) -> *const c_char;
+        pub fn dl_index_addin_title(index: *const Index, at: u32, locale: *const c_char) -> *const c_char;
         pub fn dl_documents_folder() -> *const c_char;
         pub fn dl_index_free(index: *mut Index);
         pub fn dl_index_resource_count(index: *const Index) -> usize;
@@ -1849,7 +1859,8 @@ pub fn profile_folder() -> Option<std::path::PathBuf> {
 pub struct AddInRecord {
     /// The record's name (+0x1C): "PRC_CP1_Cailan".
     pub name: String,
-    /// Its Title's DefaultText, its English name; empty if it has none.
+    /// Its title in the game's language (`AddInRecord::GetLocalizedText` 0x005EDEE0, core's `TitleIn`): the Title's text
+    /// in the Locale, en-us's for a Locale it has no slot for, never the DefaultText; empty where it has none.
     pub title: String,
 }
 
@@ -1875,6 +1886,7 @@ impl Index {
         let (g, d, c, k) = (c_path(Some(game)), c_path(documents), c_path(cache), c_path(copies));
         let folder = CString::new(texture_folder()).expect("a folder name has no NUL");
         let language = CString::new(language()).expect("a language has no NUL");
+        let voice = CString::new(voice()).expect("a language has no NUL");
         let campaign = CString::new(campaign()).expect("a campaign has no NUL");
         let raw = unsafe {
             ffi::dl_index_build_options(
@@ -1884,6 +1896,7 @@ impl Index {
                 k.as_ptr(),
                 folder.as_ptr(),
                 language.as_ptr(),
+                voice.as_ptr(),
                 campaign.as_ptr(),
             )
         };
@@ -1909,13 +1922,15 @@ impl Index {
     }
 
     /// The add-ins AddIns.xml lists, in its order (the add-in manager's records, which the credits' entries walk, 0x0064D7A0):
-    /// each one's name (the record's +0x1C) and title (English; empty where it has none).
+    /// each one's name (the record's +0x1C) and title in the game's language ([`language`], the options' Locale as
+    /// `AddInRecord::GetLocalizedText` 0x005EDEE0 takes it).
     pub fn addins(&self) -> Vec<AddInRecord> {
+        let locale = CString::new(language()).expect("a language has no NUL");
         (0..self.addin_count())
             .map(|at| unsafe {
                 AddInRecord {
                     name: text(ffi::dl_index_addin_name(self.0, at)),
-                    title: text(ffi::dl_index_addin_title(self.0, at)),
+                    title: text(ffi::dl_index_addin_title(self.0, at, locale.as_ptr())),
                 }
             })
             .collect()
@@ -2479,9 +2494,10 @@ pub fn set_texture_quality(quality: i32) {
 }
 
 /// What the game is taken to be doing, which chooses some of the files it reads (core's `install::Options`): the language
-/// (the options' Locale, +0x118: the locale and voice folders, the talk tables) and the loaded campaign (the module's
-/// folders). Set before the index is built.
+/// (the options' Locale, +0x118: the locale folders, the talk tables), the voice (the options' VOLanguage, +0x140: the
+/// voice folders) and the loaded campaign (the module's folders). Set before the index is built.
 static LANGUAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static VOICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static CAMPAIGN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Sets the language ("de-de"); an empty one is "en-us".
@@ -2492,6 +2508,58 @@ pub fn set_language(language: &str) {
 /// The language the index is built for: "en-us" until set.
 pub fn language() -> String {
     LANGUAGE.lock().unwrap().clone().unwrap_or_else(|| "en-us".into())
+}
+
+/// Sets the voice's language ("en-us"); an empty one is the [`language`]'s.
+pub fn set_voice(voice: &str) {
+    *VOICE.lock().unwrap() = Some(voice.trim().to_owned()).filter(|l| !l.is_empty());
+}
+
+/// The language whose voice folders (`audio\vo\<voice>`, the aliases AUDIO_VO 0x0041058A and CAMP_AUDIO_VO 0x00410916)
+/// the game plays: the one set, else the [`language`]'s.
+pub fn voice() -> String {
+    VOICE.lock().unwrap().clone().unwrap_or_else(language)
+}
+
+/// The two languages the game plays in, as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them at start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Languages {
+    /// The text's (the options' Locale, +0x118): the talk tables and the locale folders.
+    pub locale: String,
+    /// The voice's (the options' VOLanguage, +0x140): the voice folders.
+    pub voice: String,
+}
+
+/// The languages `EclipseGame::SetUpFileAliases` (0x0040F000) settles on (core's `install::SettledLanguages`): `locale`
+/// and `voice` as DragonAge.ini gives them, each checked against the install (`ECFileAccess::FindLanguageEntry`
+/// 0x00409EA0): the voice against `packages\core\audio\vo`'s entries, the locale as `core_<locale>.tlk` against
+/// `packages\core\data\talktables`'s, in any case. One found is kept; else the first found of `setup` (the setup's
+/// language, [`setup_language`]) and en-us, else the folder's first entry; a missing or empty folder keeps it as given.
+pub fn settled_languages(game: &Path, locale: &str, voice: &str, setup: &str) -> Languages {
+    let g = c_path(Some(game));
+    let c_string = |s: &str| CString::new(s).unwrap_or_default();
+    let (l, v, s) = (c_string(locale), c_string(voice), c_string(setup));
+    let (mut locale_out, mut voice_out) = (std::ptr::null(), std::ptr::null());
+    unsafe {
+        ffi::dl_settled_languages(
+            g.as_ptr(),
+            l.as_ptr(),
+            v.as_ptr(),
+            s.as_ptr(),
+            &mut locale_out,
+            &mut voice_out,
+        );
+    }
+    Languages {
+        locale: text(locale_out),
+        voice: text(voice_out),
+    }
+}
+
+/// The language the game's setup recorded (`Language::ReadInstalledCode` 0x00402270 and `CodeToLocaleName` 0x00402390,
+/// core's `install::SetupLanguage`), as its code ("de-de"); empty where there is none.
+pub fn setup_language() -> String {
+    text(unsafe { ffi::dl_setup_language() })
 }
 
 /// Sets the campaign ("Single Player", "Awakening" as AddIns.xml's ExtendedModuleUID names it; empty for none).
@@ -7607,7 +7675,9 @@ mod read_error_tests {
 
 #[cfg(test)]
 mod texture_quality_tests {
-    use super::{campaign, language, set_language, skipped_side};
+    use super::{
+        Languages, VOICE, campaign, language, set_language, set_voice, settled_languages, skipped_side, voice,
+    };
 
     fn dds(width: u32, height: u32) -> Vec<u8> {
         let mut b = vec![0u8; 128];
@@ -7635,6 +7705,63 @@ mod texture_quality_tests {
         assert_eq!(language(), "de-de");
         set_language(" ");
         assert_eq!(language(), "en-us");
+    }
+
+    /// The voice folders are the VOLanguage's where it is set, else the Locale's (install::Options::voice).
+    #[test]
+    fn the_voice_is_its_own_where_set() {
+        set_voice("fr-fr");
+        assert_eq!(voice(), "fr-fr");
+        set_voice(" ");
+        assert_eq!(*VOICE.lock().unwrap(), None, "an empty voice is the Locale's");
+    }
+
+    /// `SetUpFileAliases` (0x0040F000) over an install whose text is Czech and whose voice is English only, as the game's
+    /// text-only localizations shipped: the Locale cs-cz is kept (its talk table is there), the VOLanguage cs-cz gives way
+    /// to en-us (no such voice folder), an unset Locale takes the setup's language, and a missing folder keeps what is
+    /// given.
+    #[test]
+    fn the_languages_settle_on_what_the_install_has() {
+        let game = std::env::temp_dir().join(format!("paragon-languages-{}", std::process::id()));
+        let vo = game
+            .join("packages")
+            .join("core")
+            .join("audio")
+            .join("vo")
+            .join("en-us");
+        let tables = game.join("packages").join("core").join("data").join("talktables");
+        std::fs::create_dir_all(&vo).unwrap();
+        std::fs::create_dir_all(&tables).unwrap();
+        for table in ["core_cs-cz.tlk", "core_en-us.tlk", "core_en-us_f.tlk"] {
+            std::fs::write(tables.join(table), b"").unwrap();
+        }
+        let settled = |locale: &str, voice: &str, setup: &str| settled_languages(&game, locale, voice, setup);
+        assert_eq!(
+            settled("cs-cz", "cs-cz", ""),
+            Languages {
+                locale: "cs-cz".into(),
+                voice: "en-us".into()
+            }
+        );
+        // Unset, each takes the setup's language where the install has it, else en-us.
+        assert_eq!(
+            settled("", "", "cs-cz"),
+            Languages {
+                locale: "cs-cz".into(),
+                voice: "en-us".into()
+            }
+        );
+        // Matched in any case of the letters, and kept as given.
+        assert_eq!(settled("EN-US", "En-Us", "").locale, "EN-US");
+        let none = std::env::temp_dir().join(format!("paragon-languages-none-{}", std::process::id()));
+        assert_eq!(
+            settled_languages(&none, "de-de", "pl-pl", "cs-cz"),
+            Languages {
+                locale: "de-de".into(),
+                voice: "pl-pl".into()
+            }
+        );
+        std::fs::remove_dir_all(&game).unwrap();
     }
 
     /// The tests below set the one texture quality the process has; they take turns.

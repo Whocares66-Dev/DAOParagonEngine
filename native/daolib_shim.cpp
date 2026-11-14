@@ -1171,11 +1171,34 @@ extern "C"
         return index->index->AddIns()[at].name.c_str();
     }
 
-    const char *dl_index_addin_title(const dl_index *index, uint32_t at)
+    const char *dl_index_addin_title(const dl_index *index, uint32_t at, const char *locale)
     {
         if (!index || !index->index || at >= index->index->AddIns().size())
             return "";
-        return index->index->AddIns()[at].title.c_str();
+        // AddInRecord::GetLocalizedText 0x005EDEE0: the Title's text in the options' Locale, en-us's for a locale it
+        // has no slot for, never the DefaultText (core's TitleIn).
+        thread_local std::string title;
+        title = core::TitleIn(index->index->AddIns()[at], locale ? locale : "");
+        return title.c_str();
+    }
+
+    void dl_settled_languages(const char *game, const char *locale, const char *voice, const char *setup,
+                              const char **locale_out, const char **voice_out)
+    {
+        thread_local core::install::Languages settled;
+        settled = core::install::SettledLanguages(PathOf(game), locale ? locale : "", voice ? voice : "",
+                                                  setup ? setup : "");
+        if (locale_out)
+            *locale_out = settled.locale.c_str();
+        if (voice_out)
+            *voice_out = settled.voice.c_str();
+    }
+
+    const char *dl_setup_language(void)
+    {
+        thread_local std::string setup;
+        setup = core::install::SetupLanguage();
+        return setup.c_str();
     }
 
     dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
@@ -1187,21 +1210,23 @@ extern "C"
     dl_index *dl_index_build_quality(const char *game, const char *documents, const char *cache,
                                      const char *archive_copies, const char *textures)
     {
-        return dl_index_build_options(game, documents, cache, archive_copies, textures, nullptr, nullptr);
+        return dl_index_build_options(game, documents, cache, archive_copies, textures, nullptr, nullptr, nullptr);
     }
 
     dl_index *dl_index_build_options(const char *game, const char *documents, const char *cache,
                                      const char *archive_copies, const char *textures, const char *language,
-                                     const char *campaign)
+                                     const char *voice, const char *campaign)
     {
         return Guard([&]() -> dl_index * {
             core::install::Options options;
             if (textures && *textures)
                 options.textures = textures;
-            // The options' Locale (+0x118) and the loaded campaign; none given keeps core's en-us and "Single Player",
-            // an empty campaign is none (the main menu).
+            // The options' Locale (+0x118), VOLanguage (+0x140) and the loaded campaign; none given keeps core's en-us,
+            // the voice in the Locale's language and "Single Player", an empty campaign is none (the main menu).
             if (language && *language)
                 options.language = language;
+            if (voice && *voice)
+                options.voice = voice;
             if (campaign)
                 options.campaign = campaign;
             options.cache = PathOf(cache);

@@ -161,7 +161,8 @@ impl VoiceSource for Tone {
 }
 
 /// The install's VO banks (core's reader): `<bank>.fsb` in the campaign's folder, then the
-/// core's, for English, as the talk tables are read (dialogue.rs). Banks are opened once.
+/// core's, in the voice's language ([`daolib_sys::voice`], the folders the aliases CAMP_AUDIO_VO 0x00410916 and AUDIO_VO
+/// 0x0041058A name). Banks are opened once.
 pub struct InstallVoices {
     folders: Vec<PathBuf>,
     banks: Mutex<HashMap<String, Option<Arc<Fsb>>>>,
@@ -169,9 +170,10 @@ pub struct InstallVoices {
 
 impl InstallVoices {
     pub fn new(game: &Path) -> Self {
+        let voice = daolib_sys::voice();
         let folders = [
-            r"modules\single player\audio\vo\en-us\vo",
-            r"packages\core\audio\vo\en-us\vo",
+            format!(r"modules\single player\audio\vo\{voice}\vo"),
+            format!(r"packages\core\audio\vo\{voice}\vo"),
         ]
         .iter()
         .map(|f| game.join(f))
@@ -180,15 +182,15 @@ impl InstallVoices {
         // The add-ins' own banks (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
         // `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`): searched after the base game's. INFERRED: every installed add-in's
         // folder, enabled or not (AddIns.xml's order is not read here); a bank's name is the speaker's, so a clash is rare.
+        let in_addin = [
+            format!(r"module\audio\vo\{voice}\vo"),
+            format!(r"core\audio\vo\{voice}\vo"),
+        ];
         let mut addins: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
             .into_iter()
             .flatten()
             .flatten()
-            .flat_map(|e| {
-                [r"module\audio\vo\en-us\vo", r"core\audio\vo\en-us\vo"]
-                    .into_iter()
-                    .map(move |f| e.path().join(f))
-            })
+            .flat_map(|e| in_addin.iter().map(move |f| e.path().join(f)))
             .filter(|f| f.is_dir())
             .collect();
         addins.sort();

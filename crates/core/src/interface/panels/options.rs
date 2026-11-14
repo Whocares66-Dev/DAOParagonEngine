@@ -8,16 +8,31 @@ pub type Values = BTreeMap<String, String>;
 
 /// Values Paragon keeps in its own file beside the options the screen shows: the training modes seen (`ClientOptions` +0x1C8, a
 /// bit word `SetTrainingMode` 0x00692E90 adds to), which the game saves into DragonAge.ini and Paragon, which never writes
-/// that file, keeps here; and `[Movies] FirstRun` (`ClientOptions` +0x540), which `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2) clears and
-/// saves (`SaveToDragonAgeIni`).
-pub const KEPT_EXTRA: &[&str] = &["GameOptions.CompletedTraining", "Movies.FirstRun"];
+/// that file, keeps here; `[Movies] FirstRun` (`ClientOptions` +0x540), which `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2) clears and
+/// saves (`SaveToDragonAgeIni`); and the two languages, `Locale` (+0x118) and `VOLanguage` (+0x140), which
+/// `EclipseGame::SetUpFileAliases` (0x0040F000) settles and saves ([`Options::settle_languages`]).
+pub const KEPT_EXTRA: &[&str] = &["GameOptions.CompletedTraining", "Movies.FirstRun", LOCALE, VO_LANGUAGE];
+
+/// The text's language (`ClientOptions` +0x118, the option named `Locale` by `CClientOptions::CClientOptions` 0x005E7DD0,
+/// which starts it empty: the constant 0x00ADEF14 assigned at 0x005E9256).
+pub const LOCALE: &str = "GameOptions.Locale";
+
+/// The voice's language (`ClientOptions` +0x140, the option named `VOLanguage` by the constructor, which starts it empty).
+pub const VO_LANGUAGE: &str = "GameOptions.VOLanguage";
+
+/// The subtitles' option (`ClientOptions` +0x78, named `SubtitlesLevel` by the constructor).
+const SUBTITLES_LEVEL: &str = "GameOptions.SubtitlesLevel";
+
+/// The subtitles' level `SetUpFileAliases` sets when the two languages started unset and settle apart (`PUSH 0x1` at
+/// 0x0040F96F, given to the option's setter, its vtable +0x54).
+const SUBTITLES_FOR_ANOTHER_VOICE: &str = "1";
 
 /// The options the game keeps, with the values it starts with, by tab group (the movie's: Game 0, Online 1, Controls 2,
 /// Audio 3, Video 4). Stand-ins where the file lacks a key: the engine's own defaults are in `CClientOptions` and not read.
 pub const DEFAULTS: &[(i32, &str, &str)] = &[
     (0, "GameOptions.DifficultyLevel", "1"),
     (0, "GameOptions.PlotAssist", "1"),
-    (0, "GameOptions.SubtitlesLevel", "0"),
+    (0, SUBTITLES_LEVEL, "0"),
     (0, "GameOptions.ShowGore", "1"),
     (0, "GameOptions.ShowTutorials", "1"),
     (0, "GameOptions.AutoPauseCombat", "0"),
@@ -742,7 +757,39 @@ impl Options {
     }
 
     pub fn subtitles(&self) -> i32 {
-        self.number("GameOptions.SubtitlesLevel") as i32
+        self.number(SUBTITLES_LEVEL) as i32
+    }
+
+    /// The text's language ([`LOCALE`]) as read: empty where the file gives none, as the constructor starts it.
+    pub fn locale(&self) -> &str {
+        self.text(LOCALE).unwrap_or_default()
+    }
+
+    /// The voice's language ([`VO_LANGUAGE`]) as read: empty where the file gives none.
+    pub fn vo_language(&self) -> &str {
+        self.text(VO_LANGUAGE).unwrap_or_default()
+    }
+
+    /// `EclipseGame::SetUpFileAliases` (0x0040F000) with the languages the install settles on (`locale`, `voice`: DAOLib's
+    /// `install::SettledLanguages`, which checks each against the install's files with `ECFileAccess::FindLanguageEntry`
+    /// 0x00409EA0): each is set to what it settled on (0x0040F593 for the voice, 0x0040F8C0 for the locale, each followed
+    /// by `SaveToDragonAgeIni` 0x005E6280 where it changed). Where both started empty (the tests at 0x0040F39F and
+    /// 0x0040F3C0 against the empty constant 0x00ADEF14) and they settle on different languages (0x0040F957,
+    /// `std::wstring::compare` through 0x004C0E50: case counts), the subtitles are turned on (0x0040F96F): a text-only
+    /// translation, whose voice is another language's, starts with its lines shown. Answers whether an option changed,
+    /// for the caller to save. The voice is settled only where the command line gave no voice override (`EclipseGame`
+    /// +0x218, `GetVOLanguageOverride` 0x005DD7D0, compared with "" at 0x0040F433); Paragon has no command line, so it
+    /// always is.
+    pub fn settle_languages(&mut self, locale: &str, voice: &str) -> bool {
+        let unset = self.locale().is_empty() && self.vo_language().is_empty();
+        let before = self.values.clone();
+        self.values.insert(VO_LANGUAGE.to_owned(), voice.to_owned());
+        self.values.insert(LOCALE.to_owned(), locale.to_owned());
+        if unset && locale != voice {
+            self.values
+                .insert(SUBTITLES_LEVEL.to_owned(), SUBTITLES_FOR_ANOTHER_VOICE.to_owned());
+        }
+        self.values != before
     }
 }
 
@@ -1307,6 +1354,39 @@ mod kept_extra_tests {
         assert!(text.contains("CompletedTraining=5"), "{text}");
         let back = Options::from_texts(Some("[GameOptions]\nShowTutorials=1\n"), Some(&text));
         assert_eq!(back.get(&["GameOptions", "CompletedTraining"]).as_deref(), Some("5"));
+    }
+}
+
+#[cfg(test)]
+mod settle_languages_tests {
+    use super::*;
+
+    /// `SetUpFileAliases` (0x0040F000): a first start (neither language in the file) on a text-only translation, Czech
+    /// text over English voice, takes the two languages and turns the subtitles on, and the two are kept for the next
+    /// start, which then leaves the subtitles as the player set them.
+    #[test]
+    fn a_first_start_with_a_voice_of_another_language_shows_subtitles() {
+        let mut first = Options::from_texts(Some("[GameOptions]\nSubtitlesLevel=0\n"), None);
+        assert_eq!((first.locale(), first.vo_language()), ("", ""));
+        assert!(first.settle_languages("cs-cz", "en-us"));
+        assert_eq!(first.subtitles(), 1);
+        let kept = first.commit();
+        let mut next = Options::from_texts(Some("[GameOptions]\nSubtitlesLevel=0\n"), Some(&kept));
+        assert_eq!((next.locale(), next.vo_language()), ("cs-cz", "en-us"));
+        next.set(SUBTITLES_LEVEL, "0");
+        assert!(!next.settle_languages("cs-cz", "en-us"), "nothing changes once settled");
+        assert_eq!(next.subtitles(), 0, "set languages never turn the subtitles on");
+    }
+
+    /// The subtitles stay as they are where the two settle on one language, or where either was in the file.
+    #[test]
+    fn one_language_or_a_set_one_leaves_the_subtitles() {
+        let mut same = Options::from_texts(None, None);
+        assert!(same.settle_languages("en-us", "en-us"));
+        assert_eq!(same.subtitles(), 0);
+        let mut given = Options::from_texts(Some("[GameOptions]\nLocale=cs-cz\n"), None);
+        assert!(given.settle_languages("cs-cz", "en-us"));
+        assert_eq!(given.subtitles(), 0);
     }
 }
 

@@ -205,13 +205,23 @@ fn main() -> AppExit {
     // The texture quality option (VideoOptions.TexturePack, the client options' +0x4A0) before the index and any picture:
     // it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality 0x00459060),
     // given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics 0x0040E4F0).
-    daolib_sys::set_texture_quality(ui::options::load().texture_quality());
-    // The language the game takes from DragonAge.ini's Locale (the options' +0x118): the locale and voice folders and the
-    // talk tables follow it (core's install::Options::language); en-us where the file has none. The campaign stays
-    // "Single Player" (core's default) until a module says otherwise.
-    if let Some(locale) = ui::options::game_value("GameOptions.Locale") {
-        daolib_sys::set_language(&locale);
+    let mut options = ui::options::load();
+    daolib_sys::set_texture_quality(options.texture_quality());
+    // The two languages, the text's (Locale, the options' +0x118: the locale folders and the talk tables) and the voice's
+    // (VOLanguage, +0x140: the voice folders), as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them against the
+    // install before any file is read, and saves them (with the subtitles it may turn on) where they changed. The campaign
+    // stays "Single Player" (core's default) until a module says otherwise.
+    let settled = daolib_sys::settled_languages(
+        &game,
+        options.locale(),
+        options.vo_language(),
+        &daolib_sys::setup_language(),
+    );
+    if options.settle_languages(&settled.locale, &settled.voice) {
+        ui::options::commit(&mut options);
     }
+    daolib_sys::set_language(&settled.locale);
+    daolib_sys::set_voice(&settled.voice);
     let index = match Index::build_with_copies(&game, documents.as_deref(), Some(&cache), addins.as_deref()) {
         Ok(index) => Arc::new(index),
         Err(e) => {

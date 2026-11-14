@@ -57,8 +57,8 @@ fn read_credits(install: &daolib_sys::Index, file_name: &str) -> Option<(String,
 }
 
 /// The credits' entries over the install: the add-ins AddIns.xml lists, and the resource manager's `HasResource` (the index's
-/// copies). The base entry's title is the talk-table string 0x63788; an add-in's is its English title, the only one DAOLib
-/// reads.
+/// copies). The base entry's title is the talk-table string 0x63788; an add-in's is its title in the game's language
+/// (`AddInRecord::GetLocalizedText` 0x005EDEE0 with the options' Locale, [`daolib_sys::Index::addins`]).
 fn refresh_credit_entries(install: &daolib_sys::Index, talks: &Talks) -> Vec<paragon_core::mode_effects::CreditEntry> {
     let records = install.addins(); // the manager's records, 0x0064D8C4 to 0x0064D8D5
     let add_ins: Vec<(&str, &str)> = records.iter().map(|r| (r.name.as_str(), r.title.as_str())).collect();
