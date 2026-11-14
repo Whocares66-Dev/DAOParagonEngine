@@ -1239,9 +1239,10 @@ pub(crate) fn base_type(install: &Index, appearance: i32) -> Option<i32> {
         .map(|b| i32::from(b as u8)) // the byte +0x638 keeps (`GetPlaceableBaseType` 0x0065EFC0)
 }
 
-/// `CCPlaceable::BlocksSight` (a test of the byte at +0x638, `placeable_types.BaseType`): base type 1 (door) or 8.
+/// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte +0x638)
+/// a door's or 8 ([`paragon_core::placeable_blocks_sight`]).
 pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
-    matches!(base_type(install, appearance), Some(1 | 8))
+    paragon_core::placeable_blocks_sight(base_type(install, appearance))
 }
 
 /// A door to the exe: +0x638 (BaseType) is 1, the test 0x0074E850 and 0x0074DBA0 make. A placeable with a door's

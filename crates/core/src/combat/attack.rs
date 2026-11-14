@@ -1287,6 +1287,19 @@ pub fn ranged_sight_offset(f: &Functions<'_>, creature: u32) -> f32 {
     }
 }
 
+/// A placeable's BaseType (`placeable_types.BaseType`, the byte +0x638) of a door, which blocks sight (the compare at 0x0067A676).
+pub const SIGHT_BLOCKING_DOOR: i32 = 1;
+
+/// The other placeable BaseType that blocks sight (the compare at 0x0067A67A).
+pub const SIGHT_BLOCKING_BASE_TYPE: i32 = 8;
+
+/// `CCPlaceable::BlocksSight` (0x0067A670): whether a placeable of BaseType `base_type` (the byte +0x638; None where its
+/// appearance has no `placeable_types` row) blocks sight: a door ([`SIGHT_BLOCKING_DOOR`]) or [`SIGHT_BLOCKING_BASE_TYPE`],
+/// nothing else.
+pub fn placeable_blocks_sight(base_type: Option<i32>) -> bool {
+    matches!(base_type, Some(SIGHT_BLOCKING_DOOR | SIGHT_BLOCKING_BASE_TYPE))
+}
+
 /// What the closest hit of `CCArea::LineOfSight`'s ray (0x0067C3F0) does to the sight, true where it lets it through: a hit
 /// whose shape is not a placeable's (its group bits lack 4, 0x0067C4B2), the level's included, blocks; a placeable's lets it
 /// through when it is the object ignored (0x0067C4BB) or does not block sight (`CCPlaceable::BlocksSight` 0x0067A670, a door
@@ -4171,6 +4184,41 @@ mod sight_tests {
         );
         assert!(!line_of_sight_passes(true, Some((7, true)), OBJECT_INVALID), "a door");
         assert!(line_of_sight_passes(true, Some((7, true)), 7), "the door ignored");
+    }
+
+    /// `CCPlaceable::BlocksSight` (0x0067A670): a door, BaseType 1, blocks sight (0x0067A676).
+    #[test]
+    fn blocks_sight_0x0067a670_a_door_blocks() {
+        assert!(placeable_blocks_sight(Some(SIGHT_BLOCKING_DOOR)));
+        assert!(placeable_blocks_sight(Some(1)));
+    }
+
+    /// `CCPlaceable::BlocksSight` (0x0067A670): BaseType 8 blocks sight (0x0067A67A).
+    #[test]
+    fn blocks_sight_0x0067a670_base_type_8_blocks() {
+        assert!(placeable_blocks_sight(Some(SIGHT_BLOCKING_BASE_TYPE)));
+        assert!(placeable_blocks_sight(Some(8)));
+    }
+
+    /// `CCPlaceable::BlocksSight` (0x0067A670): any other BaseType lets sight through (0x0067A67E), as does a placeable whose
+    /// appearance has no row (no base type).
+    #[test]
+    fn blocks_sight_0x0067a670_other_base_types_do_not_block() {
+        for t in [0, 2, 3, 4, 5, 6, 7, 9, 10, 255] {
+            assert!(!placeable_blocks_sight(Some(t)), "base type {t}");
+        }
+        assert!(!placeable_blocks_sight(None));
+    }
+
+    /// `CCArea::LineOfSight` (0x0067C3F0) asks `BlocksSight` of the placeable it hits (0x0067C4D6): a door's shape blocks, one
+    /// of BaseType 8 blocks, any other placeable's lets sight through, and an ignored door does not block.
+    #[test]
+    fn blocks_sight_0x0067a670_decides_line_of_sight_through_a_placeable() {
+        let hit = |t: i32, ignore: u32| line_of_sight_passes(true, Some((7, placeable_blocks_sight(Some(t)))), ignore);
+        assert!(!hit(1, OBJECT_INVALID), "a door");
+        assert!(!hit(8, OBJECT_INVALID), "base type 8");
+        assert!(hit(5, OBJECT_INVALID), "a placeable of base type 5");
+        assert!(hit(1, 7), "the door ignored");
     }
 
     /// With no scene to cast in (0x0067C428 no scene instance, 0x0067C436 no physics scene) or no hit (0x0067C4AB), the ray is
