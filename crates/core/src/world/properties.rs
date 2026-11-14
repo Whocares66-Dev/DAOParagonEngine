@@ -1160,20 +1160,100 @@ mod tests {
         assert_eq!(property_current(&w, c, NO_PARTY_ROW), 0.0);
     }
 
-    /// `CreatureProperties::SetBase` (0x0066C870): an id the creature's set holds no property for (0x0066C893) and a party id past
-    /// the party array (0x0066C925) are written nowhere, so no later read finds them.
+    /// Fixture: rows() with a simple heroic row (`HEROIC_FIRST + 5`, Max 1000) and a simple party row (`PARTY_FIRST + 3`,
+    /// Max 100), read into the world.
+    fn set_base_world() -> (World, i32, i32) {
+        let mut w = World::default();
+        let simple = |max| Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let (heroic, party) = (HEROIC_FIRST + 5, PARTY_FIRST + 3);
+        let mut r = rows();
+        r.insert(heroic, simple(1000.0));
+        r.insert(party, simple(100.0));
+        w.property_rows = Some(Arc::new(r));
+        (w, heroic, party)
+    }
+
+    /// `CreatureProperties::SetBase` (0x0066C870): an own id (below 1000) the set holds has its base set as given, not clamped
+    /// (`CreaturePropertySimple::SetBase` 0x0079C6B0 stores +0x4C); only the total is clamped on the read.
+    #[test]
+    fn set_base_0x0066c870_sets_an_own_base_unclamped() {
+        let (mut w, _, _) = set_base_world();
+        let c = creature(&mut w);
+        /// Fixture: rows()'s simple property, Min 0 and Max 99.
+        const SIMPLE: i32 = 15;
+        Functions::new(&mut w).set_property(c, SIMPLE, BASE, 150.0);
+        assert_eq!(property(&w, c, SIMPLE, BASE), 150.0);
+        assert_eq!(property_total(&w, c, SIMPLE), 99.0);
+        Functions::new(&mut w).set_property(c, SIMPLE, BASE, -5.0);
+        assert_eq!(property(&w, c, SIMPLE, BASE), -5.0);
+        assert_eq!(property_total(&w, c, SIMPLE), 0.0);
+    }
+
+    /// `CreatureProperties::SetBase` (0x0066C870): an id from 1000 to 1999 sets the creature's own heroic property (+0x10, index
+    /// id - 1000, 0x0066C8DE), so another creature's and the party set are left as they were.
+    #[test]
+    fn set_base_0x0066c870_sets_a_heroic_base_on_the_creature_alone() {
+        let (mut w, heroic, _) = set_base_world();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        Functions::new(&mut w).set_property(a, heroic, BASE, 1500.0);
+        assert_eq!(property(&w, a, heroic, BASE), 1500.0);
+        assert_eq!(property_total(&w, a, heroic), 1000.0);
+        assert_eq!(property(&w, b, heroic, BASE), 0.0);
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::SetBase` (0x0066C870): an id of 2000 or more sets `s_partyProperties` (index id - 2000,
+    /// 0x0066C91D), one base every creature reads, kept off the creature itself.
+    #[test]
+    fn set_base_0x0066c870_sets_the_one_party_base() {
+        let (mut w, _, party) = set_base_world();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        Functions::new(&mut w).set_property(a, party, BASE, 42.0);
+        assert_eq!(property(&w, a, party, BASE), 42.0);
+        assert_eq!(property(&w, b, party, BASE), 42.0);
+        assert!(!w.get(a).unwrap().properties.contains_key(&(party, BASE)));
+        Functions::new(&mut w).set_property(b, party, BASE, 7.0);
+        assert_eq!(property_total(&w, a, party), 7.0);
+    }
+
+    /// `CreatureProperties::SetBase` (0x0066C870): an id its routed set holds no property for, in the own (0x0066C893),
+    /// heroic (0x0066C8E6) or party (0x0066C925) range, is written nowhere, so every later read still answers the miss.
     #[test]
     fn set_base_0x0066c870_writes_nothing_for_an_id_the_set_lacks() {
-        let mut w = World::default();
+        let (mut w, _, _) = set_base_world();
         let c = creature(&mut w);
-        let r = rows();
-        /// Fixture: the base the test tries to set.
-        const TRIED: f32 = 7.0;
-        set(&r, w.get_mut(c).unwrap(), NO_ROW, BASE, TRIED);
-        assert!(!w.get(c).unwrap().properties.contains_key(&(NO_ROW, BASE)));
-        let mut shared = HashMap::new();
-        party_set(&r, &mut shared, NO_PARTY_ROW, BASE, TRIED);
-        assert!(shared.is_empty());
+        for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW] {
+            Functions::new(&mut w).set_property(c, id, BASE, 7.0);
+            assert_eq!(property(&w, c, id, BASE), MISSING_PROPERTY);
+            assert_eq!(property_total(&w, c, id), MISSING_PROPERTY);
+            assert!(!w.get(c).unwrap().properties.contains_key(&(id, BASE)));
+        }
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::SetBase` (0x0066C870) on a depletable: `CreaturePropertyDepletable::SetBase` (0x0079C860) sets the
+    /// current again (slot +0x2C with +0x5C), so a lowered total pulls the current down and a raised one leaves it.
+    #[test]
+    fn set_base_0x0066c870_of_a_depletable_keeps_the_current_within_the_new_total() {
+        let (mut w, _, _) = set_base_world();
+        let c = creature(&mut w);
+        let mut f = Functions::new(&mut w);
+        // CON 10: no engine share in health's total.
+        f.set_property(c, 6, BASE, 10.0);
+        f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
+        f.set_property(c, crate::combat::HEALTH, CURRENT, 40.0);
+        f.set_property(c, crate::combat::HEALTH, BASE, 30.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 30.0);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, BASE, 60.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 30.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 60.0);
     }
 
     /// `CreatureProperties::GetProperty` (0x00642E20): an index inside the array yields its slot (LEA EAX,[EAX+EDI*4] at
