@@ -33,7 +33,7 @@ pub fn free_toward(
     spot: paragon_core::math::Vec3,
     toward: paragon_core::math::Vec3,
 ) -> Option<paragon_core::math::Vec3> {
-    let (from, to) = (Vec2::new(spot.x, spot.y), Vec2::new(toward.x, toward.y));
+    let (from, to) = (spot.xy(), toward.xy());
     let mover = crate::movement::walkgrid::Mover::default();
     let at = if grid.is_free(from, mover.stamp_radius()) {
         from

@@ -262,9 +262,10 @@ fn change_area(world: &mut World) {
             // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
             // GetSafeLocation's reachable ray (CALL 0x0073E5A8).
             let scene = crate::movement::ground::sight(); // the area's scene, 0x0073E5A8
-            let reach = grid.reach_ray(scene.as_ref(), spot.truncate()); // 0x0073E5A8
+            let scene = crate::movement::walkgrid::SceneOf(scene.as_ref());
+            let reach = grid.reach_ray(Some(&scene), spot.truncate().core()); // 0x0073E5A8
             let found = grid.get_safe_location(
-                spot.truncate(),
+                spot.truncate().core(),
                 0.0,
                 crate::movement::walkgrid::ARRIVAL_REACH,
                 // The member's own size and ghost flag, as the walks the scripts give it have.
@@ -282,7 +283,7 @@ fn change_area(world: &mut World) {
             if let Some(ground) = &ground {
                 spot.z = ground.height([found.x, found.y, z]);
             }
-            Some(spot.core())
+            Some(spot)
         });
         // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650).
         script.0.set_loading_lod();

@@ -178,8 +178,13 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             Vec3::new(goal.x, goal.y, z).core(),
             paragon_core::approach::LOOK_AHEAD_BUDGET,
             |a, b| {
-                grid.0
-                    .direct_flagged(Vec2::new(a.x, a.y), Vec2::new(b.x, b.y), mover, true, true)
+                grid.0.direct_flagged(
+                    Vec2::new(a.x, a.y).core(),
+                    Vec2::new(b.x, b.y).core(),
+                    mover,
+                    true,
+                    true,
+                )
             },
             || 0.0,
         );
@@ -273,17 +278,11 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                     // A path that grows keeps the follower's index; the run or walk is decided again only when the controller
                     // is not moving (0x007A935F).
                     if decides_run_or_walk(false, cx.walker.motion) {
-                        let (start, goal) = (path[0].core(), goal.extend(0.0).core());
-                        cx.walker.running = runs(
-                            flag,
-                            fighting(cx.world, cx.object),
-                            start,
-                            goal,
-                            &path.iter().map(|p| p.core()).collect::<Vec<_>>(),
-                        );
+                        let (start, goal) = (path[0], goal.extend(0.0).core());
+                        cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
                     }
                     cx.walker.next = paragon_core::movement::grown_path_next(cx.walker.next, path.len());
-                    cx.walker.path = path;
+                    cx.walker.path = path.glam();
                 }
             }
             PathAnswer::Path { points: path, done } if path.len() > 1 => {
@@ -298,14 +297,8 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                 // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
                 // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
                 if decides_run_or_walk(true, cx.walker.motion) {
-                    let (start, requested) = (path[0].core(), goal.extend(0.0).core());
-                    cx.walker.running = runs(
-                        flag,
-                        fighting(cx.world, cx.object),
-                        start,
-                        requested,
-                        &path.iter().map(|p| p.core()).collect::<Vec<_>>(),
-                    );
+                    let (start, requested) = (path[0], goal.extend(0.0).core());
+                    cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, requested, &path);
                 }
                 started = Some(Started {
                     first: approach.goal.is_none(),
@@ -314,7 +307,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                     points: path.len(),
                 });
                 approach.goal = Some(goal.core());
-                cx.walker.path = path;
+                cx.walker.path = path.glam();
                 cx.walker.next = 1;
             }
             // A search found before (a walk walked out, asked again with no new goal): the 1 at RequestPath's head, the

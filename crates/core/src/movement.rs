@@ -9,6 +9,8 @@ pub mod controller;
 pub mod motion;
 pub mod path_search;
 pub mod transition;
+pub mod walkgrid;
+pub mod walksmooth;
 
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;

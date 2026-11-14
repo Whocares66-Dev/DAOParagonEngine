@@ -7,10 +7,10 @@
 //! [`WalkGrid::lift_creature`].
 
 use super::WalkGrid;
-use bevy::prelude::Vec2;
-pub(crate) use paragon_core::movement::path_search::MIN_RADIUS;
-pub use paragon_core::movement::path_search::RADIUS_FACTOR;
-use paragon_core::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
+use crate::math::Vec2;
+pub(crate) use crate::movement::path_search::MIN_RADIUS;
+pub use crate::movement::path_search::RADIUS_FACTOR;
+use crate::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
 use std::collections::HashMap;
 
 /// The ring's width past the radius, in metres: a hard stamp's, and a soft one's (the constant 0x00AE7104).
@@ -102,8 +102,8 @@ impl WalkGrid {
         let core_past = self.cell * self.cell * CORE_CELL_SQUARED;
         let reach2 = reach * reach;
         let mut cells = Vec::new();
-        let (low_row, low_column) = self.point_cell(stamp.position - Vec2::splat(reach));
-        let (high_row, high_column) = self.point_cell(stamp.position + Vec2::splat(reach));
+        let (low_row, low_column) = self.point_cell(stamp.position - Vec2::new(reach, reach));
+        let (high_row, high_column) = self.point_cell(stamp.position + Vec2::new(reach, reach));
         let own = self.point_cell(stamp.position);
         for row in low_row.max(0)..=high_row.min(self.rows - 1) {
             for column in low_column.max(0)..=high_column.min(self.columns - 1) {
@@ -463,10 +463,10 @@ mod tests {
             }
             .expect("a route");
             assert!(route.barred.is_none());
-            let end = route.points.last().unwrap().truncate();
+            let end = route.points.last().unwrap().xy();
             assert!(
                 end.distance(goal) < 0.6,
-                "the whole route reaches the waypoint, ended at {end}"
+                "the whole route reaches the waypoint, ended at {end:?}"
             );
             assert!(
                 route.moved_start.is_none(),
@@ -498,10 +498,10 @@ mod tests {
                 lifted.direct(start, goal, bear),
             )
         });
-        let end = route.points.last().unwrap().truncate();
+        let end = route.points.last().unwrap().xy();
         assert!(
             end.distance(goal) < 0.6,
-            "the whole route reaches the goal, ended at {end}"
+            "the whole route reaches the goal, ended at {end:?}"
         );
         assert!(route.points.len() > 2 || direct, "{:?}", route.points);
     }

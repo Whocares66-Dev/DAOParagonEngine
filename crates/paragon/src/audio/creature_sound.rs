@@ -155,7 +155,7 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
 
 /// The ground's sound byte under the creatures (set by the level; the game's coordinates).
 fn surface_byte(grid: Option<&crate::movement::walk::Grid>, at: Vec3) -> u8 {
-    grid.map_or(0, |g| g.0.sound_byte(at.truncate()))
+    grid.map_or(0, |g| g.0.sound_byte(at.truncate().core()))
 }
 
 /// A table's cell as text, none when it is missing or empty.

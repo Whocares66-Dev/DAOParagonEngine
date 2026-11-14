@@ -372,7 +372,7 @@ fn light_figures(
             });
             let shaded = lights.sun_occluded_char
                 && layout.light_occlusion // LightSubsetOf 0x004622C0
-                && subset_of(held, || grid.as_ref().and_then(|g| g.0.light_subset(at.truncate()))) // GetLightSubset CALL 0x00A49010 at 0x00A468CD, 0x007CF450's held index otherwise
+                && subset_of(held, || grid.as_ref().and_then(|g| g.0.light_subset(at.truncate().core()))) // GetLightSubset CALL 0x00A49010 at 0x00A468CD, 0x007CF450's held index otherwise
                     .is_some_and(|s| !lights.sun_subsets.get(s).copied().unwrap_or(false));
             let target = if shaded { SHADED_SUN } else { 1.0 };
             let mut seen = share.map_or_else(Default::default, |s| s.1);

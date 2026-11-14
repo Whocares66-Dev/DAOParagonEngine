@@ -682,7 +682,7 @@ struct Ctx<'a> {
 fn set_model_place(ctx: &Ctx, acted: &mut Acted) {
     let Some(place) = acted.position else { return };
     let cell = ctx.grid.as_ref().map(|g| {
-        g.light_subset(place.truncate())
+        g.light_subset(place.truncate().core())
             .and_then(|s| i32::try_from(s).ok())
             .unwrap_or(paragon_core::light_group::NO_CELL_SUBSET)
     });

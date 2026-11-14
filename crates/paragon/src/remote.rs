@@ -2163,7 +2163,7 @@ fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             at.first().and_then(Value::as_f64).unwrap_or(0.0) as f32,
             at.get(1).and_then(Value::as_f64).unwrap_or(0.0) as f32,
         );
-        let (row, column) = grid.cell_of(at);
+        let (row, column) = grid.cell_of(at.core());
         let rows: Vec<String> = (-4..=4)
             .rev()
             .map(|dr| {

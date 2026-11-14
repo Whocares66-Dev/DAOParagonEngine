@@ -8,4 +8,3 @@ pub(crate) mod steer;
 pub(crate) mod transition;
 pub(crate) mod walk;
 pub(crate) mod walkgrid;
-pub(crate) mod walksmooth;

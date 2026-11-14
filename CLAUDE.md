@@ -24,7 +24,7 @@ crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs 
 crates/paragon/     the game, one folder per subsystem under src/ (#350), each folder's .rs saying what it holds:
                     render/ (one path: the game's shaders ported family by family, material.rs and render/shaders/;
                     trees.rs, baked by tools/spt_bake; vfx.rs), world/
-                    (level.rs, area.rs, rooms, doors, transitions), movement/ (walkgrid.rs over core's navigation::GridOf,
+                    (level.rs, area.rs, rooms, doors, transitions), movement/ (walkgrid.rs, the level's grid read for core's walk grid,
                     walk.rs, the controller in ground/), creature/ (character.rs over core's character::Resolve, anim.rs,
                     face, look-at), input/ (camera.rs, controls.rs, keymap.rs), audio/, conversation/ (dialogue,
                     cutscene), save/, ui/ (gui.rs, the Ruffle host, and a file per screen); scripting.rs, the script

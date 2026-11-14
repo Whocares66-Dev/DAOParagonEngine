@@ -25,6 +25,7 @@
 use crate::movement::walkgrid::CreatureStamp;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::ToCore;
 use crate::world::level::Walker;
 use bevy::prelude::*;
 use paragon_core::Data;
@@ -99,7 +100,7 @@ pub fn sync(
             // The hook's DecayBehaviour test (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
             let kept = (dead || paragon_core::has_simulate_death(o)) // CALL 0x007A1284
                 && row.decay == DECAY_KEPT
-                && placed.is_some_and(|p| p.position == position);
+                && placed.is_some_and(|p| p.position == position.core());
             if placed.is_some() && !kept {
                 grid.lift_creature(id);
             }
@@ -112,7 +113,7 @@ pub fn sync(
                 ends.insert(id, (end.truncate(), true));
             }
         } else if let Some((end, was_moving)) = ends.remove(&id)
-            && placed.is_some_and(|p| p.soft && (was_moving || p.position == position))
+            && placed.is_some_and(|p| p.soft && (was_moving || p.position == position.core()))
             && end.distance(position) > ARRIVED
         {
             // The walk was cut short (its command cleared before the path's end): the engine's state goes to 3 without the stop
@@ -123,7 +124,7 @@ pub fn sync(
         // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the stamp not moved.
         grid.set_radius(id, row.personal_space); // CALL 0x006A2A89
         let want = CreatureStamp {
-            position,
+            position: position.core(),
             personal_space: row.personal_space,
             ghost: is_ghost(o),
             soft,

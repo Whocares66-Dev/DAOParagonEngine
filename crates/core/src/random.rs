@@ -142,6 +142,16 @@ impl Randoms {
         (((self.symmetric >> 16) & 0x7FFF) % (n as u32 * 2)) as i32 - n
     }
 
+    /// The next 15 bits of the stream at 0x00C36C10 (`RandomSymmetric`'s, 0x0073D540) modulo `n`, as `CCArea::FanSearch` draws
+    /// its jitter inline (0x0073E0AD to 0x0073E0EA). `n` of 0 answers 0 with no draw.
+    pub fn symmetric_stream_below(&mut self, n: u32) -> u32 {
+        if n == 0 {
+            return 0;
+        }
+        self.symmetric = self.symmetric.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+        ((self.symmetric >> LCG_SHIFT) & LCG_MASK) % n
+    }
+
     /// `MovementPath::RandomWaitMs` (0x00A62AE0): the next 15 bits of its own stream modulo the span of the wait's bounds, plus the
     /// lower. The bounds (`s_randomWaitMinMs` 0x00C1CEC4 = 200, `s_randomWaitMaxMs` 0x00C1CEC8 = 400, initialised data nothing
     /// writes) give 200 to 399 ms.
@@ -187,6 +197,18 @@ impl Randoms {
         self.float = self.float.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
         (f64::from((self.float >> 16) & 0x7FFF) * (1.0 / 32767.0)) as f32
     }
+}
+
+/// 0x0073E0AD to 0x0073E0EA: FanSearch's inline draw is the same stream's next 15 bits, so modulo 2n less n it is
+/// `RandomSymmetric(n)`'s draw (0x0073D540), and the two advance the stream alike.
+#[test]
+fn the_inline_draw_is_the_symmetric_streams() {
+    let (mut a, mut b) = (Randoms::default(), Randoms::default());
+    for _ in 0..50 {
+        assert_eq!(a.symmetric_stream_below(60) as i32 - 30, b.symmetric(30));
+    }
+    assert_eq!(a.symmetric_stream_below(0), 0);
+    assert_eq!(a.symmetric(7), b.symmetric(7), "a modulus of 0 draws nothing");
 }
 
 #[cfg(test)]

@@ -110,8 +110,8 @@ unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (A
 0x00A63E80,crates/paragon/src/movement/walk.rs,Paragon's path points,seed
 0x00A6A300,crates/paragon/src/movement/walk.rs,such a clip would play without root motion in the game; none of the human tree's ten does.,seed
 0x006BB9CA,crates/paragon/src/movement/walk.rs,"Update's head and so its scale 1 (the controller's remaining distance is not read to reach the anim: INFERRED, #169).",seed
-0x0073EF10,crates/paragon/src/movement/walkgrid.rs,RequestPath's ends carry the creature's z and the,seed
-0x00A4BB00,crates/paragon/src/movement/walksmooth.rs,"the reading marks them): 0x00A4BB00 is the obtuse test, and the point written",seed
+0x0073EF10,crates/core/src/movement/walkgrid.rs,"walk_line: RequestPath's ends carry the creature's z and the command's; the rule is given the ends on the grid (x and y) and takes each end's z as GroundHeight under it","RequestPath 0x0073EA80's callers' z for both ends, passed through to WalkGrid::find_route_on so walk_line takes them as the exe does"
+0x00A4BB00,crates/core/src/movement/walksmooth.rs,"the reading marks them): 0x00A4BB00 is the obtuse test, and the point written",seed
 0x007E9170,crates/paragon/src/render/arrows.rs,the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.,seed
 0x00586770,crates/paragon/src/render/cloth.rs,"0x00586770), never seeded in the game; the seed is inferred.",seed
 0x0058E4B5,crates/paragon/src/render/cloth.rs,see the module).,seed

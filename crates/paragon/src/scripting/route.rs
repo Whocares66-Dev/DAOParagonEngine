@@ -290,14 +290,8 @@ pub(super) fn step_search(
                     // (0x00A625E0) is 0 and the move update's SetMoving runs (0x007A9370, 0x007A935F).
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
                     // 0x0073EA80): the search's goal, not the path's last waypoint.
-                    walker.running = runs(
-                        flag,
-                        fighting,
-                        points[0].core(),
-                        search.goal.core(),
-                        &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-                    );
-                    walker.path = points;
+                    walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
+                    walker.path = points.glam();
                     walker.next = 1;
                     // A new path starts the standing count again (0x007A9130).
                     performer.stall.restart();
@@ -309,14 +303,8 @@ pub(super) fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.running = runs(
-                flag,
-                fighting,
-                points[0].core(),
-                search.goal.core(),
-                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-            );
-            walker.path = points;
+            walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
+            walker.path = points.glam();
             walker.next = 1;
             performer.moving = true;
             performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
@@ -334,14 +322,8 @@ pub(super) fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.running = runs(
-                flag,
-                fighting,
-                points[0].core(),
-                search.goal.core(),
-                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-            );
-            walker.path = points;
+            walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
+            walker.path = points.glam();
             walker.next = 1;
             performer.moving = true;
             // ApproachMelee sets float 2 to 0 (0x007AA7B0): the band is the spot's alone.
@@ -350,25 +332,19 @@ pub(super) fn step_search(
             // (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240).
             performer.using = Some((
                 target,
-                spot.extend(grid.as_deref().map_or(0.0, |g| g.0.grid_height_at(spot))),
+                spot.extend(grid.as_deref().map_or(0.0, |g| g.0.grid_height_at(spot.core()))),
             ));
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Talk { target, file } => {
             // #277: decided on the path to the goal; the band, not a cut path, stops the walk (the engine's goal,
             // MovementPath +0x30, is the chooser's).
-            walker.running = runs(
-                flag,
-                fighting,
-                points[0].core(),
-                search.goal.core(),
-                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-            );
+            walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
             if points.len() < 2 {
                 begin_talk(&mut world.0, performer, target, object, file);
                 return;
             }
-            walker.path = points;
+            walker.path = points.glam();
             walker.next = 1;
             performer.moving = true;
             performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
@@ -377,18 +353,12 @@ pub(super) fn step_search(
         }
         Then::Object { timer } => {
             // #277: decided on the path to the goal; the band stops the walk.
-            walker.running = runs(
-                flag,
-                fighting,
-                points[0].core(),
-                search.goal.core(),
-                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-            );
+            walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
             if points.len() < 2 {
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.path = points;
+            walker.path = points.glam();
             walker.next = 1;
             performer.moving = true;
             // Sub-action 4 (a placeable) sets float 2 to 0, 15 to float 0 - float 1.
@@ -397,13 +367,7 @@ pub(super) fn step_search(
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Interact => {
-            walker.running = runs(
-                flag,
-                fighting,
-                points[0].core(),
-                search.goal.core(),
-                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-            );
+            walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
             // Debug: the path's end against the spot (#376, the 0.25 m question).
             debug!(
                 "interaction path: object {object} from {:?}, goal {:?}, path end {:?}, {} points",
@@ -414,7 +378,7 @@ pub(super) fn step_search(
             );
             // Already there: no walk, and `interact` goes on to the turn.
             if points.len() >= 2 {
-                walker.path = points;
+                walker.path = points.glam();
                 walker.next = 1;
                 performer.moving = true;
                 performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
@@ -429,14 +393,8 @@ pub(super) fn step_search(
                 walker.path.clear();
                 walker.next = 0;
             } else {
-                walker.running = runs(
-                    flag,
-                    fighting,
-                    points[0].core(),
-                    search.goal.core(),
-                    &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-                );
-                walker.path = points;
+                walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
+                walker.path = points.glam();
                 walker.next = 1;
                 performer.stall.restart();
             }
@@ -450,14 +408,8 @@ pub(super) fn step_search(
             }
             // #277: a search afresh (state 2's forced flag 3, whose block resets the path as a retarget's does) decides again,
             // as a retarget does (0x007A935F).
-            walker.running = runs(
-                flag,
-                fighting,
-                points[0].core(),
-                search.goal.core(),
-                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-            );
-            walker.path = points;
+            walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
+            walker.path = points.glam();
             walker.next = 1;
             performer.begin_move(walker, body.player, body.transitions);
         }
@@ -591,7 +543,7 @@ pub(super) fn grow_path(
         PathAnswer::Path { points, done } => {
             if points.len() > 1 {
                 body.walker.next = paragon_core::movement::grown_path_next(body.walker.next, points.len());
-                body.walker.path = points;
+                body.walker.path = points.glam();
             }
             if !done {
                 body.performer.growing = Some(growing);
@@ -672,16 +624,18 @@ pub(super) fn request_path(
     drop(lift);
     // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other creatures'
     // controllers: the probe is made only for a call that repairs an end.
-    let probe = grid.0.ends_need_rays(search, from, to, mover).then(|| {
+    let probe = grid.0.ends_need_rays(search, from.core(), to.core(), mover).then(|| {
         let data = InstallData::new(install, None);
         let mut functions = paragon_core::Functions::new(world);
         functions.data = Some(&data);
         functions.safe_probe(object, false)
     });
+    let ground = crate::movement::ground::current();
+    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
     let request = grid.0.request(
         search,
-        from,
-        to,
+        from.core(),
+        to.core(),
         mover,
         Some(follower),
         &|goal| {
@@ -691,7 +645,7 @@ pub(super) fn request_path(
                 crate::camera::focus(),
             )
         },
-        crate::movement::ground::current().as_ref(),
+        Some(&scene),
         probe.as_ref(),
         &mut world.random,
     );
@@ -726,7 +680,7 @@ mod search_tests {
     use super::PathAnswer;
     use crate::movement::walkgrid::tests::row_of_blocks;
     use crate::movement::walkgrid::{CreatureStamp, Mover, PathSearch, WalkGrid};
-    use bevy::prelude::{Vec2, Vec3};
+    use paragon_core::math::Vec2;
 
     /// One RequestPath call over `grid` as the host makes it ([`super::request_path`]): the mover's stamp lifted in place
     /// about the search and put back, a walker that has not moved along its path.
@@ -770,7 +724,7 @@ mod search_tests {
         let mut search = None;
         for n in 1..20 {
             let mut g = grid(n);
-            let (a, b) = (g.centre(from.0, from.1).truncate(), g.centre(to.0, to.1).truncate());
+            let (a, b) = (g.centre(from.0, from.1).xy(), g.centre(to.0, to.1).xy());
             let answer = call(&mut g, &mut search, 0, a, b);
             if answer != PathAnswer::Searching {
                 return (n, answer);
@@ -803,7 +757,7 @@ mod search_tests {
         let moving = |retarget| Then::Move {
             location: true,
             retarget,
-            asked: Vec3::ZERO,
+            asked: bevy::prelude::Vec3::ZERO,
         };
         let use_ = |retried| Then::Use {
             target: 1,
@@ -823,7 +777,7 @@ mod search_tests {
     #[test]
     fn a_shut_door_bars_the_walk_on_its_legs_call() {
         let g = walled(Some((7, 0)));
-        let (a, b) = (g.centre(2, 1).truncate(), g.centre(2, 23).truncate());
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
         let (mut g, mut search) = (g, None);
         let mut answers = Vec::new();
         for _ in 0..20 {
@@ -867,7 +821,7 @@ mod search_tests {
     #[test]
     fn a_search_spread_over_calls_makes_the_whole_searchs_path_and_ends_with_its_walker() {
         let mut g = walled(Some((8, 20)));
-        let (a, b) = (g.centre(2, 1).truncate(), g.centre(2, 23).truncate());
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
         let whole = g.find_route(a, b, Mover::default()).expect("a route");
         let last = whole.trace.last().expect("a path").0;
         let mut search = None;
@@ -902,7 +856,7 @@ mod search_tests {
             other => panic!("{other:?}"),
         });
         let done = done.expect("done once walked");
-        assert_eq!(done.last().map(|p| p.truncate()), Some(b), "the goal last");
+        assert_eq!(done.last().map(|p| p.xy()), Some(b), "the goal last");
         assert_eq!(call(&mut g, &mut search, 0, a, b), PathAnswer::Found);
     }
 
@@ -913,7 +867,7 @@ mod search_tests {
     #[test]
     fn a_far_goal_ends_the_search_with_its_legs() {
         let g = walled(Some((8, 20)));
-        let (a, b) = (g.centre(2, 1).truncate(), g.centre(2, 23).truncate());
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
         let answers = |far: bool| {
             let mut search = None;
             (0..60)
@@ -941,7 +895,7 @@ mod search_tests {
     #[test]
     fn the_movers_stamp_is_lifted_for_its_search_and_put_back() {
         let mut g = walled(Some((8, 20)));
-        let (a, b) = (g.centre(2, 1).truncate(), g.centre(2, 23).truncate());
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
         g.place_creature(
             7,
             CreatureStamp {

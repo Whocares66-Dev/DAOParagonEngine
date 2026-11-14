@@ -76,6 +76,36 @@ impl<T: ToGlam> ToGlam for Option<T> {
     }
 }
 
+/// A list converts by its elements (a path's points).
+impl<T: ToCore> ToCore for Vec<T> {
+    type Core = Vec<T::Core>;
+    fn core(self) -> Vec<T::Core> {
+        self.into_iter().map(ToCore::core).collect()
+    }
+}
+
+impl<T: ToGlam> ToGlam for Vec<T> {
+    type Glam = Vec<T::Glam>;
+    fn glam(self) -> Vec<T::Glam> {
+        self.into_iter().map(ToGlam::glam).collect()
+    }
+}
+
+/// So does a fixed run of them (a triangle's corners).
+impl<T: ToCore, const N: usize> ToCore for [T; N] {
+    type Core = [T::Core; N];
+    fn core(self) -> [T::Core; N] {
+        self.map(ToCore::core)
+    }
+}
+
+impl<T: ToGlam, const N: usize> ToGlam for [T; N] {
+    type Glam = [T::Glam; N];
+    fn glam(self) -> [T::Glam; N] {
+        self.map(ToGlam::glam)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,5 +122,7 @@ mod tests {
         assert_eq!(q.core().glam(), q);
         assert_eq!(Some(v).core().glam(), Some(v));
         assert_eq!(None::<Vec3>.core(), None);
+        assert_eq!(vec![v, v].core().glam(), vec![v, v]);
+        assert_eq!([p, p].core().glam(), [p, p]);
     }
 }

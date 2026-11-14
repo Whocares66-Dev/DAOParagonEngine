@@ -200,7 +200,7 @@ fn placeable_looks(
 }
 
 /// A placeable's patches by its appearance (placeable_types' row), read once.
-fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<daolib_sys::WalkPatch>>> {
+fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>> {
     let model = install
         .table_cell("placeable_types.gda", appearance, "ModelName")
         .ok()?
@@ -210,7 +210,7 @@ fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<da
         return None;
     }
     let bytes = install.read(&format!("{model}_{appearance}.pwk")).ok()?;
-    daolib_sys::walk_patches(&bytes).ok().map(Arc::new)
+    crate::movement::walkgrid::patches(&bytes).ok().map(Arc::new)
 }
 
 /// Whether the engine ever puts a placeable of this appearance on the walk grid: `CCPlaceable::ApplyWalkPatch`
@@ -244,7 +244,10 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
 }
 
 /// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.
-fn grid_patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<daolib_sys::WalkPatch>>> {
+fn grid_patches_of(
+    install: &daolib_sys::Index,
+    appearance: i32,
+) -> Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>> {
     patches_of(install, appearance).filter(|_| stamps(install, appearance))
 }
 
@@ -263,7 +266,7 @@ fn trap_counts(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<daolib_sys::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     let mut patch_of = |appearance: i32, state: i32| {
@@ -285,11 +288,11 @@ fn trap_counts(
         let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let patch = patch_of(o.appearance, state);
         let at = Vec2::new(o.position.x, o.position.y);
-        let facing = facing_direction(o.facing()).glam();
+        let facing = facing_direction(o.facing());
         if step == TrapStep::Count {
-            grid.0.count_trap(object.0, patch.as_ref(), at, facing);
+            grid.0.count_trap(object.0, patch.as_ref(), at.core(), facing);
         } else {
-            grid.0.uncount_trap(object.0, patch.as_ref(), at, facing);
+            grid.0.uncount_trap(object.0, patch.as_ref(), at.core(), facing);
         }
     }
 }
@@ -309,7 +312,7 @@ fn placeable_patches(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<daolib_sys::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     let mut patch_of = |appearance: i32, state: i32| {
@@ -365,8 +368,8 @@ fn placeable_patches(
         let wanted = (o.active && !dead).then_some(crate::movement::walkgrid::PlaceableStamp {
             appearance: o.appearance,
             state,
-            at,
-            facing,
+            at: at.core(),
+            facing: facing.core(),
         });
         if before == wanted {
             continue;
@@ -433,10 +436,10 @@ pub fn use_spot(
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
     // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::head_height`) to the placeable's slot 29 point
     // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition (`paragon_core::sight_ray_from`).
-    let sees = |p: Vec2| {
+    let sees = |p: paragon_core::math::Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
-        let ray = paragon_core::sight_ray_from(Vec3::new(p.x, p.y, grid.height(row, column) + eye).core(), target);
+        let ray = paragon_core::sight_ray_from(p.extend(grid.height(row, column) + eye), target);
         ground.attack_sight(
             ray.from.to_array(),
             ray.to.to_array(),
@@ -447,12 +450,12 @@ pub fn use_spot(
     };
     let patch = patches_of(install, target.appearance).and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
     let user_at = user.truncate();
-    match patch {
+    let spot = match patch {
         Some(patch) => grid.use_spot(
             &patch,
-            at,
-            facing,
-            user_at,
+            at.core(),
+            facing.core(),
+            user_at.core(),
             user.z - target.position.z,
             ring,
             mover,
@@ -478,21 +481,28 @@ pub fn use_spot(
                     ),
                     None => no_patch_radius(personal_space),
                 },
-            )
-            .glam();
+            );
             (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
                 .then(|| {
                     // The reachable flag's ray (0x0067CFA0, creatures excluded) from the spot.
                     let ground = crate::movement::ground::sight();
-                    let reach = grid.reach_ray(ground.as_ref(), spot);
+                    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+                    let reach = grid.reach_ray(Some(&scene), spot);
                     grid.get_safe_location(spot, 0.0, no_patch_spot_reach(door), mover, Some(&reach))
                 })
                 .flatten()
                 .or_else(|| {
-                    grid.get_safe_location(at, 0.0, no_patch_centre_reach(personal_space, interact), mover, None)
+                    grid.get_safe_location(
+                        at.core(),
+                        0.0,
+                        no_patch_centre_reach(personal_space, interact),
+                        mover,
+                        None,
+                    )
                 })
         }
-    }
+    };
+    spot.glam()
 }
 
 /// `CCPlaceable::UpdateDoorCollision` (0x0074E850), the door's open alpha through slot 0x5C (`SetFadeScale`, the object's one fade
@@ -633,7 +643,7 @@ mod tests {
             return;
         };
         let area = crate::world::area::Area::read(&install, "pre410ar_tower_level_1").expect("area");
-        let mut grid = WalkGrid::read(&install.read("ost001d.arl").expect("arl")).expect("grid");
+        let mut grid = crate::movement::walkgrid::read(&install.read("ost001d.arl").expect("arl")).expect("grid");
         let mut stairs = None;
         let mut doors = Vec::new();
         for (id, p) in area.placeables.iter().enumerate() {
@@ -646,7 +656,7 @@ mod tests {
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
             let facing = Vec2::new(-z.sin(), z.cos());
             if let Some(patch) = patches.get(p.state as usize) {
-                grid.stamp(id as u32, patch, Vec2::new(p.at.x, p.at.y), facing);
+                grid.stamp(id as u32, patch, Vec2::new(p.at.x, p.at.y).core(), facing.core());
             }
             if p.tag == "pre410ip_to_tower2" {
                 stairs = Some((p.clone(), appearance, z));
@@ -680,8 +690,10 @@ mod tests {
             false,
         )
         .expect("a spot");
-        assert!(grid.is_free(spot, Mover::default().stamp_radius()));
-        let route = grid.find_route(from, spot, Mover::default()).expect("an answer");
+        assert!(grid.is_free(spot.core(), Mover::default().stamp_radius()));
+        let route = grid
+            .find_route(from.core(), spot.core(), Mover::default())
+            .expect("an answer");
         let barred = route.barred.expect("answer 6");
         let (r, c) = grid.cell_of(barred);
         // The first shut door on the way (ambush_door_02, then the first floor's own at (34, -19.7)).
@@ -696,7 +708,8 @@ mod tests {
     fn stamped_grid(area_name: &str) -> Option<WalkGrid> {
         let install = crate::test_support::install()?;
         let area = crate::world::area::Area::read(&install, area_name).expect("area");
-        let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+        let mut grid = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
+            .expect("grid");
         for (id, p) in area.placeables.iter().enumerate() {
             let Some(appearance) = crate::world::area::placeable_appearance(&install, &p.template) else {
                 continue;
@@ -714,7 +727,12 @@ mod tests {
                 })
                 .unwrap_or(p.state);
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(state as usize).cloned()) {
-                grid.stamp(id as u32, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
+                grid.stamp(
+                    id as u32,
+                    &patch,
+                    p.at.truncate().core(),
+                    Vec2::new(-z.sin(), z.cos()).core(),
+                );
             }
         }
         // `PARAGON_SURVEY_CREATURES=1`: the area's creatures standing where it places them, stamped as the engine does (#130),
@@ -731,7 +749,7 @@ mod tests {
                 grid.place_creature(
                     1_000_000 + id as u32,
                     crate::movement::walkgrid::CreatureStamp {
-                        position: c.at.truncate(),
+                        position: c.at.truncate().core(),
                         personal_space: paragon_core::per_space_of(Some(&data), appearance),
                         ghost: false,
                         soft: false,
@@ -785,13 +803,13 @@ mod tests {
         };
         let (near, far) = (spot(false), spot(true));
         let bar = grid
-            .find_route(from, near, Mover::default())
+            .find_route(from.core(), near.core(), Mover::default())
             .and_then(|r| r.barred)
             .expect("the near spot is barred");
         let (r, c) = grid.cell_of(bar);
         assert_eq!(grid.stamper(r, c), Some(index as u32), "the door itself bars it");
         let route = grid
-            .find_route(from, far, Mover::default())
+            .find_route(from.core(), far.core(), Mover::default())
             .expect("a route to the far side");
         assert!(route.barred.is_none() && route.points.len() >= 2, "{far:?}");
         assert!(near.distance(far) > 1.0, "{near:?} {far:?}");
@@ -818,11 +836,14 @@ mod tests {
             return;
         };
         let v: Vec<f32> = parts[2..].iter().filter_map(|t| t.parse().ok()).collect();
-        let (low, high) = (grid.cell_of(Vec2::new(v[0], v[1])), grid.cell_of(Vec2::new(v[2], v[3])));
+        let (low, high) = (
+            grid.cell_of(Vec2::new(v[0], v[1]).core()),
+            grid.cell_of(Vec2::new(v[2], v[3]).core()),
+        );
         let mut cells = Vec::new();
         for row in low.0..=high.0 {
             for column in low.1..=high.1 {
-                let m = grid.centre(row, column).truncate();
+                let m = grid.centre(row, column).xy();
                 cells.push(serde_json::json!([row, column, m.x, m.y, grid.kind(row, column)]));
             }
         }
@@ -850,11 +871,17 @@ mod tests {
         assert!(grid.clearance > 0.0, "the layout's AreaGridClearance");
         let (from, to) = (Vec2::new(-15.4, 44.5), Vec2::new(3.9, 8.0));
         assert!(
-            grid.find_route_on(from, to, Mover::default(), Some(&scene), &mut Default::default())
-                .is_none()
+            grid.find_route_on(
+                from.core(),
+                to.core(),
+                Mover::default(),
+                Some(&crate::movement::walkgrid::SceneOf(Some(&scene))),
+                &mut Default::default()
+            )
+            .is_none()
         );
         // The ends are within 0.5 m of a height, so it is the line that refuses the fallback.
-        let z = |p: Vec2| scene.height([p.x, p.y, grid.ground(p)]);
+        let z = |p: Vec2| scene.height([p.x, p.y, grid.ground(p.core())]);
         assert!((z(from) - z(to)).abs() <= 0.5);
         assert!(!scene.walk_line(
             from.extend(z(from)),
@@ -863,7 +890,7 @@ mod tests {
             grid.clearance
         ));
         let bare = grid
-            .find_route_on(from, to, Mover::default(), None, &mut Default::default())
+            .find_route_on(from.core(), to.core(), Mover::default(), None, &mut Default::default())
             .expect("the line");
         assert_eq!(bare.points.len(), 2);
     }
@@ -936,7 +963,7 @@ mod tests {
                     .map(|i| v[0] + i as f32 * 0.5)
                     .take_while(|&x| x <= v[2])
                     .map(|x| {
-                        let (r, c) = grid.cell_of(Vec2::new(x, y));
+                        let (r, c) = grid.cell_of(Vec2::new(x, y).core());
                         char::from_digit(u32::from(grid.kind(r, c)), 16).unwrap_or('?')
                     })
                     .collect();
@@ -968,16 +995,16 @@ mod tests {
                 let (from, to) = (xy(&row["from"]), xy(&row["to"]));
                 let vanilla = row["result"].as_str().unwrap_or("?");
                 let route = grid.find_route_with(
-                    from,
-                    to,
+                    from.core(),
+                    to.core(),
                     mover,
                     std::env::var("PARAGON_SURVEY_RAW").is_err(),
-                    scene.as_ref(),
+                    Some(&crate::movement::walkgrid::SceneOf(scene.as_ref())),
                     &mut Default::default(),
                 );
                 let (class, end, length) = match &route {
                     None => ("none".to_owned(), None, 0.0),
-                    Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred, 0.0),
+                    Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred.glam(), 0.0),
                     Some(r) => {
                         let length: f32 = r.points.windows(2).map(|w| w[0].distance(w[1])).sum();
                         let end = r.points.last().map(|p| Vec2::new(p.x, p.y));
@@ -1034,7 +1061,8 @@ mod tests {
     pub(super) fn area_on_grid(name: &str) -> Option<(App, WalkGrid, HashMap<String, u32>)> {
         let install = crate::test_support::install()?;
         let area = crate::world::area::Area::read(&install, name).expect("area");
-        let bare = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+        let bare = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
+            .expect("grid");
         let mut world = paragon_core::World::default();
         let mut ids = HashMap::default();
         let mut app = App::new();
@@ -1080,7 +1108,7 @@ mod tests {
         ];
         let holds = |grid: &WalkGrid, door: f32, from: f32, to: f32, y: f32| {
             let route = grid
-                .find_route(Vec2::new(from, y), Vec2::new(to, y), Mover::default())
+                .find_route(Vec2::new(from, y).core(), Vec2::new(to, y).core(), Mover::default())
                 .expect("an answer");
             route.points.last().is_some_and(|p| p.x < door)
         };
@@ -1118,7 +1146,11 @@ mod tests {
                 assert!(holds(grid, door, from, to, y), "{pass}: {tag} lets the walker through");
             }
             let urn = grid
-                .find_route(Vec2::new(-50.0, -19.0), Vec2::new(190.0, -4.0), Mover::default())
+                .find_route(
+                    Vec2::new(-50.0, -19.0).core(),
+                    Vec2::new(190.0, -4.0).core(),
+                    Mover::default(),
+                )
                 .expect("an answer");
             let end = urn.points.last().expect("an end");
             assert!(end.x < -19.0, "{pass}: the walk to the Urn ends at {end:?}");
@@ -1148,7 +1180,7 @@ mod tests {
         };
         let (from, to) = (Vec2::new(-19.2, -14.5), Vec2::new(-19.2, -9.5));
         assert!(
-            bare.find_route(from, to, Mover::default())
+            bare.find_route(from.core(), to.core(), Mover::default())
                 .expect("an answer")
                 .barred
                 .is_none()
@@ -1160,13 +1192,13 @@ mod tests {
             let grid = &app.world().resource::<crate::movement::walk::Grid>().0;
             assert_eq!(grid.placeable_stamp(id).map(|s| s.state), Some(0), "{pass}");
             let barred = grid
-                .find_route(from, to, Mover::default())
+                .find_route(from.core(), to.core(), Mover::default())
                 .expect("an answer")
                 .barred
                 .unwrap_or_else(|| panic!("{pass}: the doorway walked through"));
             let (r, c) = grid.cell_of(barred);
             assert_eq!(grid.stamper(r, c), Some(id), "{pass}");
-            assert!(barred.distance(at) < 2.0, "{pass}: {barred:?}");
+            assert!(barred.distance(at.core()) < 2.0, "{pass}: {barred:?}");
         }
     }
 
@@ -1181,7 +1213,8 @@ mod tests {
     fn build_tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
         let install = crate::test_support::install()?;
         let area = crate::world::area::Area::read(&install, "pre100ar_kings_camp_night").expect("area");
-        let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+        let mut grid = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
+            .expect("grid");
         let ground = crate::movement::ground::Ground::read(&install, &area.layout);
         let mut world = paragon_core::World::default();
         let mut door = None;
@@ -1195,7 +1228,7 @@ mod tests {
             object.appearance = appearance;
             object.set_facing(z.to_degrees());
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
-                grid.stamp(id, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
+                grid.stamp(id, &patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
             }
             // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
             if let Some(ground) = &ground
@@ -1247,7 +1280,7 @@ mod tests {
         let Some((grid, door, spot)) = tower_door_spot() else {
             return;
         };
-        assert!(grid.is_free(spot, Mover::default().stamp_radius()), "{spot:?}");
+        assert!(grid.is_free(spot.core(), Mover::default().stamp_radius()), "{spot:?}");
         // Along the door's facing (-30 degrees, so (0.5, 0.866)) from the door, not along the line from the user.
         let along = (spot - door.truncate()).normalize();
         assert!(along.dot(Vec2::new(0.5, 0.866)) > 0.9, "{spot:?}");
@@ -1263,10 +1296,12 @@ mod tests {
             return;
         };
         let user = Vec2::new(648.0, 278.0);
-        let route = grid.find_route(user, spot, Mover::default()).expect("a route");
+        let route = grid
+            .find_route(user.core(), spot.core(), Mover::default())
+            .expect("a route");
         assert!(route.barred.is_none() && route.points.len() >= 2, "{spot:?} {route:?}");
-        let end = route.points.last().expect("an end").truncate();
-        assert!(end.distance(door.truncate()) < 2.0, "{end:?} {door:?}");
+        let end = route.points.last().expect("an end").xy();
+        assert!(end.distance(door.truncate().core()) < 2.0, "{end:?} {door:?}");
     }
 
     /// #268 again (the level 2 stairs, `cir210ip_to_level_3` at (5.2, -16.4, 2.5)): the landing's cells are on the grid (the
@@ -1285,12 +1320,14 @@ mod tests {
         let (hall, landing) = (Vec2::new(-3.1, 8.1), Vec2::new(4.6, -17.6));
         let end = |app: &App| {
             let grid = &app.world().resource::<crate::movement::walk::Grid>().0;
-            let route = grid.find_route(hall, landing, Mover::default()).expect("an answer");
+            let route = grid
+                .find_route(hall.core(), landing.core(), Mover::default())
+                .expect("an answer");
             assert!(route.barred.is_none(), "{route:?}");
             *route.points.last().expect("an end")
         };
         let short = end(&app);
-        assert!(short.truncate().distance(landing) > 10.0, "{short:?}");
+        assert!(short.xy().distance(landing.core()) > 10.0, "{short:?}");
         let barriers: Vec<u32> = {
             let world = &app.world().resource::<ScriptWorld>().0;
             world
@@ -1310,7 +1347,7 @@ mod tests {
         }
         app.update();
         let reached = end(&app);
-        assert!(reached.truncate().distance(landing) < 0.5, "{reached:?}");
+        assert!(reached.xy().distance(landing.core()) < 0.5, "{reached:?}");
         assert!(reached.z > 2.0, "the landing is 2.5 m up: {reached:?}");
     }
 
@@ -1348,13 +1385,13 @@ mod tests {
         }
         let from = Vec2::new(172.0, -97.0);
         let route = grid
-            .find_route(from, Vec2::new(196.9, -87.0), Mover::default())
+            .find_route(from.core(), Vec2::new(196.9, -87.0).core(), Mover::default())
             .expect("a route");
         assert!(route.barred.is_none(), "{route:?}");
-        let end = route.points.last().expect("an end").truncate();
-        assert!(end.distance(Vec2::new(196.9, -87.0)) < 1.0, "{end:?}");
+        let end = route.points.last().expect("an end").xy();
+        assert!(end.distance(Vec2::new(196.9, -87.0).core()) < 1.0, "{end:?}");
         let out = grid
-            .find_route(from, Vec2::new(158.0, -97.0), Mover::default())
+            .find_route(from.core(), Vec2::new(158.0, -97.0).core(), Mover::default())
             .expect("an answer");
         let (r, c) = grid.cell_of(out.barred.expect("the entrance door bars it"));
         assert_eq!(grid.stamper(r, c), Some(ids["orz230ip_jarvia_ent_door"]));
@@ -1439,7 +1476,7 @@ mod haven_doorway_tests {
 #[cfg(test)]
 mod open_doorway_tests {
     use super::*;
-    use crate::movement::walkgrid::{Mover, WalkGrid};
+    use crate::movement::walkgrid::Mover;
 
     /// Issue #284: Haven chantry's bricked doorway opened (state 1). Its Open idle (plc_bdoor01_0.mvd.ani) holds the
     /// wall's node, PLC_BDoor01_M, 2.85 m along the placeable's x, as its Open walk patch is the closed one moved so. The
@@ -1477,16 +1514,24 @@ mod open_doorway_tests {
             .expect("the doorway");
         let facing = placed.turn.to_euler(EulerRot::ZYX).0;
         let turn = Quat::from_rotation_z(facing);
-        let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+        let mut grid = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
+            .expect("grid");
         let patch = grid_patches_of(&install, 50)
             .and_then(|p| p.get(1).cloned())
             .expect("the Open patch");
-        grid.stamp(1, &patch, placed.at.truncate(), Vec2::new(-facing.sin(), facing.cos()));
+        grid.stamp(
+            1,
+            &patch,
+            placed.at.truncate().core(),
+            Vec2::new(-facing.sin(), facing.cos()).core(),
+        );
         let (from, to) = (Vec2::new(-12.0, 6.45), Vec2::new(-4.5, 12.5));
-        let route = grid.find_route(from, to, Mover::default()).expect("an answer");
+        let route = grid
+            .find_route(from.core(), to.core(), Mover::default())
+            .expect("an answer");
         assert!(route.barred.is_none(), "{route:?}");
         assert!(
-            route.points.last().is_some_and(|p| p.truncate().distance(to) < 0.05),
+            route.points.last().is_some_and(|p| p.xy().distance(to.core()) < 0.05),
             "{route:?}"
         );
         let walk = |shift: f32| {
@@ -1518,7 +1563,7 @@ mod open_doorway_tests {
             let mut feet = [from.x, from.y, 0.0];
             let mut next = 1;
             for _ in 0..600 {
-                let Some(waypoint) = route.points.get(next).map(|p| p.truncate()) else {
+                let Some(waypoint) = route.points.get(next).map(|p| p.xy().glam()) else {
                     break;
                 };
                 let here = Vec2::new(feet[0], feet[1]);
@@ -1630,14 +1675,17 @@ mod haven_walk_tests {
         let from = Vec2::new(334.0, 135.0);
         let door = world.get(ids["urn100ip_to_chantry"]).expect("the chantry door");
         for to in [Vec2::new(300.0, 180.0), Vec2::new(door.position.x, door.position.y)] {
-            let route = grid.find_route(from, to, Mover::default()).expect("a route");
+            let route = grid
+                .find_route(from.core(), to.core(), Mover::default())
+                .expect("a route");
             assert!(route.barred.is_none(), "{route:?}");
-            let end = route.points.last().expect("an end").truncate();
-            assert!(end.distance(to) < 1.5, "{end:?}");
-            let walked = walk(&route.points, false);
-            assert!(walked.distance(end) < 0.05, "to {to:?}: {walked:?}");
+            let end = route.points.last().expect("an end").xy();
+            assert!(end.distance(to.core()) < 1.5, "{end:?}");
+            let points = route.points.clone().glam();
+            let walked = walk(&points, false);
+            assert!(walked.distance(end.glam()) < 0.05, "to {to:?}: {walked:?}");
             if ground.controller_backend() == "dao" {
-                let held = walk(&route.points, true);
+                let held = walk(&points, true);
                 assert!(
                     held.distance(Vec2::new(321.0, 145.0)) < 0.5,
                     "to {to:?}, passed on it: {held:?}"

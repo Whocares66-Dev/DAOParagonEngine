@@ -16,11 +16,11 @@
 //! the passes work just ahead of the walker and end once it has walked them to the end ([`Smoother::is_settled`]).
 //!
 //! P+0x8C, the far-goal byte (`MovementPath::IsGoalFarFromCameraFocus` 0x007C4B80, stored by `MovementPath::Step` 0x00A62640
-//! before each driver call: `paragon_core::approach::goal_far_from_camera_focus`), is each call's `far`: set, the driver skips
+//! before each driver call: `crate::approach::goal_far_from_camera_focus`), is each call's `far`: set, the driver skips
 //! the window and corner passes, the leg its corner commit, and a done path is settled at once.
 
+use crate::math::Vec3;
 use crate::movement::walkgrid::{Mover, WalkGrid};
-use bevy::prelude::*;
 
 /// The octile run's tolerance in metres (the double at 0x00AE7FE8).
 pub const TOLERANCE: f32 = 0.25;
@@ -36,7 +36,7 @@ const SMOOTH_SIZE: f32 = 2.0;
 
 /// Euclid (0x00A4BF00): the length in x and y.
 fn euclid(a: Vec3, b: Vec3) -> f32 {
-    a.truncate().distance(b.truncate())
+    a.xy().distance(b.xy())
 }
 
 /// Octile (0x00A4C090): the longer leg and the shorter one at sqrt(2).
@@ -47,7 +47,7 @@ fn octile(a: Vec3, b: Vec3) -> f32 {
 
 /// `far` (0x00A4C020): the points more than `tolerance` apart in x and y.
 fn far(a: Vec3, b: Vec3, tolerance: f32) -> bool {
-    a.truncate().distance_squared(b.truncate()) > tolerance * tolerance
+    a.xy().distance_squared(b.xy()) > tolerance * tolerance
 }
 
 /// The output point vector and the smoothing's window over it (the path record's fields +0x30 to +0x44).
@@ -88,7 +88,7 @@ impl Smoother {
     }
 
     fn walks(&self, grid: &WalkGrid, a: Vec3, b: Vec3) -> bool {
-        grid.direct(a.truncate(), b.truncate(), self.mover)
+        grid.direct(a.xy(), b.xy(), self.mover)
     }
 
     /// The append of a leg (0x00A4C630 and the calls round it in 0x00A4D1F0): the first leg starts with the exact
@@ -221,7 +221,7 @@ impl Smoother {
             return (inserted, true);
         }
         // Obtuse (0x00A4BB00): the squares of the two sides together under the square of the third.
-        let sq = |p: Vec3, q: Vec3| p.truncate().distance_squared(q.truncate());
+        let sq = |p: Vec3, q: Vec3| p.xy().distance_squared(q.xy());
         if sq(a2, b) + sq(b, c2) < sq(a2, c2) {
             return (0, false);
         }
@@ -230,14 +230,14 @@ impl Smoother {
             return (0, false);
         }
         // Both setback points keep b's height: the exe copies b into each and writes only x and y (0x00A4CC4E, 0x00A4CCB1).
-        let p1 = a2.truncate() + (b - a2).truncate() * ((d1 - SETBACK) / d1);
+        let p1 = a2.xy() + (b - a2).xy() * ((d1 - SETBACK) / d1);
         let p1 = p1.extend(b.z);
         let d2 = euclid(b, c2);
         if d2 < SETBACK_MIN {
             return (0, false);
         }
         // From b toward c2, so 0.5 short of c2 (0x00A4CCB1: b + (c2 - b) * ((d2 - 0.5) / d2)).
-        let p2 = (b.truncate() + (c2 - b).truncate() * ((d2 - SETBACK) / d2)).extend(b.z);
+        let p2 = (b.xy() + (c2 - b).xy() * ((d2 - SETBACK) / d2)).extend(b.z);
         self.points[cur as usize] = p1;
         self.points.insert(cur as usize + 1, p2);
         // Only the added count is set (0x00A4CD6E); the changed flag stays 0 as 0x00A4C9A4 zeroed it.

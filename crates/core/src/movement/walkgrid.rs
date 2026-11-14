@@ -1,0 +1,4864 @@
+//! A level's walk grid, the ground the engine's pathfinder searches: a grid of
+//! 0.5 m cells in the level's `.arl`, each a kind and a height, read by lib-agent's
+//! `navigation::GridOf` (DAOLib #156; DAOLib's dev/PARAGON_GRID.md says how its meaning was read).
+//!
+//! There is no single "walkable": the engine asks a different question of a cell at each place
+//! (lib-agent-2's reading of the GOG exe, scratch/lib-agent-2-path-ends.md and -path-spawn.md):
+//!
+//! - an end, `IsFree` (0x00A46FC0, [`WalkGrid::is_free`]): a cell of kind 8 and up or 7 blocks, but
+//!   only within max(radius, one cell) of the point; stamps (5, 6) and the counters do not;
+//! - a straight walk (0x00A4BB80, [`WalkGrid::direct`]): the 3 by 3 cells about each sample, the
+//!   placeable counter (bits 4 and 5), the mover's wideness and class, a height step over 0.5 m;
+//! - the fine search (0x00A455C0 and 0x00A45AA0, [`WalkGrid::search`]): a step from a cell under 9
+//!   onto one under 8; kinds 5, 6 and 7 and the counters only add cost;
+//! - the coarse level (0x00A4D8E0) passes kinds 0 to 8 and answers "no mesh" (8) for a start or goal
+//!   of kind 9 and up; it plans the route the fine searches follow ([`WalkGrid::search_route`]).
+//!
+//! [`WalkGrid::find_route_on`] is RequestPath's order (0x0073EA80) over those. The search is the engine's own
+//! shape (verified against the running game's walks, scratch survey in doors.rs): a coarse route over the
+//! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
+//! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
+//! of the goal, as found; the second coarse level restricts and halves the first's search (see [`WalkGrid::coarse_route`]).
+//! The committed points are smoothed as the engine does ([`crate::movement::walksmooth`]). Each A* call has its stopwatch
+//! (DAOLib's dev/PATHFINDING.md section 11; [`Mover::budget`]).
+//! Creature stamps (`PlaceObstacle` 0x006A3BC0: kind 6, kind 5 for a ghost, and the crowding ring in bits 6 and 7;
+//! DAOLib's dev/PATHFINDING.md section 12) are written by the `stamps` module alone, for the host's `creature_stamps`; the
+//! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
+
+use crate::SafeProbe;
+use crate::math::{Vec2, Vec3};
+use crate::random::Randoms;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+mod stamps;
+use crate::movement::path_search::{EngineHeap, HeapItem, HeapState, corner_is_obtuse, pushed_g2, relaxed_g2};
+pub use crate::movement::path_search::{Mover, UseRing};
+pub use stamps::CreatureStamp;
+
+/// The coarse levels' A* weighs its estimate: f = g + 1.2 h (`AbstractSearch::PushOpenNode` 0x00A53340, the double
+/// 0xAFEBC0), a constant of the function both levels run.
+/// The double 0.5 at 0x00AE70F8 NearestFree halves the cell size by (0x0073E851).
+const HALF: f32 = 0.5;
+/// What NearestFree adds to the distance before it counts a row's points (the double at 0x00B1B7D8, 0x0073E90A), so a
+/// distance a hair under a whole number of steps still counts it.
+const DISTANCE_SLACK: f32 = 0.01;
+
+/// The A*'s weight on the estimate, the double 1.2 at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394).
+const ESTIMATE_WEIGHT: f64 = 1.2;
+/// The four bits a place byte keeps of each sixteenth (`OverrideSuperEntrancePlace` 0x00A4A9D8, `AND BL, 0xf`).
+const NIBBLE_MASK: i32 = 0xF;
+
+/// A second-level route of more than this many nodes confines the first level to its corridor: `Pathfinder::Setup`
+/// (0x00A4D8E0) compares the route's length with 5 (0x00A4DBBB) before it calls SetRouteMask (0x00A464D0, at 0x00A4DBC5).
+const SUPER_MASK_OVER: usize = 5;
+
+/// A second-level route of more than this many nodes is planned to its middle node only (FindChildEntrance 0x00A4A080):
+/// `Pathfinder::Setup` compares the route's length with 25 (0x00A4DBD1), as `Pathfinder::Step` does (0x00A4E2BA).
+const SUPER_MIDPOINT_OVER: usize = 25;
+/// A second-level block is 2 by 2 first-level blocks (FindChildEntrance 0x00A4A080's base, 2 * (...)).
+const CHILD_BLOCKS_PER_SIDE: i32 = 2;
+/// The middle of a route is its index over 2 (the route goal-first, 0x00A4D8E0).
+const ROUTE_HALVES: usize = 2;
+/// The span of FanSearch's jitter in whole degrees: the 60 its draw is taken modulo (`CCArea::FanSearch` 0x0073DF70, at
+/// 0x0073E0E1 to 0x0073E0EC).
+const JITTER_SPAN: u32 = 60;
+/// What FanSearch takes off its jitter's draw: 45 (0x0073DF70, at 0x0073E0E1 to 0x0073E0EC).
+const JITTER_OFFSET: i32 = 45;
+/// The full turn FanSearch multiplies its step by for the angle between candidates: the double 360 at 0x00AF2658
+/// (`FMUL` at 0x0073E063).
+const FAN_TURN: f64 = 360.0;
+/// What FanSearch multiplies the distance by under that product: the double 8 at 0x00B1B7C8 (`FMUL` at 0x0073E074), so
+/// candidates at a distance are an eighth of the step's share of the circle apart.
+const FAN_DISTANCE_SCALE: f64 = 8.0;
+/// The least angle between FanSearch's candidates, whole degrees (`CMP EAX, 0x5` at 0x0073E08B).
+const FAN_ANGLE_MIN: i32 = 5;
+/// The greatest angle between FanSearch's candidates, whole degrees (`CMP EAX, 0x78` at 0x0073E086 and 0x0073E09A).
+const FAN_ANGLE_MAX: i32 = 120;
+/// The angle a candidate must be over for FanSearch to try its mirror on the other side (`CMP EBX, 0x5`, `JLE` at
+/// 0x0073E1E9): the candidates straight ahead and within 5 degrees of it are tried once.
+const FAN_MIRROR_OVER: i32 = 5;
+
+/// A cell with no light subset: `Pathfinding::Grid::GetLightSubset` (0x00A49010) answers -1 for an entry of 0xFF, in the
+/// 16-bit list as in the 8-bit one (the word compared with 0xFF at 0x00A49056).
+const NO_LIGHT_SUBSET: u16 = 0xFF;
+
+/// The driver call (RequestPath's slice, 0x00A4E1B0's counter) on which a long route's second half is planned
+/// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has more than `SUPER_MIDPOINT_OVER` nodes.
+/// The driver adds 1 to the counter (+0x24) first thing on every call, so calls 1 and 2 are the setup's (the super A*,
+/// the first level) and the test is taken on the call where it equals 10, after the setup and before any other step
+/// (0x00A4E1B0, DAOLib dev/PATHFINDING.md section 10). A call after the setup is a leg only where 0x00A4C520 answers
+/// false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step ([`crate::movement::walksmooth`]).
+const REPLAN_CALL: usize = 10;
+
+/// A cell's kind off the grid, as the engine answers it (0x00A49070).
+const OFF_GRID: u8 = 9;
+
+/// How far a goal that is not free is looked for free ground, back toward the start, in metres
+/// (RequestPath 0x0073EA80, the constant at 0x00AE1998).
+pub const GOAL_REACH: f32 = 2.0;
+
+/// How far a melee ring's spot is searched for safe ground about it (`MeleeRingSpot` 0x0074F240 pushes the radius at its
+/// `GetSafeLocation` call, 0x0074F591): for a door the float at 0x00AE7538 (0x0074F54A takes it).
+const DOOR_SPOT_REACH: f32 = 1.5;
+/// How far any other melee ring's spot is searched (the float at 0x00AE7130, 0x0074F54C).
+const SPOT_REACH: f32 = 3.0;
+
+/// How far a start that is not free is looked for free ground, toward the goal, in metres
+/// (RequestPath, the constant at 0x00AE7308).
+pub const START_REACH: f32 = 5.0;
+
+/// How far a party member's arrival is looked for a safe place (GetSafeLocation 0x0073E370 as
+/// 0x006C73C0 calls it, the constant at 0x00AE72FC).
+pub const ARRIVAL_REACH: f32 = 20.0;
+
+/// The height step between cells above which no walk crosses, in metres (0x00B59324, 0x00B592B0,
+/// 0x00B59314).
+const STEP_HEIGHT: f32 = 0.5;
+
+/// The time the searches' stopwatches read: seconds on a clock that only goes forward. Vanilla measures real time, so
+/// the host supplies it ([`WalkGrid::with_clock`]); the rules read no clock of their own, and with none given (a grid alone,
+/// as in a test) time stands still.
+#[derive(Clone)]
+pub struct Clock(Arc<dyn Fn() -> f64 + Send + Sync>);
+
+impl Clock {
+    pub fn new(now: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
+        Self(Arc::new(now))
+    }
+
+    fn now(&self) -> f64 {
+        (self.0)()
+    }
+}
+
+impl Default for Clock {
+    /// A clock that stands still.
+    fn default() -> Self {
+        Self::new(|| 0.0)
+    }
+}
+
+impl std::fmt::Debug for Clock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Clock")
+    }
+}
+
+/// An A* call's stopwatch ([`Mover::budget`]): started with the call, out once its limit is below the time elapsed (the
+/// comparison after each neighbour, `limit < elapsed`, in `AbstractSearch::Search` 0x00A53440).
+struct Stopwatch {
+    started: f64,
+    limit: Option<f32>,
+}
+
+impl Stopwatch {
+    fn start(clock: &Clock, limit: Option<f32>) -> Self {
+        Self {
+            started: clock.now(),
+            limit,
+        }
+    }
+
+    fn out(&self, clock: &Clock) -> bool {
+        self.limit
+            .is_some_and(|limit| f64::from(limit) < clock.now() - self.started)
+    }
+}
+
+/// An entrance of a block of the pathfinder's coarse grid: its cell, and its edges to entrances of neighbouring blocks,
+/// each (block, entrance).
+#[derive(Clone, Debug)]
+pub struct Entrance {
+    pub column: i32,
+    pub row: i32,
+    pub edges: Vec<(u32, u8)>,
+    /// On the first level of a two-level grid, the index of the covering second-level entrance within its parent block
+    /// (the block (column / 2) + second level's columns * (row / 2)); -1 otherwise (DAOLib #215).
+    pub parent: i32,
+}
+
+/// A coarse level of the pathfinder's: blocks of `block_cells` cells a side, `columns` by `rows` of them, each with its
+/// entrances (blocks row by row).
+#[derive(Clone, Debug)]
+pub struct GridLevel {
+    pub block_cells: i32,
+    pub columns: i32,
+    pub rows: i32,
+    pub blocks: Vec<Vec<Entrance>>,
+}
+
+/// A level's walk grid as its `.arl` holds it (DAOLib's `navigation::GridOf`; the host reads the file and hands this
+/// over once, [`WalkGrid::new`]): cells row by row.
+#[derive(Clone, Debug, Default)]
+pub struct Grid {
+    pub columns: i32,
+    pub rows: i32,
+    pub cell_size: f32,
+    /// Cell (0, 0)'s corner in the level's space.
+    pub base: Vec2,
+    /// A byte a cell: its kind the low four bits.
+    pub cells: Vec<u8>,
+    /// A height a cell, in `height_unit` metres above z = 0.
+    pub heights: Vec<i16>,
+    pub height_unit: f32,
+    /// AreaGridClearance as written, 0 where the file has none: the engine's grid +0x34 (the load 0x00A48900 at
+    /// 0x00A48AC9), the climb WalkLine (0x00685920) allows a segment.
+    pub clearance: f32,
+    /// AreaGridCellPadding: a cell's point from its corner, across and up; half a cell where the file has none.
+    pub padding: f32,
+    /// AreaGridSoundData, a byte a cell (-1 at the edges): the low nibble the footstep surface's row, the high the
+    /// vegetation's.
+    pub sounds: Vec<i8>,
+    /// A cell's light subset, one a cell (`Pathfinding::Grid::GetLightSubset` 0x00A49010); empty where the file has none.
+    pub light_subsets: Vec<u16>,
+    /// The pathfinder's coarse levels: the first, and the second where the file has one.
+    pub levels: Vec<GridLevel>,
+}
+
+/// One state's walk-grid patch of a placeable (DAOLib's `navigation::PatchesOf`, a `.pwk`; the host reads the file): its
+/// cells (row by row, a byte each, the kind the low four bits) in the placeable's own space, a cell's point base + index *
+/// cell + padding.
+#[derive(Clone, Debug, Default)]
+pub struct WalkPatch {
+    pub columns: i32,
+    pub rows: i32,
+    pub cell: f32,
+    pub base: Vec2,
+    pub padding: f32,
+    pub cells: Vec<u8>,
+}
+
+/// The physics scene's answers the walk grid's searches ask of the host: the level's shapes and the placeables', and the
+/// creatures' controllers for the one ray that sees them. With no scene (a grid alone), nothing is cast: every line is
+/// clear and a point's height is the grid's.
+pub trait Scene {
+    /// `GroundHeight` (0x00685430): the ground's height under a point, asked at the point's z; that z where nothing is met.
+    fn ground_height(&self, at: Vec3) -> f32;
+
+    /// `CCArea::IsSegmentClearExceptMover` (0x0067CFA0) with its creatures-excluded flag: whether the segment between two
+    /// points meets none of the level's or the placeables' shapes (GetSafeLocation's reachable ray at 0x0073E575, the
+    /// fan search's at 0x0073E1DC and 0x0073E2C9).
+    fn segment_clear_except_creatures(&self, from: Vec3, to: Vec3) -> bool;
+
+    /// `WalkLine` (0x00685920): whether a mover of stamp radius `radius` walks the straight line between two points
+    /// through the level's shapes, climbing `clearance` at most (RequestPath's last fallback, 0x0073EE88).
+    fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool;
+
+    /// `CCArea::IsLocationSafe`'s ray at a candidate (0x0073DEA1 to 0x0073DF06 over 0x0067CFA0): across the probe's
+    /// footprint at `at`, clear where its closest hit is nothing or the mover's own controller, and no creature of the
+    /// probe's stands there.
+    fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool;
+}
+
+/// A path as RequestPath's calls end with it, for a walk no creature makes ([`WalkGrid::find_route_on`]).
+#[derive(Clone, Debug)]
+pub struct Route {
+    /// The points, the first the start the search used, the last the goal it used.
+    pub points: Vec<Vec3>,
+    /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): a stretch of the search has a cell of kind 7, a shut
+    /// door's, on its path, which RequestPath refuses: the fine search's path builder (0x00A54EF0) looks along
+    /// the path from its end for such a cell and keeps only it, and 0x00A4D1F0 answers 6 and notes the cell for it
+    /// (a cell of kind 7 first on the path). The cell's middle, the one nearest the stretch's end; `points` is then
+    /// empty, as the engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
+    /// ([`WalkGrid::stamper`]), the object the scripts are then told to use.
+    pub barred: Option<Vec2>,
+}
+
+/// RequestPath's calls for the tests, the grid's own and the host's ([`WalkGrid::find_route`]): the [`Route`], the call
+/// each answer came on and where the creature was moved.
+#[derive(Clone, Debug)]
+pub struct Traced {
+    pub points: Vec<Vec3>,
+    /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
+    /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
+    pub moved_start: Option<Vec2>,
+    pub barred: Option<Vec2>,
+    /// The RequestPath call on which the path was first walked (the first answer neither 4 nor 5: the straight walk's or
+    /// the setup's 7 on call 1, else the first leg's 3 after the setup's 4s, 0x00A4D8E0), or the 6's.
+    pub call: usize,
+    /// The path as it stood after each call that changed it, the call first; the last is `points`.
+    pub trace: Vec<(usize, Vec<Vec3>)>,
+}
+
+impl Traced {
+    /// The path the engine's path object holds after `calls` driver calls: the latest [`Traced::trace`] entry made by then,
+    /// else `points` (a path that came whole, or a search asked past its end).
+    pub fn points_at(&self, calls: usize) -> &[Vec3] {
+        self.trace
+            .iter()
+            .rev()
+            .find(|(call, _)| *call <= calls)
+            .map_or(&self.points[..], |(_, points)| &points[..])
+    }
+}
+
+/// A placeable's patch as it is on a grid: the placeable's appearance (whose `.pwk` the patch is of), the state whose patch
+/// it is (none stamped when the state is past the file's patches), and the place and facing it was stamped at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaceableStamp {
+    pub appearance: i32,
+    pub state: i32,
+    pub at: Vec2,
+    pub facing: Vec2,
+}
+
+#[derive(Clone, Debug)]
+pub struct WalkGrid {
+    pub columns: i32,
+    pub rows: i32,
+    pub cell: f32,
+    /// The grid's padding (Grid +0x38, subtracted by `RowOfPoint` and `ColumnOfPoint`, 0x00A49446).
+    padding: f32,
+    /// The corner of cell (row 0, column 0), in the level's space (x, y).
+    pub base: Vec2,
+    bytes: Vec<u8>,
+    /// AreaGridSoundData, a byte a cell: the footstep surface (low nibble) and the vegetation (high).
+    sounds: Arc<Vec<i8>>,
+    /// The layout's light subset of each cell ([`NO_LIGHT_SUBSET`] for none; the 8-bit list, else the 16-bit one,
+    /// daolib-sys `Grid::light_subsets`), which the renderer dims a figure's sun by (figure_light.rs). Empty where
+    /// the file has neither.
+    light_subsets: Arc<Vec<u16>>,
+    heights: Arc<Vec<i16>>,
+    height_unit: f32,
+    /// AreaGridClearance as written (the engine's grid +0x34): the most RequestPath's physics line climbs
+    /// ([`Scene::walk_line`]).
+    pub clearance: f32,
+    /// The pathfinder's coarse levels, for matching the engine's searches.
+    pub levels: Arc<Vec<GridLevel>>,
+    /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8): what
+    /// CCCreature::PathBlocker finds by a footprint holding the point (CCPlaceable::Covers).
+    stampers: HashMap<(i32, i32), u32>,
+    /// Each placeable's patch on this grid, by its object: what it was stamped with. Kept with the cells it wrote, so a grid
+    /// read again (an area entered or returned to, a save loaded into the area shown) starts with none, as the engine's
+    /// new area does: each active placeable stamps its state's patch as it is put into the area (0x00750B10, CCPlaceable's
+    /// slot 63, calls 0x0074DBA0(+0x658, 0) after SetLocation when active; DAOLib dev/PLACEABLES.md:110, :201), and a record
+    /// kept beside the grid instead
+    /// (issues #213, #248) took the new grid for stamped already and left the doors out of it.
+    placeables: HashMap<u32, PlaceableStamp>,
+    /// The traps whose detected flag this grid has applied (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 acts on a
+    /// change of +0x5EC alone, 0x0074FBDC): the flag's last value as the grid saw it, so a set and a clear each count once.
+    /// What was counted is not kept: the removal reads the placeable as it is then (0x0074E640).
+    trap_detected: std::collections::HashSet<u32>,
+    /// The creatures' stamps in the bytes (kinds 5 and 6, the crowding ring) and the record each is lifted by: see
+    /// the `stamps` module, the one place they are written.
+    creatures: stamps::Creatures,
+    /// The clock the searches' stopwatches read ([`WalkGrid::with_clock`]).
+    clock: Clock,
+}
+
+impl WalkGrid {
+    /// The grid of a level's layout (`<level>.arl`) as the host read it, with nothing stamped and a clock that stands still.
+    pub fn new(grid: Grid) -> Self {
+        Self {
+            columns: grid.columns,
+            rows: grid.rows,
+            cell: grid.cell_size,
+            padding: grid.padding,
+            base: grid.base,
+            bytes: grid.cells,
+            sounds: Arc::new(grid.sounds),
+            light_subsets: Arc::new(grid.light_subsets),
+            heights: Arc::new(grid.heights),
+            height_unit: grid.height_unit,
+            clearance: grid.clearance,
+            levels: Arc::new(grid.levels),
+            stampers: HashMap::new(),
+            placeables: HashMap::new(),
+            trap_detected: Default::default(),
+            creatures: stamps::Creatures::default(),
+            clock: Clock::default(),
+        }
+    }
+
+    /// The grid with the host's clock for its searches' stopwatches ([`Mover::budget`]).
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// `CCArea::IsLocationSafe` (0x0073DE70, creatureCheck 0) at a point, over the scene given: the grid's IsFree there
+    /// with the probe's half radius halved (0x0073DE94 to 0x00A62A90; no stamps), then the one ray across the footprint
+    /// (0x0073DF06 to 0x0067CFA0, [`Scene::location_ray_clear`]). With no scene nothing is cast, and only the probe's
+    /// creatures can stand in the way.
+    pub fn is_location_safe_in(&self, scene: Option<&dyn Scene>, at: Vec3, probe: &SafeProbe) -> bool {
+        // IsFree at the half radius, then the one ray.
+        let free = self.is_free_with(at.xy(), probe.half * 0.5, false, false); // 0x0073DE94 -> 0x00A62A90
+        free && scene.map_or_else(|| probe.creatures_clear(at.xy()), |s| s.location_ray_clear(probe, at))
+    }
+
+    fn index(&self, row: i32, column: i32) -> Option<usize> {
+        (row >= 0 && column >= 0 && row < self.rows && column < self.columns)
+            .then(|| (row * self.columns + column) as usize)
+    }
+
+    /// The sound byte of the cell a point is in (`CellSoundData`: the low nibble the footstep surface, the high the
+    /// vegetation), as the grid holds it: a -1 cell reads 0xFF, surface 15 (carpet) and vegetation 15, not 0. 0 off the grid
+    /// and where the area has none.
+    pub fn sound_byte(&self, p: Vec2) -> u8 {
+        let (row, column) = self.cell_of(p);
+        self.index(row, column)
+            .and_then(|i| self.sounds.get(i).copied())
+            .map_or(0, |b| b as u8)
+    }
+
+    /// The light subset of the cell a point is in (0x00A49010, which turns 255 into -1, in the 8-bit list and the
+    /// 16-bit one alike): none off the grid, for 255, or where the file has no subsets. The engine also takes a list coarser than the grid by a power of
+    /// two (0x00A48FB0); every file's has one a cell, the only form read here.
+    pub fn light_subset(&self, p: Vec2) -> Option<usize> {
+        let (row, column) = self.cell_of(p);
+        if self.light_subsets.len() != (self.rows.max(0) * self.columns.max(0)) as usize {
+            return None;
+        }
+        self.index(row, column)
+            .and_then(|i| self.light_subsets.get(i).copied())
+            .filter(|s| *s != NO_LIGHT_SUBSET)
+            .map(usize::from)
+    }
+
+    /// Whether two grids hold the same cells (kinds, counters, the crowding ring): for tests that a stamp lifted is back.
+    pub fn same_bytes(&self, other: &WalkGrid) -> bool {
+        self.bytes == other.bytes
+    }
+
+    /// A cell's kind: its byte's low four bits, 9 off the grid (0x00A49070).
+    pub fn kind(&self, row: i32, column: i32) -> u8 {
+        self.index(row, column).map_or(OFF_GRID, |i| self.bytes[i] & 0x0F)
+    }
+
+    /// A cell's placeable counter, bits 4 and 5 (0x00A49160).
+    fn placeable_counter(&self, row: i32, column: i32) -> u8 {
+        self.index(row, column).map_or(0, |i| (self.bytes[i] >> 4) & 3)
+    }
+
+    /// A cell's crowding counter as the host's debugging shows it.
+    pub fn ring_of(&self, row: i32, column: i32) -> u8 {
+        self.crowd_counter(row, column)
+    }
+
+    /// A cell's crowding counter, bits 6 and 7 (0x00A49240, which answers whether it is set).
+    fn crowd_counter(&self, row: i32, column: i32) -> u8 {
+        self.index(row, column).map_or(0, |i| self.bytes[i] >> 6)
+    }
+
+    /// Open ground in the plain sense (kind under 7: a creature's stamp, 5 and 6, is not a wall): for what is not the engine's own test, the
+    /// overlay, the camera's stop and a first look for ground; a path, an end or a ring place asks
+    /// [`WalkGrid::search`], [`WalkGrid::is_free`] and the rest instead.
+    pub fn walkable(&self, row: i32, column: i32) -> bool {
+        // A creature's stamp (5 and 6) is not ground the level lacks.
+        self.kind(row, column) < 7
+    }
+
+    /// A cell's height in metres (`Grid::CellHeight` 0x00A492D0): 0 off the grid (0x00A492E6-0x00A492F9) or where the
+    /// grid has no heights (0x00A492DD).
+    pub fn height(&self, row: i32, column: i32) -> f32 {
+        self.index(row, column)
+            .and_then(|i| self.heights.get(i))
+            .map_or(0.0, |&h| f32::from(h) * self.height_unit)
+    }
+
+    /// The height difference of two cells in metres (`Grid::CellHeightDifference` 0x00A49320), infinity where the grid has
+    /// no heights, so that `CanStep`'s compare with 0.5 fails (0x00A45608, the NaN-or-greater branch of the x87 test).
+    fn height_difference(&self, from: (i32, i32), to: (i32, i32)) -> f32 {
+        if self.heights.is_empty() {
+            return f32::INFINITY;
+        }
+        (self.height(to.0, to.1) - self.height(from.0, from.1)).abs()
+    }
+
+    /// The height of the cell a point is in (`CCArea::GetGridHeightAt` 0x0073DE20): its one tail call is
+    /// `Pathfinding::World::GetCellHeight` ([`Self::cell_height`], by `RowOfPoint` and `ColumnOfPoint`), so a point below the
+    /// grid's base reads its first row or column's height, not 0.
+    pub fn grid_height_at(&self, p: Vec2) -> f32 {
+        self.cell_height(p) // CALL 0x0073DE3C
+    }
+
+    /// The cell a point of the level (x, y) is in, as (row, column).
+    pub fn cell_of(&self, p: Vec2) -> (i32, i32) {
+        let local = p - self.base;
+        (
+            (local.y / self.cell).floor() as i32,
+            (local.x / self.cell).floor() as i32,
+        )
+    }
+
+    /// The cell a point is in as `Grid::RowOfPoint` (0x00A49410) and `ColumnOfPoint` (0x00A49440) give it
+    /// ([`crate::grid_cell::cell_index`], the grid's padding): a point below the grid's base reads its first
+    /// row or column.
+    pub fn point_cell(&self, p: Vec2) -> (i32, i32) {
+        // The grid's own padding, subtracted at 0x00A49446 (the 0.5 the index adds is the double at 0x00AE70F8).
+        let padding = self.padding;
+        let to_cell = |v: f32, base: f32| crate::grid_cell::cell_index(v, base, padding, self.cell);
+        (to_cell(p.y, self.base.y), to_cell(p.x, self.base.x))
+    }
+
+    /// `Pathfinding::World::GetCellHeight` (0x00A473A0): the height of the cell a point is in, by `RowOfPoint` and
+    /// `ColumnOfPoint` ([`Self::point_cell`]) and `CellHeight` ([`Self::height`]); 0 for a grid with no rows or columns
+    /// (0x00A473BB, 0x00A473C1).
+    pub fn cell_height(&self, p: Vec2) -> f32 {
+        let (row, column) = self.point_cell(p);
+        self.height(row, column)
+    }
+
+    /// A cell's middle on the ground, in the level's space.
+    pub fn centre(&self, row: i32, column: i32) -> Vec3 {
+        let p = self.base + Vec2::new(column as f32 + 0.5, row as f32 + 0.5) * self.cell;
+        p.extend(self.height(row, column))
+    }
+
+    /// A cell's middle as IsFree takes it (`Pathfinding::Grid::CellPosition` 0x00A49B70, no trace): the index times the
+    /// cell (+0x30) plus the grid's padding (+0x38) plus the base (0x00A49BA9-0x00A49BC2, on the x87 stack, rounded once
+    /// to a float); off the grid the base corner, the function returning early with it (0x00A49B90-0x00A49BA3).
+    fn centre_of(&self, row: i32, column: i32) -> Vec2 {
+        if self.index(row, column).is_none() {
+            return self.base;
+        }
+        let at = |i: i32, base: f32| {
+            (f64::from(i) * f64::from(self.cell) + f64::from(self.padding) + f64::from(base)) as f32
+        };
+        Vec2::new(at(column, self.base.x), at(row, self.base.y))
+    }
+
+    /// The ground's height at a point: its cell's.
+    pub fn ground(&self, p: Vec2) -> f32 {
+        let (row, column) = self.cell_of(p);
+        self.height(row, column)
+    }
+
+    /// The engine's IsFree (0x00A46FC0) and the end test RequestPath and IsLocationSafe use (0x00A62A90): half the
+    /// controller's +4, `Mover::stamp_radius`, no stamps, no counters.
+    pub fn is_free(&self, p: Vec2, stamp_radius: f32) -> bool {
+        self.is_free_with(p, stamp_radius * 0.5, false, false)
+    }
+
+    /// IsFree (`Pathfinding::Grid::CircleClear` 0x00A46FC0) with its two flags: `stamps` counts kind 6 as blocking too
+    /// (flagA, 0x00A470F1), `counted` a placeable count over 0 (flagB, `CellCounter` 0x00A49160, bits 4 and 5; 0x00A47108).
+    /// A grid of no columns or rows is not clear (0x00A46FF4, 0x00A46FFE), and a box whose x is unbounded or not a number
+    /// is (0x00A47053, 0x00A47068: x alone is tested). The cells are those the box of the point +- `r` touches, both
+    /// corners by `RowOfPoint` and `ColumnOfPoint` ([`Self::point_cell`]: a negative index taken as 0, the high corner's
+    /// too, so a box just below the grid's base still tests its first row or column; 0x00A470C2), cells off the grid
+    /// reading 9; a blocking cell (kind 8 and up 0x00A470E3, 7 0x00A470E7) blocks only if its middle ([`Self::centre_of`])
+    /// is within `r` of the point (`Geometry::PointWithinRadius2D` 0x004EB010: the squared distance rounded to a float, at
+    /// most r * r; 0x00A47146) or less than one cell (+0x30) from it (the squared distance rounded to a float, its root
+    /// rounded to a float; 0x00A47192). The height is not used.
+    pub fn is_free_with(&self, p: Vec2, r: f32, stamps: bool, counted: bool) -> bool {
+        if self.columns <= 0 || self.rows <= 0 {
+            return false;
+        }
+        // `s_infinityClear` (0x00C4C0C0): the bound the box's x is held within.
+        let bounded = p.x - r < f32::INFINITY && -f32::INFINITY < p.x + r;
+        if !bounded {
+            return true;
+        }
+        let (row_lo, column_lo) = self.point_cell(Vec2::new(p.x - r, p.y - r));
+        let (row_hi, column_hi) = self.point_cell(Vec2::new(p.x + r, p.y + r));
+        for row in row_lo..=row_hi {
+            for column in column_lo..=column_hi {
+                let kind = self.kind(row, column);
+                // `CircleClear` 0x00A46FC0's walls: kind 8 and up, 7, and 6 with flagA.
+                let walled = kind >= 8 || kind == 7 || (stamps && kind == 6);
+                let blocked = walled || (counted && self.placeable_counter(row, column) > 0);
+                if blocked {
+                    let c = self.centre_of(row, column);
+                    if point_within_radius_2d(c, p, r) {
+                        return false; // 0x00A47146
+                    }
+                    // x*x + y*y + 0*0 on the x87 stack, stored as a float (0x00A47172), `_CIsqrt` stored as a float (0x00A4717F).
+                    let d = c - p;
+                    let squared = (f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y)) as f32;
+                    let distance = f64::from(squared).sqrt() as f32;
+                    if distance < self.cell {
+                        return false; // 0x00A47192
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// 0x00A471E0 (read 2026-10-24, for the melee ring's near-only places, `CCCreature::RefreshMeleeRing` 0x006AC510): false when
+    /// a cell of kind 7 (0x00A47323) or 8 and up (0x00A4731F), among those the triangle's box touches (both corners as
+    /// [`WalkGrid::is_free_with`]'s, by `RowOfPoint` and `ColumnOfPoint`, a negative index taken as 0; 0x00A47306), has its
+    /// middle (0x00A49B70) in the triangle `t` by `Geometry::PointInTriangle` (0x004EB070: three cross products, each at least 0,
+    /// the winding of a ring's places, centre then two vertices clockwise from +Y; 0x00A4735D). The cell's one test is
+    /// `CellKind` (0x00A47318), so a creature stamp (kind 6) is open whatever the counters' bits. A grid of no columns or rows is not clear (0x00A47222, 0x00A4722C), and a box whose x is
+    /// unbounded or not a number is (0x00A47297, 0x00A472AC). The box is `MINPS` and `MAXPS` of a with b, then with c
+    /// (0x00A47257-0x00A47286), which answer their second operand when either is not a number: a not-a-number x in a or b
+    /// drops out of the box, one in c makes it unbounded.
+    pub fn triangle_clear(&self, t: [Vec2; 3]) -> bool {
+        if self.columns <= 0 || self.rows <= 0 {
+            return false;
+        }
+        let [a, b, c] = t;
+        // `MINPS`/`MAXPS` per lane: the first operand where it compares less (greater), else the second.
+        let minps = |u: Vec2, v: Vec2| Vec2::new(if u.x < v.x { u.x } else { v.x }, if u.y < v.y { u.y } else { v.y });
+        let maxps = |u: Vec2, v: Vec2| Vec2::new(if u.x > v.x { u.x } else { v.x }, if u.y > v.y { u.y } else { v.y });
+        let (min, max) = (minps(minps(a, b), c), maxps(maxps(a, b), c));
+        // `s_infinityClear` (0x00C4C0C0), as in `is_free_with`.
+        let bounded = min.x < f32::INFINITY && -f32::INFINITY < max.x;
+        if !bounded {
+            return true;
+        }
+        // `Geometry::PointInTriangle` (0x004EB070) of the cell's middle and a, b, c (0x00A47346-0x00A47353).
+        let inside = |p: Vec2| crate::point_in_triangle(p, a, b, c);
+        let (row_lo, column_lo) = self.point_cell(min);
+        let (row_hi, column_hi) = self.point_cell(max);
+        for row in row_lo..=row_hi {
+            for column in column_lo..=column_hi {
+                if self.kind(row, column) >= 7 && inside(self.centre_of(row, column)) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0; DAOLib
+    /// dev/PATHFINDING.md section 3). Samples at t = 0, step, ... while t <= 1, the step half a cell of the
+    /// segment's length (the end itself is a sample only if t lands on it); a sample's cell is
+    /// trunc((v - padding - base) / cell + 0.5) (0x00A49410 for y, 0x00A49440 for x, the padding the grid's own AreaGridCellPadding, +0x38).
+    /// At each sample: the cell's placeable counter non-zero fails; blocked are kind 8 and up, 7, kind 6 for
+    /// a class 0 mover and kind 5 for any other. A wide mover (size over one cell) fails on any blocked cell
+    /// of the 3 by 3; a narrow one fails if its own cell is blocked, else counts each blocked neighbour by
+    /// direction in nine counters zeroed once for the whole line (0x00A4BCD8). A height step over 0.5 m
+    /// between the cells of consecutive samples fails. Once, after the last sample and only if some neighbour
+    /// was blocked, the ring 0, 1, 2, 5, 8, 7, 6, 3 of the 3 by 3 (row major) is walked for 12 steps, and
+    /// four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on one side refuse
+    /// the line, walls on both sides let it through.
+    pub fn direct(&self, from: Vec2, to: Vec2, m: Mover) -> bool {
+        self.direct_flagged(from, to, m, false, false)
+    }
+
+    /// [`WalkGrid::direct`] with the flags `Pathfinder::CanWalkStraight` (0x00A4BB80) takes after the points: `flag_a` lets a
+    /// creature's stamp pass (kind 6 for class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter`
+    /// leaves the placeable counter unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach
+    /// passes both.
+    pub fn direct_flagged(&self, from: Vec2, to: Vec2, m: Mover, flag_a: bool, ignore_counter: bool) -> bool {
+        const RING: [usize; 8] = [0, 1, 2, 5, 8, 7, 6, 3];
+        let wide = m.size > self.cell;
+        let blocked = |r: i32, c: i32| {
+            let kind = self.kind(r, c);
+            kind >= 8 || kind == 7 || (!flag_a && ((kind == 6 && m.class == 0) || (kind == 5 && m.class != 0)))
+        };
+        let length = (to - from).length();
+        let step = if length > 0.0 { self.cell * 0.5 / length } else { 2.0 };
+        let mut counts = [0u32; 9];
+        let mut previous: Option<f32> = None;
+        // The samples: the start, then the point moved each pass by half a cell along the unit of the line on the ground
+        // (`Vector3::Normalized` 0x00451A30 at 0x00A4BC7C, scaled at 0x00A4BC90 to 0x00A4BCA7, added at 0x00A4BE15).
+        let stride = (to - from).normalized() * (self.cell * HALF);
+        let mut at = from;
+        let mut t = 0.0f32;
+        while t <= 1.0 {
+            let p = at;
+            at += stride;
+            t += step;
+            // A negative cell is taken as 0 (0x00A49410, 0x00A49440: DAOLib LY08, two readings).
+            let (r, c) = self.point_cell(p);
+            if !ignore_counter && self.placeable_counter(r, c) != 0 {
+                return false;
+            }
+            let height = self.height(r, c);
+            if previous.is_some_and(|h| (height - h).abs() > STEP_HEIGHT) {
+                return false;
+            }
+            previous = Some(height);
+            for dr in -1..=1 {
+                for dc in -1..=1 {
+                    if blocked(r + dr, c + dc) {
+                        if wide || (dr == 0 && dc == 0) {
+                            return false;
+                        }
+                        counts[((dr + 1) * 3 + dc + 1) as usize] += 1;
+                    }
+                }
+            }
+        }
+        if counts.iter().any(|&n| n > 0) {
+            let mut run = 0;
+            for step in 0..12 {
+                run = if counts[RING[step % 8]] > 0 { 0 } else { run + 1 };
+                if run >= 4 {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// The ray GetSafeLocation's reachable flag and the fan search cast from `from` to each candidate, as a test of the
+    /// candidate alone (`CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with its creatures-excluded flag, [`Scene::segment_clear_except_creatures`]): `from` and the candidate each on the ground (`GroundHeight` of the grid's
+    /// height, as [`WalkGrid::walk_line`] puts its ends). With no `scene` of the host's (the grid alone, a reference), nothing
+    /// is cast and every candidate is reachable.
+    pub fn reach_ray<'a>(&'a self, scene: Option<&'a dyn Scene>, from: Vec2) -> impl Fn(Vec2) -> bool + 'a {
+        let z = move |p: Vec2| scene.map_or(self.ground(p), |g| g.ground_height(p.extend(self.ground(p))));
+        move |p| scene.is_none_or(|g| g.segment_clear_except_creatures(from.extend(z(from)), p.extend(z(p))))
+    }
+
+    /// RequestPath's last fallback (0x0073EE88 to 0x0073EF5E, DAOLib dev/PATHFINDING.md section 1), taken when the search
+    /// answers none of 1, 2, 3, 4, 6 or 7: the ends' heights within 0.5 m, the test `<=` (fcomp with 0x00B1B7B4, `test
+    /// ah,0x41; jp`: only a difference over 0.5, or a NaN, skips it), and WalkLine (0x00685920) clear through the level's
+    /// shapes ([`Scene::walk_line`]) with the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1)
+    /// ([`Mover::stamp_radius`], 0x00A62730), and the grid's clearance (AreaGridClearance, 0 where the layout has no
+    /// field 3089, as core reads it; 1.0 only with no grid, never here). With no `scene` the line is clear (0x006851D0
+    /// answers 1 with no physics world). On a clear line the engine clears the path (`MovementPath::Clear` 0x00A62F30, the
+    /// call at 0x0073EF10: its start, goal and found mark emptied) before SetStart and SetGoal; the caller here builds the
+    /// two-point path afresh. The exe's ends carry the creature's z and the command's; this rule is given the ends on the
+    /// grid (x and y), so each end's z is GroundHeight under it asked from the grid's height (the grid's height itself
+    /// with no scene): a difference from the exe, listed on #169 (dev/inferences.csv).
+    fn walk_line(&self, start: Vec2, goal: Vec2, m: Mover, scene: Option<&dyn Scene>) -> bool {
+        const HEIGHTS: f32 = 0.5;
+        let z = |p: Vec2| scene.map_or(self.ground(p), |g| g.ground_height(p.extend(self.ground(p))));
+        let (a, b) = (start.extend(z(start)), goal.extend(z(goal)));
+        (a.z - b.z).abs() <= HEIGHTS && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), self.clearance))
+    }
+
+    /// The engine's NearestFree (0x0073E7F0, DAOLib dev/PATHFINDING.md): the first probe is one step (half a cell) along
+    /// `dir` (flattened, a unit); then for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) /
+    /// step) (0xB1B7D8) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in METRES (0x0073E961 to
+    /// 0x0073E988), so a row is 2n+1 points a metre apart; the first free wins. Nothing there: GetSafeLocation
+    /// (0x0073E370) with the same reach (0x0073EA3E). The engine's test is IsLocationSafe (0x0073DE70): IsFree here, and one
+    /// ray (0x0067CFA0) in [`WalkGrid::nearest_free_with`].
+    pub fn nearest_free(&self, at: Vec2, dir: Vec2, reach: f32, m: Mover) -> Option<Vec2> {
+        self.nearest_free_with(at, dir, reach, m, &|_| true)
+    }
+
+    /// [`WalkGrid::nearest_free`] with IsLocationSafe's ray: each candidate must also pass `ray` (0x0073DE70 step 2, see
+    /// [`WalkGrid::get_safe_location_with`]), the first probe, the row's points and the GetSafeLocation it ends in
+    /// (0x0073EA3E; all IsLocationSafe with creatureCheck 0, DAOLib dev/PATHFINDING.md :60).
+    pub fn nearest_free_with(
+        &self,
+        at: Vec2,
+        dir: Vec2,
+        reach: f32,
+        m: Mover,
+        ray: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
+        // The direction is flattened and made a unit by `Vector3::Normalized` (0x00451A30, called from 0x0073E7F0): one of
+        // squared length 1e-6 or less is (1, 0, 0), so a zero direction still probes and scans along +x.
+        let dir = dir.normalized();
+        let step = self.cell * HALF;
+        let first = at + dir * step;
+        if self.is_free(first, m.stamp_radius()) && ray(first) {
+            return Some(first); // 0x0073E8B1
+        }
+        // A step not above 0 ends the search with nothing found (0x0073E8C6: the probe point is written out and 0
+        // returned), before the rows and GetSafeLocation.
+        if step <= 0.0 {
+            return None;
+        }
+        let across = Vec2::new(dir.y, -dir.x);
+        let mut d = step;
+        while d <= reach {
+            let n = ((d + DISTANCE_SLACK) / step) as i32;
+            for k in -n..=n {
+                let p = at + dir * d + across * k as f32;
+                if self.is_free(p, m.stamp_radius()) && ray(p) {
+                    return Some(p);
+                }
+            }
+            d += step;
+        }
+        // The rows exhausted (0x0073EA10 not taken), GetSafeLocation. Its reachable flag is NearestFree's own sixth argument (pushed from [EBP + 0x18] at 0x0073EA35),
+        // which every caller passes as 0 (SnapToGround at 0x006B187B, RequestPath at 0x0073EC6E and 0x0073ED0F, PartyFollow::SlotLocation at 0x007606D9,
+        // PlainApproachGoal at 0x007A32E2 and 0x007A3323); the 1 pushed at 0x0073EA32 is its snap-to-ground argument, which
+        // the grid's 2-D search has no use for. So no reach test here.
+        self.get_safe_location_with(at, 0.0, reach, m.stamp_radius(), None, ray)
+    }
+
+    /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
+    /// min(step, `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
+    /// increment is clamp(trunc(360 step / (8 d)), 5, 120) degrees (0x0073E05F to 0x0073E0A9); the jitter, drawn once per d,
+    /// is `rand % 60 - 45` whole degrees (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2 inc, ... below
+    /// 180, each `at + d rotate(dir, a + jitter)`, then, for a > 5 only, the mirror `rotate(dir, jitter - a)`: the +
+    /// side first. A candidate wins when it is free ([`WalkGrid::is_free`]) and passes `safe`, IsLocationSafe's ray
+    /// (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height, 0x0073E022), and then `line`, the segment ray from the start to it
+    /// (`IsSegmentClearExceptMover` with its flag set, called at 0x0073E1DC and 0x0073E2C9, both ends at their grid heights, 0x0073E1C4 and 0x0073E2B1: a wall or a shut door between
+    /// the start and the candidate refuses it). The jitter is drawn inline from the engine's stream at 0x00C36C10 (`Randoms::symmetric_stream_below`), the one stream `RandomSymmetric` and the jump's landing angle share.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fan_search_with(
+        &self,
+        start: Vec2,
+        dir: Vec2,
+        reach: f32,
+        m: Mover,
+        rng: &mut Randoms,
+        safe: &dyn Fn(Vec2) -> bool,
+        line: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
+        // The direction's x and y made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073DFF0): (1, 0) for one of squared
+        // length 1e-6 or less.
+        let dir = dir.normalized();
+        let step = self.cell * 0.5;
+        if step <= 0.0 {
+            return None;
+        }
+        let mut d = step.min(reach);
+        while d <= reach {
+            // The step's share of a full turn over the scaled distance, truncated (0x0073E05F to 0x0073E081) and held
+            // between the two bounds (0x0073E086 to 0x0073E0A9).
+            let inc = ((f64::from(step) * FAN_TURN / (f64::from(d) * FAN_DISTANCE_SCALE)) as i32)
+                .clamp(FAN_ANGLE_MIN, FAN_ANGLE_MAX);
+            // The next draw of the stream at 0x00C36C10 modulo the span, less the offset (0x0073E0AD to 0x0073E0EC).
+            let jitter = rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET;
+            let mut a = 0;
+            while a < 180 {
+                for (side, angle) in [(0, jitter + a), (1, jitter - a)] {
+                    if side == 1 && a <= FAN_MIRROR_OVER {
+                        continue;
+                    }
+                    let (s, c) = (angle as f32).to_radians().sin_cos();
+                    let p = start + Vec2::new(dir.x * c - dir.y * s, dir.x * s + dir.y * c) * d;
+                    if self.is_free(p, m.stamp_radius()) && safe(p) && line(p) {
+                        return Some(p);
+                    }
+                }
+                a += inc;
+            }
+            d += step;
+        }
+        None
+    }
+
+    /// The points GetSafeLocation (0x0073E370) tests at Chebyshev distance `r` from `at`, in its
+    /// order: along the bottom (low y) and top at each x from left to right, bottom then top, then up
+    /// the sides from one step above the bottom to one below the top, left then right; the sums
+    /// accumulate in floats as the loops do (0x0073E512 to 0x0073E746).
+    fn ring(at: Vec2, r: f32, step: f32) -> Vec<Vec2> {
+        let mut out = Vec::new();
+        let mut x = at.x - r;
+        while x <= at.x + r {
+            out.push(Vec2::new(x, at.y - r));
+            out.push(Vec2::new(x, at.y + r));
+            x += step;
+        }
+        let mut y = at.y - r + step;
+        while y <= at.y + r - step {
+            out.push(Vec2::new(at.x - r, y));
+            out.push(Vec2::new(at.x + r, y));
+            y += step;
+        }
+        out
+    }
+
+    /// Where a user walks to to use a placeable: its melee-ring spot, CCPlaceable slot 38 (0x0074F240) over 0x0074DFB0
+    /// (DAOLib dev/PLACEABLES.md (a)), all read.
+    ///
+    /// The rectangle (0x0074DFB0) is the state's patch turned by the facing as the stamp is: from its first cell's
+    /// point less 0.5 m to its last cell's point plus 0.5 m on each axis (`columns - 1` and `rows - 1` cells on, via
+    /// 0x00A49B70). The line from the user to its centre enters it at an edge (0x0074BBC0). A user inside it stays where
+    /// it is (the engine answers -1 and 0x0074F240 returns at once, no free test). Else the spot is that edge point
+    /// pushed away from the centre, along the unit vector from the centre (the user's z less the placeable's counts
+    /// in it, `dz`), by the user's PersonalSpace, the template's InteractRadius and the door's extra: 0.75 of the
+    /// patch's long side up to 2.5 m, or 0.25 where the door's local string 12 is set and not "none" (0x0074D250, an area
+    /// transition: [`UseRing::area_transition`]). A user nearer the centre than the spot would be stays at the
+    /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
+    /// PersonalSpace + 0.5 + its alignment with the line (`|facing . line|`) and back the other way, no door extra.
+    ///
+    /// 0x0074F240 then takes the first of the line spot, the near side and the far side (only the far side with
+    /// [`UseRing::retry`]) that is free ([`WalkGrid::is_free`], the
+    /// engine's `MovementController::IsFree`) and, for a door, seen (`sees`, `Combat::LineOfSight` with the spot's
+    /// ground height: the host's `placeable_clear`); it asks GetSafeLocation about the spot found
+    /// (to 1.5 m for a door, 3.0 else; snap to the ground 1), and if none of the three is accepted
+    /// (or that finds nothing), GetSafeLocation about the centre, to the half diagonal of the patch (at least 1 m) plus
+    /// 0.5, PersonalSpace and InteractRadius, snap 0 (0x0074F5A3). Both calls in 0x0074F240 pass reachable = 0,
+    /// creatureCheck = 0 and minRadius = 0 (DAOLib dev/PLACEABLES.md, e9adb1d): no ray from the asked point. None where
+    /// that finds nothing too (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5). IsLocationSafe is IsFree here, as in
+    /// [`WalkGrid::get_safe_location`], the distances are in the plane (the engine's are in space), and the
+    /// radius argument of ForScript_GetSafeLocation is its largest.
+    #[allow(clippy::too_many_arguments)]
+    pub fn use_spot(
+        &self,
+        patch: &WalkPatch,
+        at: Vec2,
+        facing: Vec2,
+        user: Vec2,
+        dz: f32,
+        ring: UseRing,
+        m: Mover,
+        sees: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
+        const MARGIN: f32 = 0.5;
+        let length = facing.length();
+        let (cos, sin) = if length > 0.0 {
+            (facing.y / length, -facing.x / length)
+        } else {
+            (1.0, 0.0)
+        };
+        let to_world = |l: Vec2| Vec2::new(cos * l.x - sin * l.y + at.x, sin * l.x + cos * l.y + at.y);
+        let d = user - at;
+        let local_user = Vec2::new(cos * d.x + sin * d.y, -sin * d.x + cos * d.y);
+        let first = Vec2::new(patch.base.x + patch.padding, patch.base.y + patch.padding);
+        let lo = first - Vec2::new(MARGIN, MARGIN);
+        let hi = first
+            + Vec2::new(
+                patch.columns.saturating_sub(1) as f32 * patch.cell,
+                patch.rows.saturating_sub(1) as f32 * patch.cell,
+            )
+            + Vec2::new(MARGIN, MARGIN);
+        let centre = (lo + hi) * 0.5;
+        // The segment from the centre to the user against the rectangle's edges, from its first corner through
+        // (lo.x, hi.y), the last corner and (hi.x, lo.y) back to the first (0x0074E286, 0x0074E2AA, 0x0074E2CE, 0x0074E2F2): the first edge it meets.
+        let corners = [lo, Vec2::new(lo.x, hi.y), hi, Vec2::new(hi.x, lo.y)];
+        let hit = corners
+            .iter()
+            .zip(corners.iter().cycle().skip(1))
+            .find_map(|(&q0, &q1)| segment_intersection_2d(centre, local_user, q0, q1));
+        let Some(edge) = hit else {
+            // A user it meets no edge of is inside: it stays where it is (-1) when nearer the centre than the first
+            // corner. Else the engine answers 0, a ring about the placeable 0x0074F240 makes, not made here.
+            return (local_user.distance_squared(centre) < lo.distance_squared(centre)).then_some(user);
+        };
+        // `Vector3::Normalized` (0x00451A30 at 0x0074E38C).
+        let out = (edge - centre).extend(dz).normalized();
+        let (long, short) = {
+            let (c, r) = (patch.columns as f32, patch.rows as f32);
+            (c.max(r) * patch.cell, c.min(r) * patch.cell)
+        };
+        // `GetPatchUseSpot` 0x0074DFB0: 0x0074E39A the door, 0x0074E3AC `HasLosMask`'s answer; an area transition's the float 0.25
+        // at 0x00AFF3E8 (0x0074E3DD), another door's the long side x the doubles 3.0 (0x00AF0C38) and 0.25 (0x00AE7FE8), at
+        // most the float 2.5 (0x00B03B08, past the double at 0x00B1BD60).
+        let extra = match (ring.door, ring.area_transition) {
+            // 0x0074DFB0: the float at 0x00AFF3E8.
+            (true, true) => 0.25,
+            // 0x0074DFB0: the doubles at 0x00AF0C38 and 0x00AE7FE8, the float at 0x00B03B08.
+            (true, false) => (long * 3.0 * 0.25).min(2.5),
+            (false, _) => 0.0,
+        };
+        let push = extra + ring.personal_space + ring.interact;
+        let line = edge + out.xy() * push;
+        if line.distance_squared(centre) > local_user.distance_squared(centre) {
+            return Some(user);
+        }
+        // The facing is turned to the line's side (negated where its dot with the line is negative) before the two
+        // spots are made, so the first is on the side the line comes from.
+        let beyond = Vec2::new(0.0, ring.interact + ring.personal_space + out.y.abs() + MARGIN);
+        let beyond = if out.y < 0.0 { -beyond } else { beyond };
+        let spots = [to_world(line), to_world(centre + beyond), to_world(centre - beyond)];
+        let accepted = spots
+            .iter()
+            .copied()
+            .skip(if ring.retry { 2 } else { 0 })
+            .find(|p| self.is_free(*p, m.stamp_radius()) && (!ring.door || sees(*p)));
+        let centre = to_world(centre);
+        accepted
+            .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { DOOR_SPOT_REACH } else { SPOT_REACH }, m, None))
+            .or_else(|| {
+                let half_diagonal = (long * long * 0.25 + short * short * 0.25).sqrt();
+                let reach = half_diagonal.max(1.0) + MARGIN + ring.personal_space + ring.interact;
+                self.get_safe_location(centre, 0.0, reach, m, None)
+            })
+    }
+
+    /// The engine's GetSafeLocation (0x0073E370): `at` itself if it is safe (only with a `min_radius`
+    /// of 0), then square rings about it from `min_radius` (a step, half a cell, if 0) to
+    /// `max_radius`, a step more each, each point tested in [`WalkGrid::ring`]'s order; the first safe
+    /// one wins. `reachable` asks a line from `at` to the candidate too (the engine's physics ray,
+    /// 0x0067CFA0 with mask 0x2011124: `reach`, from [`WalkGrid::reach_ray`]). Safe is IsLocationSafe
+    /// (0x0073DE70): [`WalkGrid::is_free`] here, and the ray of [`WalkGrid::get_safe_location_with`] where the caller
+    /// gives one; the creature check (0x0073D780) is not run (the snap, GETSAFELOCATION and the spawn pass 0). None where
+    /// nothing is found; the
+    /// engine leaves the output alone and the callers keep their spot.
+    pub fn get_safe_location(
+        &self,
+        at: Vec2,
+        min_radius: f32,
+        max_radius: f32,
+        m: Mover,
+        reach: Option<&dyn Fn(Vec2) -> bool>,
+    ) -> Option<Vec2> {
+        self.get_safe_location_with(at, min_radius, max_radius, m.stamp_radius(), reach, &|_| true)
+    }
+
+    /// [`WalkGrid::get_safe_location`] with IsLocationSafe's ray (0x0073DE70 step 2, DAOLib dev/PATHFINDING.md :406): a
+    /// candidate is safe when `is_free` holds and `ray` does, `ray` being the one physics ray the engine casts from
+    /// (x - s, y - s, z) to (x + s, y + s, z + 2 s) with s = max(0.6 PerSpace, 0.1), lifted 0.500001, mask 0x2011134
+    /// (walk.rs's `safe_spot` builds it over the level's collision); the centre's z is GroundHeight, a ring point's the
+    /// grid's cell height. creatureCheck's box test (0x0073D780) is off, as the snap, GETSAFELOCATION and the spawn pass 0.
+    pub fn get_safe_location_with(
+        &self,
+        at: Vec2,
+        min_radius: f32,
+        max_radius: f32,
+        stamp_radius: f32,
+        reach: Option<&dyn Fn(Vec2) -> bool>,
+        ray: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
+        if min_radius == 0.0 && self.is_free(at, stamp_radius) && ray(at) {
+            return Some(at);
+        }
+        let step = self.cell * 0.5;
+        if step <= 0.0 {
+            return None;
+        }
+        let mut r = if min_radius > 0.0 { min_radius } else { step };
+        while r <= max_radius {
+            for p in Self::ring(at, r, step) {
+                if self.is_free(p, stamp_radius) && ray(p) && reach.is_none_or(|reach| reach(p)) {
+                    return Some(p);
+                }
+            }
+            r += step;
+        }
+        None
+    }
+
+    /// Sets a cell's kind, the low four bits of its byte, keeping the high four; nothing off the grid.
+    pub fn set_kind(&mut self, row: i32, column: i32, kind: u8) {
+        if let Some(i) = self.index(row, column) {
+            self.bytes[i] = (self.bytes[i] & 0xF0) | (kind & 0x0F);
+        }
+    }
+
+    /// The level's cell under each of a placeable's patch's cells, with the patch cell's kind, as
+    /// the engine visits them (0x00A46CC0, DAOLib's navigation::Footprint): column by column, each
+    /// cell's point turned from +y to the facing (x and y alone) and moved to the place.
+    fn footprint(&self, patch: &WalkPatch, at: Vec2, facing: Vec2) -> Vec<(i32, i32, u8)> {
+        let length = facing.length();
+        let (cos, sin) = if length > 0.0 {
+            (facing.y / length, -facing.x / length)
+        } else {
+            (1.0, 0.0)
+        };
+        let mut out = Vec::new();
+        for column in 0..patch.columns {
+            for row in 0..patch.rows {
+                let px = patch.base.x + column as f32 * patch.cell + patch.padding;
+                let py = patch.base.y + row as f32 * patch.cell + patch.padding;
+                let x = cos * px - sin * py + at.x;
+                let y = sin * px + cos * py + at.y;
+                let kind = patch
+                    .cells
+                    .get((row * patch.columns + column) as usize)
+                    .map_or(1, |b| b & 0x0F);
+                // The level's cell by RowOfPoint and ColumnOfPoint (0x00A49410, 0x00A49440 at 0x00A46DBD): a point below the base
+                // reads row or column 0.
+                let (r, c) = self.point_cell(Vec2::new(x, y));
+                out.push((r, c, kind));
+            }
+        }
+        out
+    }
+
+    /// A placeable's patch stamped in as it enters a state: the patch's kind where the level's is
+    /// under 8 (a closed door 7, blocked 8).
+    pub fn stamp(&mut self, owner: u32, patch: &WalkPatch, at: Vec2, facing: Vec2) {
+        for (row, column, kind) in self.footprint(patch, at, facing) {
+            if self.kind(row, column) < 8 {
+                self.set_kind(row, column, kind);
+                if kind >= 7 {
+                    self.stampers.insert((row, column), owner);
+                }
+            }
+        }
+    }
+
+    /// A placeable's patch for a state put on the grid and recorded (`patch` none when the state has none: recorded alone).
+    pub fn stamp_placeable(&mut self, owner: u32, stamp: PlaceableStamp, patch: Option<&WalkPatch>) {
+        if let Some(patch) = patch {
+            self.stamp(owner, patch, stamp.at, stamp.facing);
+        }
+        self.placeables.insert(owner, stamp);
+    }
+
+    /// A placeable's recorded patch taken out (`patch`, the recorded state's, none when it had none), and its record.
+    pub fn unstamp_placeable(&mut self, owner: u32, patch: Option<&WalkPatch>) {
+        if let Some(stamp) = self.placeables.remove(&owner)
+            && let Some(patch) = patch
+        {
+            self.unstamp(owner, patch, stamp.at, stamp.facing);
+        }
+    }
+
+    /// Adds 1 to a cell's placeable counter, to 3 at most (`Grid::AddPlaceableCounter` 0x00A490B0): bits 4-5 alone, the
+    /// kind untouched; nothing off the grid.
+    fn add_counter(&mut self, row: i32, column: i32) {
+        if let Some(i) = self.index(row, column) {
+            let n = ((self.bytes[i] >> 4) & 3).saturating_add(1).min(3);
+            self.bytes[i] = (self.bytes[i] & !0x30) | (n << 4);
+        }
+    }
+
+    /// Takes 1 off a cell's placeable counter, to 0 at least (`Grid::RemovePlaceableCounter` 0x00A49110).
+    fn remove_counter(&mut self, row: i32, column: i32) {
+        if let Some(i) = self.index(row, column) {
+            let n = ((self.bytes[i] >> 4) & 3).saturating_sub(1);
+            self.bytes[i] = (self.bytes[i] & !0x30) | (n << 4);
+        }
+    }
+
+    /// A trap detected (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 with a new flag of 1 -> `StampTrapPatch`
+    /// 0x0074E5E0 -> `StampPlaceablePatch` 0x00A46E60, mode 0): one is added for every cell of the patch's rectangle,
+    /// whatever the patch holds there and whatever kind the level's cell is, the patch turned to the facing; cells falling
+    /// into one grid cell count each (to 3). The kind is not touched. `patch` is the placeable's current state's, at its
+    /// current place (+0x658, +0x120, +0x130): none where the state has none (0x0074E5E0's bounds and null tests), and
+    /// then the flag is applied with nothing counted. A flag already applied is not applied again (0x0074FBDC).
+    pub fn count_trap(&mut self, owner: u32, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
+        if !self.trap_detected.insert(owner) {
+            return;
+        }
+        if let Some(patch) = patch {
+            for (row, column, _) in self.footprint(patch, at, facing) {
+                self.add_counter(row, column);
+            }
+        }
+    }
+
+    /// A trap undetected (0x0074FBD0 with a new flag of 0 -> `CCPlaceable::UnstampTrapPatch` 0x0074E640 -> 0x00A46E60,
+    /// mode 1, the PUSH 1 at 0x0074E664): one off for every cell of the patch the placeable has now, at the place and
+    /// facing it has now (0x0074E65C: the patch from the current +0x658, the position +0x120 and orientation +0x130), not
+    /// what was counted; nothing where the state has none (0x0074E64D). No record says whether the count is still on: a
+    /// trap that sprang (0x0074F900, its own removal) takes it off a second time, to the floor of 0.
+    pub fn uncount_trap(&mut self, owner: u32, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
+        if !self.trap_detected.remove(&owner) {
+            return;
+        }
+        self.unstamp_trap_patch(patch, at, facing);
+    }
+
+    /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is `UnstampTrapPatch`, CALL 0x0074F925): the
+    /// count taken off the placeable's current patch and place, the detected flag left as it is. For the trap-triggered
+    /// event's port to call; nothing sends that event yet.
+    #[allow(dead_code)]
+    pub fn spring_trap(&mut self, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
+        self.unstamp_trap_patch(patch, at, facing);
+    }
+
+    /// `UnstampTrapPatch` (0x0074E640) itself: mode 1 over the patch, unconditionally where there is one (0x0074E664).
+    fn unstamp_trap_patch(&mut self, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
+        let Some(patch) = patch else { return };
+        for (row, column, _) in self.footprint(patch, at, facing) {
+            self.remove_counter(row, column);
+        }
+    }
+
+    /// Whether this grid has applied a trap's detected flag.
+    pub fn trap_detected(&self, owner: u32) -> bool {
+        self.trap_detected.contains(&owner)
+    }
+
+    /// What a placeable's patch on this grid was stamped with, none when it has none here.
+    pub fn placeable_stamp(&self, owner: u32) -> Option<PlaceableStamp> {
+        self.placeables.get(&owner).copied()
+    }
+
+    /// The placeables with a patch recorded on this grid.
+    pub fn stamped_placeables(&self) -> impl Iterator<Item = u32> + '_ {
+        self.placeables.keys().copied()
+    }
+
+    /// The placeable whose patch stamped a cell (its door's, a chest's), none for a cell of the level's own.
+    pub fn stamper(&self, row: i32, column: i32) -> Option<u32> {
+        self.stampers.get(&(row, column)).copied()
+    }
+
+    /// A placeable's patch taken out as it leaves a state: a 7 or an 8 under any of its cells is 1.
+    pub fn unstamp(&mut self, owner: u32, patch: &WalkPatch, at: Vec2, facing: Vec2) {
+        for (row, column, _) in self.footprint(patch, at, facing) {
+            if matches!(self.kind(row, column), 7 | 8) {
+                self.set_kind(row, column, 1);
+            }
+            if self.stampers.get(&(row, column)) == Some(&owner) {
+                self.stampers.remove(&(row, column));
+            }
+        }
+    }
+
+    pub fn walkable_count(&self) -> usize {
+        self.bytes.iter().filter(|b| (*b & 0x0F) < 5).count()
+    }
+
+    /// The fine search's step rule (0x00A455C0): from a cell under 9 onto one under 8, the height
+    /// step 0.5 m or less; a wide mover will not step onto a crowded cell (0x00A461A0); a diagonal
+    /// is taken only if both its orthogonal neighbours were accepted (by this same test) and neither is of kind 7
+    /// (GetSuccessors 0x00A461A0, DAOLib dev/PATHFINDING.md).
+    fn step_ok(&self, from: (i32, i32), to: (i32, i32), m: Mover, wide: bool) -> bool {
+        let (dr, dc) = (to.0 - from.0, to.1 - from.1);
+        self.kind(from.0, from.1) < 9
+            && self.kind(to.0, to.1) < 8
+            && self.height_difference(from, to) <= STEP_HEIGHT
+            && !(wide && m.is_wide(self.cell) && self.crowd_counter(to.0, to.1) != 0)
+            && !(dr != 0
+                && dc != 0
+                && (self.kind(from.0 + dr, from.1) == 7
+                    || self.kind(from.0, from.1 + dc) == 7
+                    || !self.step_ok(from, (from.0 + dr, from.1), m, wide)
+                    || !self.step_ok(from, (from.0, from.1 + dc), m, wide)))
+    }
+
+    /// The fine search's cost of a step onto a cell (0x00A45AA0; DAOLib's dev/PATHFINDING.md section 11, "the penalties'
+    /// switch"): an orthogonal step 1, a diagonal 1.5, and then, unless the environment's penalties-off byte (+8) is set
+    /// or the cell is the goal itself, the penalty terms: for a mover whose creature stamps stop it (`class != 0`) +7 for
+    /// kind 5 and no crowding term; for the other class +7 for kind 6 and +3 for a cell of the crowding ring; +8 for
+    /// kind 7; +1 for each of the four diagonal neighbours of kind 8 and up and +1 once if any of those four is kind 7;
+    /// +2 for a placeable counter. The byte is set by a leg after a failed one (`penalties` false), together with the
+    /// wide filter off ([`WalkGrid::step_ok`]), until a leg succeeds.
+    fn step_cost(&self, to: (i32, i32), diagonal: bool, m: Mover, penalties: bool, goal: (i32, i32)) -> f32 {
+        let (r, c) = to;
+        let mut cost = if diagonal { 1.5 } else { 1.0 };
+        if !penalties || to == goal {
+            return cost;
+        }
+        let kind = self.kind(r, c);
+        if kind == m.own_stamp() {
+            cost += 7.0;
+        }
+        // The ring is a flat +3 where its counter is set (3.0 times the reader's 0 or 1, 0x00A45B14), for a non-ghost.
+        if m.class == 0 && self.crowd_counter(r, c) != 0 {
+            cost += 3.0;
+        }
+        if kind == 7 {
+            cost += 8.0;
+        }
+        let diagonals = [(-1, -1), (-1, 1), (1, -1), (1, 1)];
+        for (dr, dc) in diagonals {
+            if self.kind(r + dr, c + dc) >= 8 {
+                cost += 1.0;
+            }
+        }
+        if diagonals.iter().any(|&(dr, dc)| self.kind(r + dr, c + dc) == 7) {
+            cost += 1.0;
+        }
+        if self.placeable_counter(r, c) != 0 {
+            cost += 2.0;
+        }
+        cost
+    }
+
+    /// The cells of the cheapest walk from one cell to another by the fine search's rules, the
+    /// start's and the goal's included; none if there is none (the coarse level's 8 for an end of kind
+    /// 9 or more: nothing can step from a 9 or onto one).
+    #[cfg(test)]
+    pub fn search(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Vec<(i32, i32)>> {
+        self.fine_search(start, goal, m, true)
+            .filter(|(_, complete)| *complete)
+            .map(|(cells, _)| cells)
+    }
+
+    /// [`WalkGrid::search`], and where the goal cannot be reached the cells to the nearest one that can: the fine search
+    /// (0x00A555B0) ends a failed search by building its path from the best node it kept (read: the path is built from
+    /// a node kept at the end, and 0x00A4D1F0 walks it, counting the failure, instead of answering 5). That node is the
+    /// pushed node of the smallest heuristic, the first found among equals (lib-agent-2): the search starts with the
+    /// start kept (0x00A555F1, its heuristic from the cost object's slot +8, 0x00A555FD); each node the neighbour-add
+    /// pushes (0x00A552E0, sibling 0x00A55480) has the same heuristic taken (0x00A5531C) and replaces the kept node only
+    /// when strictly smaller (0x00A55452-0x00A55465); on failure 0x00A54EF0 builds the path to it. The flag is whether
+    /// the goal itself was reached. None for a start that is the best.
+    ///
+    /// The search is the engine's (lib-agent-2's pf3 section 3c):
+    /// - a node is a dword: g and the heuristic each truncated to half a cell (bits 0 to 12 and 13 to 25), and the
+    ///   direction code of the step that reached it (bits 26 to 29, `3 dx + dy + 4`; 0 is the start's and the
+    ///   (-1, -1) step's), so f is `0.5 (g2 + h2)` (0x00A536A0);
+    /// - **a change of direction costs 1.0**: a step whose code differs from its parent's, both not 0, is charged one
+    ///   more (0x00A5534D to 0x00A55369), and the sum is truncated to half a cell as it is stored;
+    /// - the open list is the engine's heap ([`EngineHeap`], 0x00A53700, 0x00A54B80, 0x00A54CD0); a node popped is
+    ///   closed and never reopened (the node states 0x00A54B30: the pop 0x00A55160 clears bit 30 of the word, and the
+    ///   loop does nothing on a closed node), an open one is relaxed (0x00A55480, its index found by 0x00A55280 and
+    ///   sifted up by 0x00A54B80) only where its stored g (times 0.5) is strictly greater than the parent's g plus the
+    ///   step's cost, writing the direction code and truncating g as the push does. **The relaxation adds no turn
+    ///   cost**; the push's +1.0 (0x00A5534D) is the only one;
+    /// - slot +8 (0x00A45AA0) is the octile distance in cells, the heuristic and the step's cost both (1 an orthogonal
+    ///   step, 1.5 a diagonal); the neighbour order (0x00A461A0, which decides ties) is the one in the loop, and a
+    ///   diagonal is taken only if both its orthogonal neighbours were accepted and neither is of kind 7
+    ///   ([`WalkGrid::step_ok`] and the loop).
+    fn fine_search(
+        &self,
+        start: (i32, i32),
+        goal: (i32, i32),
+        m: Mover,
+        penalties: bool,
+    ) -> Option<(Vec<(i32, i32)>, bool)> {
+        self.index(start.0, start.1)?;
+        self.index(goal.0, goal.1)?;
+        if start == goal {
+            return Some((vec![start], true));
+        }
+        let count = (self.columns * self.rows) as usize;
+        // g in half cells (the low field), the step code, the parent: by cell.
+        let mut g2 = vec![0u16; count];
+        let mut code = vec![0u8; count];
+        let mut came: Vec<u32> = vec![u32::MAX; count];
+        let mut open = EngineHeap::with_keys(count);
+        let at = |r: i32, c: i32| (r * self.columns + c) as usize;
+        let estimate = |r: i32, c: i32| {
+            let (dr, dc) = ((r - goal.0).abs() as f32, (c - goal.1).abs() as f32);
+            dr.max(dc) + 0.5 * dr.min(dc)
+        };
+        // Truncated to half a cell, in a 13-bit field (0x00A552E0).
+        let half = |v: f32| (v * 2.0).clamp(0.0, 4095.0) as u16;
+        let start_estimate = estimate(start.0, start.1);
+        open.push(HeapItem {
+            f: 0.5 * f32::from(half(start_estimate)),
+            g: 0.0,
+            key: at(start.0, start.1),
+        });
+        let mut best = (start_estimate, start);
+        let mut reached = false;
+        let watch = Stopwatch::start(&self.clock, m.budget);
+        'search: while let Some(top) = open.pop() {
+            let (r, c) = ((top.key as i32) / self.columns, (top.key as i32) % self.columns);
+            if (r, c) == goal {
+                reached = true;
+                break;
+            }
+            let here = f32::from(g2[top.key]) * 0.5;
+            // GetSuccessors' order (0x00A461A0; the node word's high half is the column x, the low the row y):
+            // (x+1, y), (x-1, y), (x, y+1), (x, y-1), then (x-1, y-1), (x+1, y-1), (x-1, y+1), (x+1, y+1). A cell here is
+            // (row, column) with the row along y.
+            for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
+                'neighbour: {
+                    let (nr, nc) = (r + dr, c + dc);
+                    if !self.step_ok((r, c), (nr, nc), m, penalties) {
+                        break 'neighbour;
+                    }
+                    let next = at(nr, nc);
+                    let state = open.state(next);
+                    if state == HeapState::Closed {
+                        break 'neighbour;
+                    }
+                    let step = ((3 * dc + dr + 4) & 15) as u8;
+                    let cost = here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties, goal);
+                    // The push (0x00A552E0) adds the turn's 1.0; the relaxation of an open node (0x00A55480) does not, and
+                    // acts only where the node's stored g (times 0.5) is strictly greater than that sum.
+                    let low = if state == HeapState::Open {
+                        let Some(low) = relaxed_g2(g2[next], cost) else {
+                            break 'neighbour;
+                        };
+                        low
+                    } else {
+                        pushed_g2(cost, step != code[top.key] && step != 0 && code[top.key] != 0)
+                    };
+                    (g2[next], code[next], came[next]) = (low, step, top.key as u32);
+                    let h = estimate(nr, nc);
+                    let item = HeapItem {
+                        f: 0.5 * f32::from(low + half(h)),
+                        g: 0.5 * f32::from(low),
+                        key: next,
+                    };
+                    if state == HeapState::Open {
+                        open.relax(item);
+                    } else {
+                        open.push(item);
+                        // The kept node, replaced on a push only by a strictly smaller heuristic (0x00A55452-0x00A55465).
+                        if h < best.0 {
+                            best = (h, (nr, nc));
+                        }
+                    }
+                }
+                // After each neighbour the environment's slot +0x10 asks the stopwatch (0x00A555B0): out of time, the
+                // leg fails at the node it kept.
+                if watch.out(&self.clock) {
+                    break 'search;
+                }
+            }
+        }
+        let end = if reached { goal } else { best.1 };
+        let mut cells = vec![end];
+        let mut i = at(end.0, end.1);
+        while came[i] != u32::MAX {
+            i = came[i] as usize;
+            cells.push(((i as i32) / self.columns, (i as i32) % self.columns));
+        }
+        cells.reverse();
+        Some((cells, reached))
+    }
+
+    /// A cell's block in the first coarse level (0x00A49C70), none off the grid or without levels.
+    fn block_of(&self, row: i32, column: i32) -> Option<(u32, &GridLevel)> {
+        let level = self.levels.first()?;
+        if row < 0 || column < 0 || row >= self.rows || column >= self.columns || level.block_cells <= 0 {
+            return None;
+        }
+        let block = column / level.block_cells + (row / level.block_cells) * level.columns;
+        Some((block as u32, level))
+    }
+
+    /// Which of its block's regions a cell is in (0x00A4BA20): a block of no entrances has none, a block of one has
+    /// that one with no look at the cell, and in a block of several the region is the first entrance a flood from the
+    /// cell reaches inside the block (0x00A4B190): over the cells the coarse level passes (kinds under 9, a height step
+    /// of 0.5 m or less), a queue taking the neighbours below, above, left and right in that order, each popped cell
+    /// compared with the block's entrances in their order; an entrance counts when it has two edges or more, or one
+    /// whose far end has two or more. A cell the flood cannot take (kind 9 or more) or one cut off from every
+    /// counted entrance has none.
+    pub(crate) fn region_of(&self, row: i32, column: i32) -> Option<usize> {
+        let (block, level) = self.block_of(row, column)?;
+        let entrances = level.blocks.get(block as usize)?;
+        match entrances.len() {
+            0 => return None,
+            1 => return Some(0),
+            _ => {}
+        }
+        if self.kind(row, column) >= 9 {
+            return None;
+        }
+        let size = level.block_cells;
+        let (top, left) = (
+            (block as i32 / level.columns) * size,
+            (block as i32 % level.columns) * size,
+        );
+        let counted = |k: usize| {
+            let edges = entrances[k].edges.len();
+            edges > 1
+                || (edges == 1 && {
+                    let (to_block, to_entrance) = entrances[k].edges[0];
+                    level
+                        .blocks
+                        .get(to_block as usize)
+                        .and_then(|b| b.get(to_entrance as usize))
+                        .is_some_and(|e| e.edges.len() > 1)
+                })
+        };
+        let mut seen = vec![false; (size * size) as usize];
+        let mut queue = std::collections::VecDeque::new();
+        let local = |r: i32, c: i32| ((r - top) * size + (c - left)) as usize;
+        seen[local(row, column)] = true;
+        queue.push_back((row, column));
+        while let Some((r, c)) = queue.pop_front() {
+            if let Some(k) =
+                (0..entrances.len()).find(|&k| (entrances[k].row, entrances[k].column) == (r, c) && counted(k))
+            {
+                return Some(k);
+            }
+            for (nr, nc) in [(r + 1, c), (r - 1, c), (r, c - 1), (r, c + 1)] {
+                let inside = nr >= top && nr < top + size && nc >= left && nc < left + size;
+                if inside
+                    && !seen[local(nr, nc)]
+                    && self.kind(r, c) < 9
+                    && self.kind(nr, nc) < 9
+                    && (self.height(nr, nc) - self.height(r, c)).abs() <= STEP_HEIGHT
+                {
+                    seen[local(nr, nc)] = true;
+                    queue.push_back((nr, nc));
+                }
+            }
+        }
+        None
+    }
+
+    /// An entrance's parent super node (DAOLib #215, FUN_00A49D10 and FUN_00A49F00): the second level's block over the
+    /// block, and the parent byte. None on a grid of one level.
+    fn super_node(&self, node: (u32, u8)) -> Option<(u32, u8)> {
+        let parent = self
+            .levels
+            .first()?
+            .blocks
+            .get(node.0 as usize)?
+            .get(node.1 as usize)?
+            .parent;
+        let block = self.parent_block(node.0)?;
+        (parent >= 0).then_some((block, parent as u8))
+    }
+
+    /// A first-level block's parent block (`MapAbstraction::ParentBlock` 0x00A49D10): none on a grid of one level.
+    fn parent_block(&self, block: u32) -> Option<u32> {
+        let (first, second) = (self.levels.first()?, self.levels.get(1)?);
+        let (column, row) = (block as i32 % first.columns, block as i32 / first.columns);
+        // (col >> 1) + ((columns + 1) / 2) * (row >> 1) (0x00A49D34-0x00A49D63): the second level's columns.
+        Some(((column >> 1) + second.columns * (row >> 1)) as u32)
+    }
+
+    /// `MapAbstractionSearchEnvironment::SetRouteMask` (0x00A464D0): a word for each super block, the bit
+    /// `entrance & 31` set for each super node of the route (the SHL's count is taken mod 32, 0x00A46560).
+    pub fn set_route_mask(route: &[(u32, u8)]) -> HashMap<u32, u32> {
+        let mut mask = HashMap::new();
+        for &(block, entrance) in route {
+            *mask.entry(block).or_insert(0u32) |= 1u32.wrapping_shl(u32::from(entrance));
+        }
+        mask
+    }
+
+    /// `MapAbstractionSearchEnvironment::GetSuccessors` (0x00A45F20): the first level's neighbours of `node`, its
+    /// entrance's edges in their order (`MapAbstraction::Neighbours` 0x00A4AB80). With a route mask on a grid of two
+    /// levels (the mask's words and the parent level both there, 0x00A45F9F-0x00A45FD7), a neighbour is kept only when
+    /// its parent block's word has the bit of its parent entrance (`ParentEntrance` 0x00A49F00, the parent byte; the
+    /// shift's count mod 32, 0x00A4606E); a block with no word has none. Else every neighbour is kept. A node that is
+    /// not on the level (its block out of range, or its entrance at or past the block's count, 0x00A4AB9A-0x00A4ABD6)
+    /// has no neighbours. Left: a neighbour naming an entrance its block does not have, which `Neighbours` never
+    /// gives on a well-formed grid; the exe reads whatever byte lies there (0x00A49F54), here it is dropped.
+    pub fn get_successors(&self, node: (u32, u8), mask: Option<&HashMap<u32, u32>>) -> Vec<(u32, u8)> {
+        let Some(level) = self.levels.first() else {
+            return Vec::new();
+        };
+        let Some(from) = level.blocks.get(node.0 as usize).and_then(|b| b.get(node.1 as usize)) else {
+            return Vec::new();
+        };
+        let edges = from.edges.iter().copied();
+        let Some(mask) = mask.filter(|_| self.levels.get(1).is_some()) else {
+            return edges.collect();
+        };
+        edges
+            .filter(|&(block, entrance)| {
+                let Some(parent_block) = self.parent_block(block) else {
+                    return true;
+                };
+                // The parent byte (0x00A49F00 reads it as a byte): DAOLib's -1 is its 0xFF.
+                let parent = level
+                    .blocks
+                    .get(block as usize)
+                    .and_then(|b| b.get(entrance as usize))
+                    .map(|e| e.parent as u8);
+                parent.is_some_and(|p| {
+                    mask.get(&parent_block).copied().unwrap_or(0) & 1u32.wrapping_shl(u32::from(p)) != 0
+                })
+            })
+            .collect()
+    }
+
+    /// The octile distance in cells the coarse levels share, a diagonal costing `diagonal`.
+    fn octile(a: (i32, i32), b: (i32, i32), diagonal: f32) -> f32 {
+        let (dr, dc) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+        dr.min(dc) as f32 * diagonal + (dr.max(dc) - dr.min(dc)) as f32
+    }
+
+    /// What a coarse step onto a node (not the goal, at a distance) adds to its octile cost: `side` for a placeable counter on its
+    /// cell, and again for a cell of kind over 7, of kind 6, or crowded (the first level's slot 2, 0x00A457E0, with `side` twice
+    /// the block's cells; the second level's `MapSuperAbstractionSearchEnvironment::Cost` 0x00A45670, `side` twice
+    /// `SuperBlockCells`, 0x00A457C0 and 0x00A4575B). Only the first level also minds a wide mover's neighbours
+    /// (`neighbours`, 0x00A45A3E); the second level's has no neighbour scan (0x00A45670 to 0x00A457DD).
+    fn coarse_penalty(&self, at: (i32, i32), side: f32, m: Mover, neighbours: bool) -> f32 {
+        let mut cost = 0.0;
+        if self.placeable_counter(at.0, at.1) != 0 {
+            cost += side;
+        }
+        let kind = self.kind(at.0, at.1);
+        // A wide mover (path +0x8D, [`Mover::is_wide`]) also minds any of the 8 neighbours being kind 8 or more
+        // (0x00A45A3E, DAOLib's dev/PATHFINDING.md section 10), so a door leaf's cells beside an entrance turn it away.
+        let beside = neighbours
+            && m.is_wide(self.cell)
+            && (-1..=1).any(|dr| (-1..=1).any(|dc| (dr, dc) != (0, 0) && self.kind(at.0 + dr, at.1 + dc) >= 8));
+        if kind > 7 || kind == 6 || self.crowd_counter(at.0, at.1) != 0 || beside {
+            cost += side;
+        }
+        cost
+    }
+
+    /// A cell as the second level's place byte holds it (0x00A4A8E0, lib-agent-2's pf3 section 1b): in sixteenths of
+    /// the super block `block`, the column the high nibble and the row the low, truncated; read back (0x00A49F70) as
+    /// the block's corner plus the side times the nibble over 16. (The engine truncates real coordinates; the cell's
+    /// own are used here: a cell is a fraction of a nibble's width at most.)
+    fn super_place(&self, block: u32, cell: (i32, i32)) -> (i32, i32) {
+        let Some(second) = self.levels.get(1) else {
+            return cell;
+        };
+        let side = second.block_cells;
+        let (left, top) = (
+            (block as i32 % second.columns) * side,
+            (block as i32 / second.columns) * side,
+        );
+        // 0x00A4A9D8 `AND BL, 0xf` and 0x00A4A9DB `SHL AL, 0x4`: each nibble is the truncated sixteenth's low four bits, so a
+        // cell off its block wraps round it (no clamp; the bounds test at 0x00A4A9CD is the byte's index alone).
+        let nibble = |v: i32| (16 * v / side) & NIBBLE_MASK;
+        (
+            top + side * nibble(cell.0 - top) / 16,
+            left + side * nibble(cell.1 - left) / 16,
+        )
+    }
+
+    /// The second level's route between two super nodes (0x00A4D8E0 over MapSuperAbstractionSearchEnvironment, vtable
+    /// 0xB592CC, with the generic A* 0x00A53440): a step costs the octile distance in cells (the diagonal the
+    /// square root of two, the double 0xB55040, not the fine level's 1.5) between the nodes' places with
+    /// [`Self::coarse_penalty`] (the side twice `SuperBlockCells`, 0x00A49CB0, without the neighbour scan), and the A* weighs the estimate,
+    /// the same distance to the goal: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0). A second-level entrance's place
+    /// is its own cell; the start's and goal's nodes are the entrances of their parent blocks with their places
+    /// overwritten for the search (0x00A4A8E0, undone by 0x00A4A3B0, pf3 section 1): no node or edge is added, the place
+    /// byte takes the real cell in sixteenths of the super block ([`Self::super_place`]), and the estimate is to the
+    /// goal's place so moved.
+    fn super_route(
+        &self,
+        from: (u32, u8),
+        to: (u32, u8),
+        start: (i32, i32),
+        goal: (i32, i32),
+        m: Mover,
+    ) -> Option<Vec<(u32, u8)>> {
+        let second = self.levels.get(1)?;
+        let (start, goal) = (self.super_place(from.0, start), self.super_place(to.0, goal));
+        let place = |n: (u32, u8)| {
+            if n == from {
+                start
+            } else if n == to {
+                goal
+            } else {
+                let e = &second.blocks[n.0 as usize][n.1 as usize];
+                (e.row, e.column)
+            }
+        };
+        // Twice `SuperBlockCells` (0x00A49CB0, the second level's block cells), added as 0x00A4575B doubles it.
+        let side = second.block_cells as f32 + second.block_cells as f32; // ADD EAX, EAX at 0x00A4575B
+        coarse_astar(
+            from,
+            to,
+            |n| second.blocks[n.0 as usize][n.1 as usize].edges.clone(),
+            |a, b| {
+                let cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
+                if b != to && cost != 0.0 {
+                    cost + self.coarse_penalty(place(b), side, m, false)
+                } else {
+                    cost
+                }
+            },
+            |n| Self::octile(place(n), goal, std::f32::consts::SQRT_2),
+            m.budget,
+            &self.clock,
+        )
+    }
+
+    /// MapAbstraction::FindChildEntrance (0x00A4A080): the first level's entrance under a super node, in the child blocks
+    /// of its block, top left, bottom left, top right, bottom right in that order, the first entrance whose parent is the
+    /// node's entrance. Where the first level's columns are odd and `goal_block` (the goal's first-level block, which
+    /// the caller 0x00A4D8E0 passes in as `*outBlock`, read at 0x00A4A0D6-0x00A4A0E9) is in the last column, only the
+    /// left two are tried: the right two, from a super node in the last column, would wrap to the next row, and that
+    /// test is the goal's, not the node's. A candidate block is the raw index `base + dc + dr * columns`; off the grid
+    /// it has no entrances (EntranceCount, 0x00A49CC0).
+    fn find_child_entrance(&self, node: (u32, u8), goal_block: u32) -> Option<(u32, u8)> {
+        let (first, second) = (self.levels.first()?, self.levels.get(1)?);
+        let base = CHILD_BLOCKS_PER_SIDE * (node.0 as i32 % second.columns)
+            + CHILD_BLOCKS_PER_SIDE * (node.0 as i32 / second.columns) * first.columns;
+        let left_only =
+            first.columns % CHILD_BLOCKS_PER_SIDE == 1 && goal_block as i32 % first.columns == first.columns - 1;
+        [(0, 0), (0, 1), (1, 0), (1, 1)]
+            .into_iter()
+            .filter(|&(dc, _)| dc == 0 || !left_only)
+            .find_map(|(dc, dr)| {
+                let block = u32::try_from(base + dc + dr * first.columns).ok()?;
+                let k = first
+                    .blocks
+                    .get(block as usize)?
+                    .iter()
+                    .position(|e| e.parent == node.1 as i32)?;
+                Some((block, k as u8))
+            })
+    }
+
+    /// A first-level node's own cell (0x00A49E30): its entrance's.
+    fn node_cell(&self, node: (u32, u8)) -> (i32, i32) {
+        let e = &self.levels[0].blocks[node.0 as usize][node.1 as usize];
+        (e.row, e.column)
+    }
+
+    /// The first level's A* (0x00A53440 over MapAbstractionSearchEnvironment) between two nodes, `from_cell` and
+    /// `to_cell` the cells the engine has overwritten their places with for the search (0x00A4A840, undone by
+    /// 0x00A4A260; a node not overwritten is at its entrance's own cell), `mask` the route mask's words it keeps to
+    /// ([`Self::set_route_mask`]; the successor function, [`Self::get_successors`], drops a neighbour whose parent
+    /// entrance's bit is not set). A step costs the octile
+    /// distance between the two nodes' cells (a diagonal the square root of two, the estimate the same) and, onto a node
+    /// that is not the goal (the cost, slot 2 0x00A457E0): 1 more if its block has regions other than one, and
+    /// [`Self::coarse_penalty`]. The route's nodes, the start first.
+    fn first_level_route(
+        &self,
+        from: (u32, u8),
+        to: (u32, u8),
+        from_cell: (i32, i32),
+        to_cell: (i32, i32),
+        mask: Option<&HashMap<u32, u32>>,
+        m: Mover,
+    ) -> Option<Vec<(u32, u8)>> {
+        let level = self.levels.first()?;
+        let place = |n: (u32, u8)| -> (i32, i32) {
+            if n == from {
+                from_cell
+            } else if n == to {
+                to_cell
+            } else {
+                self.node_cell(n)
+            }
+        };
+        let side = 2.0 * level.block_cells as f32;
+        coarse_astar(
+            from,
+            to,
+            |n| self.get_successors(n, mask),
+            |a, b| {
+                let mut cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
+                if b != to && cost != 0.0 {
+                    if level.blocks[b.0 as usize].len() != 1 {
+                        cost += 1.0;
+                    }
+                    cost += self.coarse_penalty(place(b), side, m, true);
+                }
+                cost
+            },
+            |n| Self::octile(place(n), to_cell, std::f32::consts::SQRT_2),
+            m.budget,
+            &self.clock,
+        )
+    }
+
+    /// The setup of a path between two cells (0x00A4D8E0, its first two calls; lib-agent-2's pf3 section 2b):
+    ///
+    /// - a cell's node is its block and its region ([`Self::region_of`]); none for an end is the answer 8 and the
+    ///   same node for both ends the fine search alone (7);
+    /// - on a grid of two levels where the ends' parents differ, the second level is searched first (call 1, section 10
+    ///   of DAOLib's dev/PATHFINDING.md): no route is no path (5, with no fallback to a flat search); of more than 5
+    ///   nodes it confines the first level to the entrances whose parents it passes (the mask, 0x00A464D0);
+    /// - of 26 nodes or more the first level plans to the entrance under the route's middle node only
+    ///   (`route[n / 2]` of the engine's goal-first route, 0x00A4A080), the start keeping its entrance's own place
+    ///   (0x00A4A840 is not called then); the rest is [`Self::replan`]'s. Shorter, the first level plans to the goal,
+    ///   both ends' places overwritten by their cells.
+    #[cfg(test)]
+    fn plan(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Planned {
+        let Some((from, to)) = self.end_nodes(start, goal) else {
+            return Planned::Nowhere;
+        };
+        if from == to {
+            return Planned::Same;
+        }
+        let supers = match self.super_setup(from, to, start, goal, m) {
+            Some(None) => return Planned::Nowhere,
+            Some(Some(route)) => route,
+            None => Vec::new(),
+        };
+        match self.first_setup(from, to, start, goal, &supers, m) {
+            Some(nodes) => Planned::Route(Plan { nodes, supers }),
+            None => Planned::Nowhere,
+        }
+    }
+
+    /// The ends' first-level nodes, their blocks and regions (0x00A4D8E0's head): none for an end with none (the answer 8).
+    fn end_nodes(&self, start: (i32, i32), goal: (i32, i32)) -> Option<((u32, u8), (u32, u8))> {
+        let ((sb, _), (gb, _)) = (self.block_of(start.0, start.1)?, self.block_of(goal.0, goal.1)?);
+        let (sr, gr) = (self.region_of(start.0, start.1)?, self.region_of(goal.0, goal.1)?);
+        Some(((sb, sr as u8), (gb, gr as u8)))
+    }
+
+    /// The setup's super A* (0x00A4D8E0 on a two-level grid whose ends' parents differ, with no super route yet): a call
+    /// of its own, answering 4 with the route (the active byte left clear) or 5 with none. None where there is no
+    /// second-level search to make (one level, or the same parent).
+    fn super_setup(
+        &self,
+        from: (u32, u8),
+        to: (u32, u8),
+        start: (i32, i32),
+        goal: (i32, i32),
+        m: Mover,
+    ) -> Option<Option<Vec<(u32, u8)>>> {
+        let (a, b) = (self.super_node(from)?, self.super_node(to)?);
+        (a != b).then(|| self.super_route(a, b, start, goal, m))
+    }
+
+    /// The setup's first-level A* over the super route made (0x00A4D8E0's other branch, a call of its own): the route's
+    /// nodes, start first; none is the answer 5. A super route of more than 5 nodes masks the first level to its corridor;
+    /// of 26 or more the plan is to the entrance under its middle node, the start keeping its entrance's own place.
+    fn first_setup(
+        &self,
+        from: (u32, u8),
+        to: (u32, u8),
+        start: (i32, i32),
+        goal: (i32, i32),
+        supers: &[(u32, u8)],
+        m: Mover,
+    ) -> Option<Vec<(u32, u8)>> {
+        let mask = (supers.len() > SUPER_MASK_OVER).then(|| Self::set_route_mask(supers));
+        let (to, from_cell, to_cell) = if supers.len() > SUPER_MIDPOINT_OVER {
+            // The engine's route is goal-first: its index n / 2 is, in the start-first order kept here, n - 1 - n / 2.
+            let middle = self.find_child_entrance(supers[supers.len() - 1 - supers.len() / ROUTE_HALVES], to.0)?;
+            (middle, self.node_cell(from), self.node_cell(middle))
+        } else {
+            (to, start, goal)
+        };
+        self.first_level_route(from, to, from_cell, to_cell, mask.as_ref(), m)
+    }
+
+    /// The rest of a long route (0x00A4DDA0, run on the driver's 10th call when the super route has 26 nodes or
+    /// more; pf3 section 2c): the last two nodes of the half route are dropped, the first level plans again from the
+    /// new tail to the goal's node with the goal's place overwritten by its cell (the tail keeps its entrance's), kept
+    /// to the super nodes between the tail's parent and the goal, and what it finds is appended without the node that
+    /// joins; a plan that fails appends nothing.
+    ///
+    /// Its answer (`ReplanLongRoute` 0x00A4DDA0): 4 once planned, whether or not the search found the rest (its result is
+    /// not tested); 8 for a goal with no region, before anything is dropped; 5 for a goal with no block, after the two
+    /// nodes are dropped. True for the 4.
+    fn replan(&self, nodes: &mut Vec<(u32, u8)>, supers: &[(u32, u8)], goal: (i32, i32), m: Mover) -> bool {
+        let Some(gr) = self.region_of(goal.0, goal.1) else {
+            return false;
+        };
+        let block = self.block_of(goal.0, goal.1).map(|(b, _)| b);
+        nodes.pop();
+        nodes.pop();
+        let Some(gb) = block else {
+            return false;
+        };
+        // The engine takes the half route's back() with no test; a route of 26 super nodes or more leaves it nodes.
+        let Some(&tail) = nodes.last() else {
+            return true;
+        };
+        // The super route in the order the engine keeps it, goal-first, up to the tail's parent; ours is start-first.
+        let corridor = match self.super_node(tail).and_then(|s| supers.iter().position(|n| *n == s)) {
+            Some(k) => Self::set_route_mask(&supers[k..]),
+            None => Self::set_route_mask(supers),
+        };
+        let to = (gb, gr as u8);
+        if let Some(rest) = self.first_level_route(tail, to, self.node_cell(tail), goal, Some(&corridor), m) {
+            for node in rest {
+                if nodes.last() != Some(&node) {
+                    nodes.push(node);
+                }
+            }
+        }
+        true
+    }
+
+    /// The coarse route between two cells as cells (see [`Self::plan`]): a cell for each node, the start's and
+    /// goal's own cells for the first and the last where the plan is to the goal.
+    #[cfg(test)]
+    pub(crate) fn coarse_route(&self, start: (i32, i32), goal: (i32, i32)) -> Coarse {
+        match self.plan(start, goal, Mover::default()) {
+            Planned::Nowhere => Coarse::Nowhere,
+            Planned::Same => Coarse::Same,
+            Planned::Route(plan) => {
+                let midway = plan.supers.len() > SUPER_MIDPOINT_OVER;
+                let last = plan.nodes.len() - 1;
+                let cells = plan
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &n)| match i {
+                        0 if !midway => start,
+                        i if i == last && !midway => goal,
+                        _ => self.node_cell(n),
+                    })
+                    .collect();
+                if midway {
+                    Coarse::Midway(cells)
+                } else {
+                    Coarse::Route(cells)
+                }
+            }
+        }
+    }
+
+    /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells, its driver's calls run to the end: the coarse
+    /// plan, then the legs and the smoothing passes one a call, as [`Driver::step`] says (lib-agent-2's pf3 section 2).
+    #[cfg(test)]
+    pub fn search_route(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Found> {
+        let mut driver = Driver::new(start, goal, None, m, true);
+        let mut first_leg = 0;
+        loop {
+            let slice = driver.step(self, m, None, false);
+            if first_leg == 0 && slice != Slice::Searching {
+                first_leg = driver.calls;
+            }
+            match slice {
+                Slice::NoPath => return None,
+                Slice::Barred(cell) => {
+                    return Some(Found {
+                        cells: driver.cells,
+                        complete: false,
+                        barred: Some(cell),
+                        calls: driver.calls,
+                        first_leg,
+                    });
+                }
+                Slice::Done { complete } => {
+                    return Some(Found {
+                        cells: driver.cells,
+                        complete,
+                        barred: None,
+                        calls: driver.calls,
+                        first_leg,
+                    });
+                }
+                Slice::Searching | Slice::Partial => {}
+            }
+        }
+    }
+
+    /// How many cells short of a leg's end the commit stops (0x00A4D4A5 to 0x00A4D4CB): 0 unless the turn from the leg
+    /// (its start to its end) to the next entrance is sharp ([`corner_is_sharp`], 0x00A4C140); then the run of cells
+    /// at the leg's end that are in its end's block, halved, and halved again if the angle at the end is obtuse
+    /// (0x00A4BAA0). `path` is start-first.
+    fn corner_cut(&self, path: &[(i32, i32)], next: (i32, i32)) -> usize {
+        let (p1, p2) = (path[0], path[path.len() - 1]);
+        if !corner_is_sharp(p1, p2, next) {
+            return 0;
+        }
+        let block = self.block_of(p2.0, p2.1).map(|b| b.0);
+        let mut cut = 0;
+        for (k, &(r, c)) in path.iter().rev().enumerate().skip(1) {
+            if self.block_of(r, c).map(|b| b.0) != block {
+                break;
+            }
+            cut = k;
+        }
+        cut >>= 1;
+        if corner_is_obtuse(p1, p2, next) {
+            cut >>= 1;
+        }
+        cut
+    }
+
+    /// The ends a RequestPath call settles when no search is under way (the goal's IsFree at 0x0073EC56 and NearestFree at 0x0073ECB3, the
+    /// start's IsFree at 0x0073ECD2, FanSearch at 0x0073ECF5 and NearestFree at 0x0073ED20): a goal that is not free takes NearestFree within
+    /// [`GOAL_REACH`] back toward the start (none found, it stays); a start that is not free takes the fan search within
+    /// [`START_REACH`] toward the goal (the path's start alone changes), else NearestFree within the same (the creature is
+    /// moved there: the third), else stays. The start, the goal and the creature's new place.
+    ///
+    /// Each candidate of those searches is IsLocationSafe's (`scene` and `probe`, [`WalkGrid::is_location_safe_in`]): free,
+    /// and the one diagonal ray over the footprint clear of the level's shapes and the placeables' (a shut door's) and of the
+    /// `probe`'s creatures; the fan search's candidate also needs the segment from the start to it clear
+    /// ([`Scene::segment_clear_except_creatures`], FanSearch 0x0073DF70), so a start against a shut door is not given a spot
+    /// across it. With no scene the rays pass.
+    fn request_ends(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        rng: &mut Randoms,
+        scene: Option<&dyn Scene>,
+        probe: &SafeProbe,
+    ) -> (Vec2, Vec2, Option<Vec2>) {
+        let (mut start, mut goal) = (from, to);
+        // The way from the start to the goal, made a unit by `Vector3::Normalized` (0x00451A30 at 0x0073EC32): (1, 0) where
+        // the two are one point.
+        let dir = (goal - start).normalized();
+        // IsLocationSafe's ray at a candidate, at the grid's height there (NearestFree's candidates' z is GetGridHeightAt).
+        let safe = |p: Vec2| self.is_location_safe_in(scene, p.extend(self.grid_height_at(p)), probe); // CALL 0x0073E9C5
+        if !self.is_free(goal, m.stamp_radius()) {
+            // The result of NearestFree is ignored by RequestPath when it finds nothing.
+            if let Some(g) = self.nearest_free_with(goal, -dir, GOAL_REACH, m, &safe) {
+                goal = g;
+            }
+        }
+        let mut moved_start = None;
+        if !self.is_free(start, m.stamp_radius()) {
+            let from_start = start;
+            let line = |p: Vec2| {
+                scene.is_none_or(|g| {
+                    g.segment_clear_except_creatures(
+                        from_start.extend(self.grid_height_at(from_start)), // CALL 0x0073E1C4
+                        p.extend(self.grid_height_at(p)),                   // CALL 0x0073E2B1
+                    )
+                })
+            };
+            // FanSearch tests IsLocationSafe with the candidate at the start's own grid height (0x0073E022).
+            let fan_safe = |p: Vec2| {
+                self.is_location_safe_in(scene, p.extend(self.grid_height_at(from_start)), probe) // CALL 0x0073E022
+            };
+            if let Some(s) = self.fan_search_with(start, dir, START_REACH, m, rng, &fan_safe, &line) {
+                start = s;
+            } else if let Some(s) = self.nearest_free_with(start, dir, START_REACH, m, &safe) {
+                start = s;
+                moved_start = Some(s);
+            }
+        }
+        (start, goal, moved_start)
+    }
+
+    /// Whether a RequestPath call settles an end with the rays ([`WalkGrid::request_ends`]): no search has answered or is under
+    /// way, and the start or the goal is not free (0x0073EC5D, 0x0073ECD9). The caller builds the probe only then.
+    pub fn ends_need_rays(&self, search: &Option<PathSearch>, from: Vec2, to: Vec2, m: Mover) -> bool {
+        !search.as_ref().is_some_and(|s| s.found() || s.under_way())
+            && !(self.is_free(to, m.stamp_radius()) && self.is_free(from, m.stamp_radius()))
+    }
+
+    /// One RequestPath call (CCObject::RequestPath 0x0073EA80) for a creature's walk, its search kept in `search` between
+    /// calls ([`PathSearch`]); the mover's own stamp is lifted in place by the caller about the call (LiftObstacle
+    /// 0x00A627D0 at 0x0073ED63, PlaceObstacle 0x006A3BC0 at 0x0073EF7B, whatever the answer):
+    ///
+    /// - a search that has answered 1 answers 1 at once and does nothing (0x0073EAFD);
+    /// - a call that finds no search under way ([`PathSearch::under_way`], 0x0073D6E0) settles the ends
+    ///   ([`WalkGrid::request_ends`]) and starts a search; one under way keeps its ends;
+    /// - the straight walk of the ends ([`WalkGrid::direct`], 0x00A626F0) is tried on every call: passing, the answer is 1
+    ///   with the two points (0x00A62F30 clears the path first);
+    /// - else one call of the driver (0x00A62640 -> 0x00A4E1B0), `follower` the walker's next waypoint along the path the
+    ///   last call gave it ([`Driver::step`]), the far-goal byte taken first from `far` and the search's goal
+    ///   (`MovementPath::Step` stores `IsGoalFarFromCameraFocus` 0x007C4B80 at P+0x8C): a slice of the search, each A* in it
+    ///   held to the mover's budget
+    ///   ([`Mover::budget`]); its 1, 2, 3, 4, 6 and 7 are the answer (0x0073EE52-0x0073EE82);
+    /// - a 5 or 8 with the ends within 0.5 m of a height (0x0073EEA2, the float at 0x00B1B7B4) takes the physics line
+    ///   ([`WalkGrid::walk_line`]): 1 if clear, the path cleared and made the two ends (0x0073EF0E-0x0073EF57), else 5.
+    ///
+    /// A start within 0.01 m of the goal answers a path of one point, which Paragon's callers read as the sub-actions' own
+    /// answer 1 for a creature in reach before they call the move update (sub-actions 4, 14 and 15: slot 33 or the band
+    /// 0x007A3090, DAOLib dev/PATHFINDING.md "Every walk's search").
+    #[allow(clippy::too_many_arguments)]
+    pub fn request(
+        &self,
+        search: &mut Option<PathSearch>,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        follower: Option<usize>,
+        far: &dyn Fn(Vec2) -> bool,
+        scene: Option<&dyn Scene>,
+        probe: Option<&SafeProbe>,
+        rng: &mut Randoms,
+    ) -> Request {
+        self.request_with(search, from, to, m, follower, far, true, scene, probe, rng)
+    }
+
+    /// [`WalkGrid::request`], with the engine's smoothing or, off, the search's cells as they are (the survey's raw
+    /// measure in doors.rs).
+    #[allow(clippy::too_many_arguments)]
+    fn request_with(
+        &self,
+        search: &mut Option<PathSearch>,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        follower: Option<usize>,
+        far: &dyn Fn(Vec2) -> bool,
+        smooth: bool,
+        scene: Option<&dyn Scene>,
+        probe: Option<&SafeProbe>,
+        rng: &mut Randoms,
+    ) -> Request {
+        if search.as_ref().is_some_and(PathSearch::found) {
+            return Request {
+                answer: Answer::Found,
+                moved_start: None,
+            };
+        }
+        let mut moved_start = None;
+        if !search.as_ref().is_some_and(PathSearch::under_way) {
+            // The mover's own radius when the caller has no probe (no other creature's controller in the ray): IsLocationSafe's
+            // s is the controller's +4 (0x0073DEA1), the stamp radius (0x00A62730).
+            // The ends are settled where no search is under way (0x0073EB91); FanSearch is called at 0x0073ECF5.
+            let own = crate::SafeProbe {
+                half: m.stamp_radius(), // the controller's +4 (0x0073DEA1: [[+0x10]+4])
+                ..Default::default()
+            };
+            let ends = self.request_ends(from, to, m, rng, scene, probe.unwrap_or(&own)); // 0x0073ECF5 FanSearch
+            let (start, goal, moved) = ends;
+            moved_start = moved;
+            *search = Some(PathSearch::new(self, start, goal, m, smooth));
+        }
+        let Some(s) = search.as_mut() else {
+            return Request {
+                answer: Answer::NoPath,
+                moved_start,
+            };
+        };
+        let (start, goal) = (s.start, s.goal);
+        let on_ground = |p: Vec2| p.extend(self.ground(p));
+        let straight = || Answer::Path {
+            points: vec![on_ground(start), on_ground(goal)],
+            done: true,
+        };
+        let answer = if start.distance(goal) < 0.01 {
+            // Already there: a path of one point.
+            Answer::Path {
+                points: vec![on_ground(start)],
+                done: true,
+            }
+        } else if self.direct(start, goal, m) {
+            straight()
+        } else {
+            match s.driver.step(self, m, follower, far(goal)) {
+                Slice::Searching => Answer::Searching,
+                Slice::Partial => Answer::Path {
+                    points: s.driver.smoother.points.clone(),
+                    done: false,
+                },
+                Slice::Barred((r, c)) => Answer::Barred(self.centre(r, c).xy()),
+                // A goal the search could not reach ends the path at the nearest cell it could, given up: the 1 all the same.
+                Slice::Done { .. } => Answer::Path {
+                    points: s.driver.smoother.points.clone(),
+                    done: true,
+                },
+                // The last fallback: a straight line the physics walk test passes.
+                Slice::NoPath => {
+                    if self.walk_line(start, goal, m, scene) {
+                        straight()
+                    } else {
+                        Answer::NoPath
+                    }
+                }
+            }
+        };
+        if matches!(answer, Answer::Path { done: true, .. }) {
+            s.found = true;
+        }
+        Request { answer, moved_start }
+    }
+
+    /// A path from one point of the level to another, each point on the ground; None where nothing
+    /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size, `scene` the level's collision for
+    /// the last fallback: see [`WalkGrid::find_route_on`].
+    pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&dyn Scene>, rng: &mut Randoms) -> Option<Vec<Vec3>> {
+        // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
+        self.find_route_on(from, to, Mover::default(), scene, rng)
+            .filter(|r| r.barred.is_none())
+            .map(|r| r.points)
+    }
+
+    /// RequestPath's calls (CCObject::RequestPath 0x0073EA80, [`WalkGrid::request`]) made one after another until the
+    /// search answers other than 4 or a path not done, for a walk with no creature's search to keep and no walker
+    /// following it (a click's path in a level shown without scripts, the survey in doors.rs): the path as the 1 gives it
+    /// ([`Route`]); none for a 5 or 8; the 6's barred cell. No stamp is lifted here, and no creature moved: a creature's
+    /// search is [`WalkGrid::request`]'s.
+    ///
+    /// `scene` is the level's collision, which the last fallback's physics line is cast through; none, the line is
+    /// clear, as the engine's is with no physics world (0x006851D0 answers 1 when area +0x62C is null).
+    pub fn find_route_on(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        scene: Option<&dyn Scene>,
+        rng: &mut Randoms,
+    ) -> Option<Route> {
+        self.find_route_with(from, to, m, true, scene, rng)
+    }
+
+    /// [`WalkGrid::find_route_on`] with no level collision, and each call's answer kept (for tests, the grid's own and the
+    /// host's).
+    pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Traced> {
+        let (mut search, mut rng) = (None, Randoms::default());
+        let (mut moved_start, mut first) = (None, None);
+        let mut trace: Vec<(usize, Vec<Vec3>)> = Vec::new();
+        for call in 1.. {
+            let request = self.request_with(&mut search, from, to, m, None, &|_| false, true, None, None, &mut rng);
+            moved_start = moved_start.or(request.moved_start);
+            match request.answer {
+                Answer::Searching => {}
+                Answer::Path { points, done } => {
+                    let first = *first.get_or_insert(call);
+                    if trace.last().is_none_or(|(_, last)| *last != points) {
+                        trace.push((call, points.clone()));
+                    }
+                    if done {
+                        return Some(Traced {
+                            points,
+                            moved_start,
+                            barred: None,
+                            call: first,
+                            trace,
+                        });
+                    }
+                }
+                Answer::Barred(at) => {
+                    return Some(Traced {
+                        points: Vec::new(),
+                        moved_start,
+                        barred: Some(at),
+                        call,
+                        trace: Vec::new(),
+                    });
+                }
+                Answer::NoPath | Answer::Found => return None,
+            }
+        }
+        None
+    }
+
+    /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::movement::walksmooth`], 0x00A4C790) or, off,
+    /// the search's cells as they are (the survey's raw measure in doors.rs).
+    pub fn find_route_with(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        smooth: bool,
+        scene: Option<&dyn Scene>,
+        rng: &mut Randoms,
+    ) -> Option<Route> {
+        let mut search = None;
+        loop {
+            match self
+                .request_with(&mut search, from, to, m, None, &|_| false, smooth, scene, None, rng)
+                .answer
+            {
+                Answer::Searching | Answer::Path { done: false, .. } => {}
+                Answer::Path { points, done: true } => return Some(Route { points, barred: None }),
+                Answer::Barred(at) => {
+                    return Some(Route {
+                        points: Vec::new(),
+                        barred: Some(at),
+                    });
+                }
+                Answer::NoPath | Answer::Found => return None,
+            }
+        }
+    }
+}
+
+/// `Geometry::PointWithinRadius2D` (0x004EB010): whether `a` is within `r` of `b` in x and y. The squared distance, y*y +
+/// x*x + 0*0 on the x87 stack, is stored as a float (0x004EB04C) and compared with r * r unrounded (0x004EB058): at most
+/// r * r is within (0x004EB05F, the JP taking greater and not a number to false).
+fn point_within_radius_2d(a: Vec2, b: Vec2, r: f32) -> bool {
+    let d = a - b;
+    let squared = (f64::from(d.y) * f64::from(d.y) + f64::from(d.x) * f64::from(d.x)) as f32;
+    f64::from(squared) <= f64::from(r) * f64::from(r)
+}
+
+/// `Geometry::SegmentIntersection2D` (0x0074BBC0): where the segment `p0`-`p1` meets the segment `q0`-`q1` in x and y.
+/// The cross product of the two directions is rounded to a float (0x0074BBEF) and a zero one (parallel segments) meets
+/// nothing. The two parameters, `t` along p and `u` along q, are each a numerator rounded to a float over that cross
+/// product, rounded to a float (0x0074BC34, 0x0074BC4E); either outside 0 to 1 meets nothing (not a number passes, as
+/// the x87 compares do). The point is `p0 + t (p1 - p0)`, each axis rounded to a float. The x87's extended intermediates
+/// are f64 here.
+pub fn segment_intersection_2d(p0: Vec2, p1: Vec2, q0: Vec2, q1: Vec2) -> Option<Vec2> {
+    let f = |v: f32| f64::from(v);
+    let (dpx, dpy) = (f(p1.x) - f(p0.x), f(p1.y) - f(p0.y));
+    let (dqx, dqy) = (f(q1.x) - f(q0.x), f(q1.y) - f(q0.y));
+    let cross = (dpx * dqy - dqx * dpy) as f32;
+    if cross == 0.0 {
+        return None;
+    }
+    let (e, g) = (f(p0.y) - f(q0.y), f(p0.x) - f(q0.x));
+    let t = (f((e * dqx - g * dqy) as f32) / f(cross)) as f32;
+    let u = (f((e * dpx - g * dpy) as f32) / f(cross)) as f32;
+    if t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0 {
+        return None;
+    }
+    let t = f(t);
+    Some(Vec2::new((f(p0.x) + dpx * t) as f32, (dpy * t + f(p0.y)) as f32))
+}
+
+/// What one call of the search's driver answers (`Pathfinding::Pathfinder::Step` 0x00A4E1B0).
+#[derive(Clone, Debug, PartialEq)]
+enum Slice {
+    /// 4: the setup's call (the super A*, or the first level's plan), no path yet.
+    Searching,
+    /// 2, 3 or 7's leg: a leg or a smoothing pass made, the path as it stands walked while the later calls go on.
+    Partial,
+    /// 1: the path is done, the goal reached (`complete`) or the search given up part way; its passes settled.
+    Done { complete: bool },
+    /// 5 or 8: no route, or an end with no region.
+    NoPath,
+    /// 6: a leg's path ends on a cell of kind 7, a shut door's (the cell).
+    Barred((i32, i32)),
+}
+
+/// The driver's state between its calls (the path record at MovementPath +0x14 and the search's output points): the setup's
+/// routes, the call counter, the legs' place along the route and the smoothing's window. One call is one step
+/// ([`Driver::step`]), as RequestPath makes one a call ([`WalkGrid::request`]).
+#[derive(Clone, Debug)]
+struct Driver {
+    start: (i32, i32),
+    goal: (i32, i32),
+    /// The exact ends, which the path starts and (reached) ends with.
+    ends: Option<(Vec2, Vec2)>,
+    /// P+0x24: the calls so far, counted first thing on each (0x00A4E1C9).
+    calls: usize,
+    /// P+0: the setup's active byte, set by the first level's plan (0x00A4DD2F) or by one region for both ends (7,
+    /// 0x00A4DA71); the super A* leaves it clear.
+    active: bool,
+    /// P+0x14: the second level's route, start first; empty where it was not searched.
+    supers: Vec<(u32, u8)>,
+    /// P+4: the first level's route, start first.
+    nodes: Vec<(u32, u8)>,
+    /// The cells walked, the start first.
+    cells: Vec<(i32, i32)>,
+    /// The output points and the smoothing's window.
+    smoother: crate::movement::walksmooth::Smoother,
+    /// Whether the last leg has been made, and whether it reached the goal.
+    done: Option<bool>,
+    /// P+0x28: the cell the next leg starts from; P+0x2C: the index of the node it was last aimed at; P+0x48: the failed
+    /// legs in a row.
+    at: (i32, i32),
+    index: usize,
+    failed: u32,
+    first_leg: bool,
+}
+
+impl Driver {
+    fn new(start: (i32, i32), goal: (i32, i32), ends: Option<(Vec2, Vec2)>, m: Mover, smooth: bool) -> Self {
+        Self {
+            start,
+            goal,
+            ends,
+            calls: 0,
+            active: false,
+            supers: Vec::new(),
+            nodes: Vec::new(),
+            cells: vec![start],
+            smoother: crate::movement::walksmooth::Smoother::new(m, smooth),
+            done: None,
+            at: start,
+            index: 0,
+            failed: 0,
+            first_leg: true,
+        }
+    }
+
+    /// One call of the driver (0x00A4E1B0 and the leg 0x00A4D1F0), as the engine runs them (lib-agent-2's pf3 section 2):
+    ///
+    /// - The counter goes up first; a done path whose passes have settled answers 1 (`IsSmoothingDone` 0x00A4C4A0), a
+    ///   done one not yet settled takes a pass.
+    /// - While the active byte is clear the setup runs ([`WalkGrid::super_setup`], [`WalkGrid::first_setup`], a call
+    ///   each, 4); both ends in one region of a block (or a grid with no coarse level) is the fine search alone, whose
+    ///   leg runs in the same call (7).
+    /// - On the [`REPLAN_CALL`]th call a long route's rest is planned ([`WalkGrid::replan`]), answering 4, 8 or 5.
+    /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so does a
+    ///   call of a done path with no pass to make.
+    /// - A call after the setup is a leg only where the smoothing does not take it for a pass
+    ///   ([`crate::movement::walksmooth::Smoother::step`]).
+    /// - A leg runs from where the last ended to the next route node's entrance cell, skipping a node on a cell of
+    ///   kind 8 or more (0x00A4D1F0 steps the index on while the cell is over 7), and the last runs to the goal itself.
+    /// - A leg that cannot reach its end ends at the node the fine search kept ([`WalkGrid::fine_search`]) and the
+    ///   next leg starts from there; two legs in a row falling short end the whole search there, as found (the answer
+    ///   1, "gave up part way": the count at the path's +0x48, its flag at +1). A last leg that falls short ends it
+    ///   too. A leg that gets to its end resets the count. The leg after a failed one is searched with the cell
+    ///   penalties off.
+    /// - A leg whose path holds a cell of kind 7 is the answer 6, the barred cell the one nearest its end (see the
+    ///   comment in the leg: 0x00A54EF0 keeps only that cell as the path and 0x00A4D1F0 answers 6 for it); it clears the
+    ///   active byte.
+    /// - **The corner commit** (0x00A4D4A5 to 0x00A4D4CB, 0x00A4C140, 0x00A4BAA0): a leg that reached its entrance with
+    ///   another leg to follow past it commits only part of its path when the turn there is sharp (the squared
+    ///   difference of the unit directions leg start to entrance, entrance to next entrance, 1.0 or more): the run of the
+    ///   path's cells at its end that lie in the entrance's block, halved, and halved again if the angle at the entrance
+    ///   is obtuse (run >> 2 over run >> 1, 0x00A4BAA0); the next leg starts at the cell where the commit stops, so it
+    ///   rounds the corner. The three points are the leg's start and end and the next entrance's cell (0x00A4D1F0, which
+    ///   calls 0x00A4C140 at 0x00A4D576 and 0x00A4BAA0 at 0x00A4D691).
+    ///
+    /// `follower` is the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0), which the call
+    /// first takes into the smoothing's W.44 (`max`, 0x00A4E1B0's head); none for a search no walker follows, whose done
+    /// path ends by [`crate::movement::walksmooth::Smoother::is_settled_unfollowed`].
+    fn step(&mut self, grid: &WalkGrid, m: Mover, follower: Option<usize>, far: bool) -> Slice {
+        self.calls += 1;
+        if let Some(next) = follower {
+            self.smoother.follow(next);
+        }
+        if let Some(complete) = self.done {
+            let settled = match follower {
+                Some(_) => self.smoother.is_smoothing_done(far),
+                None => self.smoother.is_settled_unfollowed() || self.calls > 100_000,
+            };
+            if settled {
+                return Slice::Done { complete };
+            }
+            self.smoother.step(grid, self.calls, true, far);
+            return Slice::Partial;
+        }
+        if !self.active {
+            if grid.index(self.start.0, self.start.1).is_none() || grid.index(self.goal.0, self.goal.1).is_none() {
+                return Slice::NoPath;
+            }
+            match grid.end_nodes(self.start, self.goal) {
+                // No coarse level: the fine search alone.
+                None if grid.levels.is_empty() => self.active = true,
+                None => return Slice::NoPath,
+                // 7: one node for both ends, the leg in this call.
+                Some((from, to)) if from == to => self.active = true,
+                Some((from, to)) => {
+                    if self.supers.is_empty()
+                        && let Some(route) = grid.super_setup(from, to, self.start, self.goal, m)
+                    {
+                        return match route {
+                            Some(route) => {
+                                self.supers = route;
+                                Slice::Searching
+                            }
+                            None => Slice::NoPath,
+                        };
+                    }
+                    return match grid.first_setup(from, to, self.start, self.goal, &self.supers, m) {
+                        Some(nodes) => {
+                            self.nodes = nodes;
+                            self.active = true;
+                            Slice::Searching
+                        }
+                        None => Slice::NoPath,
+                    };
+                }
+            }
+        }
+        if self.calls == REPLAN_CALL && self.supers.len() > SUPER_MIDPOINT_OVER {
+            // `ReplanLongRoute` answers 4 (the move update walks nothing that update), or 8 or 5.
+            return if grid.replan(&mut self.nodes, &self.supers, self.goal, m) {
+                Slice::Searching
+            } else {
+                Slice::NoPath
+            };
+        }
+        // The driver's choice between a leg and a pass over the points so far (0x00A4E1B0).
+        if !self.smoother.points.is_empty() && !self.smoother.step(grid, self.calls, false, far) {
+            return Slice::Partial;
+        }
+        self.leg(grid, m, far)
+    }
+
+    /// A leg (0x00A4D1F0): see [`Driver::step`].
+    fn leg(&mut self, grid: &WalkGrid, m: Mover, far: bool) -> Slice {
+        let on_ground = |p: Vec2| p.extend(grid.ground(p));
+        // The leg's end: the next node whose entrance cell is walkable, else the goal.
+        let n = self.nodes.len();
+        self.index += 1;
+        let target = loop {
+            if self.index + 1 >= n {
+                self.index = n.saturating_sub(1);
+                break self.goal;
+            }
+            let cell = grid.node_cell(self.nodes[self.index]);
+            if grid.kind(cell.0, cell.1) > 7 {
+                self.index += 1;
+                continue;
+            }
+            break cell;
+        };
+        // The route's last node (RunLeg 0x00A4D1F0's `P+0x2C == count - 1`): a walk with no route nodes (both ends in one
+        // region) has none, so its one leg is the goal's but its failure is not the last leg's end (0x00A4D7C8 counts it
+        // a failed leg and returns 3 with the search still going).
+        let routed = n > 0;
+        let last = routed && self.index + 1 >= n;
+        let Some((path, reached)) = grid.fine_search(self.at, target, m, self.failed == 0) else {
+            return Slice::NoPath;
+        };
+        let Some(&end) = path.last() else {
+            return Slice::NoPath;
+        };
+        // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
+        // then looks along it from that end for a cell the environment calls the barred kind (MapSearchEnvironment's
+        // slot 3, 0x00A45570: kind 7): the first it finds replaces the whole path (the path is that one cell), which
+        // 0x00A4D1F0 then sees is kind 7 and answers 6 with, clearing the active byte. So a shut door's cell anywhere on a
+        // leg's path, the start's included, bars the walk, the cell the one nearest the leg's end.
+        if let Some(&barred) = path.iter().rev().find(|&&(r, c)| grid.kind(r, c) == 7) {
+            self.active = false;
+            return Slice::Barred(barred);
+        }
+        // The commit stops `cut` cells short of the leg's end where the corner is sharp (V[cut] of the engine's
+        // goal-first path is the next leg's start; V[cut + 1] and on are committed).
+        let mut cut = 0;
+        // 0x00A4D4A5 to 0x00A4D4B0 and 0x00A4D58A: the route has an element after the leg's (P+0x2C + 1 < count), which
+        // may be the goal's own node: a leg to the last entrance before the goal commits by the corner too; not with the
+        // far-goal byte set.
+        if reached && self.index + 1 < n && !far {
+            cut = grid.corner_cut(&path, grid.node_cell(self.nodes[self.index + 1]));
+        }
+        let committed = path.len().saturating_sub(1 + cut);
+        // The first leg's start is the path's first point already (the exact start position); a later leg's is the
+        // cell the last commit stopped at, not yet in it.
+        let skip = usize::from(self.first_leg);
+        let mut appended: Vec<(i32, i32)> = if committed > skip {
+            path[skip..committed].to_vec()
+        } else {
+            Vec::new()
+        };
+        let was_first = self.first_leg;
+        self.first_leg = false;
+        // With no route nodes the next leg starts from the walk's own start again (0x00A4D2E0 reads P+0x50), not from
+        // where the failed one stopped.
+        let stopped = path[path.len() - 1 - cut];
+        self.at = if routed { stopped } else { self.start };
+        let mut ending = None;
+        if !reached && !last {
+            self.failed += 1;
+            if self.failed > 1 {
+                // Gave up; the node the commit stopped at is the path's end (the engine's is the exact position).
+                appended.push(stopped);
+                ending = Some(false);
+            }
+        } else {
+            self.failed = 0;
+            if last || !routed {
+                appended.push(end);
+                ending = Some(reached);
+            }
+        }
+        self.cells.extend_from_slice(&appended);
+        // The exact start leads the first leg's points, the exact goal follows the last leg once smoothed.
+        let mut new_points: Vec<Vec3> = Vec::new();
+        if was_first {
+            new_points.push(
+                self.ends
+                    .map_or_else(|| grid.centre(self.start.0, self.start.1), |e| on_ground(e.0)),
+            );
+        }
+        let goal_point = self.ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
+        // The last leg's goal cell is never appended (cut 0, V[0]); the exact goal follows its smoothing instead.
+        let kept = appended.len() - usize::from(goal_point.is_some() && (last || !routed));
+        new_points.extend(appended[..kept].iter().map(|&(r, c)| grid.centre(r, c)));
+        self.smoother.leg(grid, new_points, goal_point);
+        self.done = ending;
+        Slice::Partial
+    }
+}
+
+/// A creature's path search between RequestPath's calls (`CCObject::RequestPath` 0x0073EA80, once an update from the move
+/// update 0x007A9130): the path object's (`[creature+0xA40]`, a `MovementPath`) ends, kept while a search is under way
+/// (0x0073D6E0), its found byte (+0x9D) and its driver's state ([`WalkGrid::request`]). It lives with the walker whose path
+/// it makes, and goes with the walker's path when that is cleared (`MovementPath::Clear` 0x00A62F30, which every stop and
+/// a fresh search's free reach).
+#[derive(Clone, Debug)]
+pub struct PathSearch {
+    /// MovementPath +0x60 and +0x30: the ends settled by the call that found no search under way.
+    start: Vec2,
+    goal: Vec2,
+    /// +0x9D: the answer 1 was given (`SetFound` 0x00A62810); every later call answers 1 at once (0x0073EAFD).
+    found: bool,
+    driver: Driver,
+}
+
+impl PathSearch {
+    fn new(grid: &WalkGrid, start: Vec2, goal: Vec2, m: Mover, smooth: bool) -> Self {
+        Self {
+            start,
+            goal,
+            found: false,
+            driver: Driver::new(grid.cell_of(start), grid.cell_of(goal), Some((start, goal)), m, smooth),
+        }
+    }
+
+    /// `MovementPath::HasPathSearch` (0x0073D6E0): the driver's active byte set or its super route made; the ends are then
+    /// kept.
+    fn under_way(&self) -> bool {
+        self.driver.active || !self.driver.supers.is_empty()
+    }
+
+    /// Whether the search has answered 1: every later call answers 1 and changes nothing.
+    pub fn found(&self) -> bool {
+        self.found
+    }
+}
+
+/// What a RequestPath call answers ([`WalkGrid::request`]), and what the move update does with it (0x007A9130).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// 4: still searching. The move update returns 0 with nothing walked or counted, and asks again on the next update.
+    Searching,
+    /// 1 (`done`) or 2, 3 and 7: the path as this call leaves it, the start first (one point: already there). The move
+    /// update walks it; while it is not done the search is asked again each update and the path grows.
+    Path { points: Vec<Vec3>, done: bool },
+    /// 1 at the head (0x0073EAFD): found by an earlier call; the path given then stands.
+    Found,
+    /// 5 or 8: no path.
+    NoPath,
+    /// 6: a shut door's cell (its middle) ends a leg; no path.
+    Barred(Vec2),
+}
+
+/// A RequestPath call's answer, and where the creature is to be put before it walks: a start that was not free moved by
+/// NearestFree (SetPosition 0x00695540, on the call that settles the ends).
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub answer: Answer,
+    pub moved_start: Option<Vec2>,
+}
+
+/// The coarse level's plan for a walk (0x00A4D8E0's first two calls, [`WalkGrid::plan`]), for the tests.
+#[cfg(test)]
+enum Planned {
+    /// No region for an end (the answer 8) or no route (5).
+    Nowhere,
+    /// Both ends in one region of one block (7, the fine search alone).
+    Same,
+    Route(Plan),
+}
+
+/// A first-level route and the second-level route it was planned over.
+#[cfg(test)]
+struct Plan {
+    /// The first level's route, start first (to the entrance under the super route's middle node if that is 26 nodes
+    /// or more): a node is a block and its region.
+    nodes: Vec<(u32, u8)>,
+    /// The second-level route, start first; empty where the second level was not searched.
+    supers: Vec<(u32, u8)>,
+}
+
+/// What the coarse level says of a walk as cells, for the tests: no region or no route, one region, the route's cells,
+/// or a long second-level route's plan to its middle.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) enum Coarse {
+    Nowhere,
+    Same,
+    Route(Vec<(i32, i32)>),
+    /// A long second-level route planned to its middle only: the cells to the entrance under that node.
+    Midway(Vec<(i32, i32)>),
+}
+
+/// Whether the turn at `p2` is sharp, that is, IsGentleTurn (0x00A4C140) returns 0 (the caller, 0x00A4D57D, then cuts the
+/// corner): the squared difference of the two unit rays out of `p2`, to `p1` and to `p3`, is 1.0 or more (the float at
+/// 0x00ADDC94, or unordered), the angle between the rays 60 degrees or more. Cells are (row, column); the exe's
+/// first argument of each point is its column.
+fn corner_is_sharp(p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) -> bool {
+    let ray = |to: (i32, i32)| Vec2::normalized(Vec2::new((to.1 - p2.1) as f32, (to.0 - p2.0) as f32));
+    // A NaN is not gentle either (the exe's TEST AH,5 at 0x00A4C286).
+    let squared = (ray(p1) - ray(p3)).length_squared();
+    squared >= 1.0 || squared.is_nan()
+}
+
+/// The generic A* (0x00A53440, shared by the first level's environment and the second's): from a node to the goal
+/// over `edges`, a step costing `step`, the estimate weighed by [`ESTIMATE_WEIGHT`].
+/// The route's nodes, the start first (the engine's output is goal-first and its callers reverse it); the popped goal
+/// ends it. The records are the engine's (0x00A52470): a node unseen is pushed, an open one relaxed only by a lower g,
+/// a closed one skipped (no reopening). The start's f is its estimate unweighted. The order of the open list is
+/// [`EngineHeap`]'s. The stopwatch is asked after each neighbour ([`Mover::budget`]): out, there is no route.
+fn coarse_astar(
+    from: (u32, u8),
+    to: (u32, u8),
+    edges: impl Fn((u32, u8)) -> Vec<(u32, u8)>,
+    step: impl Fn((u32, u8), (u32, u8)) -> f32,
+    estimate: impl Fn((u32, u8)) -> f32,
+    budget: Option<f32>,
+    clock: &Clock,
+) -> Option<Vec<(u32, u8)>> {
+    // The call's stopwatch (0x00A53440): out of time, the level has no route (5).
+    let watch = Stopwatch::start(clock, budget);
+    // Records by node: a dense key for the heap.
+    let mut keys: HashMap<(u32, u8), usize> = HashMap::new();
+    let mut nodes: Vec<(u32, u8)> = vec![from];
+    let mut cost: Vec<f32> = vec![0.0];
+    let mut parent: Vec<Option<usize>> = vec![None];
+    keys.insert(from, 0);
+    let mut open = EngineHeap::with_keys(0);
+    open.push(HeapItem {
+        f: estimate(from),
+        g: 0.0,
+        key: 0,
+    });
+    while let Some(top) = open.pop() {
+        let node = nodes[top.key];
+        if node == to {
+            let mut route = vec![node];
+            let mut at = top.key;
+            while let Some(prev) = parent[at] {
+                route.push(nodes[prev]);
+                at = prev;
+            }
+            route.reverse();
+            return Some(route);
+        }
+        let g = cost[top.key];
+        for next in edges(node) {
+            let g_next = g + step(node, next);
+            let key = *keys.entry(next).or_insert_with(|| {
+                nodes.push(next);
+                cost.push(f32::INFINITY);
+                parent.push(None);
+                nodes.len() - 1
+            });
+            let state = open.state(key);
+            if state != HeapState::Closed && !(state == HeapState::Open && g_next >= cost[key]) {
+                cost[key] = g_next;
+                parent[key] = Some(top.key);
+                let item = HeapItem {
+                    // 0x00A53394: the weight is the double 1.2 (0xAFEBC0) and the sum is made in the x87's precision,
+                    // rounded to the float once as it is stored.
+                    f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(estimate(next))) as f32,
+                    g: g_next,
+                    key,
+                };
+                if state == HeapState::Open {
+                    open.relax(item);
+                } else {
+                    open.push(item);
+                }
+            }
+            // After each neighbour, the stopwatch.
+            if watch.out(clock) {
+                return None;
+            }
+        }
+    }
+    None
+}
+
+/// A search's outcome ([`WalkGrid::search_route`]).
+#[derive(Debug)]
+#[cfg(test)]
+pub struct Found {
+    /// The cells walked, the start first; the last is the goal's where `complete`, else where the search gave up.
+    pub cells: Vec<(i32, i32)>,
+    /// Whether the goal was reached.
+    pub complete: bool,
+    /// The answer 6: the kind 7 cell (a shut door's) nearest the end of a stretch's path, no path then.
+    pub barred: Option<(i32, i32)>,
+    /// The driver's calls (0x00A4E1B0's counter, +0x24) up to the answer: for the answer 6 the call of the leg that
+    /// gave it (0x00A4D1F0, one leg a call), the setup's calls before it (the super A* the first where there is one,
+    /// the first level's plan the next; none where both ends are in one node, the answer 7's legs starting at once).
+    pub calls: usize,
+    /// The driver's call on which the first leg ran (0 where none did): the first answer that is not 4, a path's
+    /// first walk (the leg's 3, 0x00A4D1F0) or the 6 of a door on the first leg.
+    pub first_leg: usize,
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// FanSearch (0x0073DF70) on open ground: every ray passes, so only the grid and the jitter choose. The engine always
+    /// casts its rays ([`WalkGrid::fan_search_with`]); this is the tests' fixture for the search alone.
+    fn fan_search(g: &WalkGrid, start: Vec2, dir: Vec2, reach: f32, m: Mover, rng: &mut Randoms) -> Option<Vec2> {
+        g.fan_search_with(start, dir, reach, m, rng, &|_| true, &|_| true)
+    }
+
+    impl WalkGrid {
+        /// For the smoothing's and the stamps' tests.
+        pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> WalkGrid {
+            make(bytes, side)
+        }
+    }
+
+    /// Fixture: the test grids' padding, half their 0.5 m cell.
+    const TEST_PADDING: f32 = 0.25;
+    /// Fixture: the cells on a side of the step tests' grid.
+    const STEP_SIDE: i32 = 10;
+    /// Fixture: a cell inside it.
+    const FROM_CELL: (i32, i32) = (5, 5);
+    /// Fixture: the cell east of [`FROM_CELL`].
+    const EAST_CELL: (i32, i32) = (5, 6);
+    /// Fixture: an x that is cell 1 at the test padding and cell 0 at [`WIDE_PADDING`].
+    const EDGE_X: f32 = 0.6;
+    /// Fixture: a padding of a whole cell.
+    const WIDE_PADDING: f32 = 0.5;
+
+    fn make(bytes: Vec<u8>, side: i32) -> WalkGrid {
+        let count = (side * side) as usize;
+        WalkGrid {
+            columns: side,
+            rows: side,
+            cell: 0.5,
+            padding: TEST_PADDING,
+            base: Vec2::ZERO,
+            bytes,
+            sounds: Arc::new(Vec::new()),
+            light_subsets: Arc::new(Vec::new()),
+            heights: Arc::new(vec![0; count]),
+            height_unit: 0.0,
+            clearance: 0.0,
+            levels: Arc::new(Vec::new()),
+            stampers: HashMap::new(),
+            placeables: HashMap::new(),
+            trap_detected: Default::default(),
+            creatures: stamps::Creatures::default(),
+            clock: Clock::default(),
+        }
+    }
+
+    /// `GetLightSubset` (0x00A49010): 255 is none in the 16-bit list as in the 8-bit one; any other entry, 0xFFFF
+    /// included, is the subset's index.
+    #[test]
+    fn get_light_subset_0x00a49010_255_is_none_in_either_list() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.light_subsets = Arc::new(vec![NO_LIGHT_SUBSET, 300, 0xFFFF, 0]);
+        // Cell size 0.5 from the origin: (row 0, column 0), (0, 1), (1, 0), (1, 1).
+        assert_eq!(g.light_subset(Vec2::new(0.25, 0.25)), None);
+        assert_eq!(g.light_subset(Vec2::new(0.75, 0.25)), Some(300));
+        assert_eq!(g.light_subset(Vec2::new(0.25, 0.75)), Some(0xFFFF));
+        assert_eq!(g.light_subset(Vec2::new(0.75, 0.75)), Some(0));
+    }
+
+    /// `CellSoundData` returns the cell's raw byte: a -1 cell is 0xFF, surface 15, not silence.
+    #[test]
+    fn a_cells_sound_byte_is_raw() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.sounds = Arc::new(vec![0x35, -1, 0x02, 0]);
+        // Cell size 0.5 from the origin: cell (row 0, column 0) and (0, 1), then (1, 0).
+        assert_eq!(g.sound_byte(Vec2::new(0.25, 0.25)), 0x35);
+        let edge = g.sound_byte(Vec2::new(0.75, 0.25));
+        assert_eq!((edge, edge & 0xF), (0xFF, 15));
+        assert_eq!(g.sound_byte(Vec2::new(0.25, 0.75)), 0x02);
+        // Off the grid, and with no sounds: 0.
+        assert_eq!(g.sound_byte(Vec2::new(5.0, 5.0)), 0);
+        g.sounds = Arc::new(Vec::new());
+        assert_eq!(g.sound_byte(Vec2::new(0.25, 0.25)), 0);
+    }
+
+    /// `GetCellHeight` (0x00A473A0): a point below the grid's base reads its first row and column (`RowOfPoint` 0x00A4942F
+    /// takes a negative cell as 0); one past its far edge, or a grid with no heights, reads 0 (`CellHeight` 0x00A492E6,
+    /// 0x00A492DD).
+    #[test]
+    fn a_cell_height_below_the_base_is_the_first_cells() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.heights = Arc::new(vec![4, 0, 0, 0]);
+        g.height_unit = 0.5;
+        assert_eq!(g.cell_height(Vec2::new(0.25, 0.25)), 2.0);
+        assert_eq!(g.cell_height(Vec2::new(-3.0, -3.0)), 2.0);
+        assert_eq!(g.cell_height(Vec2::new(5.0, 0.25)), 0.0);
+        g.heights = Arc::new(Vec::new());
+        assert_eq!(g.cell_height(Vec2::new(0.25, 0.25)), 0.0);
+    }
+
+    /// `CCArea::GetGridHeightAt` (0x0073DE20) is `GetCellHeight` (its tail call at 0x0073DE3C): a point below the grid's base
+    /// reads the first row and column's height, where the plain floor of the cell would fall off the grid and read 0.
+    #[test]
+    fn get_grid_height_at_0x0073de20_reads_the_first_cell_below_the_base() {
+        /// Fixture: the grid's side in cells (a 2 by 2 grid).
+        const SIDE: i32 = 2;
+        /// Fixture: the first cell's stored height.
+        const FIRST_HEIGHT: i16 = 4;
+        /// Fixture: metres a stored height unit stands for.
+        const UNIT: f32 = 0.5;
+        /// Fixture: a point below the grid's base in x and y.
+        const BELOW: f32 = -3.0;
+        let mut g = make(vec![0u8; (SIDE * SIDE) as usize], SIDE);
+        g.heights = Arc::new(vec![FIRST_HEIGHT, 0, 0, 0]);
+        g.height_unit = UNIT;
+        let first = f32::from(FIRST_HEIGHT) * UNIT;
+        assert_eq!(g.grid_height_at(Vec2::new(BELOW, BELOW)), first);
+        assert_eq!(
+            g.ground(Vec2::new(BELOW, BELOW)),
+            0.0,
+            "the plain floor falls off the grid"
+        );
+    }
+
+    /// A 10 by 10 grid of 0.5 m cells, all kind 0 but a wall of kind 7 across column 5 from row 2 up,
+    /// and one kind 7 cell a creature stands on at (2, 2).
+    fn grid() -> WalkGrid {
+        let mut bytes = vec![0u8; 100];
+        for row in 2..10 {
+            bytes[row * 10 + 5] = 7;
+        }
+        bytes[2 * 10 + 2] = 7;
+        make(bytes, 10)
+    }
+
+    /// WalkLine's radius is the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1) (0x00A62730).
+    #[test]
+    fn the_walk_lines_radius_is_the_stamp_radius() {
+        let m = |size: f32| Mover {
+            size,
+            class: 0,
+            budget: None,
+        };
+        assert!((m(0.5).stamp_radius() - 0.3).abs() < 1e-6);
+        assert!((m(0.0).stamp_radius() - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn nearest_free_rows_are_a_metre_apart_and_n_is_distance_over_half_a_cell() {
+        // One free cell, 1.0 m along and 3.0 m across from `at`: the row at d = 1.0 reaches 4 metres across (n =
+        // trunc(1.01 / 0.25)); the old cell-scaled row stopped at 1 m.
+        let mut g = make(vec![8u8; 40 * 40], 40);
+        g.set_kind(14, 12, 0);
+        let at = g.centre(20, 10).xy();
+        let found = g
+            .nearest_free(at, Vec2::X, 3.0, Mover::default())
+            .expect("the free cell");
+        assert!(
+            found.distance(at + Vec2::new(1.0, -3.0)) < 1e-4,
+            "{found:?} from {at:?}"
+        );
+        assert_eq!(
+            g.nearest_free(at, Vec2::X, 0.5, Mover::default()),
+            None,
+            "beyond the reach"
+        );
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_takes_a_zero_direction_as_plus_x() {
+        // Vector3::Normalized (0x00451A30) gives (1, 0, 0) for a zero direction, so the first probe is a step along +x.
+        // The probe a step along +x from `at` lands on the one free cell's centre.
+        /// Fixture: the test grid's side in cells, all blocked but one.
+        const SIDE: i32 = 40;
+        /// Fixture: the row and column of its one free cell, mid-grid.
+        const FREE: i32 = SIDE / 2;
+        /// Fixture: a blocked cell's byte.
+        const BLOCKED: u8 = 8;
+        /// Fixture: how far the search may look.
+        const REACH: f32 = 3.0;
+        /// Fixture: how near the found point must be to the probe.
+        const NEAR: f32 = 1e-4;
+        let mut g = make(vec![BLOCKED; (SIDE * SIDE) as usize], SIDE);
+        g.set_kind(FREE, FREE, 0);
+        let probe = g.centre(FREE, FREE).xy();
+        let at = probe - Vec2::X * (g.cell * HALF);
+        let found = g
+            .nearest_free(at, Vec2::ZERO, REACH, Mover::default())
+            .expect("the probe");
+        assert!(found.distance(probe) < NEAR, "{found:?} against {probe:?}");
+    }
+
+    #[test]
+    fn fan_search_jitters_from_minus_45_to_14_and_takes_a_reach_under_the_step() {
+        let g = make(vec![0u8; 40 * 40], 40);
+        let m = Mover::default();
+        let centre = g.centre(20, 20).xy();
+        let mut seen = (f32::MAX, f32::MIN);
+        // One stream for every search, as the engine's is (0x00C36C10 is process-wide).
+        let mut rng = Randoms::default();
+        for i in 0..400 {
+            let start = centre + Vec2::new(i as f32 * 0.003, (i % 7) as f32 * 0.011);
+            let p = fan_search(&g, start, Vec2::X, 0.1, m, &mut rng).expect("free ground");
+            // d = min(step, reach): the first candidate, a = 0, is at the jitter.
+            assert!((p.distance(start) - 0.1).abs() < 1e-4);
+            let angle = (p - start).y.atan2((p - start).x).to_degrees().round();
+            seen = (seen.0.min(angle), seen.1.max(angle));
+        }
+        assert!(seen.0 >= -45.0 && seen.1 <= 14.0, "{seen:?}");
+        assert!(seen.0 < -30.0 && seen.1 > 0.0, "the range is used: {seen:?}");
+    }
+
+    /// Fixture: the side of an open grid, in cells.
+    const OPEN_SIDE: i32 = 40;
+    /// Fixture: the row the walkers stand in and the column the fan search starts from, the grid's middle.
+    const MIDDLE: i32 = OPEN_SIDE / 2;
+    /// Fixture: the column of a walk's start.
+    const WEST: i32 = 5;
+    /// Fixture: the column of a walk's goal.
+    const EAST: i32 = 30;
+    /// Fixture: a cell kind that blocks (a wall's, 9).
+    const BLOCKED_KIND: u8 = 9;
+    /// Fixture: how far past the start a wall stands, in metres.
+    const WALL_AT: f32 = 0.01;
+
+    /// FanSearch (0x0073DF70) takes a candidate only when IsLocationSafe's ray and the segment from the start both pass
+    /// (0x0073E1B4 then 0x0073E1DC): a start against a shut door or a wall, its goal beyond, is not given a spot across it.
+    #[test]
+    fn fan_search_0x0073df70_refuses_a_candidate_across_a_wall_from_the_start() {
+        let g = make(vec![0u8; (OPEN_SIDE * OPEN_SIDE) as usize], OPEN_SIDE);
+        let m = Mover::default();
+        let start = g.centre(MIDDLE, MIDDLE).xy();
+        let mut rng = Randoms::default();
+        let open = g
+            .fan_search_with(start, Vec2::X, START_REACH, m, &mut rng, &|_| true, &|_| true)
+            .expect("free ground");
+        assert!(open.x > start.x, "toward the goal when nothing is in the way: {open:?}");
+        let wall = start.x + WALL_AT;
+        let behind = g
+            .fan_search_with(
+                start,
+                Vec2::X,
+                START_REACH,
+                m,
+                &mut Randoms::default(),
+                &|_| true,
+                &|p| p.x <= wall,
+            )
+            .expect("the near side");
+        assert!(behind.x <= wall, "{behind:?}");
+        let unsafe_ray = g
+            .fan_search_with(
+                start,
+                Vec2::X,
+                START_REACH,
+                m,
+                &mut Randoms::default(),
+                &|p| p.x <= wall,
+                &|_| true,
+            )
+            .expect("the near side");
+        assert!(unsafe_ray.x <= wall, "IsLocationSafe's ray refuses too: {unsafe_ray:?}");
+    }
+
+    /// RequestPath (0x0073EA80) repairs an end only on a call with no search answered or under way and an end not free
+    /// (0x0073EC5D, 0x0073ECD9): the probe for the repairs' rays is needed then alone.
+    #[test]
+    fn request_path_0x0073ea80_needs_the_repair_rays_only_for_a_call_that_repairs_an_end() {
+        let mut g = make(vec![0u8; (OPEN_SIDE * OPEN_SIDE) as usize], OPEN_SIDE);
+        let m = Mover::default();
+        let (a, b) = (g.centre(MIDDLE, WEST).xy(), g.centre(MIDDLE, EAST).xy());
+        assert!(!g.ends_need_rays(&None, a, b, m), "both free");
+        g.set_kind(MIDDLE, EAST, BLOCKED_KIND);
+        assert!(g.ends_need_rays(&None, a, b, m), "the goal is blocked");
+    }
+
+    /// `CanStep` (0x00A455C0): a grid with no heights has an infinite height difference (0x00A45608), so no step is taken.
+    #[test]
+    fn can_step_0x00a455c0_a_grid_without_heights_allows_no_step() {
+        let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+        let m = Mover::default();
+        assert!(g.step_ok(FROM_CELL, EAST_CELL, m, true));
+        g.heights = Arc::new(Vec::new());
+        assert!(!g.step_ok(FROM_CELL, EAST_CELL, m, true));
+    }
+
+    /// `ColumnOfPoint` (0x00A49440) subtracts the grid's own padding (0x00A49446), not half a cell.
+    #[test]
+    fn column_of_point_0x00a49440_uses_the_grids_padding() {
+        let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+        // (0.6 - 0.25) / 0.5 + 0.5 = 1.2: cell 1; with padding 0.5 it is 0.7: cell 0.
+        let p = Vec2::new(EDGE_X, 0.0);
+        assert_eq!(g.point_cell(p).1, 1);
+        g.padding = WIDE_PADDING;
+        assert_eq!(g.point_cell(p).1, 0);
+    }
+
+    #[test]
+    fn a_diagonal_needs_both_orthogonal_neighbours_accepted() {
+        let mut g = make(vec![0u8; 100], 10);
+        let m = Mover::default();
+        assert!(g.step_ok((5, 5), (6, 6), m, true));
+        // A kind 8 orthogonal neighbour (not 7) is not accepted, so the diagonal is dropped as well; so is kind 7.
+        g.set_kind(6, 5, 8);
+        assert!(!g.step_ok((5, 5), (6, 6), m, true));
+        g.set_kind(6, 5, 0);
+        g.set_kind(5, 6, 7);
+        assert!(!g.step_ok((5, 5), (6, 6), m, true));
+    }
+
+    /// 0x00A471E0: a wall cell's middle inside the triangle (clockwise from +Y, as a ring's places run) blocks it; one outside,
+    /// or a creature stamp (kind 6) inside, does not. The box's cells are scanned row by row (0x00A47312 a row's columns,
+    /// 0x00A47366 the next column, 0x00A4736F the next row).
+    #[test]
+    fn triangle_clear_looks_for_wall_middles_inside() {
+        // The wall of kind 7 across column 5 (x 2.5 to 3.0, middles at x 2.75) from row 2 (y 1.0) up.
+        let g = grid();
+        let centre = Vec2::new(2.0, 3.0);
+        // A wedge east of the centre, reaching x 3.3: it holds the wall's middles at x 2.75.
+        let east = [centre, centre + Vec2::new(1.2, 0.6), centre + Vec2::new(1.2, -0.6)];
+        assert!(!g.triangle_clear(east));
+        // A wedge west of it holds none.
+        let west = [centre, centre + Vec2::new(-1.2, -0.6), centre + Vec2::new(-1.2, 0.6)];
+        assert!(g.triangle_clear(west));
+        // A creature's stamp is no wall.
+        let mut g = grid();
+        for row in 2..10 {
+            g.set_kind(row, 5, 6);
+        }
+        assert!(g.triangle_clear(east));
+    }
+
+    /// IsFree's radius is half the controller's +4 (0x00A62A90): a human's 0.105 m, not half its PersonalSpace. A spot 0.385 m
+    /// from a wall cell's middle, as den211's door's use spot is, is free for it: the box does not reach that cell.
+    #[test]
+    fn is_free_takes_half_the_stamp_radius() {
+        let g = grid();
+        let human = Mover {
+            size: 0.35,
+            class: 0,
+            budget: None,
+        };
+        let spot = g.centre(2, 2).xy() + Vec2::new(0.385, 0.0);
+        assert!(g.is_free(spot, human.stamp_radius()));
+        assert!(!g.is_free(spot, human.size));
+    }
+
+    /// `CircleClear` (0x00A46FC0): a grid of no rows, or of no columns, is not clear (0x00A46FF4, 0x00A46FFE), and that is
+    /// asked before the box's x is bounded (0x00A47053), so a not-a-number x on such a grid is not clear either.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_grid_of_no_cells_is_not_clear() {
+        let mut g = make(Vec::new(), 0);
+        assert!(!g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false));
+        assert!(!g.is_free_with(Vec2::new(f32::NAN, 1.0), 0.5, false, false));
+        g.columns = 4;
+        assert!(!g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false), "rows 0");
+        g.columns = 0;
+        g.rows = 4;
+        assert!(!g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false), "columns 0");
+    }
+
+    /// `CircleClear` (0x00A46FC0): a box whose x - r is not below `s_infinityClear` (+infinity), or whose x + r is not above
+    /// its negation, is clear without a cell read (0x00A47053, 0x00A47068), not a number included; on a grid all wall.
+    #[test]
+    fn circle_clear_0x00a46fc0_an_unbounded_x_is_clear() {
+        let g = make(vec![8u8; 100], 10);
+        assert!(
+            !g.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false),
+            "the wall blocks a bounded box"
+        );
+        for x in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert!(g.is_free_with(Vec2::new(x, 1.0), 0.5, false, false), "x {x}");
+        }
+    }
+
+    /// `CircleClear` (0x00A46FC0) tests the cells from `RowOfPoint`/`ColumnOfPoint` of p - r to those of p + r, both ends
+    /// included (0x00A4719B, 0x00A471A8): a wall in the box's last column within a cell blocks, the same wall a column
+    /// outside the box does not, though it is within a cell of the point.
+    #[test]
+    fn circle_clear_0x00a46fc0_tests_the_cells_of_the_box_both_ends_included() {
+        let mut g = make(vec![0u8; 100], 10);
+        // Column 1's middle at x 0.75, 0.45 from the point.
+        g.set_kind(0, 1, 8);
+        let p = Vec2::new(1.2, 0.25);
+        // Box x 1.1..1.3: column 2 alone.
+        assert!(g.is_free_with(p, 0.1, false, false));
+        // Box x 0.9..1.5: columns 1 to 3, column 1 its low end.
+        assert!(!g.is_free_with(p, 0.3, false, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): a cell that is no wall, kinds 0 to 5, kind 6 without the stamps flag, a placeable count
+    /// without the counter flag (0x00A470E1-0x00A47108), never blocks, even under the point.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_cell_that_is_no_wall_does_not_block() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75); // cell (5, 5)'s middle
+        for kind in 0..=6 {
+            g.set_kind(5, 5, kind);
+            assert!(g.is_free_with(p, 0.5, false, false), "kind {kind}");
+        }
+        g.set_kind(5, 5, 0);
+        g.bytes[5 * 10 + 5] |= 0x30;
+        assert!(g.is_free_with(p, 0.5, false, false), "a placeable count unasked");
+        assert!(
+            g.is_free_with(p, 0.5, true, false),
+            "a placeable count with the stamps flag alone"
+        );
+    }
+
+    /// `CircleClear` (0x00A46FC0): kind 7 (0x00A470E7) and 8 and up (0x00A470E3) are walls whatever the flags.
+    #[test]
+    fn circle_clear_0x00a46fc0_kinds_7_and_up_are_walls_whatever_the_flags() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75);
+        for kind in 7..=15 {
+            g.set_kind(5, 5, kind);
+            for (stamps, counted) in [(false, false), (true, false), (false, true), (true, true)] {
+                assert!(
+                    !g.is_free_with(p, 0.5, stamps, counted),
+                    "kind {kind} {stamps} {counted}"
+                );
+            }
+        }
+    }
+
+    /// `CircleClear` (0x00A46FC0): kind 6 is a wall only with the stamps flag (param_4, 0x00A470E9-0x00A470F1); kind 5 is not
+    /// with it.
+    #[test]
+    fn circle_clear_0x00a46fc0_kind_6_is_a_wall_with_the_stamps_flag() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75);
+        g.set_kind(5, 5, 6);
+        assert!(g.is_free_with(p, 0.5, false, false));
+        assert!(!g.is_free_with(p, 0.5, true, false));
+        assert!(
+            g.is_free_with(p, 0.5, false, true),
+            "the counter flag is not the stamps flag"
+        );
+        g.set_kind(5, 5, 5);
+        assert!(g.is_free_with(p, 0.5, true, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): with the counter flag (param_5) a placeable count over 0 (`CellCounter` 0x00A49160, bits 4
+    /// and 5; 0x00A47108) is a wall whatever the kind; the counter flag asks `CellCounter` (0x00A47101) alone, so a cell
+    /// whose bits 4 and 5 are 0 is open with only its crowding bits, 6 and 7, set.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_placeable_count_is_a_wall_with_the_counter_flag() {
+        let mut g = make(vec![0u8; 100], 10);
+        let p = Vec2::new(2.75, 2.75);
+        g.bytes[5 * 10 + 5] = 0xC0 | 1;
+        assert!(g.is_free_with(p, 0.5, false, true), "the crowding counter");
+        for count in 1..=3u8 {
+            g.bytes[5 * 10 + 5] = (count << 4) | 1;
+            assert!(!g.is_free_with(p, 0.5, false, true), "count {count}");
+            assert!(g.is_free_with(p, 0.5, false, false), "count {count} unasked");
+        }
+    }
+
+    /// `CircleClear` (0x00A46FC0): a wall whose middle is at most r from the point blocks (`Geometry::PointWithinRadius2D`
+    /// 0x004EB010, the squared distance against r * r, equal within; 0x00A47146), however far beyond a cell.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_wall_within_r_blocks_r_itself_included() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 2, 8); // middle (1.25, 0.25)
+        let p = Vec2::new(2.25, 0.25); // 1.0 from it
+        assert!(!g.is_free_with(p, 1.0, false, false));
+        assert!(g.is_free_with(p, 0.99, false, false));
+    }
+
+    /// `Pathfinding::Grid::CellPosition` (0x00A49B70), as `CircleClear` (0x00A46FC0) takes a wall's middle: the index times
+    /// the cell plus the grid's padding (+0x38) plus the base, not half a cell.
+    #[test]
+    fn cell_position_0x00a49b70_puts_a_cells_middle_at_the_grids_padding() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.padding = WIDE_PADDING;
+        g.base = Vec2::new(1.0, 1.0);
+        g.set_kind(0, 0, 8); // middle (1.5, 1.5)
+        // 1.0 from (1.5, 1.5); 1.25 from (1.25, 1.25), which half a cell would give.
+        let p = Vec2::new(2.5, 1.5);
+        assert!(!g.is_free_with(p, 1.0, false, false));
+        // 1.0 from (1.25, 1.25), 1.27 from (1.5, 1.5).
+        let q = Vec2::new(0.25, 1.25);
+        assert!(g.is_free_with(q, 1.0, false, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): a wall beyond r blocks when its middle is less than a cell (+0x30) from the point
+    /// (0x00A47192); exactly a cell does not.
+    #[test]
+    fn circle_clear_0x00a46fc0_a_wall_less_than_a_cell_away_blocks() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 2, 8); // middle (1.25, 0.25)
+        assert!(!g.is_free_with(Vec2::new(1.74, 0.25), 0.3, false, false));
+        assert!(g.is_free_with(Vec2::new(1.75, 0.25), 0.3, false, false));
+    }
+
+    /// `CircleClear` (0x00A46FC0): when no wall in the box blocks, the answer is clear (0x00A471AE), walls a cell or more
+    /// away and beyond r included.
+    #[test]
+    fn circle_clear_0x00a46fc0_is_clear_when_no_wall_blocks() {
+        let mut g = make(vec![0u8; 100], 10);
+        for (row, column) in [(4, 4), (4, 6), (6, 4), (6, 6)] {
+            g.set_kind(row, column, 8);
+        }
+        // Cell (5, 5)'s middle: each wall's middle 0.71 away, r 0.6 boxes them all.
+        assert!(g.is_free_with(Vec2::new(2.75, 2.75), 0.6, false, false));
+        assert!(make(vec![0u8; 100], 10).is_free_with(Vec2::new(2.75, 2.75), 0.6, true, true));
+    }
+
+    /// `CircleClear` (0x00A46FC0) measures in x and y alone (0x00A4716C, 0x004EB044 the z term 0 * 0): a wall's cell height
+    /// does not move its middle away.
+    #[test]
+    fn circle_clear_0x00a46fc0_ignores_the_cells_height() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(5, 5, 8);
+        g.heights = Arc::new(vec![1000; 100]);
+        g.height_unit = 1.0;
+        assert!(!g.is_free_with(Vec2::new(2.75, 2.75), 0.1, false, false));
+        assert!(
+            !g.is_free_with(Vec2::new(3.2, 2.75), 0.3, false, false),
+            "0.45 away in the plane"
+        );
+    }
+
+    /// `CircleClear` (0x00A46FC0): a box cell off the grid is kind 9 (`CellKind` 0x00A49070), a wall, and its middle is the
+    /// grid's base corner (`CellPosition` 0x00A49B70 returns early, 0x00A49B90-0x00A49BA3): it blocks only when that corner
+    /// is within r or a cell of the point.
+    #[test]
+    fn circle_clear_0x00a46fc0_an_off_grid_cell_is_a_wall_at_the_base_corner() {
+        let g = make(vec![0u8; 1], 1);
+        assert_eq!(g.kind(0, 1), OFF_GRID);
+        // Box x 0.15..0.75: columns 0 and 1, column 1 off the grid; (0, 0) 0.46 away.
+        assert!(!g.is_free_with(Vec2::new(0.45, 0.1), 0.3, false, false));
+        // Box x 0.3..0.9: the same columns; (0, 0) 0.61 away.
+        assert!(g.is_free_with(Vec2::new(0.6, 0.1), 0.3, false, false));
+    }
+
+    /// CircleClear (0x00A46FC0) and TriangleClear (0x00A471E0) answer for a grid of no cells as for an area with none: not
+    /// clear (0x00A46FF4, 0x00A46FFE, 0x00A47222, 0x00A4722C), so a melee ring there has every open place near-only; a box
+    /// whose x is not a number is clear (0x00A47053, 0x00A47068, 0x00A47297, 0x00A472AC): for TriangleClear a not-a-number
+    /// x in the third point, the last `MINPS`/`MAXPS` operand (0x00A4725E, 0x00A47286).
+    #[test]
+    fn an_empty_grid_is_not_clear_and_an_unbounded_box_is() {
+        let empty = make(Vec::new(), 0);
+        assert!(!empty.is_free_with(Vec2::new(1.0, 1.0), 0.5, false, false));
+        assert!(!empty.triangle_clear([Vec2::ZERO, Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0)]));
+        let g = make(vec![8u8; 100], 10);
+        assert!(g.is_free_with(Vec2::new(f32::NAN, 1.0), 0.5, false, false));
+        assert!(g.triangle_clear([Vec2::ZERO, Vec2::new(0.0, 1.0), Vec2::new(f32::NAN, 0.0)]));
+    }
+
+    /// Fixture: a triangle wound as a ring's places are (centre, vertex, next vertex clockwise from +Y) holding cell (0, 0)'s
+    /// middle (0.25, 0.25) on the test grids.
+    const CLOCKWISE: [Vec2; 3] = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0)];
+
+    /// `TriangleClear` (0x00A471E0): a grid of no rows, or of no columns, is not clear (0x00A47222, 0x00A4722C), asked before
+    /// the box is bounded, so a not-a-number triangle there is not clear either.
+    #[test]
+    fn triangle_clear_0x00a471e0_a_grid_of_no_cells_is_not_clear() {
+        let mut g = make(Vec::new(), 0);
+        assert!(!g.triangle_clear(CLOCKWISE));
+        assert!(!g.triangle_clear([Vec2::new(f32::NAN, f32::NAN); 3]));
+        g.columns = 4;
+        assert!(!g.triangle_clear(CLOCKWISE), "rows 0");
+        g.columns = 0;
+        g.rows = 4;
+        assert!(!g.triangle_clear(CLOCKWISE), "columns 0");
+    }
+
+    /// `TriangleClear` (0x00A471E0): a box whose low x is not below `s_infinityClear` (+infinity), or whose high x is not
+    /// above its negation, is clear without a cell read (0x00A47297, 0x00A472AC); on a grid all wall.
+    #[test]
+    fn triangle_clear_0x00a471e0_an_unbounded_x_is_clear() {
+        let g = make(vec![8u8; 100], 10);
+        assert!(!g.triangle_clear(CLOCKWISE));
+        for x in [f32::INFINITY, f32::NEG_INFINITY] {
+            let t = [Vec2::new(x, 0.0), Vec2::new(x, 1.0), Vec2::new(x, 2.0)];
+            assert!(g.triangle_clear(t), "x {x}");
+        }
+    }
+
+    /// `TriangleClear` (0x00A471E0) builds its box by `MINPS` and `MAXPS` of the first point with the second, then with the
+    /// third (0x00A47257-0x00A47286), each answering its second operand where either is not a number: a not-a-number x in
+    /// the third point makes the box's x one, and the triangle clear; in the first or second it drops out of the box and the
+    /// cells are read (the wall's middle passes the tests that read that x, `PointInTriangle` 0x004EB070).
+    #[test]
+    fn triangle_clear_0x00a471e0_a_not_a_number_x_counts_only_in_the_third_point() {
+        let g = make(vec![8u8; 100], 10);
+        let [a, b, c] = CLOCKWISE;
+        assert!(g.triangle_clear([a, b, Vec2::new(f32::NAN, c.y)]));
+        assert!(!g.triangle_clear([Vec2::new(f32::NAN, a.y), b, c]));
+        assert!(!g.triangle_clear([a, Vec2::new(f32::NAN, b.y), c]));
+    }
+
+    /// `TriangleClear` (0x00A471E0) reads the cells from `RowOfPoint`/`ColumnOfPoint` of the box's low corner to those of its
+    /// high corner, both ends included (0x00A47366, 0x00A4736F): a wall whose middle is a vertex at either end blocks.
+    #[test]
+    fn triangle_clear_0x00a471e0_reads_the_cells_of_the_box_both_ends_included() {
+        // Vertices on the middles of cells (0, 0), (2, 0) and (0, 2).
+        let t = [Vec2::new(0.25, 0.25), Vec2::new(0.25, 1.25), Vec2::new(1.25, 0.25)];
+        for (row, column) in [(0, 0), (2, 0), (0, 2)] {
+            let mut g = make(vec![0u8; 100], 10);
+            g.set_kind(row, column, 8);
+            assert!(!g.triangle_clear(t), "({row}, {column})");
+        }
+    }
+
+    /// `TriangleClear` (0x00A471E0): kinds 7 (0x00A47323) and 8 and up (0x00A4731F) alone are walls; the cell's one test is
+    /// `CellKind` (0x00A47318), so kinds 0 to 6 are open whatever the counters' bits.
+    #[test]
+    fn triangle_clear_0x00a471e0_kinds_7_and_up_alone_are_walls() {
+        let mut g = make(vec![0u8; 100], 10);
+        for kind in 0..=6 {
+            g.set_kind(0, 0, kind);
+            assert!(g.triangle_clear(CLOCKWISE), "kind {kind}");
+        }
+        g.bytes[0] = 0xF0 | 1;
+        assert!(g.triangle_clear(CLOCKWISE), "both counters full");
+        for kind in 7..=15 {
+            g.set_kind(0, 0, kind);
+            assert!(!g.triangle_clear(CLOCKWISE), "kind {kind}");
+        }
+    }
+
+    /// `TriangleClear` (0x00A471E0): a wall blocks when its middle is in the triangle by `Geometry::PointInTriangle`
+    /// (0x004EB070, 0x00A4735D), a middle on an edge inside; just past the edge it does not.
+    #[test]
+    fn triangle_clear_0x00a471e0_a_wall_middle_on_an_edge_is_inside() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 0, 8); // middle (0.25, 0.25)
+        assert!(!g.triangle_clear([Vec2::new(0.25, 0.0), Vec2::new(0.25, 1.0), Vec2::new(1.0, 0.0)]));
+        assert!(g.triangle_clear([Vec2::new(0.3, 0.0), Vec2::new(0.3, 1.0), Vec2::new(1.0, 0.0)]));
+    }
+
+    /// `TriangleClear` (0x00A471E0) takes a wall's middle as `CellPosition` (0x00A49B70) gives it: the index times the cell
+    /// plus the grid's padding (+0x38) plus the base, not half a cell.
+    #[test]
+    fn triangle_clear_0x00a471e0_reads_the_middle_at_the_grids_padding() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.padding = WIDE_PADDING;
+        g.set_kind(0, 0, 8); // middle (0.5, 0.5); half a cell would put it at (0.25, 0.25)
+        let t = [Vec2::new(0.4, 0.4), Vec2::new(0.4, 0.7), Vec2::new(0.7, 0.4)];
+        assert!(!g.triangle_clear(t));
+        let t = [Vec2::new(0.1, 0.1), Vec2::new(0.1, 0.4), Vec2::new(0.4, 0.1)];
+        assert!(g.triangle_clear(t));
+    }
+
+    /// `TriangleClear` (0x00A471E0): `PointInTriangle` (0x004EB070) holds points for one winding alone, every cross product at
+    /// least 0 (0x004EB0A3, 0x004EB0D1, 0x004EB0F4): the triangle wound the other way holds no wall's middle, on a grid all wall.
+    #[test]
+    fn triangle_clear_0x00a471e0_holds_walls_in_one_winding_alone() {
+        let g = make(vec![8u8; 100], 10);
+        let [a, b, c] = CLOCKWISE;
+        assert!(!g.triangle_clear([a, b, c]));
+        assert!(g.triangle_clear([a, c, b]));
+    }
+
+    /// `TriangleClear` (0x00A471E0) through `PointInTriangle` (0x004EB070): a cross product that is not a number passes its
+    /// test (0x004EB0A3 `TEST AH, 0x41`, 0x004EB0D1 and 0x004EB0F4 `JNP`), only one below 0 fails. A third point whose y is
+    /// not a number (the box's rows then read as row 0, 0x00A472CB) leaves the first edge's test alone to decide.
+    #[test]
+    fn triangle_clear_0x00a471e0_a_not_a_number_cross_product_is_inside() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 0, 8); // middle (0.25, 0.25)
+        // First edge up x 0: the middle is right of it.
+        assert!(!g.triangle_clear([Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(1.0, f32::NAN)]));
+        // First edge up x 1: the middle is left of it, the box still reaching x 0.
+        assert!(g.triangle_clear([Vec2::new(1.0, 0.0), Vec2::new(1.0, 1.0), Vec2::new(0.0, f32::NAN)]));
+    }
+
+    /// `TriangleClear` (0x00A471E0): a box cell off the grid is kind 9 (`CellKind` 0x00A49070), a wall, its middle the grid's
+    /// base corner (`CellPosition` 0x00A49B70 returns early): it blocks only when that corner is in the triangle.
+    #[test]
+    fn triangle_clear_0x00a471e0_an_off_grid_cell_is_a_wall_at_the_base_corner() {
+        let g = make(vec![0u8; 1], 1);
+        assert_eq!(g.kind(0, 1), OFF_GRID);
+        // Box x to 1.0: columns 0 to 2, 1 and 2 off the grid; (0, 0) inside.
+        assert!(!g.triangle_clear([Vec2::new(-0.1, -0.1), Vec2::new(-0.1, 1.0), Vec2::new(1.0, -0.1)]));
+        // The same columns, (0, 0) outside.
+        assert!(g.triangle_clear([Vec2::new(0.1, 0.1), Vec2::new(0.1, 1.0), Vec2::new(1.0, 0.1)]));
+    }
+
+    /// `TriangleClear` (0x00A471E0): when no wall's middle in the box is in the triangle, it is clear (0x00A47371), a wall
+    /// within the box but outside the triangle included.
+    #[test]
+    fn triangle_clear_0x00a471e0_is_clear_when_no_wall_middle_is_inside() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(2, 2, 8); // middle (1.25, 1.25), past the hypotenuse
+        let t = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 1.5), Vec2::new(1.5, 0.0)];
+        assert!(g.triangle_clear(t));
+        g.set_kind(1, 1, 8); // middle (0.75, 0.75), inside
+        assert!(!g.triangle_clear(t));
+    }
+
+    /// CircleClear's high corner is taken as `RowOfPoint` and `ColumnOfPoint` give it, a negative index as 0 (0x00A470C2): a
+    /// box ending just below the grid's base still tests the first row and column, and a wall there within a cell of the
+    /// point blocks it (0x00A47192).
+    #[test]
+    fn a_box_just_below_the_base_tests_the_first_cell() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.set_kind(0, 0, 8);
+        // The box's top at y -0.05, below the base; the wall's middle (0.25, 0.25) 0.4 m away, within a cell.
+        assert!(!g.is_free_with(Vec2::new(0.25, -0.15), 0.1, false, false));
+        assert!(
+            g.is_free_with(Vec2::new(0.25, -3.0), 0.1, false, false),
+            "far off, the wall's middle is beyond a cell"
+        );
+    }
+
+    /// ISLOCATIONSAFE answers true far off the walk grid (0x0065AF40 over `IsLocationSafe` 0x0073DE70, whose first test is
+    /// `Grid::CircleClear` 0x00A46FC0), as vanilla did at (1000, 1000, 0) and (-500, 143, -14) in the running game (#440). An
+    /// off-grid cell reads kind 9, blocked (`CellKind` 0x00A49070), but its middle is the grid's base corner
+    /// (`CellPosition` 0x00A49B70), which a far point never has within its radius or a cell. The `infinityClear` shortcut
+    /// (0x00A47053) is +infinity (0x00AD48A6 stores 0x7F800000), so it is no shortcut for a finite point. The earlier reading
+    /// that an off-grid cell blocks (DAOLib dev/PATHFINDING.md, 2026-11-01) was wrong.
+    #[test]
+    fn a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base() {
+        let g = make(vec![9u8; 100], 10);
+        let probe = crate::SafeProbe {
+            half: 0.5,
+            ..Default::default()
+        };
+        // The whole grid is wall: a point on it is unsafe, a point off it is not.
+        assert!(!g.is_location_safe_in(None, Vec3::new(2.0, 2.0, 0.0), &probe));
+        for at in [
+            [1000.0, 1000.0, 0.0],
+            [-500.0, 143.0, -14.0],
+            [3.0, 1000.0, 0.0],
+            [-500.0, 2.0, 0.0],
+        ] {
+            assert!(g.is_location_safe_in(None, Vec3::from_array(at), &probe), "{at:?}");
+        }
+    }
+
+    #[test]
+    fn a_blocked_goal_takes_the_nearest_free_ground_back_toward_the_start() {
+        let g = grid();
+        let m = Mover::default();
+        let blocked = g.centre(2, 2).xy();
+        let start = g.centre(8, 2).xy();
+        let route = g
+            .find_route(start, blocked, m)
+            .expect("a route to the blocked goal's neighbour");
+        let end = route.points.last().unwrap().xy();
+        assert!(g.is_free(end, m.stamp_radius()));
+        assert!(end.distance(blocked) <= GOAL_REACH);
+        assert!(end.y > blocked.y, "back toward the start (larger y)");
+        assert!(route.moved_start.is_none());
+        // Nothing free within 2 m: the goal is kept as it is (and, a kind 8 cell, nothing reaches it: the walk goes to
+        // the nearest cell that can be reached, the corner of the open patch toward it).
+        let mut walled = make(vec![8u8; 6400], 80);
+        for r in 0..3 {
+            for c in 0..3 {
+                walled.set_kind(r, c, 1);
+            }
+        }
+        let goal = walled.centre(40, 40).xy();
+        assert_eq!(walled.nearest_free(goal, Vec2::X, GOAL_REACH, m), None);
+        let route = walled
+            .find_route(walled.centre(1, 1).xy(), goal, m)
+            .expect("as near as it goes");
+        assert_eq!(walled.cell_of(route.points.last().unwrap().xy()), (2, 2));
+    }
+
+    #[test]
+    fn a_blocked_start_is_moved_only_by_a_nearest_free_hit() {
+        let g = grid();
+        let m = Mover::default();
+        let open = g.centre(8, 1).xy();
+        let blocked = g.centre(2, 2).xy();
+        // A fan search's hit changes the path's start and does not move the creature.
+        let route = g.find_route(blocked, open, m).expect("a route from the blocked cell");
+        assert!(fan_search(&g, blocked, open - blocked, START_REACH, m, &mut Randoms::default()).is_some());
+        assert!(route.moved_start.is_none());
+        assert!(g.is_free(route.points[0].xy(), m.stamp_radius()));
+        // NearestFree itself finds free ground toward the goal, which a caller moves a creature to.
+        let near = g
+            .nearest_free(blocked, open - blocked, START_REACH, m)
+            .expect("ground within 5 m");
+        assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= START_REACH);
+        // A free start is never moved.
+        assert!(
+            g.find_route(open, g.centre(8, 8).xy(), m)
+                .is_some_and(|r| r.moved_start.is_none())
+        );
+        // Neither search finding anything (a field of 9s but for the start's own pocket), the start
+        // stays and the search from it finds no way: no route, and nothing moved.
+        let mut lost = make(vec![9u8; 1600], 40);
+        lost.set_kind(20, 20, 1);
+        let at = lost.centre(20, 20).xy();
+        assert_eq!(
+            fan_search(&lost, at, Vec2::X, START_REACH, m, &mut Randoms::default()),
+            None
+        );
+        // The search finds nothing from a cell of 9; the last fallback, a straight line (here no wall stops it).
+        assert!(lost.search(lost.cell_of(at), (20, 30), m).is_none());
+        assert!(
+            lost.find_route(at, lost.centre(20, 30).xy(), m)
+                .is_some_and(|r| r.moved_start.is_none() && r.points.len() == 2)
+        );
+    }
+
+    #[test]
+    fn the_path_goes_round_the_wall_and_over_a_stamp_at_a_cost() {
+        let mut g = grid();
+        // Around the wall, through row 0 or 1 (a wall of 7 would be crossed at +8, a shut door: answer 6).
+        for r in 2..10 {
+            g.set_kind(r, 5, 8);
+        }
+        let path = g
+            .find_path(g.centre(8, 1).xy(), g.centre(8, 8).xy(), None, &mut Randoms::default())
+            .expect("round the wall");
+        assert!(path.len() > 2);
+        // A kind 7 cell is stepped onto only at a cost, a kind 8 not at all: a one-cell gap of 7 in a
+        // wall of 8 is crossed (a shut door), a wall of 8 is not (the walk ends at its foot).
+        let mut door = make(vec![0u8; 100], 10);
+        for r in 0..10 {
+            door.set_kind(r, 5, 8);
+        }
+        let (a, b) = (door.centre(5, 1).xy(), door.centre(5, 8).xy());
+        assert!(door.search((5, 1), (5, 8), Mover::default()).is_none());
+        let foot = door
+            .find_path(a, b, None, &mut Randoms::default())
+            .expect("as near as it goes");
+        assert_eq!(door.cell_of(foot.last().unwrap().xy()).1, 4);
+        door.set_kind(5, 5, 7);
+        let cells = door.search((5, 1), (5, 8), Mover::default()).expect("through the door");
+        assert!(cells.contains(&(5, 5)));
+        // RequestPath answers 6 for it: the barred cell, no path (and a click's walk goes nowhere).
+        let route = door.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(route.points.is_empty());
+        assert_eq!(route.barred.map(|p| door.cell_of(p)), Some((5, 5)));
+        // With no coarse level the fine search is the only leg, on the first call: the 6 is answered at once.
+        assert_eq!(route.call, 1);
+        // And a path round the wall there is walked on the first call too (the legs start in the setup's own call, its
+        // answer 7), as a straight walk is (0x00A4BB80's answer 1, before the driver steps).
+        let mut round = door.clone();
+        round.set_kind(5, 5, 8);
+        round.set_kind(0, 5, 1);
+        let around = round.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(
+            around.barred.is_none() && around.points.len() > 2,
+            "{:?}",
+            around.points
+        );
+        assert_eq!(around.call, 1);
+        let mut clear = make(vec![0u8; 100], 10);
+        clear.set_kind(9, 9, 8);
+        assert_eq!(
+            clear.find_route(a, b, Mover::default()).expect("a straight walk").call,
+            1
+        );
+        assert!(door.find_path(a, b, None, &mut Randoms::default()).is_none());
+        // A kind 9 start cannot be stepped from, and none is stepped onto.
+        assert!(door.search((5, 1), (5, 5), Mover::default()).is_some());
+        let mut pit = make(vec![0u8; 100], 10);
+        pit.set_kind(5, 5, 9);
+        assert!(pit.search((5, 5), (5, 8), Mover::default()).is_none());
+        assert!(pit.search((5, 8), (5, 5), Mover::default()).is_none());
+    }
+
+    /// A row of five 5-cell blocks over a 25 by 25 grid, each with one region whose entrance is the middle of its edge
+    /// toward the next (the coarse level of the engine's file in the small): a coarse route runs through the blocks'
+    /// entrances in order. Entrance cells are (row 2, column 7), (2, 12) and (2, 17) for the middle three; the end blocks'
+    /// are the start's and the goal's own cells.
+    pub(crate) fn row_of_blocks() -> WalkGrid {
+        let mut g = make(vec![0u8; 625], 25);
+        let cells = [(2, 2), (2, 7), (2, 12), (2, 17), (2, 22)];
+        let blocks: Vec<Vec<Entrance>> = (0..25u32)
+            .map(|b| {
+                let (row, column): (i32, i32) = if b < 5 {
+                    cells[b as usize]
+                } else {
+                    (2 + 5 * (b as i32 / 5), 2 + 5 * (b as i32 % 5))
+                };
+                let edges = if b < 5 {
+                    [b.checked_sub(1), (b < 4).then_some(b + 1)]
+                        .into_iter()
+                        .flatten()
+                        .map(|n| (n, 0u8))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                vec![Entrance {
+                    column,
+                    row,
+                    edges,
+                    parent: -1,
+                }]
+            })
+            .collect();
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: 5,
+            columns: 5,
+            rows: 5,
+            blocks,
+        }]);
+        g
+    }
+
+    #[test]
+    fn the_coarse_route_is_the_blocks_in_a_row_and_a_stretch_runs_between_each_two() {
+        let g = row_of_blocks();
+        let Coarse::Route(nodes) = g.coarse_route((2, 1), (2, 23)) else {
+            panic!("a route");
+        };
+        // The start's and the goal's own cells for the ends, the entrances between.
+        assert_eq!(nodes, vec![(2, 1), (2, 7), (2, 12), (2, 17), (2, 23)]);
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(found.complete && found.barred.is_none());
+        assert_eq!(found.cells.last(), Some(&(2, 23)));
+    }
+
+    /// RequestPath's time limit (#300): each A* call stops when its stopwatch runs out. Spent at once, the coarse level
+    /// has no route (the answer 5) and a fine leg falls short at the node it kept; with no limit both go to the goal.
+    #[test]
+    fn a_search_out_of_time_gives_up() {
+        let spent = Mover {
+            budget: Some(-1.0),
+            ..Mover::default()
+        };
+        let g = row_of_blocks();
+        assert!(g.search_route((2, 1), (2, 23), spent).is_none());
+        assert!(
+            g.search_route((2, 1), (2, 23), Mover::default())
+                .is_some_and(|f| f.complete)
+        );
+        // A grid of no coarse level: the one fine leg.
+        let flat = make(vec![0u8; 625], 25);
+        let short = flat.search_route((2, 1), (2, 23), spent).expect("a search");
+        assert!(!short.complete && short.barred.is_none());
+        assert!(
+            flat.search_route((2, 1), (2, 23), Mover::default())
+                .is_some_and(|f| f.complete)
+        );
+    }
+
+    #[test]
+    fn two_stretches_in_a_row_that_fall_short_end_the_search_where_the_second_kept_node_is() {
+        let mut g = row_of_blocks();
+        // A wall of kind 8 across the whole column 6: the stretch to the first entrance (2, 7) cannot reach it, ends at
+        // its kept node, the cell nearest it on this side; the next stretch, from there to (2, 12), falls short too and
+        // the search ends as found short of the goal, as the engine's does (0x00A4D1F0's count at +0x48 over 1).
+        for r in 0..25 {
+            g.set_kind(r, 6, 8);
+        }
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(!found.complete && found.barred.is_none());
+        let end = *found.cells.last().unwrap();
+        assert_eq!(end.1, 5, "{end:?}");
+        // A goal in the first stretch's own block reached after one short stretch is a different search: with the wall
+        // only at the middle entrance's neighbour rows the stretches go on and reach the goal.
+        let mut open = row_of_blocks();
+        for r in 0..25 {
+            open.set_kind(r, 6, 8);
+        }
+        open.set_kind(20, 6, 1);
+        // The wall has a gap far below the route (row 20); the first stretch goes round, so none falls short.
+        let round = open.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(round.complete, "{:?}", round.cells.last());
+    }
+
+    #[test]
+    fn a_stretch_whose_path_crosses_a_shut_doors_cell_is_the_answer_6_at_the_cell_nearest_its_end() {
+        let mut g = row_of_blocks();
+        // A door of two kind 7 cells in a wall of kind 8 across column 8, rows 2 and 3, in the second block: the path
+        // from the first block's entrance to the third's crosses (2, 8) and (3, 8) or one of them; the barred cell is the
+        // last on the walk, and the stretches' ends are open cells (the coarse nodes are not on the door).
+        for r in 0..25 {
+            g.set_kind(r, 8, 8);
+        }
+        g.set_kind(2, 8, 7);
+        g.set_kind(3, 8, 7);
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert_eq!(found.barred, Some((2, 8)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let route = g.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(route.points.is_empty());
+        assert_eq!(route.barred.map(|p| g.cell_of(p)), Some((2, 8)));
+        // The 6 comes from the leg that ends on the door (0x00A4D1F0), one leg a driver call: the first level's plan is
+        // call 1 (one level, no super A*), the first leg, to the second block's entrance (2, 7) short of the door, call
+        // 2, so the door's leg is call 3 at the earliest; until then RequestPath answers 4 (DAOLib dev/PATHFINDING.md
+        // sections 8 and 10). It is the call the search counted.
+        assert_eq!(route.call, found.calls);
+        assert!(route.call >= 3, "{}", route.call);
+        // The search reads the live grid at each call: the door opened before that call (its open patch, here the two
+        // cells walkable again), the walk asked again goes through.
+        let mut opened = g.clone();
+        opened.set_kind(2, 8, 1);
+        opened.set_kind(3, 8, 1);
+        let through = opened.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(through.barred.is_none() && through.points.len() >= 2);
+        // A found path is first walked on its first leg's call, not the search's last: with the wall's only gap far
+        // below the line (no straight walk), the first level's plan answers 4 on call 1 (0x00A4D8E0, one level), the
+        // first leg 3 on call 2 (0x00A4D1F0), which the move update walks (0x007A935F).
+        let mut round = row_of_blocks();
+        for r in 0..25 {
+            round.set_kind(r, 8, 8);
+        }
+        round.set_kind(20, 8, 1);
+        let detour = round.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(
+            detour.barred.is_none() && detour.points.len() > 2,
+            "{:?}",
+            detour.points
+        );
+        assert_eq!(detour.call, 2);
+        let whole = round.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert_eq!(whole.first_leg, 2);
+        assert!(whole.calls > whole.first_leg, "{} {}", whole.calls, whole.first_leg);
+        // No door, no 6.
+        let open = row_of_blocks();
+        assert!(
+            open.search_route((2, 1), (2, 23), Mover::default())
+                .expect("a search")
+                .barred
+                .is_none()
+        );
+    }
+
+    /// A one-cell patch whose cell lands under the point `at` + (0.25, 0.25) of a 0.5 m grid.
+    fn one_cell_patch() -> WalkPatch {
+        WalkPatch {
+            columns: 1,
+            rows: 1,
+            cell: 0.5,
+            base: Vec2::ZERO,
+            padding: 0.25,
+            cells: vec![1],
+        }
+    }
+
+    /// `Geometry::SegmentIntersection2D` (0x0074BBC0): two segments crossing inside both answer the crossing,
+    /// p0 + t (p1 - p0) (0x0074BC86-0x0074BCA2).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_crossing_segments_meet_at_the_crossing() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(0.0, 2.0),
+            Vec2::new(2.0, 0.0),
+        );
+        assert_eq!(hit, Some(Vec2::new(1.0, 1.0)));
+        let hit = segment_intersection_2d(
+            Vec2::new(-1.0, 3.0),
+            Vec2::new(3.0, 3.0),
+            Vec2::new(2.0, 1.0),
+            Vec2::new(2.0, 5.0),
+        );
+        assert_eq!(hit, Some(Vec2::new(2.0, 3.0)));
+    }
+
+    /// 0x0074BBC0: a zero cross product (parallel segments, collinear ones that overlap too) meets nothing
+    /// (0x0074BBF3-0x0074BC11).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_parallel_and_collinear_segments_meet_nothing() {
+        let parallel = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+            Vec2::new(1.0, 1.0),
+        );
+        assert_eq!(parallel, None);
+        let overlapping = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(3.0, 0.0),
+        );
+        assert_eq!(overlapping, None);
+    }
+
+    /// 0x0074BBC0: q's line meeting p's before p0 (t < 0) is no hit (0x0074BC58-0x0074BC5F).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_before_p0_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(-1.0, 1.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: q's line meeting p's past p1 (t > 1) is no hit (0x0074BC61-0x0074BC6A).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_past_p1_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(2.0, -1.0),
+            Vec2::new(2.0, 1.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: p's line meeting q's before q0 (u < 0) is no hit (0x0074BC6C-0x0074BC79).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_before_q0_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 2.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: p's line meeting q's past q1 (u > 1) is no hit (0x0074BC7B-0x0074BC84).
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_a_crossing_past_q1_is_none() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(1.0, -2.0),
+            Vec2::new(1.0, -1.0),
+        );
+        assert_eq!(hit, None);
+    }
+
+    /// 0x0074BBC0: the range tests are strict (FCOM's less-than alone fails them), so a crossing at an end of either
+    /// segment, t or u 0 or 1, is a hit at that end.
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_the_ends_are_inclusive() {
+        let end = Vec2::new(1.0, 0.0);
+        // t = 1: at p1.
+        assert_eq!(
+            segment_intersection_2d(Vec2::new(0.0, 0.0), end, Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0)),
+            Some(end)
+        );
+        // t = 0: at p0.
+        assert_eq!(
+            segment_intersection_2d(end, Vec2::new(2.0, 0.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0)),
+            Some(end)
+        );
+        // u = 0: at q0.
+        assert_eq!(
+            segment_intersection_2d(Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), end, Vec2::new(1.0, 1.0)),
+            Some(end)
+        );
+        // u = 1: at q1.
+        assert_eq!(
+            segment_intersection_2d(Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(1.0, 1.0), end),
+            Some(end)
+        );
+    }
+
+    /// 0x0074BBC0 reads and writes x and y alone (nothing past offset 4): points differing only in z meet at the same
+    /// place.
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_reads_x_and_y_alone() {
+        let low = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+        ];
+        let high = [
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::new(2.0, 2.0, -3.0),
+            Vec3::new(0.0, 2.0, 9.0),
+            Vec3::new(2.0, 0.0, 1.0),
+        ];
+        let meet = |v: [Vec3; 4]| segment_intersection_2d(v[0].xy(), v[1].xy(), v[2].xy(), v[3].xy());
+        assert_eq!(meet(low), Some(Vec2::new(1.0, 1.0)));
+        assert_eq!(meet(high), meet(low));
+    }
+
+    /// 0x0074BBC0 stores t as a float (0x0074BC34) and makes the point from that float: from (0, 0) to (29, 0) against
+    /// x = 15, t = 15/29 rounds down by a third of its last bit, and 29 t is then 15 less one of its last bit, not 15.
+    #[test]
+    fn segment_intersection_2d_0x0074bbc0_the_point_is_made_from_t_rounded_to_a_float() {
+        let hit = segment_intersection_2d(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(29.0, 0.0),
+            Vec2::new(15.0, -1.0),
+            Vec2::new(15.0, 1.0),
+        )
+        .expect("the segments cross");
+        assert_eq!(hit, Vec2::new(14.999999, 0.0));
+        assert_ne!(hit.x, 15.0);
+    }
+
+    /// `CCPlaceable::GetPatchUseSpot` (0x0074DFB0) over 0x0074BBC0: the segment from the patch's centre to a user
+    /// outside it meets the edge facing the user, and the spot is that point pushed out by PersonalSpace.
+    #[test]
+    fn use_spot_pushes_out_from_the_edge_the_centre_to_user_segment_meets() {
+        let g = make(vec![0u8; 400], 20);
+        let ring = UseRing {
+            personal_space: 0.5,
+            interact: 0.0,
+            door: false,
+            area_transition: false,
+            retry: false,
+        };
+        // The facing +y leaves the patch unturned: its rectangle is (4.75, 4.75)-(5.75, 5.75), its centre (5.25, 5.25).
+        let at = Vec2::new(5.0, 5.0);
+        let user = Vec2::new(8.25, 5.25);
+        let spot = g
+            .use_spot(
+                &one_cell_patch(),
+                at,
+                Vec2::Y,
+                user,
+                0.0,
+                ring,
+                Mover::default(),
+                &|_| true,
+            )
+            .expect("a free spot");
+        // The east edge x = 5.75, then 0.5 on.
+        assert!((spot - Vec2::new(6.25, 5.25)).length() < 1e-5, "{spot:?}");
+    }
+
+    /// 0x0074DFB0 over 0x0074BBC0: a user inside the patch's rectangle meets no edge, is nearer the centre than its
+    /// first corner and stays where it is (the answer -1).
+    #[test]
+    fn use_spot_leaves_a_user_inside_the_rectangle_where_it_is() {
+        let g = make(vec![0u8; 400], 20);
+        let ring = UseRing {
+            personal_space: 0.5,
+            interact: 0.0,
+            door: false,
+            area_transition: false,
+            retry: false,
+        };
+        let user = Vec2::new(5.4, 5.3);
+        let spot = g.use_spot(
+            &one_cell_patch(),
+            Vec2::new(5.0, 5.0),
+            Vec2::Y,
+            user,
+            0.0,
+            ring,
+            Mover::default(),
+            &|_| true,
+        );
+        assert_eq!(spot, Some(user));
+    }
+
+    /// A detected trap counts its patch's cells into bits 4-5 and undetecting clears them (0x00A490B0, 0x00A49110); the
+    /// cap is 3, the floor 0, the kind is left alone, and the straight walk and the step cost then mind it.
+    #[test]
+    fn a_detected_trap_counts_its_cells_and_undetecting_clears_them() {
+        let mut g = make(vec![0u8; 100], 10);
+        let patch = one_cell_patch();
+        let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        assert!(g.direct(a, b, class0));
+        let before = g.step_cost((4, 4), false, class0, true, (9, 9));
+        g.set_kind(4, 4, 6);
+        let (at, facing) = (TRAP_AT, Vec2::Y);
+        g.count_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
+        assert_eq!(g.kind(4, 4), 6);
+        // Detected twice is counted once (0x0074FBDC: the flag unchanged).
+        g.count_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
+        g.set_kind(4, 4, 0);
+        assert!(!g.direct(a, b, class0));
+        assert_eq!(g.step_cost((4, 4), false, class0, true, (9, 9)), before + 2.0);
+        g.uncount_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 0);
+        assert!(g.direct(a, b, class0));
+        // Undetected twice is taken off once.
+        g.add_counter(TRAP_CELL.0, TRAP_CELL.1);
+        g.uncount_trap(TRAP, Some(&patch), at, facing);
+        assert_eq!(g.placeable_counter(TRAP_CELL.0, TRAP_CELL.1), 1);
+        g.remove_counter(TRAP_CELL.0, TRAP_CELL.1);
+        // The cap of 3, and the floor.
+        for _ in 0..5 {
+            g.add_counter(4, 4);
+        }
+        assert_eq!(g.placeable_counter(4, 4), 3);
+        for _ in 0..5 {
+            g.remove_counter(4, 4);
+        }
+        assert_eq!(g.placeable_counter(4, 4), 0);
+    }
+
+    /// `LookAheadApproach` (0x00A62C90) tests its lines with `CanWalkStraightInArea` (0x00A46760) flags 1, 1: a creature's stamp
+    /// (kind 6 for class 0) and the placeable counter do not block the line, a wall (kind 7, kind 8 and up) does.
+    #[test]
+    fn the_look_aheads_straight_walk_ignores_stamps_and_the_counter_but_not_walls() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        let look_ahead = |g: &WalkGrid| g.direct_flagged(a, b, class0, true, true);
+        g.set_kind(4, 4, 6);
+        assert!(!g.direct(a, b, class0));
+        assert!(look_ahead(&g), "a stamp does not block");
+        g.set_kind(4, 4, 0);
+        g.add_counter(4, 4);
+        assert!(!g.direct(a, b, class0));
+        assert!(look_ahead(&g), "the counter is not asked");
+        g.remove_counter(4, 4);
+        g.set_kind(4, 4, 7);
+        assert!(!look_ahead(&g), "kind 7 blocks");
+        g.set_kind(4, 4, 8);
+        assert!(!look_ahead(&g), "kind 8 blocks");
+    }
+
+    /// Fixture: the counter of a cell two traps counted.
+    const BOTH_COUNTED: u8 = 2;
+    /// Fixture: a trap placeable's id.
+    const TRAP: u32 = 7;
+    /// Fixture: a second trap's id.
+    const OTHER_TRAP: u32 = 8;
+    /// Fixture: a trap whose state has no patch.
+    const PATCHLESS_TRAP: u32 = 9;
+    /// Fixture: where a trap stands, over [`TRAP_CELL`] of the ten by ten grid of half-metre cells.
+    const TRAP_AT: Vec2 = Vec2::new(2.0, 2.0);
+    /// Fixture: the grid cell (row, column) a one-cell patch at [`TRAP_AT`] covers.
+    const TRAP_CELL: (i32, i32) = (4, 4);
+    /// Fixture: a place away from [`TRAP_AT`], over another cell.
+    const AWAY: Vec2 = Vec2::new(7.0, 7.0);
+    /// Fixture: the test grid's bytes.
+    const TRAP_GRID_CELLS: usize = 100;
+    /// Fixture: the test grid's row length.
+    const TRAP_GRID_COLUMNS: i32 = 10;
+
+    /// `UnstampTrapPatch` (0x0074E640) takes the count off where the placeable is now (0x0074E65C), not where it was
+    /// counted, and unconditionally (0x0074E664): a sprung trap undetected takes a second count off a shared cell.
+    #[test]
+    fn unstamp_trap_patch_lifts_at_the_current_place_and_unconditionally() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = one_cell_patch();
+        let (r, c) = TRAP_CELL;
+        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        g.uncount_trap(TRAP, Some(&patch), AWAY, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1, "the counted cell keeps its count");
+        // Counted, sprung, then undetected: two removals; another trap's count on the cell goes with the second.
+        g.count_trap(OTHER_TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), BOTH_COUNTED);
+        g.spring_trap(Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 1);
+        assert!(g.trap_detected(OTHER_TRAP), "a spring leaves the flag");
+        g.uncount_trap(OTHER_TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(r, c), 0);
+        // A state with no patch: the flag is applied, nothing counted or lifted (0x0074E64D).
+        g.count_trap(PATCHLESS_TRAP, None, TRAP_AT, Vec2::Y);
+        assert!(g.trap_detected(PATCHLESS_TRAP));
+        g.uncount_trap(PATCHLESS_TRAP, None, TRAP_AT, Vec2::Y);
+        assert!(!g.trap_detected(PATCHLESS_TRAP));
+    }
+
+    #[test]
+    fn the_straight_walk_minds_class_stamps_counters_and_height() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        let class1 = Mover {
+            size: 0.5,
+            class: 1,
+            budget: None,
+        };
+        assert!(g.direct(a, b, class0));
+        // A stamp of 6 on the line: minded by class 0, not by class 1; 5 the other way.
+        g.set_kind(5, 4, 6);
+        assert!(!g.direct(a, b, class0) && g.direct(a, b, class1));
+        g.set_kind(5, 4, 5);
+        assert!(g.direct(a, b, class0) && !g.direct(a, b, class1));
+        g.set_kind(5, 4, 0);
+        // The placeable counter of a sample's cell (bits 4 and 5).
+        g.bytes[5 * 10 + 4] |= 0x10;
+        assert!(!g.direct(a, b, class0));
+        g.bytes[5 * 10 + 4] &= 0x0F;
+        // A wide mover fails on any blocked neighbour. A narrow one fails on a lone blocked neighbour
+        // (four unblocked in a row round the ring while some are blocked: a wall's side is refused) and
+        // passes where no four are in a row (a pocket).
+        let spot = g.centre(5, 5).xy();
+        let near = spot + Vec2::new(0.1, 0.0);
+        g.set_kind(4, 4, 7);
+        assert!(!g.direct(spot, near, class0));
+        g.set_kind(5, 6, 7);
+        g.set_kind(6, 4, 7);
+        assert!(g.direct(spot, near, class0));
+        assert!(!g.direct(
+            spot,
+            near,
+            Mover {
+                size: 0.8,
+                class: 0,
+                budget: None
+            }
+        ));
+        for r in 4..7 {
+            for c in 3..8 {
+                g.set_kind(r, c, 0);
+            }
+        }
+        g.set_kind(4, 4, 7);
+        for c in 0..10 {
+            g.set_kind(4, c, 7);
+        }
+        assert!(!g.direct(a, b, class0));
+        // A height step over 0.5 m between samples.
+        let mut h = make(vec![0u8; 100], 10);
+        h.height_unit = 1.0;
+        Arc::make_mut(&mut h.heights)[5 * 10 + 4] = 1;
+        assert!(!h.direct(a, b, class0));
+        // The class's stamp costs the search, and the other class's does not.
+        let mut s = make(vec![0u8; 100], 10);
+        s.set_kind(5, 4, 6);
+        assert!(s.step_cost((5, 4), false, class0, true, (0, 0)) > s.step_cost((5, 4), false, class1, true, (0, 0)));
+    }
+
+    #[test]
+    fn the_straight_walk_refuses_walls_on_one_side_and_passes_between_walls_and_in_the_open() {
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        let line = |g: &WalkGrid| g.direct(g.centre(5, 1).xy(), g.centre(5, 8).xy(), class0);
+        let mut g = make(vec![0u8; 100], 10);
+        assert!(line(&g));
+        // A wall along one side: refused, though no single sample's ring would have said so by the line's end.
+        for c in 0..10 {
+            g.set_kind(4, c, 8);
+        }
+        assert!(!line(&g));
+        // Walls on both sides: the counts fill both halves of the ring, and the line passes.
+        for c in 0..10 {
+            g.set_kind(6, c, 8);
+        }
+        assert!(line(&g));
+        // A line whose own cell is blocked fails at once.
+        g.set_kind(5, 3, 8);
+        assert!(!line(&g));
+    }
+
+    #[test]
+    fn a_sample_cell_is_trunc_of_the_offset_over_the_cell_plus_a_half() {
+        let g = make(vec![0u8; 100], 10);
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        // Local (-0.2, -0.2) truncates to cell (0, 0), as the exe's does, where a floor gives (-1, -1): a
+        // blocked cell (0, 0) is the sample's own.
+        let mut h = make(vec![0u8; 100], 10);
+        h.set_kind(0, 0, 8);
+        let p = g.base + Vec2::new(-0.2, -0.2);
+        assert!(!h.direct(p, p, class0));
+        // The same point with the cell clear is open.
+        assert!(g.direct(p, p, class0));
+    }
+
+    #[test]
+    fn the_safe_location_search_is_the_centre_then_square_rings_in_the_engines_order() {
+        let step = 0.5;
+        let ring = WalkGrid::ring(Vec2::ZERO, 0.5, step);
+        // Along the bottom and top at each x, then up the sides from one step above the bottom.
+        assert_eq!(ring[0], Vec2::new(-0.5, -0.5));
+        assert_eq!(ring[1], Vec2::new(-0.5, 0.5));
+        assert_eq!(ring[2], Vec2::new(0.0, -0.5));
+        assert_eq!(ring[3], Vec2::new(0.0, 0.5));
+        assert_eq!(ring[4], Vec2::new(0.5, -0.5));
+        assert_eq!(ring[5], Vec2::new(0.5, 0.5));
+        assert_eq!(ring[6], Vec2::new(-0.5, 0.0));
+        assert_eq!(ring[7], Vec2::new(0.5, 0.0));
+        assert_eq!(ring.len(), 8);
+        // The centre first; the nearest ring next, ties to the low-y row; none past the radius.
+        let mut g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(10, 10).xy();
+        let m = Mover::default();
+        assert_eq!(g.get_safe_location(at, 0.0, SEARCH_REACH, m, None), Some(at));
+        for r in 8..=12 {
+            for c in 8..=12 {
+                g.set_kind(r, c, 8);
+            }
+        }
+        // The blocked box reaches 1.25 m and a cell of 0.5 m more by IsFree's reach: the first free
+        // ring point is on a ring over 1 m out, on the low-y side.
+        let found = g
+            .get_safe_location(at, 0.0, SEARCH_REACH, m, None)
+            .expect("free ground past the box");
+        assert!(g.is_free(found, m.stamp_radius()));
+        assert!(found.y <= at.y, "ties go to the low-y row");
+        let off = found - at;
+        assert!(off.x.abs().max(off.y.abs()) > 1.0);
+        assert_eq!(g.get_safe_location(at, 0.0, SHORT_REACH, m, None), None);
+        // A min radius skips the centre and the rings under it.
+        let free = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let p = free.get_safe_location(at, SHORT_REACH, SEARCH_REACH, m, None).unwrap();
+        let off = p - at;
+        assert_eq!(off.x.abs().max(off.y.abs()), 1.0);
+    }
+
+    /// Fixture: a test grid's side in cells.
+    const GRID_SIDE: i32 = 20;
+    /// Fixture: the cell a test searches about, in row and column.
+    const CENTRE_CELL: i32 = 10;
+    /// Fixture: its cells.
+    const GRID_CELLS: usize = (GRID_SIDE * GRID_SIDE) as usize;
+    /// Fixture: how far a test's search goes, m.
+    const SEARCH_REACH: f32 = 5.0;
+    /// Fixture: a short reach, and the least radius of a search that skips the centre, m.
+    const SHORT_REACH: f32 = 1.0;
+    /// Fixture: how far out along x a test's reach ray starts to pass candidates.
+    const REACH_FROM_X: f32 = 0.9;
+    /// Fixture: the least radius the ring search starts at.
+    const RINGS_FROM: f32 = SHORT_REACH;
+    /// Fixture: the furthest it goes.
+    const RINGS_TO: f32 = SEARCH_REACH;
+    /// Fixture: the fan search's reach.
+    const FAN_REACH: f32 = SHORT_REACH;
+
+    /// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with its creatures-excluded flag, from GetSafeLocation's reachable flag
+    /// (0x0073E59D) and the fan search (0x0073E1CD): a candidate whose ray from the point is blocked is passed over, the first
+    /// one reachable wins; the fan search's candidates are asked the same.
+    #[test]
+    fn the_reach_ray_decides_which_candidate_the_searches_take() {
+        let g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+        let m = Mover::default();
+        let beyond = |p: Vec2| p.x - at.x > REACH_FROM_X;
+        let found = g
+            .get_safe_location(at, RINGS_FROM, RINGS_TO, m, Some(&beyond))
+            .expect("reachable ground");
+        assert!(beyond(found));
+        assert_eq!(g.get_safe_location(at, RINGS_FROM, RINGS_TO, m, Some(&|_| false)), None);
+        let mut rng = Randoms::default();
+        assert!(
+            g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| true, &|_| true)
+                .is_some()
+        );
+        assert_eq!(
+            g.fan_search_with(at, Vec2::X, FAN_REACH, m, &mut rng, &|_| true, &|_| false),
+            None
+        );
+    }
+
+    /// A strip of `n` second-level blocks, each 2 by 2 first-level blocks of 4 cells (8 by 8 cells), a grid of 8n by 8
+    /// cells. Each second-level block has two entrances, 0 for the upper chain of the strip and 1 for the lower, and
+    /// edges to the same entrance of the blocks either side. The first level is two rows of 2n blocks, an entrance
+    /// each, chained along its row (the upper's entrances' parent 0, the lower's 1), with a link between the rows at
+    /// either end only. The upper chain's first-level entrances are on cells of kind 6, which cost a step onto them
+    /// (twice the block side more), so where the first level is free to choose it takes the lower chain.
+    fn strip(n: i32) -> WalkGrid {
+        let columns = 8 * n;
+        let mut g = make(Vec::new(), 0);
+        (g.columns, g.rows) = (columns, 8);
+        g.bytes = vec![0u8; (columns * 8) as usize];
+        g.heights = Arc::new(vec![0; (columns * 8) as usize]);
+        let wide = 2 * n;
+        let block = |c: i32, r: i32| (c + wide * r) as u32;
+        let first: Vec<Vec<Entrance>> = (0..2 * wide)
+            .map(|b| {
+                let (c, r) = (b % wide, b / wide);
+                let mut edges = Vec::new();
+                if c > 0 {
+                    edges.push((block(c - 1, r), 0u8));
+                }
+                if c + 1 < wide {
+                    edges.push((block(c + 1, r), 0u8));
+                }
+                if c == 0 || c == wide - 1 {
+                    edges.push((block(c, 1 - r), 0u8));
+                }
+                let (row, column) = (4 * r + 1, 4 * c + 2);
+                if r == 0 && c > 0 && c < wide - 1 {
+                    g.bytes[(row * columns + column) as usize] = 6;
+                }
+                vec![Entrance {
+                    column,
+                    row,
+                    edges,
+                    parent: r,
+                }]
+            })
+            .collect();
+        let second: Vec<Vec<Entrance>> = (0..n as u32)
+            .map(|k| {
+                (0..2u8)
+                    .map(|e| {
+                        let edges = [k.checked_sub(1), (k + 1 < n as u32).then_some(k + 1)]
+                            .into_iter()
+                            .flatten()
+                            .map(|b| (b, e))
+                            .collect();
+                        Entrance {
+                            column: 8 * k as i32 + 4,
+                            row: 4 * e as i32 + 1,
+                            edges,
+                            parent: -1,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        g.levels = Arc::new(vec![
+            GridLevel {
+                block_cells: 4,
+                columns: wide,
+                rows: 2,
+                blocks: first,
+            },
+            GridLevel {
+                block_cells: 8,
+                columns: n,
+                rows: 1,
+                blocks: second,
+            },
+        ]);
+        g
+    }
+
+    /// Fixture: a grid of two levels, the first 4 blocks by 2 (super blocks 2 by 1: blocks 0, 1, 4 and 5 under super
+    /// block 0, 2, 3, 6 and 7 under 1). Block 0's entrance 0 has edges to `edges`; each block's entrances have the
+    /// parent bytes `parents[block]`.
+    fn successors_grid(edges: Vec<(u32, u8)>, parents: [&[i32]; 8]) -> WalkGrid {
+        let mut g = make(vec![0u8; 256], 16);
+        let entrance = |parent: i32, edges: Vec<(u32, u8)>| Entrance {
+            column: 1,
+            row: 1,
+            edges,
+            parent,
+        };
+        let mut first: Vec<Vec<Entrance>> = parents
+            .iter()
+            .map(|ps| ps.iter().map(|&p| entrance(p, Vec::new())).collect())
+            .collect();
+        first[0].insert(0, entrance(0, edges));
+        g.levels = Arc::new(vec![
+            GridLevel {
+                block_cells: 4,
+                columns: 4,
+                rows: 2,
+                blocks: first,
+            },
+            GridLevel {
+                block_cells: 8,
+                columns: 2,
+                rows: 1,
+                blocks: vec![vec![entrance(-1, Vec::new()); 2]; 2],
+            },
+        ]);
+        g
+    }
+
+    /// `GetSuccessors` (0x00A45F20): with no route mask every neighbour is a successor, in the order of the entrance's
+    /// edges (0x00A45FA4, 0x00A460DF on).
+    #[test]
+    fn get_successors_0x00a45f20_without_a_mask_keeps_every_neighbour_in_order() {
+        let edges = vec![(5, 1), (1, 0), (2, 0), (4, 0)];
+        let g = successors_grid(edges.clone(), [&[], &[3], &[7], &[], &[9], &[0, 4], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), edges);
+    }
+
+    /// 0x00A45F20: on a grid of one level (no parents, 0x00A45FD7) a mask filters nothing.
+    #[test]
+    fn get_successors_0x00a45f20_on_one_level_ignores_the_mask() {
+        let edges = vec![(1, 0), (2, 0)];
+        let mut g = successors_grid(edges.clone(), [&[], &[0], &[0], &[], &[], &[], &[], &[]]);
+        g.levels = Arc::new(vec![g.levels[0].clone()]);
+        assert_eq!(g.get_successors((0, 0), Some(&HashMap::new())), edges);
+    }
+
+    /// 0x00A45F20: with a mask on two levels a neighbour is kept only when its parent block's word has its parent
+    /// entrance's bit (0x00A46070); a super block with no bits keeps none.
+    #[test]
+    fn get_successors_0x00a45f20_keeps_a_neighbour_whose_parent_bit_is_set() {
+        let g = successors_grid(
+            vec![(1, 0), (1, 1), (2, 0)],
+            [&[], &[0, 1], &[1], &[], &[], &[], &[], &[]],
+        );
+        // Super block 0, entrance 1: (1, 1) is kept, (1, 0) under entrance 0 is not; (2, 0) is under super block 1,
+        // which has no word.
+        let mask = HashMap::from([(0, 1 << 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 1)]);
+        // Super block 1 with entrance 1's bit as well: (2, 0) too.
+        let mask = HashMap::from([(0, 1 << 1), (1, 1 << 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 1), (2, 0)]);
+        // An empty mask on two levels keeps nothing.
+        assert_eq!(g.get_successors((0, 0), Some(&HashMap::new())), Vec::<(u32, u8)>::new());
+    }
+
+    /// 0x00A45F20 shifts 1 by the parent byte with SHL (0x00A4606E), the count taken mod 32: parents 1 and 33 share a
+    /// bit, and the byte 0xFF (DAOLib's -1) tests bit 31.
+    #[test]
+    fn get_successors_0x00a45f20_takes_the_parent_entrance_mod_32() {
+        let g = successors_grid(
+            vec![(1, 0), (1, 1), (1, 2)],
+            [&[], &[33, -1, 2], &[], &[], &[], &[], &[], &[]],
+        );
+        let mask = HashMap::from([(0, (1 << 1) | (1 << 31))]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0), (1, 1)]);
+    }
+
+    /// 0x00A45F20 over `ParentBlock` (0x00A49D10): the four first-level blocks under a super block, (column / 2) +
+    /// ((columns + 1) / 2) (row / 2), share its word; the blocks beside them are another's.
+    #[test]
+    fn get_successors_0x00a45f20_reads_the_word_of_the_block_under_its_parent() {
+        let g = successors_grid(
+            vec![(1, 0), (4, 0), (5, 0), (2, 0), (3, 0), (6, 0)],
+            [&[], &[0], &[0], &[0], &[0], &[0], &[0], &[]],
+        );
+        let mask = HashMap::from([(0, 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0), (4, 0), (5, 0)]);
+        let mask = HashMap::from([(1, 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(2, 0), (3, 0), (6, 0)]);
+    }
+
+    /// 0x00A45F20 appends the kept neighbours in the order of the edges, the dropped ones leaving no gap.
+    #[test]
+    fn get_successors_0x00a45f20_keeps_the_edges_order_among_the_kept() {
+        let g = successors_grid(
+            vec![(5, 0), (2, 0), (1, 0), (3, 0), (4, 0)],
+            [&[], &[0], &[0], &[0], &[0], &[0], &[], &[]],
+        );
+        let mask = HashMap::from([(0, 1)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(5, 0), (1, 0), (4, 0)]);
+    }
+
+    /// 0x00A45F20 over `Neighbours` (0x00A4AB80): a block at or past columns x rows (0x00A4ABA9), or an entrance at or
+    /// past its block's count (0x00A4ABD6), has no neighbours, so no successors, with a mask or without.
+    #[test]
+    fn get_successors_0x00a45f20_of_a_node_off_the_level_has_none() {
+        let g = successors_grid(vec![(1, 0)], [&[], &[0], &[], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), None), vec![(1, 0)]);
+        assert_eq!(g.get_successors((8, 0), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((0, 1), None), Vec::<(u32, u8)>::new());
+        assert_eq!(g.get_successors((2, 0), None), Vec::<(u32, u8)>::new());
+        let mask = HashMap::from([(0, 1)]);
+        assert_eq!(g.get_successors((8, 0), Some(&mask)), Vec::<(u32, u8)>::new());
+    }
+
+    /// `SetRouteMask` (0x00A464D0) with 0x00A45F20: the route's super nodes set the bit `entrance & 31` of their
+    /// block's word, so a route through super entrance 33 lets in a neighbour whose parent entrance is 1.
+    #[test]
+    fn set_route_mask_0x00a464d0_sets_the_bits_get_successors_tests() {
+        assert_eq!(
+            WalkGrid::set_route_mask(&[(0, 33), (0, 2), (1, 0)]),
+            HashMap::from([(0, 0b110), (1, 1)])
+        );
+        let g = successors_grid(vec![(1, 0), (1, 1)], [&[], &[1, 3], &[], &[], &[], &[], &[], &[]]);
+        let mask = WalkGrid::set_route_mask(&[(0, 33)]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0)]);
+    }
+
+    #[test]
+    fn an_entrances_parent_is_the_second_level_block_over_it_and_its_entrance_there() {
+        let g = strip(4);
+        assert_eq!(g.super_node((block_at(&g, 5, 0), 0)), Some((2, 0)));
+        assert_eq!(g.super_node((block_at(&g, 5, 1), 0)), Some((2, 1)));
+        // A grid of one level has no parents.
+        assert_eq!(make(vec![0u8; 100], 10).super_node((0, 0)), None);
+    }
+
+    /// `OverrideSuperEntrancePlace` (0x00A4A8E0) keeps each sixteenth's low four bits (0x00A4A9D8): a cell off its super block
+    /// wraps round it, no clamp to the edge.
+    #[test]
+    fn override_super_entrance_place_masks_the_sixteenths() {
+        /// Fixture: the strip's second-level blocks.
+        const BLOCKS: i32 = 4;
+        /// Fixture: the second level's block 1, spanning columns 8..16 and rows 0..8: a sixteenth is half a cell.
+        const BLOCK: u32 = 1;
+        /// Fixture: a cell inside it, kept where it is.
+        const INSIDE: (i32, i32) = (3, 12);
+        /// Fixture: column 16, 16 sixteenths in: the nibble wraps to 0, the block's left edge (column 8).
+        const PAST: (i32, i32) = (3, 16);
+        /// Fixture: where [`PAST`] is placed.
+        const PAST_PLACE: (i32, i32) = (3, 8);
+        /// Fixture: column 7, two sixteenths left of it: -2 & 0xF = 14, column 15.
+        const BEFORE: (i32, i32) = (3, 7);
+        /// Fixture: where [`BEFORE`] is placed.
+        const BEFORE_PLACE: (i32, i32) = (3, 15);
+        let g = strip(BLOCKS);
+        assert_eq!(g.super_place(BLOCK, INSIDE), INSIDE);
+        assert_eq!(g.super_place(BLOCK, PAST), PAST_PLACE);
+        assert_eq!(g.super_place(BLOCK, BEFORE), BEFORE_PLACE);
+    }
+
+    /// FindChildEntrance 0x00A4A080: the right two candidates are dropped when the first level's columns are odd and the
+    /// GOAL's block is in the last column (0x00A4A0D6, 0x00A4A0E9), whichever column the super node is in.
+    #[test]
+    fn find_child_entrance_tests_the_goals_column_for_the_right_candidates() {
+        let mut g = make(vec![0u8; 100], 10);
+        let entrance = |parent: i32| Entrance {
+            column: 5,
+            row: 1,
+            edges: Vec::new(),
+            parent,
+        };
+        // Three columns by two rows of first-level blocks; only block 1, the top right child of super node 0, has an
+        // entrance under it. Super columns: (3 + 1) / 2 = 2.
+        let mut first: Vec<Vec<Entrance>> = vec![Vec::new(); 6];
+        first[1] = vec![entrance(0)];
+        g.levels = Arc::new(vec![
+            GridLevel {
+                block_cells: 4,
+                columns: 3,
+                rows: 2,
+                blocks: first,
+            },
+            GridLevel {
+                block_cells: 8,
+                columns: 2,
+                rows: 1,
+                blocks: vec![vec![entrance(-1)]; 2],
+            },
+        ]);
+        // A goal block off the last column: all four are tried, block 1 is found.
+        assert_eq!(g.find_child_entrance((0, 0), 0), Some((1, 0)));
+        // A goal block in the last column (2 % 3 == 3 - 1): only the left two, which have none.
+        assert_eq!(g.find_child_entrance((0, 0), 2), None);
+        assert_eq!(g.find_child_entrance((0, 0), 5), None);
+        // The super node in the last column (1): its children, base 2, are blocks 2, 5, then 3 and 6 (the raw index
+        // wraps onto the next row, and block 6 is off the grid, with none).
+        assert_eq!(g.find_child_entrance((1, 0), 0), None);
+    }
+
+    fn block_at(g: &WalkGrid, column: i32, row: i32) -> u32 {
+        (column + g.levels[0].columns * row) as u32
+    }
+
+    #[test]
+    fn the_second_level_is_searched_first_and_a_long_route_confines_the_first_to_its_corridor() {
+        let (start, goal) = ((1, 1), (1, 8 * 8 - 3));
+        let g = strip(8);
+        // The super route: one node a second-level block, the upper entrances (the lower has no way across).
+        let (a, b) = (
+            g.super_node((0, 0)).unwrap(),
+            g.super_node((block_at(&g, 15, 0), 0)).unwrap(),
+        );
+        let route = g
+            .super_route(a, b, start, goal, Mover::default())
+            .expect("a super route");
+        assert_eq!(route.len(), 8);
+        assert!(route.iter().all(|&(_, e)| e == 0));
+        // Eight nodes are over five: the first level keeps to the upper chain though the lower costs it less.
+        let Coarse::Route(cells) = g.coarse_route(start, goal) else {
+            panic!("a route");
+        };
+        assert_eq!(cells.len(), 16);
+        assert!(cells.iter().all(|c| c.0 < 4), "{cells:?}");
+        let mut one = g.clone();
+        Arc::make_mut(&mut one.levels).truncate(1);
+        let Coarse::Route(free) = one.coarse_route(start, goal) else {
+            panic!("a route");
+        };
+        assert!(free.iter().any(|c| c.0 >= 4), "{free:?}");
+    }
+
+    /// A long walk is answered in pieces: RequestPath answers 3 with the path object as each call left it (the move update
+    /// walks it, 0x007A935F), so the walker has the first leg's committed cells alone on the first leg's call, and the
+    /// later legs (0x00A4D1F0, one a call, 0x00A4E1B0) lengthen it until it reaches the goal (the vanilla wolf's 6-point,
+    /// 8.3 m path that grew to 18 points over half a second, #429). `points_at` is the path a walker has after n calls.
+    /// The traced vanilla walk of #429 (a brought wolf standing while its request answers 4 for several updates): a search
+    /// that needs several RequestPath calls (0x0073EA80, one an update) answers 4 on each of its setup's calls (the second
+    /// level's A*, then the first level's, 0x00A4D8E0) and gives the walker nothing to walk until its first leg's stretch,
+    /// a part of the way only, which the later calls lengthen.
+    #[test]
+    fn a_search_that_needs_several_calls_answers_4_on_each_until_its_first_stretch() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * 8 - 3).xy());
+        let mut search = None;
+        let mut call = || {
+            g.request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| false,
+                None,
+                None,
+                &mut Randoms::default(),
+            )
+            .answer
+        };
+        let (first, second, third) = (call(), call(), call());
+        assert_eq!(
+            (first, second),
+            (Answer::Searching, Answer::Searching),
+            "the setup's two calls"
+        );
+        let Answer::Path { points, done: false } = third else {
+            panic!("the first leg's stretch: {third:?}");
+        };
+        assert!(
+            points.len() >= 2 && points.last().unwrap().xy().distance(b) > 4.0,
+            "{points:?}"
+        );
+        assert!(
+            matches!(call(), Answer::Path { done: false, .. }),
+            "the later calls go on with it"
+        );
+    }
+
+    /// `IsSmoothingDone` (0x00A4C4A0) answers false for a path not yet done (the search's byte +1 clear, 0x00A4C4A6 JZ
+    /// 0x00A4C50A) before it reads the far-goal byte: a long walk with the byte set every call still answers its first
+    /// stretches as not done.
+    #[test]
+    fn a_path_not_yet_done_is_not_settled_by_the_far_goal_byte() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * 8 - 3).xy());
+        let mut search = None;
+        let mut call = || {
+            g.request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| true,
+                None,
+                None,
+                &mut Randoms::default(),
+            )
+            .answer
+        };
+        let (first, second, third) = (call(), call(), call());
+        assert_eq!((first, second), (Answer::Searching, Answer::Searching));
+        assert!(
+            matches!(third, Answer::Path { done: false, .. }),
+            "the first leg's stretch is not done: {third:?}"
+        );
+        let fourth = call();
+        assert!(
+            matches!(fourth, Answer::Path { done: false, .. }),
+            "nor the next: {fourth:?}"
+        );
+    }
+
+    /// `MovementPath::Step` (0x00A62640) stores the far-goal byte afresh before each driver call (0x00A6265D-0x00A62666):
+    /// a done path its walker has not walked is not settled while the byte is clear, and the first call that finds it set
+    /// answers the path done.
+    #[test]
+    fn movement_path_step_takes_the_far_goal_byte_afresh_on_each_call() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * 8 - 3).xy());
+        let far = std::cell::Cell::new(false);
+        let mut search = None;
+        let mut rng = Randoms::default();
+        let mut call = || {
+            g.request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| far.get(),
+                None,
+                None,
+                &mut rng,
+            )
+            .answer
+        };
+        // The walker stays at its start: with the byte clear the path is never settled, however long the search runs.
+        for n in 0..300 {
+            let answer = call();
+            assert!(
+                matches!(answer, Answer::Searching | Answer::Path { done: false, .. }),
+                "call {n} with the byte clear: {answer:?}"
+            );
+        }
+        far.set(true);
+        let answer = call();
+        assert!(
+            matches!(answer, Answer::Path { done: true, .. }),
+            "the byte set on this call settles it: {answer:?}"
+        );
+    }
+
+    /// `MovementPath::Step` (0x00A62640) answers World::Step's answer as it is (0x00A626D7 to RET): the setup's 4s are
+    /// RequestPath's 4s, and a slice's path is the search's points as the slice left them.
+    #[test]
+    fn movement_path_step_answers_the_drivers_slice_unchanged() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * 8 - 3).xy());
+        let mut search = None;
+        let mut rng = Randoms::default();
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            let answer = g
+                .request(
+                    &mut search,
+                    a,
+                    b,
+                    Mover::default(),
+                    Some(0),
+                    &|_| false,
+                    None,
+                    None,
+                    &mut rng,
+                )
+                .answer;
+            answers.push(answer);
+        }
+        assert_eq!((&answers[0], &answers[1]), (&Answer::Searching, &Answer::Searching));
+        let Answer::Path { points, done: false } = &answers[2] else {
+            panic!("the first leg's slice: {:?}", answers[2]);
+        };
+        let kept = &search.as_ref().expect("the search").driver.smoother.points;
+        assert_eq!(points, kept, "the slice's points, as the search keeps them");
+    }
+
+    #[test]
+    fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
+        let (start, goal) = ((1, 1), (1, 8 * 8 - 3));
+        let g = strip(8);
+        let (a, b) = (g.centre(start.0, start.1).xy(), g.centre(goal.0, goal.1).xy());
+        let route = g.find_route(a, b, Mover::default()).expect("a route");
+        assert!(
+            route.trace.len() > 1,
+            "{:?}",
+            route.trace.iter().map(|t| t.0).collect::<Vec<_>>()
+        );
+        // The first answer, on the first leg's call, is a stretch of the way only.
+        let first = route.points_at(route.call);
+        assert!(first.len() >= 2 && first.len() < route.points.len());
+        assert!(first.last().unwrap().xy().distance(b) > 4.0, "{first:?}");
+        // Before that call there is no path made yet; at the search's end the path is the whole.
+        assert!(route.trace[0].0 == route.call);
+        let last_call = route.trace.last().unwrap().0;
+        assert_eq!(route.points_at(last_call), &route.points[..]);
+        assert!(route.points.last().unwrap().xy().distance(b) < 0.6);
+        // It only lengthens toward the goal: each later path ends no farther from the goal than the first did.
+        let from_goal = |p: &[Vec3]| p.last().unwrap().xy().distance(b);
+        let mut ends: Vec<f32> = route.trace.iter().map(|(_, p)| from_goal(p)).collect();
+        ends.dedup();
+        assert!(ends.first() > ends.last());
+    }
+
+    #[test]
+    fn a_super_route_of_five_nodes_or_fewer_confines_nothing() {
+        let (start, goal) = ((1, 1), (1, 4 * 8 - 3));
+        let g = strip(4);
+        let Coarse::Route(cells) = g.coarse_route(start, goal) else {
+            panic!("a route");
+        };
+        assert!(cells.iter().any(|c| c.0 >= 4), "{cells:?}");
+    }
+
+    #[test]
+    fn a_super_route_of_26_nodes_or_more_is_planned_to_its_middle_and_asked_again_there() {
+        let n = 30;
+        let (start, goal) = ((1, 1), (1, 8 * n - 3));
+        let g = strip(n);
+        // The engine's route is goal-first, so its index 15 of 30 is the 15th from the goal: second-level block 14, whose
+        // first-level entrance is the top left child's (block 28 of the upper row).
+        let Coarse::Midway(cells) = g.coarse_route(start, goal) else {
+            panic!("a plan to the middle");
+        };
+        assert_eq!(cells.last(), Some(&(1, 4 * 28 + 2)));
+        assert_eq!(g.find_child_entrance((14, 0), 0), Some((block_at(&g, 28, 0), 0)));
+        assert_eq!(g.find_child_entrance((14, 1), 0), Some((block_at(&g, 28, 1), 0)));
+        // The search asks again from there and gets to the goal.
+        let found = g.search_route(start, goal, Mover::default()).expect("a search");
+        assert!(found.complete && found.barred.is_none());
+        assert_eq!(found.cells.last(), Some(&goal));
+        assert!(found.cells.contains(&(1, 4 * 28 + 2)));
+        // 25 nodes are planned whole.
+        let g = strip(25);
+        assert!(matches!(g.coarse_route((1, 1), (1, 8 * 25 - 3)), Coarse::Route(_)));
+    }
+
+    /// The direction code of a step as the engine stores it (0x00A552E0), and the cells of a path where it changes.
+    fn turns(path: &[(i32, i32)]) -> usize {
+        let steps: Vec<(i32, i32)> = path.windows(2).map(|w| (w[1].0 - w[0].0, w[1].1 - w[0].1)).collect();
+        steps.windows(2).filter(|w| w[0] != w[1]).count()
+    }
+
+    #[test]
+    fn a_wide_mover_pays_the_coarse_penalty_for_a_blocked_neighbour_of_an_entrance_a_narrow_one_does_not() {
+        // A door leaf's cell (kind 8) beside the entrance cell (12, 12), as on Ishal's first floor.
+        let mut g = make(vec![0u8; 625], 25);
+        g.set_kind(12, 13, 8);
+        let (narrow, wide) = (
+            // A stamp radius of 0.6 x PersonalSpace at the cell's size: PersonalSpace 0.5 / 0.6.
+            Mover {
+                size: g.cell / 0.6,
+                class: 0,
+                budget: None,
+            },
+            Mover {
+                size: g.cell / 0.6 + 0.1,
+                class: 0,
+                budget: None,
+            },
+        );
+        // Wide is 0.6 x PersonalSpace over the cell (MovementController::Step 0x00A62640): the cell's own size is not.
+        assert!(!narrow.is_wide(g.cell) && wide.is_wide(g.cell));
+        /// Fixture: the penalty's side.
+        const SIDE: f32 = 20.0;
+        /// Fixture: no penalty.
+        const NONE: f32 = 0.0;
+        /// Fixture: the entrance cell.
+        const ENTRANCE: (i32, i32) = (12, 12);
+        /// Fixture: a cell beside the entrance.
+        const NEXT_TO: (i32, i32) = (12, 13);
+        /// Fixture: a cell far from any blocked one.
+        const FAR: (i32, i32) = (5, 5);
+
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, narrow, true), NONE);
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, true), SIDE);
+        // The entrance cell itself kind 8 costs both; a cell with no blocked neighbour costs neither.
+        assert_eq!(g.coarse_penalty(NEXT_TO, SIDE, narrow, true), SIDE);
+        assert_eq!(g.coarse_penalty(FAR, SIDE, wide, true), NONE);
+        // The neighbour term and the cell's own are one charge, not two.
+        g.set_kind(12, 12, 8);
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, true), SIDE);
+        // The second level's cost (0x00A45670) has no neighbour scan: a wide mover beside a kind 8 cell pays nothing for it.
+        g.set_kind(12, 12, 0);
+        assert_eq!(g.coarse_penalty(ENTRANCE, SIDE, wide, false), NONE);
+    }
+
+    #[test]
+    fn a_change_of_direction_costs_a_step_so_the_fine_path_runs_straight_then_diagonal() {
+        // Open ground: from (0, 0) to (6, 12) every mix of six diagonal steps and six straight ones costs the same
+        // 15; with a charge of 1.0 for each turn (0x00A5534D) the cheapest has one turn, as a zigzag has eleven.
+        let g = make(vec![0u8; 20 * 20], 20);
+        let path = g.search((0, 0), (6, 12), Mover::default()).expect("a path");
+        assert_eq!(path.len(), 13);
+        assert_eq!(turns(&path), 1, "{path:?}");
+        // Without the charge a cell's step cost is the step alone: the retry after a failed leg (penalties off).
+        let mut stamped = make(vec![0u8; 100], 10);
+        stamped.set_kind(5, 4, 6);
+        assert!(stamped.step_cost((5, 4), false, Mover::default(), true, (0, 0)) > 1.0);
+        assert_eq!(stamped.step_cost((5, 4), false, Mover::default(), false, (0, 0)), 1.0);
+        assert_eq!(stamped.step_cost((5, 4), true, Mover::default(), false, (0, 0)), 1.5);
+    }
+
+    #[test]
+    fn a_sharp_turn_at_a_legs_end_commits_half_the_run_in_the_end_block_and_an_obtuse_one_a_quarter() {
+        let g = row_of_blocks();
+        // A leg along row 2 from column 0 to the entrance (2, 7), the first cells of block 1 (columns 5 to 9) at its end.
+        let path: Vec<(i32, i32)> = (0..=7).map(|c| (2, c)).collect();
+        // Straight on: the rays out of the end are opposite (squared difference 4, not under 1.0), so IsGentleTurn is 0 and
+        // the corner is cut, but the angle there is obtuse and the halved run is halved again to 0.
+        assert!(corner_is_sharp((2, 0), (2, 7), (2, 12)));
+        assert!(corner_is_obtuse((2, 0), (2, 7), (2, 12)));
+        assert_eq!(g.corner_cut(&path, (2, 12)), 0);
+        // Back on itself (rays 0 degrees apart, a hairpin): gentle, nothing cut (0x00A4C140 returns 1).
+        assert!(!corner_is_sharp((2, 0), (2, 7), (2, 3)));
+        assert_eq!(g.corner_cut(&path, (2, 3)), 0);
+        // Rays 59 degrees apart are gentle, 61 are not: the squared difference 2 - 2 cos(a) crosses 1.0 at 60.
+        assert!(!corner_is_sharp((0, -1000), (0, 0), (857, -515)));
+        assert!(corner_is_sharp((0, -1000), (0, 0), (875, -485)));
+        // A zero ray is (1, 0), the x axis (Vector3::Normalized's floor): with `p1 == p2` and `p3` along +x the rays are
+        // equal, gentle; with `p3` along -x they are opposite, sharp.
+        assert!(!corner_is_sharp((5, 5), (5, 5), (5, 9)));
+        assert!(corner_is_sharp((5, 5), (5, 5), (5, 1)));
+        // Down at the entrance: sharp, the run of block 1's cells before the end is 2 (columns 6 and 5), half of it 1.
+        assert!(corner_is_sharp((2, 0), (2, 7), (12, 7)));
+        assert!(!corner_is_obtuse((2, 0), (2, 7), (12, 7)));
+        assert_eq!(g.corner_cut(&path, (12, 7)), 1);
+        // Down and on to the right: the angle at the entrance is obtuse as well, the half is halved: 0 of 1.
+        assert!(corner_is_sharp((2, 0), (2, 7), (12, 9)));
+        assert!(corner_is_obtuse((2, 0), (2, 7), (12, 9)));
+        assert_eq!(g.corner_cut(&path, (12, 9)), 0);
+        // A longer run: from column 0 to 9 along row 2 into block 1, 4 cells at the end before the end cell: half is 2.
+        let long: Vec<(i32, i32)> = (0..=9).map(|c| (2, c)).collect();
+        assert_eq!(g.corner_cut(&long, (12, 9)), 2);
+    }
+
+    #[test]
+    fn the_coarse_search_weighs_its_estimate_and_so_can_miss_the_cheapest_route() {
+        // S to G through A costs 11, through B 11.5. Unweighted A goes first (f 11 against 11.5) and the route is through
+        // it; at 1.2 B does (12.5 against 13), and G, found through B at 11.5, comes out before A.
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| match n {
+                n if n == s => vec![a, b],
+                _ => vec![g],
+            },
+            |x, y| match (x, y) {
+                (x, y) if x == s && y == a => 1.0,
+                (x, y) if x == s && y == b => 6.5,
+                (x, _) if x == a => 10.0,
+                _ => 5.0,
+            },
+            |n| match n {
+                n if n == a => 10.0,
+                n if n == b => 5.0,
+                _ => 0.0,
+            },
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, b, g]));
+    }
+}

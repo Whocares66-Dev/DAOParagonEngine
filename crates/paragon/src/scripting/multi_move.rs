@@ -172,17 +172,12 @@ impl Host<'_, '_> {
                         if decides_run_or_walk(false, self.body.walker.motion) {
                             let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
                             let flag = command.is_some_and(run_flag);
-                            let (start, goal) = (points[0].core(), goal.core());
-                            self.body.walker.running = runs(
-                                flag,
-                                fighting(&self.world.0, self.object),
-                                start,
-                                goal,
-                                &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-                            );
+                            let (start, goal) = (points[0], goal.core());
+                            self.body.walker.running =
+                                runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
                         }
                         slot.next = paragon_core::movement::grown_path_next(slot.next, points.len());
-                        slot.path = points;
+                        slot.path = points.glam();
                     }
                 }
                 // 1 clears flag 4; 2, 3 and 7 walk with it set, the later calls making the path longer.
@@ -196,14 +191,9 @@ impl Host<'_, '_> {
                         let flag = command.is_some_and(run_flag);
                         // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
                         // `RequestPath` 0x0073EA80), the goal the search's.
-                        let (start, goal) = (points[0].core(), goal.core());
-                        self.body.walker.running = runs(
-                            flag,
-                            fighting(&self.world.0, self.object),
-                            start,
-                            goal,
-                            &points.iter().map(|p| p.core()).collect::<Vec<_>>(),
-                        );
+                        let (start, goal) = (points[0], goal.core());
+                        self.body.walker.running =
+                            runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
                     }
                     if self.body.walker.motion != crate::movement::transition::Motion::Moving {
                         self.body
@@ -211,7 +201,7 @@ impl Host<'_, '_> {
                             .begin_move(self.body.walker, self.body.player, self.body.transitions);
                     }
                     slot.next = 1.min(points.len());
-                    slot.path = points;
+                    slot.path = points.glam();
                 }
             }
         }

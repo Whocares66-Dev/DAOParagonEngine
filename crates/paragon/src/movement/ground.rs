@@ -1766,12 +1766,12 @@ mod tests {
             at = walk_to(&ground, at, next, None);
         }
         assert!((at[2] - 15.8).abs() < 0.5, "the ray ended at {at:?}");
-        let grid = crate::movement::walkgrid::WalkGrid::read(&install.read("ost000a.arl").expect("arl")).expect("grid");
+        let grid = crate::movement::walkgrid::read(&install.read("ost000a.arl").expect("arl")).expect("grid");
         let path = grid
             .find_path(
-                Vec2::from_array(start),
-                Vec2::from_array(end),
-                Some(&ground),
+                Vec2::from_array(start).core(),
+                Vec2::from_array(end).core(),
+                Some(&crate::movement::walkgrid::SceneOf(Some(&ground))),
                 &mut paragon_core::random::Randoms::default(),
             )
             .expect("a path up the ramp");
@@ -1887,7 +1887,7 @@ mod tests {
             return;
         };
         let ground = crate::test_support::shared_ground("lak303d").expect("scene");
-        let grid = crate::movement::walkgrid::WalkGrid::read(&install.read("lak303d.arl").expect("arl")).expect("grid");
+        let grid = crate::movement::walkgrid::read(&install.read("lak303d.arl").expect("arl")).expect("grid");
         let start = Vec3::new(4.017, 3.053, 0.528);
         for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
             let end = start + Vec3::new(dx, dy, 0.0);

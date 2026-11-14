@@ -151,14 +151,14 @@ pub fn safe_spot_of(
     // GetSafeLocation with 0).
     match toward {
         Some(dir) => {
-            let centre = Vec2::new(at[0], at[1]);
+            let centre = Vec2::new(at[0], at[1]).core();
             let ground = crate::movement::ground::current();
             let [_, _, given_z] = at;
-            let ray = |p: Vec2| {
+            let ray = |p: paragon_core::math::Vec2| {
                 let z = if p == centre { given_z } else { grid.grid_height_at(p) }; // CALL 0x0073E9C5
                 ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
             };
-            let found = grid.nearest_free_with(centre, dir, max_radius, mover, &ray)?;
+            let found = grid.nearest_free_with(centre, dir.core(), max_radius, mover, &ray)?;
             let seed = if found == centre {
                 given_z
             } else {
@@ -195,11 +195,11 @@ pub fn get_safe_location(
     reachable: bool,
     probe: &paragon_core::SafeProbe,
 ) -> SafeSearch {
-    let centre = Vec2::new(at[0], at[1]);
+    let centre = Vec2::new(at[0], at[1]).core();
     let ground = crate::movement::ground::current();
     let [x, y, given_z] = at;
     let snapped = ground.as_ref().map_or(given_z, |g| g.height(at));
-    let ray = |p: Vec2| {
+    let ray = |p: paragon_core::math::Vec2| {
         let z = if p == centre { snapped } else { grid.grid_height_at(p) }; // CALL 0x0073E5CC
         ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
     };
@@ -222,17 +222,17 @@ pub fn get_safe_location(
     // The reachable flag's line from the point as given (GetSafeLocation's `at`, 0x0073E5A0..0x0073E5A8) to each candidate on the
     // ground (0x0073E575), `IsSegmentClearExceptMover` 0x0067CFA0 with its creatures-excluded flag (the push at 0x0073E59D).
     let scene = crate::movement::ground::sight();
-    let reach = |p: Vec2| {
+    let reach = |p: paragon_core::math::Vec2| {
         scene
             .as_ref()
             .is_none_or(|g| g.segment_clear_except_creatures([x, y, given_z], [p.x, p.y, grid.grid_height_at(p)])) // CALL 0x0073E575
     };
-    let reach: Option<&dyn Fn(Vec2) -> bool> = reachable.then_some(&reach);
+    let reach: Option<&dyn Fn(paragon_core::math::Vec2) -> bool> = reachable.then_some(&reach);
     match grid.get_safe_location_with(centre, 0.0, max_radius, stamp_radius, reach, &ray) {
         Some(found) => {
             let seed = grid.grid_height_at(found); // CALL 0x0073E675
             let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
-            SafeSearch::Found(Vec3::new(found.x, found.y, z).core())
+            SafeSearch::Found(found.extend(z))
         }
         None => SafeSearch::Nothing,
     }
@@ -243,7 +243,11 @@ pub fn get_safe_location(
 /// alone decides: it passes when nothing is hit, or the closest is the mover's own controller (flag 0x10 and the mover's id,
 /// 0x0067D0C9); the creatures' controllers, the mover's own among them, are tested here as capsules in the scene's order
 /// (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's).
-fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_core::SafeProbe, at: [f32; 3]) -> bool {
+pub(crate) fn ray_clear(
+    ground: Option<&crate::movement::ground::Ground>,
+    probe: &paragon_core::SafeProbe,
+    at: [f32; 3],
+) -> bool {
     const LIFT: f32 = paragon_core::RAY_LIFT;
     let s = probe.half;
     let from = [at[0] - s, at[1] - s, at[2] + LIFT];
@@ -271,19 +275,10 @@ fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_c
 /// spot with the path's radius 0.5 halved ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the
 /// level and the probe's controllers.
 pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::SafeProbe) -> bool {
-    is_location_safe_in(crate::movement::ground::current().as_ref(), grid, at, probe)
-}
-
-/// [`is_location_safe`] over the scene given, for RequestPath's end repairs, which are handed the scene they search in.
-pub(crate) fn is_location_safe_in(
-    ground: Option<&crate::movement::ground::Ground>,
-    grid: &WalkGrid,
-    at: [f32; 3],
-    probe: &paragon_core::SafeProbe,
-) -> bool {
-    // IsFree at the half radius, then the one ray.
-    let free = grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false); // 0x0073DE94 -> 0x00A62A90
-    free && ray_clear(ground, probe, at) // 0x0073DF06 -> 0x0067CFA0
+    // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06, [`ray_clear`]).
+    let ground = crate::movement::ground::current();
+    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
+    grid.is_location_safe_in(Some(&scene), paragon_core::math::Vec3::from_array(at), probe)
 }
 
 /// The overlay of walkable cells.
@@ -339,7 +334,7 @@ pub fn read_grid(
     let grid = match install
         .0
         .read(&format!("{}.arl", level.0))
-        .and_then(|b| WalkGrid::read(&b))
+        .and_then(|b| crate::movement::walkgrid::read(&b))
     {
         Ok(grid) => grid,
         Err(e) => {
@@ -386,16 +381,17 @@ pub fn read_grid(
         .unwrap_or_default();
     if let [x1, y1, x2, y2] = ends[..] {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
+        let ground = crate::movement::ground::current();
         match grid.find_path(
-            from,
-            to,
-            crate::movement::ground::current().as_ref(),
+            from.core(),
+            to.core(),
+            Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
             &mut paragon_core::random::Randoms::default(),
         ) {
             Some(path) => {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route {from:?} to {to:?}: {} waypoints, {length:.1} m", path.len());
-                route.path = path;
+                route.path = path.glam();
             }
             None => warn!("no route {from:?} to {to:?}"),
         }
@@ -412,7 +408,7 @@ fn overlay_mesh(grid: &WalkGrid) -> Mesh {
             if !grid.walkable(row, column) {
                 continue;
             }
-            let c = grid.centre(row, column) + Vec3::Z * 0.04;
+            let c = grid.centre(row, column).glam() + Vec3::Z * 0.04;
             let first = positions.len() as u32;
             for (dx, dy) in [(-half, -half), (half, -half), (half, half), (-half, half)] {
                 positions.push(bevy_space(c + Vec3::new(dx, dy, 0.0)).to_array());
@@ -501,16 +497,17 @@ pub(crate) fn click_route(
             route.start = None;
             return;
         }
+        let ground = crate::movement::ground::current();
         match grid.0.find_path(
-            at.translation.truncate(),
-            hit,
-            crate::movement::ground::current().as_ref(),
+            at.translation.truncate().core(),
+            hit.core(),
+            Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
             &mut world.0.random,
         ) {
             Some(path) => {
-                route.path = path.clone();
+                route.path = path.clone().glam();
                 route.start = None;
-                walker.path = path;
+                walker.path = path.glam();
                 walker.next = 1;
             }
             None => info!("no route to {hit:?}"),
@@ -524,15 +521,17 @@ pub(crate) fn click_route(
             info!("route from {hit:?}");
         }
         Some(start) => match grid.0.find_path(
-            start,
-            hit,
-            crate::movement::ground::current().as_ref(),
+            start.core(),
+            hit.core(),
+            Some(&crate::movement::walkgrid::SceneOf(
+                crate::movement::ground::current().as_ref(),
+            )),
             &mut world.0.random,
         ) {
             Some(path) => {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route to {hit:?}: {} waypoints, {length:.1} m", path.len());
-                route.path = path;
+                route.path = path.glam();
             }
             None => info!("no route to {hit:?}"),
         },
@@ -1595,7 +1594,7 @@ fn walk(
             // A walker outside the script world (a level shown alone) takes the ray.
             (Some(g), None) => next.extend(g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y])),
             (None, _) => {
-                let (row, column) = grid.0.cell_of(next);
+                let (row, column) = grid.0.cell_of(next.core());
                 next.extend(grid.0.height(row, column))
             }
         };
@@ -2050,5 +2049,40 @@ mod clear_transition_tests {
         assert_eq!(clear(Some(held()), motion(Some(OTHER_ROW))), (true, false));
         assert_eq!(clear(Some(held()), motion(None)), (true, false));
         assert_eq!(clear(None, motion(Some(HELD_ROW))), (true, false));
+    }
+}
+
+#[cfg(test)]
+mod safe_location_tests {
+    use super::*;
+
+    /// `GetSafeLocation` 0x0073E370 as GETSAFELOCATION asks it: a safe point is the answer as it stands (0x0073E3E5), a blocked
+    /// one gets the first safe ring point, and when none is within reach, nothing (the rings end 0x0073E750).
+    #[test]
+    fn get_safe_location_answers_the_point_a_ring_point_or_nothing() {
+        let probe = paragon_core::SafeProbe {
+            half: 0.5,
+            ..Default::default()
+        };
+        let mut g = crate::movement::walkgrid::tests::test_grid(vec![0u8; 400], 20);
+        let at = g.centre(10, 10);
+        // Not reachable: the grid's sight from the point would cross the box to any candidate.
+        let search = |g: &WalkGrid, reach: f32| get_safe_location(g, at.to_array(), reach, 0.5, false, &probe);
+        // The point itself; its z is the ground's, which another test's level may be giving, so the plane alone is compared.
+        let SafeSearch::Found(own) = search(&g, 20.0) else {
+            panic!("a safe point is found");
+        };
+        assert_eq!((own.x, own.y), (at.x, at.y));
+        for r in 8..=12 {
+            for c in 8..=12 {
+                g.set_kind(r, c, 8);
+            }
+        }
+        let SafeSearch::Found(spot) = search(&g, 20.0) else {
+            panic!("free ground lies past the box");
+        };
+        assert!(g.is_free(spot.xy(), 0.5));
+        assert_ne!((spot.x, spot.y), (at.x, at.y));
+        assert_eq!(search(&g, 1.0), SafeSearch::Nothing);
     }
 }

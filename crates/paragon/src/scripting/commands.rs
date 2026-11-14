@@ -1547,7 +1547,13 @@ pub(crate) fn carry_out(
                     // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
                     // placeable counter not minded. No grid: nothing stands in the way.
                     grid.as_deref().is_none_or(|g| {
-                        g.0.direct_flagged(Vec2::new(from.x, from.y), Vec2::new(to.x, to.y), mover, true, true)
+                        g.0.direct_flagged(
+                            Vec2::new(from.x, from.y).core(),
+                            Vec2::new(to.x, to.y).core(),
+                            mover,
+                            true,
+                            true,
+                        )
                     })
                 };
                 let skip_walk_test = command.flags.first().copied().unwrap_or(false);
@@ -1660,7 +1666,7 @@ pub(crate) fn carry_out(
                 world.0.complete(object.0, -5);
                 continue;
             };
-            let spot_floor = grid.as_ref().map_or(0.0, |g| g.0.grid_height_at(spot));
+            let spot_floor = grid.as_ref().map_or(0.0, |g| g.0.grid_height_at(spot.core()));
             if paragon_core::approach::in_melee_reach(there.core(), here.core(), spot.extend(spot_floor).core()) {
                 use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
                 world.0.complete(object.0, SUCCESSFUL);
@@ -1790,12 +1796,12 @@ pub(crate) fn carry_out(
                             space,
                             &mut |n| world.0.random_below(n),
                             // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
-                            &|p, strict| grid.is_free_with(p.glam(), space * 0.5, false, strict),
-                            &|p| grid.direct(here, p.glam(), mover),
+                            &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
+                            &|p| grid.direct(here.core(), p, mover),
                         )
                     })?;
                     let goal = goal.glam();
-                    Some(vec![at.translation, goal.extend(g.0.ground(goal))])
+                    Some(vec![at.translation, goal.extend(g.0.ground(goal.core()))])
                 } else {
                     Some(vec![at.translation])
                 }

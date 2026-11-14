@@ -25,7 +25,7 @@
 
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, log_slice, trace_ran, with_functions};
 use crate::scripting::performer::Performer;
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use bevy::ecs::schedule::ScheduleLabel;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
@@ -139,15 +139,15 @@ impl CreatureHost for Host<'_> {
     // near-only there.
     fn ring_clear(&self, centre: paragon_core::math::Vec2, radius: f32) -> bool {
         self.grid
-            .is_some_and(|g| g.0.is_free_with(centre.glam(), radius, false, false))
+            .is_some_and(|g| g.0.is_free_with(centre.glam().core(), radius, false, false))
     }
     fn wedge_clear(&self, wedge: [paragon_core::math::Vec2; 3]) -> bool {
-        self.grid.is_some_and(|g| g.0.triangle_clear(wedge.map(|p| p.glam())))
+        self.grid.is_some_and(|g| g.0.triangle_clear(wedge))
     }
     // `GetCellHeight` (0x00A473A0): the cell the point is in (`RowOfPoint`, `ColumnOfPoint`) and its height (`CellHeight`);
     // 0 where the area has no walk grid (0x00A473EA).
     fn cell_height(&self, at: paragon_core::math::Vec2) -> f32 {
-        self.grid.map_or(0.0, |g| g.0.cell_height(at.glam()))
+        self.grid.map_or(0.0, |g| g.0.cell_height(at.glam().core()))
     }
     fn playing(&self, _id: u32) -> Option<i32> {
         self.playing

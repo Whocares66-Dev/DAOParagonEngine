@@ -7552,11 +7552,11 @@ pub fn spawn_character(
                     .flat_map(|r| (0..grid.columns).map(move |c| (r, c)))
                     .filter(|&(r, c)| grid.walkable(r, c))
                     .min_by_key(|&(r, c)| (r - middle.0).pow(2) + (c - middle.1).pow(2))
-                    .map(|(r, c)| grid.centre(r, c).truncate())
+                    .map(|(r, c)| grid.centre(r, c).xy().glam())
             })
     });
     let Some(start) = start else { return };
-    let (row, column) = grid.cell_of(start);
+    let (row, column) = grid.cell_of(start.core());
     let mut at = start.extend(grid.height(row, column));
     if let Some(ground) = &ground {
         at.z = ground.height(at.to_array());

@@ -81,7 +81,8 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 /// where the area has no walk grid: the circle test answers 0 for an area with none (0x00A46FE0).
 fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
     let g = grid?;
-    g.is_free_with(at, space, true, false).then(|| g.cell_height(at))
+    g.is_free_with(at.core(), space, true, false)
+        .then(|| g.cell_height(at.core()))
 }
 
 /// `CCCreature::MeleeRingSpot` (0x006A8EE0) over the walk grid: `claim` run with the attacker's own creature stamp lifted from

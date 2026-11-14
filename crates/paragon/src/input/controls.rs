@@ -1420,7 +1420,7 @@ mod tests {
     fn can_move_to_adds_the_movers_safe_location_to_the_walkable_byte() {
         let mut bytes = vec![0u8; 100];
         bytes[5 * 10 + 5] = 9;
-        let grid = crate::movement::walkgrid::WalkGrid::test_grid(bytes, 10);
+        let grid = crate::movement::walkgrid::tests::test_grid(bytes, 10);
         let probe = paragon_core::SafeProbe {
             half: 0.35,
             ..Default::default()
