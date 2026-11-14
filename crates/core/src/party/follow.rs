@@ -508,11 +508,15 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         }
         c.ints[0] = run.into();
         // The click's retarget also gives the move sub-action its new start delay, SetInteger(0, delay) (0x006AE030), where the
-        // host reads it ([`MOVE_DELAY`]): a group move's member whose move is not yet under way takes the new delay.
-        if c.ints.len() <= MOVE_DELAY {
-            c.ints.resize(MOVE_DELAY + 1, 0);
+        // host reads it ([`MOVE_DELAY`]): a group move's member whose move is not yet under way takes the new delay. The
+        // follow's writes the sub-action's two vectors and flags 3, 1 and 6, and no int (0x00761042-0x0076109C), so the
+        // delay is kept.
+        if player {
+            if c.ints.len() <= MOVE_DELAY {
+                c.ints.resize(MOVE_DELAY + 1, 0);
+            }
+            c.ints[MOVE_DELAY] = delay_ms;
         }
-        c.ints[MOVE_DELAY] = delay_ms;
         c.set_flag(FLAG_RUN, run);
         c.set_flag(FLAG_PLAYER, player);
         if player {
@@ -707,15 +711,13 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         if leader_perceives(f.world, leader, follower) {
             // `SetCatchUp` first (0x00761031), before the command's tests: a finished move gets its catch-up too.
             set_catch_up(f.world, leader, follower);
-            // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a current
-            // move with no sub-action left (its walk done, waiting for its step's end, `World::finished`) is left alone,
+            // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a move at the
+            // head of the follower's list (`GetCurrentCommandType` 0x0073C600: under way, or queued with none begun) with no
+            // sub-action (its walk done, waiting for its step's end, `World::finished`; or not yet started) is left alone,
             // neither retargeted nor replaced.
-            let finished_move = f.world.finished(follower)
-                && f.world
-                    .get(follower)
-                    .and_then(|o| o.current.as_ref())
-                    .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
-            if finished_move {
+            let idle_move = doing(f.world, follower).is_some_and(|c| c.kind == MOVE_TO_LOCATION)
+                && f.world.under_way(follower).is_none_or(|c| c.kind != MOVE_TO_LOCATION);
+            if idle_move {
                 continue;
             }
             let at = Location {
@@ -2684,10 +2686,11 @@ mod tests {
         w.add_command(f[0], order.clone());
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::ZERO);
-        // A script's move is retargeted.
+        // A script's move under way is retargeted.
         let (mut w, f) = party(1, far);
         order.set_flag(FLAG_PLAYER, false);
         w.add_command(f[0], order);
+        w.start_next(f[0]);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]).unwrap().1, Vec3::new(-1.5, -1.0, 0.0));
         // Out of perception and fighting: not jumped either.
@@ -2696,6 +2699,157 @@ mod tests {
         w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// A move to a location, not the player's, to the origin.
+    fn script_move() -> CommandData {
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![0, 0],
+            location: Some(Location::default()),
+            ..CommandData::default()
+        }
+    }
+
+    /// `PartyFollow::Update` (0x00760E05, 0x00760E19): with the controlled creature dead nothing happens, the catch-up reset
+    /// (0x00760E2E) neither.
+    #[test]
+    fn follow_update_0x00760dc0_does_nothing_for_a_dead_leader() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.set_dead_for_test(hero, true);
+        w.party_state.catch_up.insert(f[0], 2.0);
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(w.party_state.catch_up.get(&f[0]), Some(&2.0));
+        assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// `PartyFollow::Update` (0x00760E61-0x00760F53): the active party in order, then the non-party followers, each on the
+    /// slot it counts from the controlled creature, which itself is given nothing.
+    #[test]
+    fn follow_update_0x00760dc0_orders_the_party_then_the_non_party_followers_but_not_the_leader() {
+        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let mouse = w.add(ObjectType::Creature, "mouse", "", area, Vec3::new(0.0, -20.0, 0.0));
+        w.get_mut(hero).unwrap().creature.perceived.push(mouse);
+        w.party_state.non_party.push(mouse);
+        follow_update(&mut commands(&mut w), None);
+        let spot = |s: usize| Vec3::new(WALKING[s].0, WALKING[s].1, 0.0);
+        assert_eq!(goal(&w, f[0]).map(|g| g.1), Some(spot(0)));
+        assert_eq!(goal(&w, f[1]).map(|g| g.1), Some(spot(1)));
+        assert_eq!(goal(&w, mouse).map(|g| g.1), Some(spot(2)));
+        assert_eq!(goal(&w, hero), None);
+    }
+
+    /// `PartyFollow::Update` (0x00760FB5 `CMP EDI, 0xB / JGE`): slot 10 follows, slot 11 and past get nothing.
+    #[test]
+    fn follow_update_0x00760dc0_gives_slot_11_and_past_nothing() {
+        let (mut w, _) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        // The party is the hero and one: the j-th non-party follower's slot is 1 + j.
+        let mice: Vec<u32> = (0..SLOTS)
+            .map(|j| {
+                let m = w.add(
+                    ObjectType::Creature,
+                    &format!("m{j}"),
+                    "",
+                    area,
+                    Vec3::new(0.0, -20.0, 0.0),
+                );
+                w.get_mut(hero).unwrap().creature.perceived.push(m);
+                w.party_state.non_party.push(m);
+                m
+            })
+            .collect();
+        assert_eq!(slot_of(&w, mice[SLOTS - 2], hero), Some(SLOTS - 1));
+        assert_eq!(slot_of(&w, mice[SLOTS - 1], hero), Some(SLOTS));
+        follow_update(&mut commands(&mut w), None);
+        assert_eq!(goal(&w, mice[SLOTS - 2]).map(|g| g.0), Some(MOVE_TO_LOCATION));
+        assert_eq!(goal(&w, mice[SLOTS - 1]), None);
+    }
+
+    /// `PartyFollow::Update` (0x00761004 `FCOMP [0x00ADDC94]`, `TEST AH, 0x41`): a follower exactly 1 m from its slot gets
+    /// nothing; one a little farther is sent.
+    #[test]
+    fn follow_update_0x00760dc0_leaves_a_follower_exactly_1_m_from_its_slot() {
+        let at = |y: f32| {
+            // The leader walks along +y to (0, 20): slot 0 is at (-1.5, -1).
+            let (mut w, f) = party(1, Vec3::new(-1.5, y, 0.0));
+            let hero = w.hero();
+            w.party_state.motion.insert(
+                hero,
+                Motion {
+                    destination: Vec3::new(0.0, 20.0, 0.0),
+                    direction: Vec2::new(0.0, 1.0),
+                },
+            );
+            follow_update(&mut commands(&mut w), None);
+            goal(&w, f[0]).map(|g| g.0)
+        };
+        assert_eq!(at(-1.0 - NEAR), None);
+        assert_eq!(at(-1.0 - NEAR - 0.01), Some(MOVE_TO_LOCATION));
+    }
+
+    /// `PartyFollow::Update` (0x00761055-0x0076109C): a perceived follower's move under way is retargeted in place: the same
+    /// command to the slot, flag 3 (search afresh) and the run set, the player's flag cleared, nothing queued.
+    #[test]
+    fn follow_update_0x00760dc0_retargets_a_move_under_way_in_place() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        w.add_command(f[0], script_move());
+        w.start_next(f[0]);
+        let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
+        follow_update(&mut commands(&mut w), None);
+        let o = w.get(f[0]).unwrap();
+        let c = o.current.as_ref().unwrap();
+        assert_eq!(c.id, id);
+        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
+        assert!(c.flag(FLAG_REGOAL) && c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER));
+        assert!(o.commands.is_empty());
+    }
+
+    /// `PartyFollow::Update` (0x00761042-0x0076109C): the retarget writes vectors and flags, no int: the move's start delay
+    /// is kept.
+    #[test]
+    fn follow_update_0x00760dc0_retarget_keeps_the_moves_start_delay() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let mut walk = script_move();
+        walk.ints = vec![0, 0, 300];
+        w.add_command(f[0], walk);
+        w.start_next(f[0]);
+        follow_update(&mut commands(&mut w), None);
+        let c = w.get(f[0]).unwrap().current.clone().unwrap();
+        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
+        assert_eq!(c.ints[MOVE_DELAY], 300);
+    }
+
+    /// `PartyFollow::Update` (0x00761038-0x0076104F): a move at the head of the follower's list with no sub-action, here one
+    /// queued and not yet begun, is neither retargeted nor replaced.
+    #[test]
+    fn follow_update_0x00760dc0_leaves_a_queued_move_not_yet_begun() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        w.add_command(f[0], script_move());
+        follow_update(&mut commands(&mut w), None);
+        let o = w.get(f[0]).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].location.unwrap().position, Vec3::ZERO);
+    }
+
+    /// `PartyFollow::Update` (0x007610A4-0x007610D0): an idle perceived follower is given a new move to its slot by
+    /// `QueueMoveToLocation`: running, distance 1e-6 (0x00B1CE64), not the player's, the follow's flag 12 set.
+    #[test]
+    fn follow_update_0x00760dc0_queues_a_running_follow_move_for_an_idle_follower() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        follow_update(&mut commands(&mut w), None);
+        let o = w.get(f[0]).unwrap();
+        let c = o.current.as_ref().or(o.commands.front()).unwrap();
+        assert_eq!(c.kind, MOVE_TO_LOCATION);
+        assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
+        assert_eq!(c.floats[0], FOLLOW_MOVE_DISTANCE);
+        assert!(c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER) && c.flag(crate::in_way::FLAG_FOLLOW));
+        assert!(!c.player_issued);
     }
 
     #[test]
