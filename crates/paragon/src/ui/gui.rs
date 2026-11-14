@@ -4577,28 +4577,11 @@ fn screen_message(
                 .push(Invoke::new("popuplayer", "PopupLayer", "ShowDialogBoxFromGame"));
         }
         // `<movie> <function path> <argument>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or
-        // a movie's own call. As HandleMessage_InvokeCallbackMessage (0x0060ED40) runs it: the argument is the rest of the
-        // line trimmed of spaces and tabs (0x004C3310, " \t"), and always passed as one string, empty when there is none
-        // (0x0060EDC1-0x0060EDF8).
+        // a movie's own call, made as HandleMessage_InvokeCallbackMessage (0x0060ED40) makes it (`Invoke::invoke_callback`).
         "InvokeCallback" | "GameModeController.InvokeCallbackMessage" | "InvokeCallbackMessage" => {
             let mut tree = tree.0.lock().unwrap();
-            if let Some((movie, rest)) = args.trim_start().split_once(' ') {
-                let movie = movie
-                    .trim_end_matches(".swf")
-                    .trim_end_matches(".gfx")
-                    .to_ascii_lowercase();
-                let rest = rest.trim_start();
-                let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
-                let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
-                tree.invokes.push(Invoke {
-                    // An argument of only spaces and tabs, where the exe's `substr` throws, is passed empty.
-                    argument: Some(
-                        paragon_core::ec_string::trim(argument, &paragon_core::ec_string::SPACE_AND_TAB)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    ..Invoke::new(&movie, object, method)
-                });
+            if let Some(call) = Invoke::invoke_callback(args) {
+                tree.invokes.push(call);
             }
             if name == "InvokeCallback" {
                 tree.handle_message_dialog_box_closed_message();
