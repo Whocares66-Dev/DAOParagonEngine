@@ -72,8 +72,10 @@ Paragon do what the function does: the whole rule, in idiomatic Rust inside the 
 second copy of state, no parallel path. crates/core is plain Rust without Bevy, and the only crate whose tests are run
 before the work is merged: a rule you write or change that needs no Bevy type, device or file goes there, in its
 subsystem's module, and the app calls it. Code you are not changing is not moved. A new port is named for its exe function
-in snake case, its doc gives the function's name and address, and every number you add is a const whose doc gives the
-exe address holding it. Rust that already does what the function does stays exactly as it is. Write no tests in this
+in snake case and its doc gives the function's name and address. No magic numbers: a number a reader would wonder about
+(a threshold, an epsilon, a flag, a tuning value) is a named const whose doc gives where it comes from (the exe address
+holding it, a table, a file); one whose reason is plain where it stands (a half, a doubling, a turn in degrees) stays a
+number. Rust that already does what the function does stays exactly as it is. Write no tests in this
 stage. Answer `changed` if you changed code, `same` if Paragon already did all of it, or `cannot` with the addresses you
 need in `needs` when the functions' code does not settle something. Also `cannot`, saying what is needed, when the
 port needs native code (native/ or DAOLib: you cannot build it, so declare no extern function that is not there) or a
