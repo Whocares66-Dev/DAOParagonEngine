@@ -2447,6 +2447,81 @@ mod item_tests {
         assert_eq!(item_for_use(&world, other, POULTICE, "", OBJECT_INVALID), None);
     }
 
+    /// Another item like the scene's, tagged `tag` with `ability`, put at the end of the hero's backpack.
+    fn another(world: &mut World, hero: u32, like: u32, tag: &str, ability: i32) -> u32 {
+        let mut data = world.get(like).unwrap().item.clone().unwrap();
+        data.ability = ability;
+        let item = world.add(ObjectType::Item, tag, "item", OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(item).unwrap().item = Some(data);
+        world.get_mut(hero).unwrap().inventory.push(item);
+        item
+    }
+
+    /// 0x006A645A: an empty tag answers the first item of the ability in the backpack's order, whatever its tag.
+    #[test]
+    fn find_ability_item_with_no_tag_answers_the_first_of_the_ability() {
+        let (mut world, hero, first) = scene(1);
+        another(&mut world, hero, first, "second", POULTICE);
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "", false), Some(first));
+    }
+
+    /// 0x006A6463: a tag equal but for case picks its item over an earlier item of the ability.
+    #[test]
+    fn find_ability_item_prefers_the_tag_match_ignoring_case() {
+        let (mut world, hero, first) = scene(1);
+        let tagged = another(&mut world, hero, first, "Second_Pot", POULTICE);
+        assert_eq!(
+            find_ability_item(&world, hero, POULTICE, "SECOND_pot", false),
+            Some(tagged)
+        );
+    }
+
+    /// 0x006A646C-0x006A6473 and 0x006A6489: no tag match, flag clear: the first item of the ability, not a later one.
+    #[test]
+    fn find_ability_item_falls_back_to_the_first_of_the_ability() {
+        let (mut world, hero, first) = scene(1);
+        another(&mut world, hero, first, "second", POULTICE);
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "none", false), Some(first));
+    }
+
+    /// 0x006A6487: no tag match with the flag set answers nothing, though items of the ability are held.
+    #[test]
+    fn find_ability_item_with_the_flag_set_has_no_fallback() {
+        let (mut world, hero, first) = scene(1);
+        another(&mut world, hero, first, "second", POULTICE);
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "none", true), None);
+    }
+
+    /// The early returns (0x006A645A, 0x006A646A) come before the flag's test: an exact match is answered with it set.
+    #[test]
+    fn find_ability_item_with_the_flag_set_still_answers_a_match() {
+        let (mut world, hero, first) = scene(1);
+        let tagged = another(&mut world, hero, first, "second", POULTICE);
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "second", true), Some(tagged));
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "", true), Some(first));
+    }
+
+    /// 0x006A6450: an item of another ability is neither a match nor the fallback, though its tag matches.
+    #[test]
+    fn find_ability_item_skips_items_of_another_ability() {
+        let (mut world, hero, first) = scene(1);
+        world.get_mut(hero).unwrap().inventory.clear();
+        let other = another(&mut world, hero, first, "other", POULTICE + 1);
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "other", false), None);
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "", false), None);
+        assert_eq!(find_ability_item(&world, hero, POULTICE + 1, "", false), Some(other));
+    }
+
+    /// 0x006A6411-0x006A641B: only the inventory's backpack is searched; an equipped item of the ability is not found.
+    #[test]
+    fn find_ability_item_does_not_search_worn_items() {
+        let (mut world, hero, item) = scene(1);
+        let o = world.get_mut(hero).unwrap();
+        o.inventory.clear();
+        o.equipped.insert(crate::items::SLOT_MAIN, item);
+        assert_eq!(find_ability_item(&world, hero, POULTICE, "", false), None);
+    }
+
     /// The builder finds the item (0x00744085, 0x007440BB) and asks CanUseAbility with its tag; no item, no use.
     #[test]
     fn the_builder_finds_the_item_before_can_use_ability() {
