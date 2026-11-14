@@ -3650,8 +3650,8 @@ impl World {
         destroy::deliver(self);
     }
 
-    /// Takes the next event due by now: the front of the time-ordered queue, the first that is due (see `insert_later`
-    /// and `insert_now` for the order of events due together). The
+    /// Takes the next event due by now: the front of the time-ordered queue, where it is due ([`Self::is_front_event_due`];
+    /// see `insert_later` and `insert_now` for the order of events due together). The
     /// objects due to be destroyed go first. While the world is held only those delivered at once are (`held`).
     pub fn next_due(&mut self) -> Option<Queued> {
         self.next_due_to().map(|(_, q)| q)
@@ -3663,14 +3663,7 @@ impl World {
         self.destroy_due();
         self.stack_uses_due();
         loop {
-            let at = self.queue.iter().position(|(_, q, delayed)| {
-                // An area of effect's event 0xB waits there for its own update ([`destroy::take_due`]), handed to no script.
-                q.event.plain != Some(destroy::DESTROY_EVENT)
-                    && q.at <= self.now
-                    && !(self.held && *delayed)
-                    && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
-            });
-            let Some(at) = at else {
+            let Some(at) = self.is_front_event_due() else {
                 self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
                 return None;
             };
@@ -3683,6 +3676,21 @@ impl World {
             self.load_step_pause(Some(queued.event.kind)); // AreaLoadSteps, CALL 0x006C9705
             return Some((to, queued));
         }
+    }
+
+    /// `ClientAIMaster::IsFrontEventDue` (0x006499D0), the server's `AIMaster::EventPending` (0x0064A850) alike: the front
+    /// event, where it is due by now (`CompareTimes` 0x00A35BE0 answering 0 or less, `SETLE` at 0x00649A0D), and none with
+    /// the queue empty (0x006499D4). Only the front is looked at: a due event behind one not yet due waits for it, as in a
+    /// queue a save left out of order ([`World::queue_restored`]). The front is the first event this drain hands on: an area
+    /// of effect's event 0xB waits there for its own update ([`destroy::take_due`]), handed to no script; while the world
+    /// is held the delayed events wait; and the world map's load step holds its kinds.
+    fn is_front_event_due(&self) -> Option<usize> {
+        let front = self.queue.iter().position(|(_, q, delayed)| {
+            q.event.plain != Some(destroy::DESTROY_EVENT)
+                && !(self.held && *delayed)
+                && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
+        })?;
+        (self.queue[front].1.at <= self.now).then_some(front)
     }
 
     /// The `nth` object (from 0) with a tag, as GetObjectByTag (211) finds it in the module's tag
@@ -5044,6 +5052,92 @@ mod tests {
         // Day 1 at 200 ms: behind it.
         w.add_event_delta_time(to, 0, 200, EventData::new(4), None);
         assert_eq!(kinds(&w), [2, 3, 1, 4]);
+    }
+
+    /// The kinds the drain hands on now, in order.
+    fn drained(w: &mut World) -> Vec<i32> {
+        std::iter::from_fn(|| w.next_due()).map(|q| q.event.kind).collect()
+    }
+
+    /// `IsFrontEventDue` (0x006499D0): with the queue empty (+0x50 is 0, 0x006499D4) nothing is due.
+    #[test]
+    fn is_front_event_due_0x006499d0_has_nothing_due_with_the_queue_empty() {
+        let mut w = World::default();
+        w.now = 5.0;
+        assert!(w.next_due().is_none());
+    }
+
+    /// `IsFrontEventDue` (0x006499D0): a front event earlier than now is due (`CompareTimes` -1, `SETLE` at 0x00649A0D).
+    #[test]
+    fn is_front_event_due_0x006499d0_hands_on_a_front_earlier_than_now() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 2.0));
+        w.now = 3.0;
+        assert_eq!(drained(&mut w), [1]);
+        assert!(kinds(&w).is_empty());
+    }
+
+    /// `IsFrontEventDue` (0x006499D0): a front event of now's very time is due (`CompareTimes` 0, `SETLE` at 0x00649A0D).
+    #[test]
+    fn is_front_event_due_0x006499d0_hands_on_a_front_due_exactly_now() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(1), None);
+        w.now = 2.0;
+        assert_eq!(drained(&mut w), [1]);
+    }
+
+    /// `IsFrontEventDue` (0x006499D0): a front event later than now is not due (`CompareTimes` 1, `SETLE` gives 0), and stays.
+    #[test]
+    fn is_front_event_due_0x006499d0_keeps_a_front_later_than_now() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 1.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(1), None);
+        w.now = 1.5;
+        assert!(drained(&mut w).is_empty());
+        assert_eq!(kinds(&w), [1]);
+        w.now = 2.0;
+        assert_eq!(drained(&mut w), [1]);
+    }
+
+    /// `IsFrontEventDue` (0x006499D0) reads the list's front alone (0x006499DF): in a queue a save left out of order, a due
+    /// event behind one not yet due waits with it, and both go once the front is due.
+    #[test]
+    fn is_front_event_due_0x006499d0_looks_at_the_front_alone() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 5.0));
+        w.queue_restored(to, restored(2, 1.0));
+        w.now = 2.0;
+        assert!(drained(&mut w).is_empty(), "the due event behind the front waits");
+        assert_eq!(kinds(&w), [1, 2]);
+        w.now = 5.0;
+        assert_eq!(drained(&mut w), [1, 2]);
+    }
+
+    /// `IsFrontEventDue` (0x006499D0) compares as `CompareTimes` (0x00A35BE0), day first: an event late on day 0 is due early
+    /// on day 1, and one early on day 1 is not due late on day 0.
+    #[test]
+    fn is_front_event_due_0x006499d0_compares_the_day_first() {
+        let mut w = World::default();
+        let to = w.hero();
+        let day = f64::from(DAY_SECONDS);
+        // Day 0, a second before its end.
+        w.now = day - 2.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(1), None);
+        // Day 1 at 100 ms.
+        w.now = day;
+        w.add_event_delta_time(to, 0, 100, EventData::new(2), None);
+        w.now = day - 1.5;
+        assert!(drained(&mut w).is_empty(), "late on day 0, before either");
+        w.now = day + 0.05;
+        assert_eq!(drained(&mut w), [1], "early on day 1, the day before's is due");
+        assert_eq!(kinds(&w), [2]);
+        w.now = day + 0.1;
+        assert_eq!(drained(&mut w), [2]);
     }
 
     /// `HostilityRow::FindGroupIndex` (0x0064B5B0) finds a group its row holds wherever it sits, first, between or last
