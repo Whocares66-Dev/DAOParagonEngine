@@ -486,6 +486,8 @@ pub const MOVE_DELAY: usize = 2;
 /// flag 1, `player` its flag 6.
 pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
     let spot = spot.unoriented();
+    // The move's float 0: the click's own distance (0, `MoveGroupTo`'s FLDZ at 0x00638A73 and 0x00638CBD), the follow's 1e-6.
+    let distance = if player { 0.0 } else { FOLLOW_MOVE_DISTANCE };
     let Some(obj) = f.world.get_mut(o) else { return };
     // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
     // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.
@@ -496,8 +498,7 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         }
         c.ints[0] = run.into();
         // The click's retarget also gives the move sub-action its new start delay, SetInteger(0, delay) (0x006AE030), where the
-        // host reads it ([`MOVE_DELAY`]): a group move's member whose move is not yet under way takes the new delay. (Its
-        // float 0, the distance, has no place in the command here: the new move is queued without one.)
+        // host reads it ([`MOVE_DELAY`]): a group move's member whose move is not yet under way takes the new delay.
         if c.ints.len() <= MOVE_DELAY {
             c.ints.resize(MOVE_DELAY + 1, 0);
         }
@@ -507,6 +508,12 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         if player {
             // The click's retarget makes the command the player's (+0x10 = 1, 0x006ADF95); the follow's leaves it.
             c.player_issued = true;
+            // And its distance, SetFloat(0, distance) (0x006ADFFF): a follow's move the click takes over drops the follow's
+            // 1e-6. (The follow's retarget writes no float, 0x00761042-0x0076109C.)
+            if c.floats.is_empty() {
+                c.floats.push(distance);
+            }
+            c.floats[0] = distance;
         }
         // Both retargets set the sub-action's flag 3 (0x006ADF70, 0x00761042): the move update searches afresh.
         c.set_flag(FLAG_REGOAL, true);
@@ -529,7 +536,7 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
         spot,
         QueuedMove {
             run,
-            distance: if player { 0.0 } else { FOLLOW_MOVE_DISTANCE },
+            distance,
             player,
             delay_ms,
             front: false,
@@ -2754,6 +2761,206 @@ mod tests {
         assert!(!follow.player_issued && !follow.flag(FLAG_PLAYER) && follow.flag(crate::in_way::FLAG_FOLLOW));
         assert!(follow.flag(FLAG_RUN) && !follow.flag(crate::in_way::FLAG_PUSHED));
         assert_eq!(follow.floats.first(), Some(&FOLLOW_MOVE_DISTANCE));
+    }
+
+    /// A follower whose current command is the follow's move to (1, 1): walked, distance 1e-6, start delay 300, not the
+    /// player's, flags 3 and 6 clear. Every event raised so far taken off.
+    fn following(w: &mut World, o: u32) -> u64 {
+        let area = w.get(o).unwrap().area;
+        let mut c = CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![0, 0, 300],
+            floats: vec![FOLLOW_MOVE_DISTANCE],
+            location: Some(Location {
+                area,
+                position: Vec3::new(1.0, 1.0, 0.0),
+                facing: 0.0,
+                orientation: None,
+            }),
+            ..CommandData::default()
+        };
+        c.set_flag(crate::in_way::FLAG_FOLLOW, true);
+        w.add_command(o, c);
+        w.start_next(o);
+        while w.next_due().is_some() {}
+        w.get(o).unwrap().current.as_ref().unwrap().id
+    }
+
+    /// The click's call as `MoveGroupTo` (0x006389F0) makes it: distance 0, playerIssued 1.
+    fn click(w: &mut World, o: u32, spot: Location, run: bool, delay_ms: i32) {
+        issue_move(&mut commands(w), o, spot, run, true, delay_ms);
+    }
+
+    fn current(w: &World, o: u32) -> CommandData {
+        w.get(o).unwrap().current.clone().unwrap()
+    }
+
+    /// 0x006ADF84: a current move to a location is retargeted in place: the same command stays current, nothing is queued,
+    /// and no event is raised (no COMMAND_COMPLETE for it, no PLAYER_COMMAND_ADDED).
+    #[test]
+    fn move_to_location_0x006adf70_retargets_a_current_move_in_place() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let id = following(&mut w, f[0]);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 0);
+        assert_eq!(current(&w, f[0]).id, id);
+        assert_eq!(current(&w, f[0]).kind, MOVE_TO_LOCATION);
+        assert!(queued(&w, f[0]).is_empty());
+        assert!(w.next_due().is_none());
+    }
+
+    /// 0x006AE00C, 0x006AE048: the retargeted move's goal is the new point.
+    #[test]
+    fn move_to_location_0x006adf70_gives_the_move_the_new_point() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 0);
+        assert_eq!(
+            current(&w, f[0]).location.map(|l| l.position),
+            Some(Vec3::new(5.0, 0.0, 0.0))
+        );
+    }
+
+    /// 0x006ADF95: the command is made the player's (+0x10 = 1), though the follow's was not.
+    #[test]
+    fn move_to_location_0x006adf70_makes_the_retargeted_command_the_players() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        assert!(!current(&w, f[0]).player_issued);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, false, 0);
+        assert!(current(&w, f[0]).player_issued);
+    }
+
+    /// 0x006ADFEE: flag 1 takes the run argument, either way.
+    #[test]
+    fn move_to_location_0x006adf70_sets_the_run_flag_to_its_argument() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 0);
+        let c = current(&w, f[0]);
+        assert!(c.flag(FLAG_RUN));
+        assert_eq!(c.ints[0], 1);
+        click(&mut w, f[0], spot, false, 0);
+        let c = current(&w, f[0]);
+        assert!(!c.flag(FLAG_RUN));
+        assert_eq!(c.ints[0], 0);
+    }
+
+    /// 0x006ADFFF: float 0 takes the click's distance, 0, over the follow's 1e-6.
+    #[test]
+    fn move_to_location_0x006adf70_writes_the_distance_over_the_follows() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 0);
+        assert_eq!(current(&w, f[0]).floats.first(), Some(&0.0));
+    }
+
+    /// 0x006AE016: flag 3 is set, so the move searches again, even for the point it already had.
+    #[test]
+    fn move_to_location_0x006adf70_sets_flag_3_even_for_the_same_point() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        let same = current(&w, f[0]).location.unwrap();
+        assert!(!current(&w, f[0]).flag(FLAG_REGOAL));
+        click(&mut w, f[0], same, true, 0);
+        assert!(current(&w, f[0]).flag(FLAG_REGOAL));
+    }
+
+    /// 0x006AE024, 0x006AE057: flag 6 takes playerIssued, 1 from the click, where the follow's move had it clear.
+    #[test]
+    fn move_to_location_0x006adf70_sets_flag_6_to_player_issued() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        assert!(!current(&w, f[0]).flag(FLAG_PLAYER));
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 0);
+        assert!(current(&w, f[0]).flag(FLAG_PLAYER));
+    }
+
+    /// 0x006AE032: the start delay (int 0, [`MOVE_DELAY`] here) is the new one, 300 replaced by 600, or by 0.
+    #[test]
+    fn move_to_location_0x006adf70_replaces_the_start_delay() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 600);
+        assert_eq!(current(&w, f[0]).ints[MOVE_DELAY], 600);
+        click(&mut w, f[0], spot, true, 0);
+        assert_eq!(current(&w, f[0]).ints[MOVE_DELAY], 0);
+    }
+
+    /// 0x006ADF7E, 0x006ADF88, 0x006AE08B: with no current command, or one that is no move to a location, a new move is
+    /// queued at the back with the run, distance 0, flag 6 and the delay, not static, the player's; commands.gda row 20's
+    /// hard clear ends the current non-static command and drops the queued one.
+    #[test]
+    fn move_to_location_0x006adf70_queues_a_new_move_otherwise() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 600);
+        let q = queued(&w, f[0]);
+        assert_eq!(q.len(), 1);
+        let m = &q[0];
+        assert_eq!(m.kind, MOVE_TO_LOCATION);
+        assert_eq!(m.location.map(|l| l.position), Some(Vec3::new(5.0, 0.0, 0.0)));
+        assert!(m.flag(FLAG_RUN) && m.flag(FLAG_PLAYER) && !m.flag(crate::in_way::FLAG_FOLLOW));
+        assert_eq!((m.floats.first(), m.ints[MOVE_DELAY]), (Some(&0.0), 600));
+        assert!(m.player_issued && !m.is_static);
+
+        let wait = CommandData {
+            kind: crate::commands::WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        };
+        let (mut w, f) = party(1, Vec3::ZERO);
+        w.add_command(f[0], wait.clone());
+        w.add_command(f[0], wait);
+        w.start_next(f[0]);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, false, 0);
+        let o = w.get(f[0]).unwrap();
+        assert!(o.current.is_none(), "the wait ended by the hard clear");
+        assert_eq!(
+            queued(&w, f[0]).iter().map(|c| c.kind).collect::<Vec<_>>(),
+            vec![MOVE_TO_LOCATION]
+        );
+    }
+
+    /// 0x006AE075: a queued move is the player's and raises PLAYER_COMMAND_ADDED on the creature; a retarget raises none.
+    #[test]
+    fn move_to_location_0x006adf70_raises_player_command_added_only_when_it_queues() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 0);
+        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
+            .map(|q| (q.event.target, q.event.kind))
+            .collect();
+        assert!(raised.contains(&(f[0], crate::PLAYER_COMMAND_ADDED)));
+        let (mut w, f) = party(1, Vec3::ZERO);
+        following(&mut w, f[0]);
+        let spot = east(&w, f[0]);
+        click(&mut w, f[0], spot, true, 0);
+        assert!(!std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::PLAYER_COMMAND_ADDED));
+    }
+
+    /// `MoveGroupTo` (0x006389F0) calling it: a controlled creature already walking a move has that move retargeted to the
+    /// click's point (0x00638A86), made the player's, its distance 0, not a second move queued.
+    #[test]
+    fn move_to_location_0x006adf70_from_a_group_move_retargets_the_controlled_creatures_move() {
+        let (mut w, _) = party(0, Vec3::ZERO);
+        let hero = w.hero();
+        let id = following(&mut w, hero);
+        set_selection(&mut w, hero, false);
+        group_move(&mut commands(&mut w), Vec3::new(0.0, 30.0, 0.0), true, None);
+        let c = current(&w, hero);
+        assert_eq!(c.id, id);
+        assert_eq!(c.location.map(|l| l.position), Some(Vec3::new(0.0, 30.0, 0.0)));
+        assert!(c.player_issued && c.flag(FLAG_PLAYER) && c.flag(FLAG_REGOAL));
+        assert_eq!(c.floats.first(), Some(&0.0));
+        assert!(queued(&w, hero).is_empty());
     }
 
     /// The steering's own-goal filter is against the walk's goal (B+0x30), not where the creature stands (0x00764020): a click

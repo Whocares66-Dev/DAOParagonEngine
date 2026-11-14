@@ -5807,7 +5807,7 @@ mod party_tests {
         assert_ne!(crate::controlled(&w), other);
     }
 
-    /// A move under way retargeted in place (`CCPlayer::IssueMove`, 0x006ADF70): its sub-action's int 0 takes the new start delay
+    /// A move under way retargeted in place (`CCCreature::MoveToLocation`, 0x006ADF70): its sub-action's int 0 takes the new start delay
     /// (SetInteger at 0x006AE030) with the new point, so a group move's member whose move is already queued is not left with its old delay.
     #[test]
     fn issue_move_retargets_a_move_under_way_with_the_new_delay_0x006ae030() {
