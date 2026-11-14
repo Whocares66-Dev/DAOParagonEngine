@@ -1059,6 +1059,127 @@ mod ability_animation_tests {
         assert_eq!(s.primary, [true, true, false]);
     }
 
+    /// A set of the trees named, in that order.
+    fn set_of(names: &[&str]) -> TreeSet {
+        let mut set = TreeSet::default();
+        for n in names {
+            set.add(n);
+        }
+        set
+    }
+
+    fn order(set: &TreeSet) -> Vec<String> {
+        set.names().map(str::to_owned).collect()
+    }
+
+    fn trees(model: &str, combat_model: &str, ambient: &str) -> AppearanceTrees {
+        AppearanceTrees {
+            model: model.into(),
+            combat_model: combat_model.into(),
+            ambient: ambient.into(),
+            ..AppearanceTrees::default()
+        }
+    }
+
+    /// 0x006A7FA8 and 0x006A7FB9: the combat switch asks the overlay again at 3.0 (the float at 0x00AE7130), so the weight the
+    /// combat flag takes away fades at that rate, not at the 0.05 another ask fades at.
+    #[test]
+    fn set_combat_trees_fades_the_overlay_at_its_blend_0x006a7fa8() {
+        use crate::animation::body_overlay::{BLEND, COMBAT_TREES_BLEND, OverlayAsks, Step};
+        let settled = || {
+            let mut o = OverlayAsks::default();
+            assert_eq!(
+                o.ask(0.2, 0.0, false, false),
+                Step::Make {
+                    weight: 0.2,
+                    blend: BLEND
+                }
+            );
+            o.clip_made(true, 0.2, BLEND);
+            o.tween.update(100.0);
+            assert!((o.tween.weight() - 0.2).abs() < 1e-6);
+            o
+        };
+        let mut combat = settled();
+        combat.ask(0.0, 0.0, true, false);
+        combat.tween.update(0.05);
+        let expected = 0.2 - COMBAT_TREES_BLEND * 0.05;
+        assert!(
+            (combat.tween.weight() - expected).abs() < 1e-5,
+            "{}",
+            combat.tween.weight()
+        );
+        // The same drop with no switch of the flag fades at the ordinary blend.
+        let mut plain = settled();
+        plain.ask(0.0, 0.0, false, false);
+        plain.tween.update(0.05);
+        let expected = 0.2 - BLEND * 0.05;
+        assert!(
+            (plain.tween.weight() - expected).abs() < 1e-5,
+            "{}",
+            plain.tween.weight()
+        );
+    }
+
+    /// 0x006A8049 and 0x006A8053: an appearance with no ModelTree, or no CombatModelTree, moves no tree on or off, its
+    /// AmbientOverride and modes included.
+    #[test]
+    fn set_combat_trees_moves_nothing_without_both_trees_0x006a8049() {
+        let names = ["x", "humanoid", "combat_humanoid", "amb", "mode"];
+        for a in [trees("", "combat_humanoid", "amb"), trees("humanoid", "", "amb")] {
+            for on in [true, false] {
+                let mut set = set_of(&names);
+                set.set_combat_trees(on, &a, &["mode".into()]);
+                assert_eq!(order(&set), names, "on {on}, {a:?}");
+            }
+        }
+    }
+
+    /// On: the two trees change places only where the ModelTree is first (0x006A81B3), the AmbientOverride goes last where the
+    /// row names one (0x006A81BC), then each mode's BlendTree goes first in the list's order, a mode with none moving nothing
+    /// (0x006A8200-0x006A825A).
+    #[test]
+    fn set_combat_trees_on_swaps_moves_the_ambient_last_and_the_modes_first_0x006a81b3() {
+        let a = trees("humanoid", "combat_humanoid", "amb");
+        let mut set = set_of(&["humanoid", "amb", "combat_humanoid", "x", "mode_a", "mode_b"]);
+        set.set_combat_trees(true, &a, &["mode_a".into(), String::new(), "mode_b".into()]);
+        assert_eq!(
+            order(&set),
+            ["mode_b", "mode_a", "combat_humanoid", "humanoid", "x", "amb"]
+        );
+        // Already in order, and no AmbientOverride named: nothing moves.
+        let names = ["combat_humanoid", "amb", "humanoid", "x"];
+        let mut set = set_of(&names);
+        set.set_combat_trees(true, &trees("humanoid", "combat_humanoid", ""), &[]);
+        assert_eq!(order(&set), names);
+    }
+
+    /// Off: the two trees change places only where the CombatModelTree is first (0x006A817D), the ModelTree goes first
+    /// (0x006A818B) and the AmbientOverride, where named, in front of it (0x006A819F); the modes are not moved.
+    #[test]
+    fn set_combat_trees_off_swaps_and_puts_the_model_and_ambient_first_0x006a817d() {
+        let a = trees("humanoid", "combat_humanoid", "amb");
+        let mut set = set_of(&["mode", "combat_humanoid", "x", "humanoid", "amb"]);
+        set.set_combat_trees(false, &a, &["mode".into()]);
+        assert_eq!(order(&set), ["amb", "humanoid", "mode", "x", "combat_humanoid"]);
+        // No swap where the ModelTree is already before, and no AmbientOverride named.
+        let mut set = set_of(&["x", "humanoid", "combat_humanoid", "amb"]);
+        set.set_combat_trees(false, &trees("humanoid", "combat_humanoid", ""), &[]);
+        assert_eq!(order(&set), ["humanoid", "x", "combat_humanoid", "amb"]);
+    }
+
+    /// The names are found with their `.anb` cut off (FUN_004C0F10 with 4, FUN_004C3F90) and without case; a tree the set lacks
+    /// moves nowhere.
+    #[test]
+    fn set_combat_trees_finds_trees_without_anb_or_case_0x006a8081() {
+        let mut set = set_of(&["humanoid", "x", "combat_humanoid"]);
+        let a = trees("Humanoid.ANB", "COMBAT_humanoid.anb", "absent.anb");
+        set.set_combat_trees(true, &a, &["Missing.anb".into()]);
+        assert_eq!(order(&set), ["combat_humanoid", "x", "humanoid"]);
+        set.set_combat_trees(false, &a, &[]);
+        assert_eq!(order(&set), ["humanoid", "x", "combat_humanoid"]);
+    }
+
     /// 0x007A4FBD (a mode of 0 returns), 0x007A4FC8 (2 sheathes, any other mode draws), 0x007A4FDD (weapons already as asked),
     /// 0x007A509F (the combat flag already as asked returns), 0x007A50CC (a weapon set that is not none returns, else
     /// `SetCombatTrees(wanted)`).
