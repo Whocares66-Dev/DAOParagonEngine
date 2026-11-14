@@ -3907,6 +3907,80 @@ pub(crate) mod tests {
         assert!(!g.direct(b, a, NARROW), "down 9/16 m");
     }
 
+    /// A 2 by 2 grid of half-metre cells whose base is (100, 10) and whose padding is 0.1 m, for `RowOfPoint`'s tests.
+    fn offset_grid() -> WalkGrid {
+        let mut g = make(vec![0u8; 4], 2);
+        g.base = Vec2::new(100.0, 10.0);
+        g.padding = 0.1;
+        g
+    }
+
+    /// `RowOfPoint` (0x00A49410): the row is the point's y (point+0x4, 0x00A49414) against the base's y (+0x4,
+    /// 0x00A4941A); the point's x plays no part.
+    #[test]
+    fn row_of_point_0x00a49410_reads_the_points_y_alone() {
+        let g = offset_grid();
+        for x in [-1000.0, 0.0, 100.0, 10.4, 1.0e12, f32::NAN] {
+            assert_eq!(g.point_cell(Vec2::new(x, 10.4)).0, 1, "x {x}");
+        }
+    }
+
+    /// `RowOfPoint` (0x00A49410): trunc((y - padding - base y) / cell + 0.5) (0x00A49417-0x00A49426, the 0.5 the double
+    /// at 0x00AE70F8): with a padding of 0.1 and cells of 0.5 the rows change at base + 0.1 + (k - 0.5) * 0.5.
+    #[test]
+    fn row_of_point_0x00a49410_subtracts_padding_and_base_and_rounds_at_half_a_cell() {
+        let g = offset_grid();
+        // (10.3 - 0.1 - 10) / 0.5 + 0.5 = 0.9; 10.4 gives 1.1; 10.8 gives 1.9; 10.9 gives 2.1.
+        assert_eq!(g.point_cell(Vec2::new(100.0, 10.3)).0, 0);
+        assert_eq!(g.point_cell(Vec2::new(100.0, 10.4)).0, 1);
+        assert_eq!(g.point_cell(Vec2::new(100.0, 10.8)).0, 1);
+        assert_eq!(g.point_cell(Vec2::new(100.0, 10.9)).0, 2);
+    }
+
+    /// `RowOfPoint` (0x00A49410): a point below the first row, whose index is negative, reads row 0 (0x00A4942B-0x00A49435).
+    #[test]
+    fn row_of_point_0x00a49410_below_the_base_reads_row_0() {
+        let g = offset_grid();
+        // (9 - 0.1 - 10) / 0.5 + 0.5 = -1.7.
+        assert_eq!(g.point_cell(Vec2::new(100.0, 9.0)).0, 0);
+        assert_eq!(g.point_cell(Vec2::new(100.0, -1000.0)).0, 0);
+    }
+
+    /// `RowOfPoint` (0x00A49410): a y past the 32-bit range of rows, infinite or NaN reads row 0, not the last row:
+    /// `_ftol2_sse` (0x008E34F0, at 0x00A49426) answers 0x80000000 and the negative clamp zeroes it.
+    #[test]
+    fn row_of_point_0x00a49410_a_y_past_the_integer_range_reads_row_0() {
+        let g = offset_grid();
+        for y in [1.0e12, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert_eq!(g.point_cell(Vec2::new(100.0, y)).0, 0, "y {y}");
+        }
+    }
+
+    /// `RowOfPoint` (0x00A49410) does not read the grid's rows (+0x24): a point past the far edge reads its row as
+    /// computed, so the cell it names is off the grid (`CellKind` 0x00A49070 answers 9 there).
+    #[test]
+    fn row_of_point_0x00a49410_has_no_upper_clamp() {
+        let g = offset_grid();
+        // (15.1 - 0.1 - 10) / 0.5 + 0.5 = 10.5.
+        let (row, column) = g.point_cell(Vec2::new(100.0, 15.1));
+        assert_eq!(row, 10);
+        assert!(row >= g.rows);
+        assert_eq!(g.kind(row, column), OFF_GRID);
+    }
+
+    /// `RowOfPoint` (0x00A49410) truncates the shifted value toward zero (`_ftol2_sse` at 0x00A49426): a value in
+    /// [k, k + 1) reads row k, a value of exactly k included.
+    #[test]
+    fn row_of_point_0x00a49410_truncates_to_the_row_below() {
+        let g = make(vec![0u8; 4], 2);
+        // Base 0, padding a quarter, cells of a half: the shifted value is 2y exactly.
+        assert_eq!(g.point_cell(Vec2::new(0.0, 0.0)).0, 0);
+        assert_eq!(g.point_cell(Vec2::new(0.0, 0.49)).0, 0);
+        assert_eq!(g.point_cell(Vec2::new(0.0, 0.5)).0, 1);
+        assert_eq!(g.point_cell(Vec2::new(0.0, 0.99)).0, 1);
+        assert_eq!(g.point_cell(Vec2::new(0.0, 1.0)).0, 2);
+    }
+
     /// `CCArea::GetGridHeightAt` (0x0073DE20) is `GetCellHeight` (its tail call at 0x0073DE3C): a point below the grid's base
     /// reads the first row and column's height, where the plain floor of the cell would fall off the grid and read 0.
     #[test]
