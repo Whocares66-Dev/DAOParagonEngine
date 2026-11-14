@@ -76,8 +76,14 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
         return Vec::new();
     };
     let mut out = Vec::new();
+    // The profile's own file lives in the saves' folder when PARAGON_SAVES names it (save/profile.rs `profile_file`): it is
+    // no save, and listed as one it was every character's newest, their details then blank (#506).
+    let profile = crate::save::profile::profile_file();
     for entry in dir.filter_map(Result::ok) {
         let path = entry.path();
+        if path == profile {
+            continue;
+        }
         let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
             continue;
         };
