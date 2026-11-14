@@ -310,9 +310,8 @@ pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u3
     let slot = usize::try_from(slot_raw(world, creature, controlled)).unwrap_or(SLOTS); // CALL 0x00631D90 at 0x006AA47B
     let offset = slot_offset(slot, true, world.party_state.follow.swapped);
     let mut spot = slot_offset_location(offset, leader_at, orientation);
-    let in_area = world.get(creature).is_some_and(|o| world.get(o.area).is_some()); // slot 0xA0 at 0x006AA49C
-    let Some(data) = f.data.filter(|_| in_area) else {
-        return Some(spot);
+    let Some(data) = area_grid(f, creature) else {
+        return Some(spot); // slot 0xA0 at 0x006AA49C
     };
     if let Some(free) = data.free_formation_spot(spot, leader_at) {
         spot = free; // CALL 0x00A62A90 at 0x007606BC, 0x0073E7F0 at 0x00760703
@@ -320,13 +319,37 @@ pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u3
     Some(arrival_reach(f, data, controlled, creature, spot, leader_at))
 }
 
+/// `PartyFollow::SlotLocation` (0x007605B0)'s `movement` (tested at 0x0076068E): the host's walk grid for a follower in an
+/// area (its slot 0xA0, `GetArea` 0x00695CD0, as `WouldBeLocation` passes it at 0x007608D6 and `PlaceInPartyFormation` at
+/// 0x006AA49C). None for a follower in no area, or a host with no grid: the slot's spot then stays where its offset puts it
+/// (`JZ 0x007607D2` at 0x00760699).
+fn area_grid<'a>(f: &Functions<'a>, follower: u32) -> Option<&'a dyn crate::world::game::Data> {
+    let in_area = f.world.get(follower).is_some_and(|o| f.world.get(o.area).is_some());
+    f.data.filter(|_| in_area)
+}
+
 /// `PartyFollow::SlotLocation` (0x007605B0)'s last step for an arrival slot (arrival 1, 0x00760708), the slot's spot on free
 /// ground already: with no straight walk from `spot` to the leader's place (`MovementPath::Direct(1, 1)` 0x00A626F0 at
 /// 0x00760766, the follower's mover, start `spot` and goal `leader_at`), GetSafeLocation (0x0073E370 at 0x007607CD) about the
-/// leader's place, from both personal spaces (slot 0x9C of the leader at 0x00760792 and of the follower at 0x007607A4; 0 for a
-/// leader `GetCreatureById` 0x005D58C0 does not find, 0x00760786) out to 5 m, whose point is taken where it writes one; else
-/// `spot` as it is. The host's walk grid is `data`, asked only for a follower in an area (SlotLocation's `movement` not null,
-/// 0x00760699).
+/// leader's place, from both personal spaces (slot 0x9C of the leader at 0x00760792 and of the follower at 0x007607A4) out
+/// to 5 m, whose point is taken where it writes one; else `spot` as it is. `data` is the follower's [`area_grid`].
+///
+/// The function's other steps stand where its callers make them: the slot's side and table ([`slot_offset`]), its turn
+/// about the leader ([`slot_offset_location`]) and the free ground (`Data::free_formation_spot`, the [`Ground`] of
+/// [`would_be`]).
+///
+/// Left:
+/// - 0x00760786, the minimum radius 0 for a leader `GetCreatureById` (0x005D58C0) does not find: `WouldBeLocation` and
+///   `PlaceInPartyFormation` hold the leader's creature, so only `PlaceParty` (0x006C73C0) with nobody controlled could
+///   give it, and that caller's step is not made (below).
+/// - 0x0076061A, `g_debugPartyFollowFormation` (0x00C371B0): a walking slot's table by a debug switch (the tight tables
+///   0x00C0D3A0, 0x00C0D450 and 0x00C0D500, or the arrival's). It is 0, the walking table (`JA 0x00760667`), and nothing
+///   in the game writes it.
+/// - 0x007606BC and 0x00760703, the free ground's mover: `IsFree` and `NearestFree` take the follower's own movement
+///   path, its stamp radius. The host's search (`Data::free_formation_spot`, [`Ground`]) is handed no creature and takes
+///   the stand-in mover (`Mover::default`), as `WouldBeLocation`'s, `MoveGroupTo`'s and `CatchUpMembers`' ports share it.
+/// - `PlaceParty`'s call (0x006C75BF, arrival 1): `crate::transition::place_party` takes the arrival slot's offset alone
+///   and neither the free ground nor this step; it holds the world and its host's GetSafeLocation, no walk grid.
 pub fn arrival_reach(
     f: &Functions<'_>,
     data: &dyn crate::world::game::Data,
@@ -339,11 +362,7 @@ pub fn arrival_reach(
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
-    let away = if f.world.get(leader).is_some() {
-        per_space(f, leader) + per_space(f, follower)
-    } else {
-        0.0
-    };
+    let away = per_space(f, leader) + per_space(f, follower);
     let probe = f.safe_probe(follower, true);
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
         Some(crate::SafeSearch::Found(p) | crate::SafeSearch::Stopped(p)) => p,
@@ -674,7 +693,7 @@ const EVENT_INVENTORY_FULL: i32 = 85;
 pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
-    let (area, leader_orientation) = (l.area, l.orientation);
+    let (area, leader_at, leader_orientation) = (l.area, l.position, l.orientation);
     if f.world.creature_dead(leader) {
         return;
     }
@@ -735,10 +754,8 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             continue;
         };
         // WouldBeLocation's SlotLocation with arrival 1 (0x00760810 to 0x007605B0): for a follower in an area, the walk test
-        // to the leader and the safe place about it where there is none.
-        let leader_at = f.world.get(leader).map_or(spot, |l| l.position);
-        let in_area = f.world.get(follower).is_some_and(|o| f.world.get(o.area).is_some());
-        let spot = match f.data.filter(|_| in_area) {
+        // to the leader's place (+0x120, 0x00760846) and the safe place about it where there is none.
+        let spot = match area_grid(f, follower) {
             Some(data) => arrival_reach(f, data, leader, follower, spot, leader_at),
             None => spot,
         };
@@ -1113,12 +1130,14 @@ mod tests {
     }
 
     /// A walk grid as `SlotLocation` asks it: the free spot `free_formation_spot` gives, whether the straight walk passes,
-    /// what GetSafeLocation writes, and what it was asked (the centre, minimum and maximum radius).
+    /// what GetSafeLocation writes, and what it was asked (the centre, minimum and maximum radius); and the straight walk's
+    /// start and goal as it was asked.
     struct SlotGrid {
         free: Option<Vec3>,
         straight: bool,
         safe: crate::SafeSearch,
         asked: std::cell::Cell<Option<(Vec3, f32, f32)>>,
+        walked: std::cell::Cell<Option<(Vec3, Vec3)>>,
     }
 
     impl SlotGrid {
@@ -1128,6 +1147,7 @@ mod tests {
                 straight,
                 safe,
                 asked: std::cell::Cell::new(None),
+                walked: std::cell::Cell::new(None),
             }
         }
     }
@@ -1146,7 +1166,8 @@ mod tests {
         fn free_formation_spot(&self, _: Vec3, _: Vec3) -> Option<Vec3> {
             self.free
         }
-        fn walk_straight(&self, _: Vec3, _: Vec3, _: crate::movement::walkgrid::Mover) -> Option<bool> {
+        fn walk_straight(&self, from: Vec3, to: Vec3, _: crate::movement::walkgrid::Mover) -> Option<bool> {
+            self.walked.set(Some((from, to)));
             Some(self.straight)
         }
         fn safe_search_beyond(&self, at: Vec3, min: f32, max: f32, _: &crate::SafeProbe) -> Option<crate::SafeSearch> {
@@ -2206,22 +2227,6 @@ mod tests {
         assert_eq!(grid.asked.get(), None);
     }
 
-    /// `SlotLocation` (0x0076077E `FLDZ`, 0x00760786 `JZ 0x007607AE`): a leader `GetCreatureById` does not find gives
-    /// GetSafeLocation a minimum radius of 0, not the personal spaces.
-    #[test]
-    fn slot_location_0x007605b0_a_leader_not_found_searches_from_radius_0() {
-        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        let gone = 0xDEAD;
-        assert!(w.get(gone).is_none());
-        let grid = SlotGrid::new(None, false, crate::SafeSearch::Nothing);
-        let mut fns = Functions::new(&mut w);
-        fns.data = Some(&grid);
-        let leader_at = Vec3::new(4.0, 4.0, 0.0);
-        let spot = Vec3::new(1.0, 1.0, 0.0);
-        assert_eq!(arrival_reach(&fns, &grid, gone, f[0], spot, leader_at), spot);
-        assert_eq!(grid.asked.get(), Some((leader_at, 0.0, ARRIVAL_SAFE_REACH)));
-    }
-
     /// WouldBeLocation's `SlotLocation` with arrival 1 (0x00760810), the follow's far-behind jump: with no straight walk from
     /// the arrival slot to the leader, the jump goes to GetSafeLocation's point about the leader, searched from both personal
     /// spaces out to 5 m.
@@ -2261,6 +2266,40 @@ mod tests {
             c.location.unwrap().position,
             would_be(&w, hero, 0, true, None).unwrap()
         ));
+        assert_eq!(grid.asked.get(), None);
+    }
+
+    /// `SlotLocation` (0x00760727 `SetStart` of `out`, 0x00760741 `SetGoal` of the leader's place, after 0x00760703): the
+    /// straight walk is asked from the spot as the free-ground cleanup left it, to the leader's place.
+    #[test]
+    fn slot_location_0x007605b0_the_walk_test_runs_from_the_freed_spot_to_the_leaders_place() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
+        party_byte(&mut w, f[0]);
+        let free = Vec3::new(3.5, 3.75, 0.0);
+        let grid = SlotGrid::new(Some(free), true, crate::SafeSearch::Nothing);
+        let mut fns = Functions::new(&mut w);
+        fns.data = Some(&grid);
+        assert_eq!(place_in_party_formation(&fns, f[0], hero), Some(free));
+        assert_eq!(grid.walked.get(), Some((free, Vec3::new(4.0, 4.0, 0.0))));
+    }
+
+    /// WouldBeLocation's `SlotLocation` (0x007608D6 `GetArea`, 0x00760699 `JZ 0x007607D2`): the far-behind jump of a
+    /// follower in no area goes to its arrival slot as the offset gives it, no straight walk and no safe place asked.
+    #[test]
+    fn slot_location_0x007605b0_the_far_behind_jump_of_a_follower_in_no_area_asks_no_grid() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
+        let grid = SlotGrid::new(None, false, crate::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)));
+        follow_with(&mut w, &grid);
+        let c = w.get(f[0]).unwrap().commands.front().expect("a jump");
+        assert_eq!(c.kind, JUMP_TO_LOCATION);
+        let (x, y) = ARRIVAL[0];
+        assert!(near(c.location.unwrap().position, Vec3::new(x, y, 0.0)));
+        assert_eq!(grid.walked.get(), None);
         assert_eq!(grid.asked.get(), None);
     }
 
