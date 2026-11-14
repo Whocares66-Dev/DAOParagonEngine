@@ -231,6 +231,25 @@ impl<N> MovementController<N> {
         self.move_target = None;
     }
 
+    /// `MovementController::SetMoveTarget` (0x007A3400): the creature `target` is the move target (+0xD0, +0xF8 = 1), in place
+    /// of any it had; nothing else of the controller changes. An id of -1 changes nothing (0x007A3407), which an id that is a
+    /// creature never is. The point it zeroes (+0xC0..+0xC8) is zero whatever sets the target, and the aim byte (+0xF7, aim at
+    /// the target's strike point, not its position) is 1 from every caller Paragon has (`Drive` 0x007A8EF4, `MoveUpdate`
+    /// 0x007A9427 push 1): [`crate::strafe::aim_point`] aims at the strike point.
+    pub fn set_move_target(&mut self, target: u32) {
+        self.move_target = Some(target);
+    }
+
+    /// The approach range's answer (`IsWithinCombatApproachRange` 0x006A8380, [`crate::strafe::within_approach_range`]) as the
+    /// drive (0x007A8EEC) and the move update (0x007A941F) carry it out: its target is set as the move target
+    /// ([`Self::set_move_target`]), none clears it ([`Self::clear_move_target`]).
+    pub fn take_move_target(&mut self, target: Option<u32>) {
+        match target {
+            Some(target) => self.set_move_target(target),
+            None => self.clear_move_target(),
+        }
+    }
+
     /// The direction `MovementController::Update` (0x00A644E0) steps the creature along this frame: its desired direction while
     /// it is driven (the branch on +0xF4 calls `StepPosition`, not `FollowPath`), else none.
     pub fn driving(&self) -> Option<Vec2> {
@@ -738,6 +757,75 @@ mod set_state_tests {
         let mut stopping = walker_in(Motion::Moving);
         stopping.set_state(Motion::Stopping);
         assert_eq!(stopping.move_target, Some(TARGET), "state 3 does not clear it");
+    }
+
+    /// `MovementController::SetMoveTarget` (0x007A3400): an id other than -1 is the move target (+0xD0 at 0x007A341D, +0xF8 = 1
+    /// at 0x007A342D), from every state.
+    #[test]
+    fn set_move_target_0x007a3400_sets_the_target() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = MovementController::<()> {
+                motion,
+                ..Default::default()
+            };
+            w.set_move_target(TARGET);
+            assert_eq!(w.move_target, Some(TARGET), "{motion:?}");
+        }
+    }
+
+    /// 0x007A341D stores the id whatever the controller had: a new target replaces the old.
+    #[test]
+    fn set_move_target_0x007a3400_replaces_the_target() {
+        let mut w = walker_in(Motion::Moving);
+        w.set_move_target(9);
+        assert_eq!(w.move_target, Some(9));
+    }
+
+    /// Only -1 is turned away (CMP EAX,-1 at 0x007A3404): every other id, 0 among them, is taken.
+    #[test]
+    fn set_move_target_0x007a3400_turns_away_only_minus_one() {
+        let mut w = MovementController::<()>::default();
+        w.set_move_target(0);
+        assert_eq!(w.move_target, Some(0));
+    }
+
+    /// 0x007A3400 writes +0xC0..+0xC8, +0xD0, +0xF7 and +0xF8 only: the state, the speeds, the drive, the path and the
+    /// facings stay.
+    #[test]
+    fn set_move_target_0x007a3400_changes_nothing_else() {
+        let mut w = MovementController::<()> {
+            motion: Motion::Moving,
+            driven: true,
+            speed: SPEED,
+            target_speed: SPEED,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            desired: Some(Vec2::X),
+            desired_facing: Vec3::X,
+            orientation: Vec3::Y,
+            ..Default::default()
+        };
+        w.set_move_target(TARGET);
+        assert_eq!(w.motion, Motion::Moving);
+        assert_eq!((w.driven, w.speed, w.target_speed), (true, SPEED, SPEED));
+        assert_eq!((w.path.len(), w.next), (2, 1));
+        assert_eq!(w.desired, Some(Vec2::X));
+        assert_eq!((w.desired_facing, w.orientation), (Vec3::X, Vec3::Y));
+    }
+
+    /// `Drive` (0x007A8EEC) and `MoveUpdate` (0x007A941F) set the target `IsWithinCombatApproachRange` answers with
+    /// `SetMoveTarget`, and clear it (`ClearMoveTarget`) where it answers none: a target found replaces the old, none drops it.
+    #[test]
+    fn set_move_target_0x007a3400_takes_the_approach_range_answer() {
+        let mut w = MovementController::<()>::default();
+        w.take_move_target(Some(TARGET));
+        assert_eq!(w.move_target, Some(TARGET));
+        w.take_move_target(Some(9));
+        assert_eq!(w.move_target, Some(9));
+        w.take_move_target(None);
+        assert_eq!(w.move_target, None);
+        w.take_move_target(None);
+        assert_eq!(w.move_target, None);
     }
 
     /// `MovementController::SetState` (0x00A63800): a state equal to the current one changes nothing (CMP and JZ at

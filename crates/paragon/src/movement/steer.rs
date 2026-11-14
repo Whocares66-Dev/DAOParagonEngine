@@ -253,9 +253,10 @@ pub(crate) fn drive_leader(
     // it clears it. Only a creature with the strafe clips takes one.
     if let Some(apply) = &step.apply {
         let ahead = at.translation + apply.facing.glam().extend(0.0) * paragon_core::strafe::DRIVE_AHEAD;
-        walker.move_target = walker.strafe.and_then(|_| {
+        let target = walker.strafe.and_then(|_| {
             paragon_core::strafe::within_approach_range(&f, object.0, ahead.core(), true, walker.move_target.is_some())
         });
+        walker.take_move_target(target);
     }
     if step.ended {
         walker.clear_move_target();

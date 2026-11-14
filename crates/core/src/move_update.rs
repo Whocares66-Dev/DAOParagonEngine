@@ -426,8 +426,8 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
         let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
         let mut f = crate::Functions::new(cx.world);
         f.data = cx.ctx.data;
-        cx.walker.move_target =
-            crate::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
+        let target = crate::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
+        cx.walker.take_move_target(target);
     }
     // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,
     // 0x007A93D5: `IsInCombat` then `CreaturesInTheWayInCombat` 0x007A8FF0 (while `s_reactToBlockersInCombat`), else

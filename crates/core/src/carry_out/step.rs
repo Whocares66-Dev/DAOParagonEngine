@@ -699,7 +699,8 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     // with the strafe clips only.
     if strafes {
         let goal = w.path.last().copied().unwrap_or(here);
-        w.move_target = crate::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
+        let target = crate::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
+        w.take_move_target(target);
     }
     match verdict {
         Verdict::Done => host.say(format!("{now:.2} s: object {object} met the controlled creature")),
