@@ -5,7 +5,7 @@
 //! - **The overlap test** (0x006B1600 over `PhysicsScene::OverlapCapsule` 0x0082EC20, mask 0x02011134) [C]: a vertical
 //!   capsule from (x, y, c - h/2) to (x, y, c + h/2), c the feet's z plus the creature's +0x784, its radius the
 //!   controller's (+0x64) and h its height (+0x6C); true when any shape the mask meets overlaps it. The mask has the
-//!   creatures' controllers' bit (0x10), and nothing excludes the mover's own [C].
+//!   creatures' controllers' bit (0x10); the mover's own is excluded by id (below). False with no controller or no area.
 //! - **The search** [C]: on an overlap, GetSafeLocation (0x0073E370, 10 m, snapped to the ground; at 0x006B18E0), for a
 //!   moving creature NearestFree (0x0073E7F0; at 0x006B18A9). With no overlap only the ground z is taken.
 //! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) [C]: h = min(the creature's
@@ -378,8 +378,16 @@ impl Functions<'_> {
     }
 
     /// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
-    /// excluded by id): 0x006B1600.
+    /// excluded by id): `CCCreature::ControllerOverlaps` (0x006B1600). False for a creature with no controller (+0x770, the
+    /// JZ at 0x006B1636) or no area (slot 0xA0 `GetArea` 0x00695CD0, [`crate::World::area`]; the JZ at 0x006B1648). The
+    /// exe's null `position` (the controller's own place) has no caller: SnapToGround always passes its ground point.
     pub fn placement_overlaps(&self, object: u32, feet: Vec3) -> bool {
+        if !self.has_controller(object) {
+            return false;
+        }
+        let Some(area) = self.world.area(object) else {
+            return false;
+        };
         let me = self.controller_of(object);
         if self
             .data
@@ -388,7 +396,6 @@ impl Functions<'_> {
         {
             return true;
         }
-        let area = self.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
         self.world.ids().into_iter().any(|id| {
             id != object
                 && self
@@ -912,8 +919,7 @@ mod tests {
             }
         }
         let mut world = crate::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
+        let (hero, area) = hero_in_an_area(&mut world);
         world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         let mut f = Functions::new(&mut world);
         assert!(f.placement_overlaps(hero, Vec3::ZERO));
@@ -946,13 +952,143 @@ mod tests {
         }
     }
 
+    /// Fixture: the default world's hero (made in no area) put into a new area, active. Answers the hero and the area.
+    fn hero_in_an_area(world: &mut crate::World) -> (u32, u32) {
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let h = world.get_mut(hero).unwrap();
+        h.area = area;
+        h.active = true;
+        (hero, area)
+    }
+
+    /// Fixture: a host under which everything the capsule could meet overlaps it.
+    const EVERYTHING: Shapes = Shapes {
+        statics: true,
+        controllers: true,
+    };
+
+    /// 0x006B1600 tests +0x770 first (JZ 0x006B1636 to `XOR AL, AL`): a creature with no controller (inactive, or with
+    /// PHYSICS_DISABLED set) overlaps nothing, even where every shape and controller would meet it.
+    #[test]
+    fn a_creature_with_no_controller_overlaps_nothing() {
+        let mut world = crate::World::default();
+        let (hero, area) = hero_in_an_area(&mut world);
+        let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+        world.get_mut(other).unwrap().active = true;
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&EVERYTHING);
+            assert!(f.placement_overlaps(hero, Vec3::ZERO));
+        }
+        world.get_mut(hero).unwrap().active = false;
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&EVERYTHING);
+            assert!(!f.placement_overlaps(hero, Vec3::ZERO));
+            f.data = None;
+            assert!(!f.placement_overlaps(hero, Vec3::ZERO));
+        }
+        world.get_mut(hero).unwrap().active = true;
+        world
+            .get_mut(hero)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::interface::PHYSICS_DISABLED.into(), 1);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&EVERYTHING);
+        assert!(!f.placement_overlaps(hero, Vec3::ZERO));
+    }
+
+    /// 0x006B1600 then asks slot 0xA0 (`GetArea` 0x00695CD0, JZ 0x006B1648): a creature whose area id names nothing, or
+    /// names an object that is not an area, overlaps nothing, even with a creature on the spot in that same id.
+    #[test]
+    fn a_creature_in_no_area_overlaps_nothing() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        let other = world.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(other).unwrap().active = true;
+        {
+            let mut f = Functions::new(&mut world);
+            assert!(!f.placement_overlaps(hero, Vec3::ZERO));
+            f.data = Some(&EVERYTHING);
+            assert!(!f.placement_overlaps(hero, Vec3::ZERO));
+        }
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let not_an_area = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        world.get_mut(hero).unwrap().area = not_an_area;
+        world.get_mut(other).unwrap().area = not_an_area;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&EVERYTHING);
+        assert!(!f.placement_overlaps(hero, Vec3::ZERO));
+    }
+
+    /// The capsule OverlapCapsule is given (0x006B16D7..0x006B173B): at the position passed, not where the creature stands,
+    /// with the controller's own radius (+0x64), cylinder height (+0x6C) and centre over the feet (+0x784).
+    #[test]
+    fn the_capsule_tested_is_the_controllers_at_the_position_given() {
+        struct Record(std::sync::Mutex<Option<(Vec3, f32, f32, f32)>>);
+        impl crate::world::game::Data for Record {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+                match column {
+                    "Height" => Some(1.5),
+                    "PerSpace" => Some(0.5),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn capsule_overlaps(&self, feet: Vec3, radius: f32, height: f32, above: f32) -> Option<bool> {
+                *self.0.lock().unwrap() = Some((feet, radius, height, above));
+                Some(false)
+            }
+        }
+        let mut world = crate::World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        world.get_mut(hero).unwrap().position = Vec3::new(1.0, 1.0, 1.0);
+        let record = Record(std::sync::Mutex::new(None));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&record);
+        let at = Vec3::new(4.0, 5.0, 6.0);
+        assert!(!f.placement_overlaps(hero, at));
+        let me = f.controller_of(hero);
+        assert_eq!(*record.0.lock().unwrap(), Some((at, me.radius, me.height, me.above)));
+    }
+
+    /// Only a creature in the mover's own area and with a controller is a controller the capsule can meet: one on the spot in
+    /// another area, or inactive, is not.
+    #[test]
+    fn creatures_in_another_area_or_with_no_controller_are_not_met() {
+        let mut world = crate::World::default();
+        let (hero, area) = hero_in_an_area(&mut world);
+        let elsewhere = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
+        let other = world.add(
+            ObjectType::Creature,
+            "other",
+            "other",
+            elsewhere,
+            Vec3::new(3.0, 0.0, 0.0),
+        );
+        world.get_mut(other).unwrap().active = true;
+        assert!(!Functions::new(&mut world).placement_overlaps(hero, Vec3::new(3.0, 0.0, 0.0)));
+        world.get_mut(other).unwrap().area = area;
+        assert!(Functions::new(&mut world).placement_overlaps(hero, Vec3::new(3.0, 0.0, 0.0)));
+        world.get_mut(other).unwrap().active = false;
+        assert!(!Functions::new(&mut world).placement_overlaps(hero, Vec3::new(3.0, 0.0, 0.0)));
+    }
+
     /// GetActorObjectId (0x0081C970) gives -1 for an actor with no owner (0x0081C9A1), so the mover's id on the exclusion
     /// list never removes a level shape: a static the capsule meets counts even for a mover alone in its area.
     #[test]
     fn a_static_shape_has_no_owner_so_the_movers_exclusion_never_removes_it() {
         let mut world = crate::World::default();
-        let hero = world.hero();
-        world.get_mut(hero).unwrap().active = true;
+        let (hero, _) = hero_in_an_area(&mut world);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Shapes {
             statics: true,
@@ -971,9 +1107,7 @@ mod tests {
     #[test]
     fn another_creatures_controller_is_its_own_id_and_counts() {
         let mut world = crate::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
-        world.get_mut(hero).unwrap().active = true;
+        let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(3.0, 0.0, 0.0));
         world.get_mut(other).unwrap().active = true;
         let f = Functions::new(&mut world);
@@ -987,9 +1121,7 @@ mod tests {
     #[test]
     fn the_movers_own_controller_never_counts_wherever_it_stands() {
         let mut world = crate::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
-        world.get_mut(hero).unwrap().active = true;
+        let (hero, area) = hero_in_an_area(&mut world);
         let all = Shapes {
             statics: false,
             controllers: true,
@@ -1038,9 +1170,7 @@ mod tests {
     #[test]
     fn each_shape_is_judged_on_its_own_an_excluded_one_does_not_drop_the_next() {
         let mut world = crate::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
-        world.get_mut(hero).unwrap().active = true;
+        let (hero, area) = hero_in_an_area(&mut world);
         world.get_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(5.0, 0.0, 0.0));
         world.get_mut(other).unwrap().active = true;
@@ -1053,9 +1183,7 @@ mod tests {
     #[test]
     fn the_query_goes_on_past_excluded_and_clear_shapes_to_the_last() {
         let mut world = crate::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
-        world.get_mut(hero).unwrap().active = true;
+        let (hero, area) = hero_in_an_area(&mut world);
         world.get_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
         let far = world.add(ObjectType::Creature, "far", "far", area, Vec3::new(20.0, 0.0, 0.0));
         world.get_mut(far).unwrap().active = true;
