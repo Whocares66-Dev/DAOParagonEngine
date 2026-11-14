@@ -801,20 +801,19 @@ mod tests {
         }
     }
 
-    /// An unordered compare (0x006A2DAE `FCOMPP` / `TEST AH,0x5` / `JP`) is taken as within: a NaN radius clears the flag
-    /// and queues nothing.
+    /// An unordered compare (0x006A2DAE `FCOMPP` / `TEST AH,0x5` / `JP`) is taken as within: a NaN radius or a NaN
+    /// distance clears the flag and queues nothing.
     #[test]
-    fn check_roam_distance_0x006a2d30_a_nan_radius_counts_as_within() {
-        let (mut w, c) = roamer(
-            f32::NAN,
-            Vec3::ZERO,
-            Vec3::new(10.0, 0.0, 0.0),
-            ROAM_CHECK_MS + 1.0,
-            true,
-        );
-        check_roam_distance(&mut w, c, 100.0);
-        assert_eq!(roam_timers(&w, c), (100.0, false));
-        assert_eq!(w.queue_len(), 0);
+    fn check_roam_distance_0x006a2d30_an_unordered_compare_counts_as_within() {
+        for (radius, at) in [
+            (f32::NAN, Vec3::new(10.0, 0.0, 0.0)),
+            (5.0, Vec3::new(f32::NAN, 0.0, 0.0)),
+        ] {
+            let (mut w, c) = roamer(radius, Vec3::ZERO, at, ROAM_CHECK_MS + 1.0, true);
+            check_roam_distance(&mut w, c, 100.0);
+            assert_eq!(roam_timers(&w, c), (100.0, false));
+            assert_eq!(w.queue_len(), 0);
+        }
     }
 
     /// The timer counts the creature's own update time (`ObjectTimer` +8, 0x006A2E3F), which the world pass gives, not
