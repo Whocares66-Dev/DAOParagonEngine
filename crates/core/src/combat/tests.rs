@@ -201,6 +201,29 @@ fn has_active_modal_ability_compares_the_whole_id() {
     );
 }
 
+/// `CCObject::RemoveInnateType2Effects` (0x0069B830) matches with `InvalidWordIs` (0x006953E0) asked 0: an innate type-2
+/// effect already invalid is left listed, the valid one removed, and one of another type kept.
+#[test]
+fn remove_innate_type_2_effects_leaves_an_invalid_one() {
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    let innate = |id: i32, kind: i32, invalid: bool| crate::effects::EffectData {
+        id,
+        kind,
+        invalid,
+        duration_type: crate::effects::DURATION_INNATE,
+        ..Default::default()
+    };
+    w.get_mut(c).unwrap().effects = vec![
+        innate(1, INTERACTIVE_EFFECT_TYPE, false),
+        innate(2, INTERACTIVE_EFFECT_TYPE, true),
+        innate(3, INTERACTIVE_EFFECT_TYPE + 1, false),
+    ];
+    remove_innate_type_2_effects(&mut Functions::new(&mut w), c);
+    let left: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+    assert_eq!(left, [2, 3]);
+}
+
 /// Fixture: the ids of [`AbilityRows`]' abi_base rows, in table order.
 const ABILITY_ROW_IDS: [i32; 9] = [100, 101, 102, 110, 111, 112, 113, 114, 115];
 

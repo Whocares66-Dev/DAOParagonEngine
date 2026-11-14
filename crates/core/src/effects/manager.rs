@@ -342,3 +342,56 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::world::ObjectType;
+
+    /// Fixture: an effect of type `kind` with id `id`, invalid or not, carrying `float` as its engine float 1.
+    fn effect(id: i32, kind: i32, invalid: bool, float: f32) -> EffectData {
+        let mut e = EffectData {
+            id,
+            kind,
+            invalid,
+            ..Default::default()
+        };
+        e.engine.floats = vec![0.0, float];
+        e
+    }
+
+    /// `EffectMatcher::InvalidWordIs` (0x006953E0) asked with 0: `CMP EDX, [ESP + 0x8]` / `SETZ AL` (0x006953E9..0x006953ED)
+    /// accepts an effect whose +0x48 is clear.
+    #[test]
+    fn invalid_word_is_0_accepts_a_valid_effect() {
+        let filter = EffectFilter::default().require(Test::Invalid(false));
+        assert!(filter.matches_all(&effect(1, TYPE_ALPHA, false, 1.0)));
+    }
+
+    /// Asked with 0, it refuses an effect whose word is set (made invalid by SetIsCurrentEffectValid(FALSE) or its removal),
+    /// so a filter that requires it passes over that effect.
+    #[test]
+    fn invalid_word_is_0_refuses_an_invalid_effect() {
+        let filter = EffectFilter::default().require(Test::Invalid(false));
+        assert!(!filter.matches_all(&effect(1, TYPE_ALPHA, true, 1.0)));
+    }
+
+    /// Asked with the set word, the same compare answers the other way: only an invalid effect passes.
+    #[test]
+    fn invalid_word_is_set_accepts_only_an_invalid_effect() {
+        let filter = EffectFilter::default().require(Test::Invalid(true));
+        assert!(filter.matches_all(&effect(1, TYPE_ALPHA, true, 1.0)));
+        assert!(!filter.matches_all(&effect(1, TYPE_ALPHA, false, 1.0)));
+    }
+
+    /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
+    /// valid one does.
+    #[test]
+    fn effect_float_product_passes_over_an_invalid_effect() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().effects = vec![effect(1, TYPE_ALPHA, false, 0.5), effect(2, TYPE_ALPHA, true, 0.25)];
+        assert_eq!(effect_float_product(&w, c, TYPE_ALPHA, 1.0, -1), 0.5);
+    }
+}
