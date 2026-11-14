@@ -507,6 +507,15 @@ impl<N> MovementController<N> {
         }
     }
 
+    /// `MovementPath::HoldAtWaypoint` (0x00A62BC0): the waypoint a walk that is under way keeps while a new search runs (the
+    /// held point at MovementPath +0x20, flag +0x18 = 1). The path's waypoint at its index (`Pathfinding::Path::GetWaypoint`
+    /// 0x00A47620); nothing held (+0x18 = 0) when the path has no points. The engine's index never goes past the last
+    /// waypoint (`AdvanceWaypoint` 0x00A63E10), so a walked path still holds its last one. This controller marks that end
+    /// by an index past the path.
+    pub fn hold_at_waypoint(&self) -> Option<Vec3> {
+        self.path.get(self.next.min(self.path.len().saturating_sub(1))).copied()
+    }
+
     /// Whether `MovementController::Update` (0x00A644E0) answers true this frame (its `local_11`: the state not 0), so that the
     /// creature update moves the capsule (0x006B6880, at 0x006BBA39, #177): a creature with no move or turn keeps its z. A way
     /// given and not yet stepped counts.
@@ -1218,6 +1227,49 @@ mod update_tests {
         };
         assert_eq!(walker.distance_to_end(Vec3::ZERO), 5.0);
         assert_eq!(MovementController::<()>::default().distance_to_end(Vec3::X), 0.0);
+    }
+
+    fn three_point_walker(next: usize) -> MovementController<()> {
+        MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)],
+            next,
+            ..Default::default()
+        }
+    }
+
+    /// `HoldAtWaypoint` (0x00A62BC0): a path with points holds the waypoint at its index (`GetWaypoint(+0x88)` into +0x20,
+    /// +0x18 = 1).
+    #[test]
+    fn hold_at_waypoint_0x00a62bc0_holds_the_waypoint_at_the_index() {
+        assert_eq!(three_point_walker(0).hold_at_waypoint(), Some(Vec3::ZERO));
+        assert_eq!(three_point_walker(1).hold_at_waypoint(), Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(three_point_walker(2).hold_at_waypoint(), Some(Vec3::new(4.0, 5.0, 6.0)));
+    }
+
+    /// `HoldAtWaypoint` (0x00A62BC0): a path with no points holds nothing (+0x18 = 0, 0x00A62C1A), whatever its index.
+    #[test]
+    fn hold_at_waypoint_0x00a62bc0_holds_nothing_on_an_empty_path() {
+        assert_eq!(MovementController::<()>::default().hold_at_waypoint(), None);
+        let walker = MovementController::<()> {
+            next: 1,
+            ..Default::default()
+        };
+        assert_eq!(walker.hold_at_waypoint(), None);
+    }
+
+    /// `HoldAtWaypoint` (0x00A62BC0): the engine's index stays on the last waypoint at the path's end (`AdvanceWaypoint`
+    /// 0x00A63E10 refuses at 0x00A63E4A), so a walked path holds its last waypoint. This controller's end marker, an index
+    /// past the path, holds that waypoint too.
+    #[test]
+    fn hold_at_waypoint_0x00a62bc0_holds_the_last_waypoint_of_a_walked_path() {
+        let last = Vec3::new(4.0, 5.0, 6.0);
+        let mut passed = three_point_walker(2);
+        passed.pass_waypoint();
+        assert_eq!(passed.hold_at_waypoint(), Some(last));
+        let mut finished = three_point_walker(1);
+        finished.finish_path();
+        assert_eq!(finished.next, 3);
+        assert_eq!(finished.hold_at_waypoint(), Some(last));
     }
 
     /// Setting off (`EnterStart` 0x00A6AE30 with `SetState(1)`): state 1, the stop clip named and the ask forgotten, the start

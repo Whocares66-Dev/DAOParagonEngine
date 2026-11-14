@@ -324,7 +324,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
             // A begun walk keeps the waypoint it was walking to (`HoldAtWaypoint` 0x00A62BC0) and is stopped without its
             // stop (`StopMovement(false)`: the path cleared, the movement state as it was); a first run's stop is asked.
             if begun {
-                held = cx.walker.path.get(cx.walker.next).copied();
+                held = cx.walker.hold_at_waypoint();
             }
             cx.walker.stop_movement(!begun);
             cx.blocked.searched();

@@ -200,7 +200,7 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
         let request_stop = search.then.asks_stop();
         let (c, w) = host.parts();
         if !request_stop {
-            held = w.path.get(w.next).copied();
+            held = w.hold_at_waypoint();
         }
         w.stop_movement(request_stop);
         c.blocked.searched();
@@ -216,7 +216,8 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
         // stops it. A begun walk's fresh call makes the waypoint it held its whole path (`FinishDirectPath` 0x00A62C30,
         // 0x007A9450: the point twice, the next 1): it goes on to that waypoint and no farther, running as it ran, until
         // the new path is walked (`MovementPath::Cancel` 0x00A62960 drops the two only once the search's legs are under
-        // way, which is the call its path comes on). A walker with no waypoint left holds nothing and stands.
+        // way, which is the call its path comes on). A walked path holds its last waypoint; a walker with no path holds
+        // nothing and stands.
         let (c, w) = host.parts();
         if let Some(held) = held {
             w.path = vec![held, held];
