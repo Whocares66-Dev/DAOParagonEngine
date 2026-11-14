@@ -118,17 +118,22 @@ pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignmen
     if start_clip {
         return target;
     }
-    // 0x00A635D0: `ms` x [0x00AE7118] (0.001) x [0x00B1B7C8] (8.0, `ACCELERATION`).
-    let step = ms as f32 * 0.001 * ACCELERATION;
-    if target <= speed {
+    // 0x00A635D8: `ms` x [0x00AE7118] (0.001), stored as a float (0x00A635DE), then x [0x00B1B7C8] (8.0, `ACCELERATION`),
+    // which is exact. The sum and difference with a float speed round to the same float in f32 as in the FPU's wider
+    // registers, and the comparisons below give the same choice either side of that rounding.
+    let step = ms_seconds(ms) * ACCELERATION;
+    // The comparisons follow the flags the exe tests, so an unordered one (a NaN) goes where the exe sends it: the speed not
+    // under the target takes the alignment branch (0x00A63611), and a step is kept unless it passes the target (0x00A6362A,
+    // 0x00A6369A).
+    if speed.partial_cmp(&target) != Some(Ordering::Less) {
         if alignment < 0.0 {
             return target;
         }
         let lowered = speed - step;
-        if target <= lowered { lowered } else { target }
+        if lowered < target { target } else { lowered }
     } else {
         let raised = step + speed;
-        if raised <= target { raised } else { target }
+        if raised > target { target } else { raised }
     }
 }
 
@@ -1941,20 +1946,57 @@ mod tests {
         assert!(!going.stop && going.step.is_some());
     }
 
-    /// 0x00A635D0: a start clip gives the target at once; a ramp takes `ms` x 0.008 m/s of speed, up or down, and does not pass
-    /// the target; only a negative alignment (a facing against the way) takes a lower target at once.
+    /// 0x00A63602 -> 0x00A63676: while a start clip plays the speed is the target at once, up or down, whatever the
+    /// alignment.
     #[test]
-    fn the_speed_ramps_by_whole_milliseconds_and_snaps_only_against_the_way() {
+    fn a_start_clip_takes_the_target_speed_at_once() {
         assert_eq!(update_speed(0.0, 3.5, 16, true, 1.0), 3.5);
-        assert!((update_speed(0.0, 3.5, 16, false, 1.0) - 0.128).abs() < 1e-6);
+        assert_eq!(update_speed(3.5, 1.5, 16, true, 1.0), 1.5);
+        assert_eq!(update_speed(3.5, 1.5, 16, true, -1.0), 1.5);
+        assert_eq!(update_speed(1.0, 3.5, 16, true, -1.0), 3.5);
+    }
+
+    /// 0x00A63613-0x00A6362E: a target above the speed is climbed by `ms` x 0.001 x 8 and never passed; a step that would
+    /// pass it lands on it.
+    #[test]
+    fn a_higher_target_is_climbed_by_the_acceleration_and_not_passed() {
+        let step = ms_seconds(16) * ACCELERATION;
+        assert_eq!(update_speed(1.0, 3.5, 16, false, 1.0), 1.0 + step);
+        assert_eq!(update_speed(0.0, 3.5, 16, false, 1.0), step);
         assert_eq!(update_speed(3.4, 3.5, 100, false, 1.0), 3.5);
-        // Down: a run to a walk ramps by the same step unless the way is reversed against the facing.
-        assert!((update_speed(3.5, 1.5, 16, false, 1.0) - 3.372).abs() < 1e-5);
-        assert_eq!(update_speed(3.5, 1.5, 16, false, -0.5), 1.5);
-        // The reversal does not slow a climb: a target above the speed ramps whatever the alignment.
-        assert!((update_speed(1.0, 3.5, 16, false, -1.0) - 1.128).abs() < 1e-6);
-        // The drive's reversal (W then S) gives both vectors the new heading: the alignment is 1 and the speed is not touched.
+    }
+
+    /// 0x00A63681-0x00A636A4: a target at or below the speed, the alignment not negative, is come down to by the same step
+    /// and not passed; a target equal to the speed leaves it.
+    #[test]
+    fn a_lower_target_is_come_down_to_by_the_acceleration_and_not_passed() {
+        let step = ms_seconds(16) * ACCELERATION;
+        assert_eq!(update_speed(3.5, 1.5, 16, false, 1.0), 3.5 - step);
+        assert_eq!(update_speed(1.6, 1.5, 100, false, 1.0), 1.5);
         assert_eq!(update_speed(3.5, 3.5, 16, false, 1.0), 3.5);
+    }
+
+    /// 0x00A63669-0x00A63676: a target at or below the speed is taken at once where the alignment is under 0
+    /// (0x00B190A4); an alignment of exactly 0 ramps, and a climb ramps whatever the alignment.
+    #[test]
+    fn a_negative_alignment_snaps_only_a_lower_target() {
+        let step = ms_seconds(16) * ACCELERATION;
+        assert_eq!(update_speed(3.5, 1.5, 16, false, -0.5), 1.5);
+        assert_eq!(update_speed(3.5, 3.5, 16, false, -1.0), 3.5);
+        assert_eq!(update_speed(3.5, 1.5, 16, false, 0.0), 3.5 - step);
+        assert_eq!(update_speed(1.0, 3.5, 16, false, -1.0), 1.0 + step);
+    }
+
+    /// 0x00A635D1: the step counts the frame's whole milliseconds: 0 ms leaves the speed, and the step grows with `ms`.
+    #[test]
+    fn the_speed_step_counts_whole_milliseconds() {
+        assert_eq!(update_speed(2.0, 3.5, 0, false, 1.0), 2.0);
+        assert_eq!(update_speed(2.0, 1.5, 0, false, 1.0), 2.0);
+        assert_eq!(
+            update_speed(0.0, 10.0, 32, false, 1.0),
+            2.0 * update_speed(0.0, 10.0, 16, false, 1.0)
+        );
+        assert_eq!(update_speed(0.0, 10.0, 16, false, 1.0), ms_seconds(16) * ACCELERATION);
     }
 
     /// 0x006BB890 and 0x00A65ED0 truncate, and keep no remainder.

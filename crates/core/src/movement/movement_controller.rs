@@ -481,7 +481,11 @@ impl<N> MovementController<N> {
             self.speed = 0.0;
         } else if moving {
             self.target_speed = pace;
-            let alignment = self.move_dir.dot(self.desired_facing.xy());
+            // 0x00A63639: y x y + x x x (+ z x z, 0 for a move direction on the ground), each product and the sum in the
+            // FPU's wider registers, rounded once to a float (0x00A63661); only its sign is tested, which per-product rounding
+            // could lose where the two products nearly cancel.
+            let alignment = (f64::from(self.move_dir.y) * f64::from(self.desired_facing.y)
+                + f64::from(self.move_dir.x) * f64::from(self.desired_facing.x)) as f32;
             self.speed = super::update_speed(self.speed, pace, ms, starting, alignment);
         }
     }
@@ -1954,6 +1958,43 @@ mod update_tests {
         walker.motion = Motion::Stopping;
         walker.step_speed(true, 4.0, FRAME_MS, false);
         assert_eq!(walker.speed, 0.0);
+    }
+
+    /// 0x00A635F3: `UpdateSpeed` writes the speed asked (+0xE4) before it moves the speed, ramping or not.
+    #[test]
+    fn update_speed_writes_the_target_speed() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            speed: 1.0,
+            ..Default::default()
+        };
+        walker.step_speed(true, 4.0, FRAME_MS, false);
+        assert_eq!(walker.target_speed, 4.0);
+        assert!(walker.speed < 4.0);
+        walker.step_speed(true, 2.5, FRAME_MS, true);
+        assert_eq!(walker.target_speed, 2.5);
+        assert_eq!(walker.speed, 2.5);
+    }
+
+    /// 0x00A63639-0x00A63669: the alignment's products and sum are rounded once to a float, so where the products nearly
+    /// cancel its sign is the exact sum's: here a sum of floats rounded per product is 0, the exact one is -2^-24, and a
+    /// lower target is taken at once.
+    #[test]
+    fn the_alignment_keeps_the_sign_of_its_exact_sum() {
+        let a = 1.0 + 2f32.powi(-12);
+        let b = 1.0 + 2f32.powi(-11);
+        let move_dir = Vec2::new(-a, 1.0);
+        let desired_facing = Vec3::new(a, b, 0.0);
+        assert_eq!(-a * a + b, 0.0, "rounded per product the sum cancels");
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            speed: 3.5,
+            move_dir,
+            desired_facing,
+            ..Default::default()
+        };
+        walker.step_speed(true, 1.5, FRAME_MS, false);
+        assert_eq!(walker.speed, 1.5);
     }
 
     /// `AdvanceWaypoint` (0x00A63E10): on to the next waypoint, and past the path at the last.
