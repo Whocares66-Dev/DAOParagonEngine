@@ -351,11 +351,39 @@ mod tests {
         }
     }
 
+    /// `CCCreature::SetupMovementPath` (0x006A2A40): the radius handed to SetRadius is 0.6 x PersonalSpace (0x00B0F500) raised
+    /// to 0.1 (0x00AE7D70) where the product is below it; the stamp and the pathfinder's mover take the same one.
     #[test]
-    fn the_radius_is_six_tenths_of_the_personal_space_and_at_least_a_tenth() {
+    fn setup_movement_path_0x006a2a40_radius_is_six_tenths_of_the_personal_space_and_at_least_a_tenth() {
         assert!((at(0.0, 0.0, 0.35).radius() - 0.21).abs() < 1e-6);
-        assert!((at(0.0, 0.0, 1.0).radius() - 0.6).abs() < 1e-6);
-        assert_eq!(at(0.0, 0.0, 0.0).radius(), 0.1);
+        assert!((at(0.0, 0.0, 0.5).radius() - 0.3).abs() < 1e-6);
+        assert!((at(0.0, 0.0, 1.0).radius() - RADIUS_FACTOR).abs() < 1e-6);
+        assert_eq!(at(0.0, 0.0, 0.0).radius(), MIN_RADIUS);
+        assert_eq!(at(0.0, 0.0, 0.1).radius(), MIN_RADIUS);
+        for ps in [0.0, 0.1, 0.35, 0.5, 1.5] {
+            let mover = Mover {
+                size: ps,
+                ..Mover::default()
+            };
+            assert_eq!(mover.stamp_radius(), at(0.0, 0.0, ps).radius(), "ps {ps}");
+        }
+    }
+
+    /// `CCCreature::SetupMovementPath` (0x006A2A40) only sets the radius (SetRadius 0x00A62730): it places nothing, so a creature
+    /// with no stamp still has none, and a placed stamp keeps its place and old size after a growth until it is placed again.
+    #[test]
+    fn setup_movement_path_0x006a2a40_places_and_moves_no_stamp() {
+        let mut g = open(20);
+        let before = g.bytes.clone();
+        g.set_radius(1, 1.5);
+        assert_eq!(g.bytes, before);
+        assert!(g.creature_stamp(1).is_none());
+        let human = at(5.0, 5.0, PERSONAL_SPACE);
+        g.place_creature(1, human);
+        let placed = g.bytes.clone();
+        g.set_radius(1, PERSONAL_SPACE * 4.0);
+        assert_eq!(g.bytes, placed);
+        assert_eq!(g.creature_stamp(1), Some(&human));
     }
 
     #[test]
