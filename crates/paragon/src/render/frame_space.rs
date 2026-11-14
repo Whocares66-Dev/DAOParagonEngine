@@ -26,9 +26,11 @@
 //! frame; [`keep_gamma`] gives the vanilla view the space it asked for after Bevy's resolution, so
 //! the blit decodes it (SRGB_TO_LINEAR) as it is meant to. The 8-bit banding is the game's own.
 //!
-//! What Bevy draws itself in this pass writes linear values into the gamma target: the stand-in
-//! StandardMaterials are made unlit over textures as stored (level.rs), and debug draws (gizmos,
-//! the walk grid, projectile spheres) come out darker than their colours say.
+//! What Bevy draws itself in this pass writes a colour's linear components into the gamma target as they are: the
+//! StandardMaterials of the meshes no ported family draws are made unlit over textures as stored (level.rs), and
+//! Paragon's own debug draws (the route's gizmos, the walk-grid overlay, the sphere a projectile is drawn as where
+//! prj_base names no model) give their colours through [`as_stored`],
+//! so the frame holds the gamma values their colours say (#113).
 
 use crate::render::frame::GameFrameEffects;
 use bevy::camera::CompositingSpace;
@@ -57,5 +59,38 @@ impl Plugin for FrameSpacePlugin {
 fn keep_gamma(mut views: Query<&mut ResolvedCompositingSpace, With<GameFrameEffects>>) {
     for mut space in &mut views {
         space.0 = Some(CompositingSpace::Srgb);
+    }
+}
+
+/// A colour for one of Bevy's own pipelines (a gizmo, an unlit StandardMaterial) drawing into the gamma frame: its sRGB
+/// components given as linear ones, since those pipelines write the linear components into the target unconverted. The
+/// frame then holds the colour's gamma values, as a ported shader's would, and the last blit shows the colour as given.
+pub(crate) fn as_stored(color: impl Into<Color>) -> Color {
+    let gamma = color.into().to_srgba();
+    Color::linear_rgba(gamma.red, gamma.green, gamma.blue, gamma.alpha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the gamma frame stores for a colour is its sRGB components, alpha untouched: the linear components Bevy's
+    /// pipelines write are those.
+    #[test]
+    fn as_stored_writes_the_srgb_components() {
+        let given = Color::srgba(0.2, 0.9, 0.3, 0.35);
+        let written = as_stored(given).to_linear();
+        let expected = given.to_srgba();
+        assert_eq!(
+            [written.red, written.green, written.blue, written.alpha],
+            [expected.red, expected.green, expected.blue, expected.alpha]
+        );
+    }
+
+    /// The colour as given would land darker: Bevy writes its linear components, below the sRGB ones for a mid tone.
+    #[test]
+    fn a_colour_as_given_would_land_darker() {
+        let given = Color::srgb(0.6, 0.7, 1.0);
+        assert!(given.to_linear().red < as_stored(given).to_linear().red);
     }
 }

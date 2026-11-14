@@ -1041,8 +1041,8 @@ pub(super) fn use_abilities(
             }
             let mesh = meshes.add(Sphere::new(PROJECTILE_RADIUS));
             let material = materials.add(StandardMaterial {
-                base_color: Color::srgb(0.6, 0.7, 1.0),
-                emissive: LinearRgba::rgb(4.0, 6.0, 12.0),
+                // Unlit: its colour as given, in the gamma frame's values (#113); an unlit material takes no emissive.
+                base_color: crate::render::frame_space::as_stored(Color::srgb(0.6, 0.7, 1.0)),
                 unlit: true,
                 ..default()
             });

@@ -9,6 +9,7 @@ use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
     ClipMotions, MvmtLock, SetOffset, SetTransition, stop_clip_travel_left, stop_trigger_guard,
 };
+use crate::render::frame_space::as_stored;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
@@ -359,7 +360,7 @@ pub fn read_grid(
         Name::new("walk grid overlay"),
         Mesh3d(meshes.add(overlay_mesh(&grid))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.2, 0.9, 0.3, 0.35),
+            base_color: as_stored(Color::srgba(0.2, 0.9, 0.3, 0.35)),
             alpha_mode: AlphaMode::Blend,
             unlit: true,
             double_sided: true,
@@ -546,12 +547,12 @@ fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
         gizmos.sphere(
             Isometry3d::from_translation(bevy_space(start.extend(0.0) + lift)),
             0.25,
-            Color::srgb(1.0, 0.8, 0.1),
+            as_stored(Color::srgb(1.0, 0.8, 0.1)),
         );
     }
     gizmos.linestrip(
         route.path.iter().map(|p| bevy_space(*p + lift)),
-        Color::srgb(1.0, 0.6, 0.1),
+        as_stored(Color::srgb(1.0, 0.6, 0.1)),
     );
 }
 
