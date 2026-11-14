@@ -3618,8 +3618,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// `RowOfPoint` (0x00A49410) does not read the grid's rows (+0x24): a point past the far edge reads its row as
-    /// computed, so the cell it names is off the grid (`CellKind` 0x00A49070 answers 9 there).
+    /// `RowOfPoint` (0x00A49410) clamps only below: the index from `_ftol2_sse` (0x00A49426) is ANDed with 0 when negative
+    /// and with -1 otherwise (0x00A4942B-0x00A49435), then returned. A point past the far edge reads its row as computed,
+    /// so the cell it names is off the grid (`CellKind` 0x00A49070 answers 9 there).
     #[test]
     fn row_of_point_0x00a49410_has_no_upper_clamp() {
         let g = offset_grid();
@@ -3685,7 +3686,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// `ColumnOfPoint` (0x00A49440) does not read the grid's columns (+0x20): a point past the far edge reads its column
+    /// `ColumnOfPoint` (0x00A49440) clamps only below: the index from `_ftol2_sse` (0x00A49454) is ANDed with 0 when
+    /// negative and with -1 otherwise (0x00A49459-0x00A49463), then returned. A point past the far edge reads its column
     /// as computed, so the cell it names is off the grid (`CellKind` 0x00A49070 answers 9 there).
     #[test]
     fn column_of_point_0x00a49440_has_no_upper_clamp() {
