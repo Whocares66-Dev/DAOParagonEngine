@@ -341,6 +341,90 @@ mod tests {
         assert_eq!(tinted_node(3, has(&["GlovesM1"])), None);
     }
 
+    /// Every equipment node a model can have, for the tests of FindEquipmentPartNode (0x006A1090).
+    const EVERY_PART: [&str; 7] = [
+        "ArmorM1",
+        "RobeM1",
+        "ClothesM1",
+        "GlovesM1",
+        "BootsM1",
+        "HelmetM1",
+        "CloakM1",
+    ];
+
+    /// With no model, or a model with no nodes, no slot finds a node (0x006A10D7, 0x006A10E2).
+    #[test]
+    fn find_equipment_part_node_without_nodes_finds_none() {
+        for slot in 0..10 {
+            assert_eq!(tinted_node(slot, |_| false), None, "slot {slot}");
+        }
+    }
+
+    /// `<chest>` is the first of the chest nodes the model has, tried in table order, and the walk stops at the first it finds
+    /// (0x006A1110..0x006A1132).
+    #[test]
+    fn find_equipment_part_node_chest_is_the_first_chest_node_the_model_has() {
+        assert_eq!(tinted_node(0, |_| true), Some(CHEST_NODES[0]));
+        for (i, chest) in CHEST_NODES.iter().enumerate() {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let found = tinted_node(0, |n| {
+                asked.borrow_mut().push(n.to_owned());
+                CHEST_NODES[i..].contains(&n)
+            });
+            assert_eq!(found, Some(*chest));
+            assert_eq!(
+                *asked.borrow(),
+                CHEST_NODES[..=i].to_vec(),
+                "tried in order, stopping at the find"
+            );
+        }
+    }
+
+    /// A model with none of the chest nodes finds no chest, whatever other equipment nodes it has (the loop ends after three).
+    #[test]
+    fn find_equipment_part_node_chest_without_chest_nodes_finds_none() {
+        let others = ["GlovesM1", "BootsM1", "HelmetM1", "CloakM1"];
+        assert_eq!(tinted_node(0, |n| others.contains(&n)), None);
+    }
+
+    /// A named slot finds its own node where the model has it, and none where it does not (0x006A1136..0x006A1148).
+    #[test]
+    fn find_equipment_part_node_named_slot_finds_its_own_node() {
+        for (slot, name) in [(1, "GlovesM1"), (2, "BootsM1"), (5, "HelmetM1"), (6, "CloakM1")] {
+            assert_eq!(tinted_node(slot, |n| n == name), Some(name), "slot {slot}");
+            assert_eq!(
+                tinted_node(slot, |n| n != name && EVERY_PART.contains(&n)),
+                None,
+                "slot {slot}"
+            );
+        }
+    }
+
+    /// Slots 3 and 4 name no part, and slot 7 and above EquipmentPartName (0x00748120) answers empty: none, whatever the model has
+    /// (the length test at 0x006A10F8).
+    #[test]
+    fn find_equipment_part_node_unnamed_slots_find_none() {
+        for slot in [3, 4, 7, 8, 255] {
+            assert_eq!(tinted_node(slot, |_| true), None, "slot {slot}");
+        }
+    }
+
+    /// The node found is the one the slot names, never another the model has: gloves on a model with boots alone is none.
+    #[test]
+    fn find_equipment_part_node_answers_only_the_slots_name() {
+        assert_eq!(tinted_node(1, |n| n == "BootsM1"), None);
+        for slot in 0..7 {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let found = tinted_node(slot, |n| {
+                asked.borrow_mut().push(n.to_owned());
+                EVERY_PART.contains(&n)
+            });
+            if let Some(found) = found {
+                assert!(asked.borrow().iter().any(|a| a == found), "slot {slot}");
+            }
+        }
+    }
+
     /// The preset is the race's letter and the gender's, empty before a race is chosen.
     #[test]
     fn only_the_kinds_that_reach_the_head_setups_tail_are_scaled() {
