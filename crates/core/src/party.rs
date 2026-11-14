@@ -4514,6 +4514,54 @@ mod tests {
         assert_eq!(w.visible_order(), before.as_slice());
     }
 
+    /// `ClientAIMaster::UnregisterObject` (0x00649C30) outside the client pass (+0x5C clear, `JZ` at 0x00649C47) takes the
+    /// id off the list at once (`ListRemoveValue` 0x00745230, CALL at 0x00649C66): `SetVisible(0)` in a mode that does not
+    /// fade unregisters the object in the call (0x0069AA42), with no frame passing.
+    #[test]
+    fn unregister_object_0x00649c30_outside_the_pass_removes_at_once() {
+        let (mut w, ids) = listed_placeables(2);
+        w.interface.game_mode = crate::interface::GameMode::Gui;
+        set_visible(&mut w, ids[0], false, 0.0, 0.0);
+        assert!(!w.visible_order().contains(&ids[0]));
+        assert!(!client_listed(&w, ids[0]));
+        assert!(w.visible_order().contains(&ids[1]));
+    }
+
+    /// `ClientAIMaster::UnregisterObject` (0x00649C30) removes by value (`ListRemoveValue` 0x00745230 -> 0x00744D50): the
+    /// ids before and after the one taken off keep their order.
+    #[test]
+    fn unregister_object_0x00649c30_keeps_the_rest_in_order() {
+        let (mut w, ids) = listed_placeables(3);
+        w.interface.game_mode = crate::interface::GameMode::Gui;
+        let before = w.visible_order().to_vec();
+        set_visible(&mut w, ids[1], false, 0.0, 0.0);
+        let expected: Vec<u32> = before.into_iter().filter(|&v| v != ids[1]).collect();
+        assert_eq!(w.visible_order(), expected.as_slice());
+    }
+
+    /// `ClientAIMaster::UnregisterObject` (0x00649C30) of an id not on the list (`ListRemoveValue` 0x00745230 finds
+    /// nothing to remove) leaves the list as it was: an object already unregistered by a hide, then destroyed
+    /// (`~CCObject` 0x0069A140 unregisters it again), changes nothing for the others.
+    #[test]
+    fn unregister_object_0x00649c30_of_an_unlisted_id_changes_nothing() {
+        let (mut w, ids) = listed_placeables(3);
+        w.interface.game_mode = crate::interface::GameMode::Gui;
+        set_visible(&mut w, ids[0], false, 0.0, 0.0);
+        let before = w.visible_order().to_vec();
+        w.destroy(ids[0]);
+        assert_eq!(w.visible_order(), before.as_slice());
+    }
+
+    /// `ClientAIMaster::UnregisterObject` (0x00649C30) of a listed object that is destroyed (`~CCObject` 0x0069A140)
+    /// takes it off the list, the rest kept in order.
+    #[test]
+    fn unregister_object_0x00649c30_from_the_destructor_removes_the_object() {
+        let (mut w, ids) = listed_placeables(3);
+        w.destroy(ids[1]);
+        let order: Vec<u32> = w.visible_order().iter().copied().filter(|v| ids.contains(v)).collect();
+        assert_eq!(order, [ids[0], ids[2]]);
+    }
+
     /// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240): the delta's seconds times the double 1000.0 (0x00AEBC00), truncated
     /// to whole milliseconds (`_ftol2_sse` 0x008E34F0).
     #[test]
