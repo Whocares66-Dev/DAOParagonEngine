@@ -191,7 +191,7 @@ pub struct Entrance {
     pub row: i32,
     pub edges: Vec<(u32, u8)>,
     /// On the first level of a two-level grid, the index of the covering second-level entrance within its parent block
-    /// (the block (column / 2) + second level's columns * (row / 2)); -1 otherwise (DAOLib #215).
+    /// (the block `MapAbstraction::ParentBlock` 0x00A49D10 gives); -1 otherwise (DAOLib #215).
     pub parent: i32,
 }
 
