@@ -1096,9 +1096,11 @@ mod search_tests {
         let mut g = walled(Some((8, 20)));
         let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
         let mut world = World::default();
-        let mut walker = MovementController::<()>::default();
-        walker.path = path;
-        walker.next = next;
+        let mut walker = MovementController::<()> {
+            path,
+            next,
+            ..Default::default()
+        };
         let mut approach = Approach::new(0.0, None);
         approach.begun = begun;
         approach.goal = Some(b);

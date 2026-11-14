@@ -1013,6 +1013,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A5BA10,CDataArrays::SetString,changed,True,False,b3-1112-232147-10424,1.75,3.9
 0x00A61280,AnimBase::ApplyModelOpacity,changed,True,False,b5-1113-004659-46964,7.44,18.7
 0x00A62640,MovementPath::Step,failed,False,True,b2-1112-150928-31268,6.6,6.1
+0x00A62960,MovementPath::Cancel,changed,False,True,b3-1114-104050-26000,4.38,9.1
+0x00A62990,MovementPath::SetStart,changed,False,True,b3-1114-104050-26000,1.44,2.7
+0x00A629C0,MovementPath::SetGoal,changed,False,True,b3-1114-104050-26000,2.07,4.6
+0x00A62BC0,MovementPath::HoldAtWaypoint,changed,True,True,b3-1114-104050-26000,1.5,3.3
+0x00A62C30,MovementPath::FinishDirectPath,changed,False,True,b3-1114-104050-26000,1.77,4.2
 0x00A62C90,MovementPath::LookAheadApproach,failed,False,True,b2-1112-150928-31268,5.57,5.7
 0x00A636B0,MovementController::StopClipTravelLeft,failed,True,True,b2-1112-150928-31268,4.38,6.2
 0x00A638B0,MovementController::SetDesiredFacing,changed,True,False,b2-1112-143457-41864,6.59,14.7
