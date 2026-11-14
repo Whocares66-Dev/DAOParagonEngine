@@ -286,7 +286,10 @@ mod tests {
     #[test]
     fn go_to_gui_with_follower_0x0060b430_takes_a_follower_of_the_pool() {
         assert_eq!(go_to_gui_with_follower("Inventory 7", &[3, 7]), Some(("Inventory", 7)));
-        assert_eq!(go_to_gui_with_follower("CharacterRecord 3.0", &[3, 7]), Some(("CharacterRecord", 3)));
+        assert_eq!(
+            go_to_gui_with_follower("CharacterRecord 3.0", &[3, 7]),
+            Some(("CharacterRecord", 3))
+        );
     }
 
     /// GoToGuiWithFollower 0x0060B430: a creature outside the pool (0x0060B46C) does nothing, the scene not shown either;

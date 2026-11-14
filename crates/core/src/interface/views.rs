@@ -1120,7 +1120,10 @@ mod tests {
     fn invoke_callback_0x0060ed40_calls_the_path_with_the_trimmed_rest() {
         let call = Invoke::invoke_callback("PopupLayer.swf _root.DialogBoxCallback0 \t yes no \t").unwrap();
         assert_eq!(call.movie, "popuplayer");
-        assert_eq!((call.object.as_str(), call.method.as_str()), ("_root", "DialogBoxCallback0"));
+        assert_eq!(
+            (call.object.as_str(), call.method.as_str()),
+            ("_root", "DialogBoxCallback0")
+        );
         assert_eq!(call.argument.as_deref(), Some("yes no"), "only the ends are cut");
     }
 
@@ -1129,7 +1132,10 @@ mod tests {
     #[test]
     fn invoke_callback_0x0060ed40_passes_an_empty_string_and_roots_a_bare_name() {
         let call = Invoke::invoke_callback("quickbar Quickbar.SwitchWeaponSet").unwrap();
-        assert_eq!((call.object.as_str(), call.method.as_str()), ("Quickbar", "SwitchWeaponSet"));
+        assert_eq!(
+            (call.object.as_str(), call.method.as_str()),
+            ("Quickbar", "SwitchWeaponSet")
+        );
         assert_eq!(call.argument.as_deref(), Some(""));
         let call = Invoke::invoke_callback("map Refresh  \t ").unwrap();
         assert_eq!((call.object.as_str(), call.method.as_str()), ("_root", "Refresh"));
