@@ -27,6 +27,9 @@ use serde_json::{Value, json};
 pub struct PendingInput {
     releases: Vec<(f64, Release)>,
     motion: Option<(Vec2, u32)>,
+    /// Buttons pressed the frame after the cursor set in the same call, each with a tap's hold (none for a press): the
+    /// pick reads the cursor's place of the frame before, so a click sent with its cursor acted where the cursor had been.
+    presses: Vec<(MouseButton, Option<f64>)>,
 }
 
 #[derive(Clone, Copy)]
@@ -214,16 +217,21 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
     if let Some(name) = get("button").and_then(Value::as_str) {
         let b = button(name).ok_or_else(|| bad("button: Left, Right or Middle"))?;
-        if action != "release" {
-            send_button(world, window, b, ButtonState::Pressed);
-        }
+        let with_cursor = get("cursor").is_some();
         match action {
             "release" => send_button(world, window, b, ButtonState::Released),
-            "tap" => world
-                .resource_mut::<PendingInput>()
-                .releases
-                .push((now + seconds, Release::Button(b))),
-            _ => {}
+            _ if with_cursor => {
+                let hold = (action == "tap").then_some(seconds);
+                world.resource_mut::<PendingInput>().presses.push((b, hold));
+            }
+            "tap" => {
+                send_button(world, window, b, ButtonState::Pressed);
+                world
+                    .resource_mut::<PendingInput>()
+                    .releases
+                    .push((now + seconds, Release::Button(b)));
+            }
+            _ => send_button(world, window, b, ButtonState::Pressed),
         }
         done.push(json!({ "button": name, "action": action, "seconds": seconds }));
     }
@@ -255,7 +263,8 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "sent": done }))
 }
 
-/// Each frame: the releases whose time has come, and a frame's share of a spread motion.
+/// Each frame: the releases whose time has come, the presses held back a frame for their cursor, and a frame's share
+/// of a spread motion.
 pub fn drain_input(
     time: Res<Time<Real>>,
     mut pending: ResMut<PendingInput>,
@@ -292,6 +301,17 @@ pub fn drain_input(
         }
         false
     });
+    // After the releases, so a tap's release comes a frame after its press, as one sent without a cursor does.
+    for (button, hold) in std::mem::take(&mut pending.presses) {
+        buttons.write(MouseButtonInput {
+            button,
+            state: ButtonState::Pressed,
+            window,
+        });
+        if let Some(seconds) = hold {
+            pending.releases.push((now + seconds, Release::Button(button)));
+        }
+    }
     if let Some((left, frames)) = pending.motion.take() {
         let share = left / frames as f32;
         motion.write(MouseMotion { delta: share });
