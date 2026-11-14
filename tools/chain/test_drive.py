@@ -24,6 +24,9 @@ class Records(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
+        cheap = mock.patch.object(drive, "cheap", return_value=(0, "ALL PASS"))
+        self.cheap = cheap.start()
+        self.addCleanup(cheap.stop)
 
     def add(self, *payloads, kind="issue"):
         with redirect_stdout(io.StringIO()) as out:
@@ -103,6 +106,19 @@ class Mcp(unittest.TestCase):
             self.assertEqual(list(json.load(open(path, encoding="utf-8"))["mcpServers"]), ["ghidra-dao"])
 
 
+class OneCommit(unittest.TestCase):
+    def test_a_run_reads_a_kinds_skill_once_whatever_the_checkout_does_after(self):
+        """Code and settings from one commit for a run's life: a skill changed under a running run is not read."""
+        first = drive.skill_text("issue-pipeline")
+        with mock.patch.dict(drive.SKILLS, {}, clear=True), mock.patch.object(drive, "skill_text") as read:
+            read.return_value = first
+            k = drive.kind("issue")
+            read.return_value = first.replace("model: opus", "model: haiku")
+            self.assertEqual(drive.kind("issue")["model"], k["model"])
+            drive.kind("issue")
+            self.assertEqual(read.call_count, 1)
+
+
 class Bash(unittest.TestCase):
     def test_the_gate_runs_under_gits_bash_not_windows_own(self):
         self.assertTrue(os.path.isabs(drive.BASH))
@@ -114,8 +130,21 @@ class Batching(Records):
         todo = [("a", ["x.rs"]), ("b", []), ("c", ["y.rs"]), ("d", ["x.rs", "y.rs"]), ("e", [])]
         self.assertEqual(drive.batches(todo, 2), [["a", "c"], ["d"], ["b", "e"]])
 
-    def test_items_with_no_file_in_common_are_batched_apart(self):
-        self.assertEqual(drive.batches([("a", ["x.rs"]), ("b", ["y.rs"])], 4), [["a"], ["b"]])
+    def test_items_with_no_file_in_common_fill_one_batch(self):
+        """Disjoint items share a batch's one check: 18 of 25 checked batches had held one fixed item."""
+        self.assertEqual(drive.batches([("a", ["x.rs"]), ("b", ["y.rs"])], 4), [["a", "b"]])
+
+    def test_a_group_cut_at_the_batch_size_fills_its_last_batch_with_the_next(self):
+        todo = [("a", ["x.rs"]), ("b", ["x.rs"]), ("c", ["x.rs"]), ("d", ["y.rs"]), ("e", ["z.rs"]), ("f", ["w.rs"])]
+        self.assertEqual(drive.batches(todo, 2), [["a", "b"], ["c", "d"], ["e", "f"]])
+
+    def test_a_long_report_keeps_its_head_and_its_tail(self):
+        report = "FAIL lint\n" + "x" * (drive.port.FINDINGS * 2) + "\ntest a::b ... FAILED"
+        cut = drive.findings(report)
+        self.assertTrue(cut.startswith("FAIL lint"))
+        self.assertTrue(cut.endswith("test a::b ... FAILED"))
+        self.assertLess(len(cut), drive.port.FINDINGS + 200)
+        self.assertEqual(drive.findings("FAIL lint"), "FAIL lint")
 
     def test_batches_of_items_naming_no_file_do_not_wait_on_each_other(self):
         for i in ("issue-1", "issue-2"):
@@ -177,6 +206,23 @@ class Verdicts(Records):
         line = "Chunk viewer registration ledgered as covered by ChunkOrigin::copy_focus; SetViewer's jump never fires"
         s = drive.subject({"commit": line, "summary": "Cause: the ledger row said so."}, {"payload": "466"}, drive.kind("issue"))
         self.assertEqual(s, line + " (#466)")
+
+    def test_the_writers_end_sends_its_whole_report_back_before_the_commit(self):
+        self.cheap.side_effect = [(1, "FAIL lint (1 s)\ncrates/x.rs:3 GUESS"), (0, "ALL PASS")]
+        rec, prompts, sessions, _, commit, _ = self.work(
+            [answer("fixed", "the cause", commit="The first try"), answer("fixed", "the cause, the lint's word gone", commit="The cause read from the exe")])
+        self.assertEqual(rec["state"], "written")
+        self.assertTrue(prompts[1].startswith(drive.WRITER.split("{")[0]))
+        self.assertIn("crates/x.rs:3 GUESS", prompts[1])
+        self.assertEqual(sessions[1], "s1")
+        self.assertEqual(self.cheap.call_count, 2)
+        self.assertTrue(commit.call_args[0][2].startswith("The cause read from the exe (#497)"))
+
+    def test_the_writers_end_runs_three_times_at_most(self):
+        self.cheap.return_value = (1, "FAIL workspace clippy: does not compile (2 s)")
+        rec, prompts, _, _, commit, _ = self.work([answer("fixed", commit="The fix")] * 3)
+        self.assertEqual((self.cheap.call_count, len(prompts)), (3, 3))
+        commit.assert_called_once()  # the batch's check takes it from there
 
     def test_keep_records_at_once_and_asks_no_one(self):
         rec, _, _, discard, commit, record = self.work([answer("keep", "a vanilla bug kept for parity")])
@@ -244,13 +290,24 @@ class TwoPhases(Records):
 
     def investigate(self, answers):
         """Each item's first stage through investigate(), with the agent's answer by item: {id: answer}."""
+        self.tools = []
+
         def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80, mcp=None):
+            self.tools.append(tools)
             return answers[os.path.basename(os.path.dirname(log))], 0.5, 3, 1.0, "s-" + os.path.basename(os.path.dirname(log))
 
-        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "slot", return_value=("wt", {})),                 mock.patch.object(drive, "discard"), mock.patch.object(drive, "record") as record:
-            broke = drive.investigate(list(answers), drive.kind("issue"), [1, 2])
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "reader", return_value="wt"),                 mock.patch.object(drive, "discard") as discard, mock.patch.object(drive, "record") as record:
+            broke = drive.investigate(list(answers), drive.kind("issue"))
         self.assertEqual(broke, [])
+        discard.assert_not_called()  # the shared checkout: nothing in it changed, and nothing puts it back
         return record
+
+    def test_an_investigation_reads_only(self):
+        self.gathered("402")
+        self.investigate({"issue-402": answer("close", "fixed by 6e2d42e0")})
+        self.assertNotIn("Edit", self.tools[0])
+        self.assertNotIn("Write", self.tools[0])
+        self.assertIn("Read", self.tools[0])
 
     def test_two_items_whose_investigations_name_a_common_file_are_fixed_in_one_batch(self):
         self.gathered("138", files=["crates/paragon/src/audio/creature_sound.rs"])

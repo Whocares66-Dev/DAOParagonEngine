@@ -16,7 +16,6 @@ import argparse
 import concurrent.futures
 import json
 import os
-import queue
 import re
 import shlex
 import shutil
@@ -63,6 +62,21 @@ SCHEMA = json.dumps({"type": "object", "additionalProperties": False,
 TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(python tools/chain/packet.py:*)", "Bash(%s:*)" % port.CODE,
          "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
          "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)", "Bash(%s:*)" % DISASM]
+# An investigation reads only: no Edit or Write, so it runs in one shared clean checkout, GATHERS at once, not in a slot
+# (183 calls ran three wide on slots they did not need; the overseer, 2026-11-14).
+READ_TOOLS = [t for t in TOOLS if t not in ("Edit", "Write")]
+READER = os.path.join(os.path.dirname(REPO), "drive-read")  # that checkout: a worktree of origin/master, kept
+
+
+def findings(report):
+    """A check's report for its fixer: whole, or where it is too long for a prompt, its head and its tail, so neither the
+    lint's and clippy's findings (at its head) nor the tests' (at its tail) are cut off."""
+    if len(report) <= port.FINDINGS:
+        return report
+    half = port.FINDINGS // 2
+    return report[:half] + "\n\n[... %d characters of the report left out ...]\n\n" % (len(report) - 2 * half) + report[-half:]
+
+
 ANSWER = """
 Answer with `verdict`: `next` to go on to the next stage, or the item's end: `close` (the reason in `summary`), `keep` (left open,
 nothing to do now: the reason in `summary`), `user`
@@ -76,6 +90,11 @@ FINISH = ("Your turns ran out before you answered. Your edits are in the worktre
           "restarted since, they may be gone: `git status` says, and you redo what is missing). Finish this stage in as "
           "few steps as it takes, and answer.\n\n")
 AGAIN = "The run stopped before your answer, and the worktree was put back to its last commit: do this stage again, whole.\n\n"
+WRITER = """Your change's check (the writer's end: fmt, the lint, the rules, the PII guard, the workspace's clippy; no tests)
+found the following. Fix every finding in this one pass, then answer as before; nothing builds while you write, and the
+check runs again once you answer.
+
+{report}"""
 FIX = """The batch's check failed. Its whole report is below (and at {path}). Your item's files: {files}. Fix every finding
 in your files or caused by your change, all of them in this one pass, then answer as before; nothing builds while you
 write. The check runs again once every item's fixes are in.
@@ -93,10 +112,24 @@ def skill_text(name):
     return open(os.path.join(REPO, ".claude", "skills", name, "SKILL.md"), encoding="utf-8").read()
 
 
+# A run's skills, read once: the code a run loaded and the settings it runs by come from the same commit for the run's
+# whole life. A run read each batch's kind afresh, and a checkout moved to master under it gave its old mcp_config the
+# new skill's "ghidra-dao/get_code" entries: a KeyError, and a batch crashed (2026-11-14).
+SKILLS = {}
+
+
+def skill(name):
+    """A skill's text, read on the first ask in this process and kept."""
+    if name not in SKILLS:
+        SKILLS[name] = skill_text(name)
+    return SKILLS[name]
+
+
 def kind(name):
-    """A kind's settings and stages: its skill's `driver:` block, with `stages` the [(name, text)] of its sections."""
+    """A kind's settings and stages: its skill's `driver:` block, with `stages` the [(name, text)] of its sections (the
+    skill as the run first read it)."""
     try:
-        text = skill_text(name + "-pipeline")
+        text = skill(name + "-pipeline")
     except FileNotFoundError:
         sys.exit("no kind %r: .claude/skills/%s-pipeline/SKILL.md does not exist" % (name, name))
     _, front, body = text.split("---\n", 2)
@@ -113,7 +146,7 @@ def kind(name):
 
 def principles():
     """The principles every agent is given, from the pipeline skill: they are written there once."""
-    text = skill_text("pipeline")
+    text = skill("pipeline")
     return text[text.index("# The principles"):text.index("# The driver")].strip()
 
 
@@ -204,7 +237,8 @@ def gather(it, k):
 
 def batches(todo, size):
     """`todo`'s items [(id, files)] in batches of at most `size`: items that name a file in common go together (an item
-    that names none counts as naming UNKNOWN, so they batch together too), each group in the queue's order and cut where it is full."""
+    that names none counts as naming UNKNOWN, so they batch together too), each group in the queue's order and cut where
+    it is full, and the batches then filled up with the next groups."""
     groups = []  # [(files, ids)], each item in one
     for i, files in todo:
         fs = set(files) or {UNKNOWN}
@@ -212,10 +246,18 @@ def batches(todo, size):
         groups = [g for g in groups if not any(g is t for t in touching)]
         groups.append((fs.union(*(g[0] for g in touching)), [j for g in touching for j in g[1]] + [i]))
     order = {i: n for n, (i, _) in enumerate(todo)}
-    out = []
+    pieces = []
     for _, ids in sorted(groups, key=lambda g: min(order[j] for j in g[1])):
         ids.sort(key=order.get)
-        out += [ids[n:n + size] for n in range(0, len(ids), size)]
+        pieces += [ids[n:n + size] for n in range(0, len(ids), size)]
+    # Filled: a piece too small for a batch takes the next pieces, in the queue's order, while they fit. Disjoint items
+    # then share a batch's one check (18 of 25 checked batches had held one fixed item; the overseer, 2026-11-14).
+    out = []
+    for p in pieces:
+        if out and len(out[-1]) + len(p) <= size:
+            out[-1] = out[-1] + p
+        else:
+            out.append(list(p))
     return out
 
 
@@ -273,12 +315,46 @@ def files_of(wt, c):
     return [l for l in sh("git", "show", "--name-only", "--format=", c, cwd=wt)[1].splitlines() if l.strip()]
 
 
-def work(it, k, wt, env, stop_at=None):
+def cheap(wt, env):
+    gate = os.path.join(wt, "tools", "chain", "gate.sh").replace("\\", "/")
+    return sh(BASH, gate, "cheap", wt.replace("\\", "/"), env["CARGO_TARGET_DIR"].replace("\\", "/"), cwd=wt, env=env)
+
+
+def writers_end(i, rec, a, k, wt, env):
+    """The writer's end (principle 6a): `gate.sh cheap` over the item's change before its commit, its whole report sent
+    back to the same session, which fixes everything at once; at most CHECK_RUNS runs in all. The answer to commit by:
+    the last `fixed` one. (14 of 15 failed batch checks failed on the lint, a compile or a conflict, each a whole check.)"""
+    for n in range(1, CHECK_RUNS + 1):
+        rc, out = cheap(wt, env)
+        os.makedirs(folder(i), exist_ok=True)
+        with open(os.path.join(folder(i), "cheap-%d.log" % n), "w", encoding="utf-8") as f:
+            f.write(out)
+        if rc == 0 or n == CHECK_RUNS or port.STOP:
+            return a
+        log = os.path.join(folder(i), "writer.%d.jsonl" % n)
+        again, cost, turns, minutes, rec["session"] = ask(WRITER.format(report=findings(out)), wt, env, k["model"], log, rec["session"],
+                                                         SCHEMA, str(k.get("effort", "")), TOOLS, int(k.get("turns", 80)), k.get("mcp"))
+        rec.update(cost=max(rec.get("cost", 0.0), cost), turns=rec.get("turns", 0) + turns, minutes=round(rec.get("minutes", 0.0) + minutes, 1))
+        rec.setdefault("answers", []).append({"stage": "writer-%d" % n, **again})
+        if again.get("verdict") != "fixed":
+            return a
+        a = again
+    return a
+
+
+def work(it, k, wt, env, stop_at=None, read_only=False):
     """The item's agent stages, from where its record stands, in one session. Ends `written` (its commit made),
     `verdict` (closed or for the user, recorded at once) or `failed`; left `working` when the run stops. With `stop_at`,
     an item that goes on to that stage stops there instead, `investigated`, with the files its answer named: the first
-    phase of a run, whose fixes are then batched by those files."""
+    phase of a run, whose fixes are then batched by those files. `read_only`: the agent has no Edit or Write, and the
+    worktree is the shared clean checkout, which nothing puts back (nothing in it changed)."""
     i, rec = it["id"], load(it["id"])
+    tools = READ_TOOLS if read_only else TOOLS
+
+    def drop():
+        if not read_only:
+            discard(wt)
+
     while rec["state"] in (("gathered", "working") if stop_at else ("gathered", "working", "investigated")):
         n = rec.get("stage", 0)
         name, text = k["stages"][n]
@@ -293,7 +369,7 @@ def work(it, k, wt, env, stop_at=None):
         save(i, rec)
         log = os.path.join(folder(i), "%s.%d.jsonl" % (name, len(rec.get("answers", []))))
         a, cost, turns, minutes, rec["session"] = ask(prompt, wt, env, k["model"], log, rec.get("session"), SCHEMA,
-                                                      str(k.get("effort", "")), TOOLS, int(k.get("turns", 80)), k.get("mcp"))
+                                                      str(k.get("effort", "")), tools, int(k.get("turns", 80)), k.get("mcp"))
         v = a.get("verdict")
         if v not in VERDICTS and port.STOP:  # cut short by a usage limit or the service: the same stage again next run
             save(i, rec)
@@ -306,13 +382,14 @@ def work(it, k, wt, env, stop_at=None):
             if a.get("files"):  # what the fix will touch, read in the code: the gather's guess gives way to it
                 rec["files"] = sorted(set(a["files"]))
             if stop_at is not None and n + 1 >= stop_at:
-                discard(wt)
+                drop()
                 # Batched by what the investigation found alone: one that named nothing stands alone (batch_files).
                 rec.update(state="investigated", files=sorted(set(a.get("files") or [])))
         elif v in ("close", "keep", "user"):
-            discard(wt)
+            drop()
             rec.update(state="verdict", verdict=v, summary=a["summary"], question=a.get("question", ""))
         elif v == "fixed":
+            a = writers_end(i, rec, a, k, wt, env)
             s = subject(a, rec, k)
             c = commit_item(wt, env, s + "\n\n" + textwrap.fill(" ".join(a["summary"].split()), 120))
             if c:
@@ -322,7 +399,7 @@ def work(it, k, wt, env, stop_at=None):
         elif v not in VERDICTS and not rec.get("pressed"):  # cut short (its turns ran out): once, the same session finishes, its edits kept
             rec.update(pressed=True, press=True)
         else:
-            discard(wt)
+            drop()
             rec.update(state="failed", why="no verdict at stage %s: %s" % (name, a.get("summary", "")[:300]))
         save(i, rec)
     if rec["state"] == "verdict":
@@ -391,7 +468,7 @@ def check_batch(b, k, wt, env):
         for i in owners(out, recs):
             r = recs[i]
             log = os.path.join(folder(i), "fix.%d.jsonl" % n)
-            a, cost, turns, minutes, r["session"] = ask(FIX.format(path=path, files=" ".join(r["files"]), report=out[-port.FINDINGS:]),
+            a, cost, turns, minutes, r["session"] = ask(FIX.format(path=path, files=" ".join(r["files"]), report=findings(out)),
                                                         wt, env, k["model"], log, r["session"], SCHEMA, str(k.get("effort", "")), TOOLS,
                                                         int(k.get("turns", 80)), k.get("mcp"))
             r.update(cost=max(r.get("cost", 0.0), cost), turns=r.get("turns", 0) + turns)
@@ -406,29 +483,34 @@ def check_batch(b, k, wt, env):
 # The first phase: each item's first stage alone, in any free slot.
 
 
-def investigate(ids, k, slots):
-    """Each item's first stage, as many at once as there are slots, each in a slot put back clean after (an
-    investigation edits nothing): the items end `investigated`, or with their verdict recorded. The ids that broke."""
-    free, broke = queue.Queue(), []
-    for n in slots:
-        free.put(n)
+def reader():
+    """The investigations' checkout: a worktree of origin/master beside the repository, kept and moved to master's head
+    for each run (fetched by the run), clean."""
+    if not os.path.isdir(READER):
+        sh("git", "-C", REPO, "worktree", "add", "-q", "--detach", READER, "origin/master")
+    sh("git", "checkout", "-q", "--detach", "origin/master", cwd=READER)
+    discard(READER)
+    return READER
+
+
+def investigate(ids, k):
+    """Each item's first stage, GATHERS at once, read only, in the one shared clean checkout (an investigation edits
+    nothing and builds nothing, so it needs no slot): the items end `investigated`, or with their verdict recorded. The ids
+    that broke."""
+    broke = []
+    wt, env = reader(), dict(os.environ)
 
     def one(i):
         if port.STOP:
             return
-        n = free.get()
         try:
-            wt, env = slot(n, port.base())
-            work({"id": i}, k, wt, env, stop_at=1)
-            discard(wt)
+            work({"id": i}, k, wt, env, stop_at=1, read_only=True)
         except Exception:  # one item's fault stops no other
             import traceback
             print("FAILED %s: %s" % (i, traceback.format_exc()[-1500:]), flush=True)
             broke.append(i)
-        finally:
-            free.put(n)
 
-    with concurrent.futures.ThreadPoolExecutor(len(slots)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(GATHERS) as pool:
         list(pool.map(one, ids))
     return broke
 
@@ -567,8 +649,7 @@ def cmd_run(a):
             recs = list(gathering.map(lambda it: gather(it, k), mine))
         ids = [it["id"] for it, r in zip(mine, recs) if r["state"] in ("gathered", "working", "investigated")]
         if len(k["stages"]) > 1:  # the first phase: every item's first stage, so its fix is batched by what it found
-            free = [n for n in range(1, a.slots + 1) if n not in {b["slot"] for b in resumed}] or [a.slots + 1]
-            broke += investigate([i for i in ids if load(i)["state"] in ("gathered", "working")], k, free)
+            broke += investigate([i for i in ids if load(i)["state"] in ("gathered", "working")], k)
         todo = [(i, load(i).get("files", [])) for i in ids if load(i)["state"] == ("investigated" if len(k["stages"]) > 1 else "gathered")]
         waiting += [{"kind": name, "items": b} for b in batches(todo, int(k.get("batch", 1)))]
 
