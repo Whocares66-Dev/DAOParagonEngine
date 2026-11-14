@@ -1574,32 +1574,92 @@ mod tests {
         assert!((yaw + 0.7).abs() < 1e-4);
     }
 
-    /// Turning the look-at off from on returns it to neutral (the parts snap there, the mode goes on as it was) and stops its
-    /// update; turning it on touches nothing; turning it off twice resets once (`SetLookAtEnabled` 0x0069EA50, `ResetToNeutral`
-    /// 0x006CAB90).
+    /// `SetLookAtEnabled` (0x0069EA50): turning an updating look-at off calls `ResetToNeutral` (0x006CAB90, the CALL at
+    /// 0x0069EA77), which snaps the parts to neutral and enables an automatic look-at again, so its mode goes on as it was;
+    /// then the byte is cleared (0x0069EA7C).
     #[test]
-    fn turning_the_look_at_off_returns_it_to_neutral() {
+    fn set_look_at_enabled_0x0069ea50_off_from_on_returns_to_neutral() {
+        let mut p = parts([true; 3]);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        assert!(aim.is_updating(), "a new look-at updates");
+        run(&mut p, (0.6, 0.0), 1.0);
+        assert!(angle_of(p.head.current()) > 0.1);
+        aim.set_look_at_enabled(false, &mut p);
+        assert!(!aim.is_updating());
+        assert!(angle_of(p.head.current()) < 1e-6 && angle_of(p.eyes.current()) < 1e-6);
+        assert_eq!(
+            aim.mode,
+            Mode::Automatic,
+            "ResetToNeutral enables an automatic look-at again"
+        );
+        // A look-at that was off stays off through the reset.
+        let mut off = Aim::default();
+        off.set_look_at_enabled(false, &mut p);
+        assert_eq!(off.mode, Mode::Off);
+        assert!(!off.is_updating());
+    }
+
+    /// `SetLookAtEnabled` (0x0069EA50): turning it on, from on (JNZ at 0x0069EA63) or from off (0x0069EA87), sets the byte
+    /// and nothing else: the parts stay turned and the mode as it was.
+    #[test]
+    fn set_look_at_enabled_0x0069ea50_on_only_sets_the_byte() {
         let mut p = parts([true; 3]);
         let mut aim = Aim {
             mode: Mode::Automatic,
             ..Aim::default()
         };
         run(&mut p, (0.6, 0.0), 1.0);
-        assert!(angle_of(p.head.current()) > 0.1);
-        aim.set_look_at_enabled(false, &mut p);
-        assert!(!aim.is_updating());
-        assert!(angle_of(p.head.current()) < 1e-6 && angle_of(p.eyes.current()) < 1e-6);
-        assert_eq!(aim.mode, Mode::Automatic);
-        // Off again: no reset, so what is turned afterwards stays turned.
-        run(&mut p, (0.6, 0.0), 1.0);
-        aim.set_look_at_enabled(false, &mut p);
-        assert!(angle_of(p.head.current()) > 0.1);
+        let held = p.head.current();
         aim.set_look_at_enabled(true, &mut p);
-        assert!(aim.is_updating() && angle_of(p.head.current()) > 0.1);
-        // A look-at that was off stays off.
-        let mut off = Aim::default();
-        off.set_look_at_enabled(false, &mut p);
-        assert_eq!(off.mode, Mode::Off);
+        assert!(aim.is_updating());
+        assert_eq!(p.head.current(), held, "on from on: no reset");
+        assert_eq!(aim.mode, Mode::Automatic);
+        aim.set_look_at_enabled(false, &mut p);
+        run(&mut p, (0.6, 0.0), 1.0);
+        let held = p.head.current();
+        aim.set_look_at_enabled(true, &mut p);
+        assert!(aim.is_updating());
+        assert_eq!(p.head.current(), held, "on from off: no reset");
+        assert_eq!(aim.mode, Mode::Automatic);
+    }
+
+    /// `SetLookAtEnabled` (0x0069EA50): turning it off while it is off (the byte clear, JZ at 0x0069EA5A) does not reset it:
+    /// what is turned stays turned.
+    #[test]
+    fn set_look_at_enabled_0x0069ea50_off_from_off_does_not_reset() {
+        let mut p = parts([true; 3]);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_look_at_enabled(false, &mut p);
+        run(&mut p, (0.6, 0.0), 1.0);
+        let held = p.head.current();
+        assert!(angle_of(held) > 0.1);
+        aim.set_look_at_enabled(false, &mut p);
+        assert_eq!(p.head.current(), held);
+        assert_eq!(aim.mode, Mode::Automatic);
+        assert!(!aim.is_updating());
+    }
+
+    /// `SetLookAtEnabled` (0x0069EA50): the byte ends as given on every path (0x0069EA7C, 0x0069EA8B), whatever it was.
+    #[test]
+    fn set_look_at_enabled_0x0069ea50_stores_the_value_given() {
+        let mut p = parts([true; 3]);
+        let mut aim = Aim::default();
+        for (on, expected) in [
+            (false, false),
+            (false, false),
+            (true, true),
+            (true, true),
+            (false, false),
+        ] {
+            aim.set_look_at_enabled(on, &mut p);
+            assert_eq!(aim.is_updating(), expected);
+        }
     }
 
     /// `ResetToNeutralNoRestart` (0x006CAB40) snaps the parts to neutral and leaves the mode off, where `ResetToNeutral` (0x006CAB90) enables
