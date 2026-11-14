@@ -234,7 +234,7 @@ impl AttackState {
             });
             // A miss (result 3 alone) is retargeted at the release (0x007E822A -> `ScatterMissAim` 0x007E76D0): a fixed point
             // past the target. The aim it scatters from is `GetDestination`'s (0x007E76E4), the arrow's own hook first.
-            let usual_aim = arrow_aim_of(f.world, target, shot.hook);
+            let usual_aim = arrow_aim_of(f.world, target, &mut shot.hook);
             if s.swing.hands[0].result == crate::RESULT_MISS
                 && let (Some(arrow), Some(aim)) = (shot.arrow, usual_aim)
             {

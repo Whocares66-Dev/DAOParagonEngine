@@ -203,6 +203,9 @@ pub struct Launched {
     /// Where it flies from: where the caster held it.
     pub start: Vec3,
     pub target: u32,
+    /// The target's crust hook it aims at (+0x4A8): 0 as made (0x007E8522), 1 once a read of its destination found the
+    /// target's model without it ([`super::get_destination`], 0x007E6F4A).
+    pub hook: u32,
     pub from: Vec3,
     pub to: Vec3,
     pub flight: crate::Flight,
@@ -1059,9 +1062,17 @@ impl Casting {
     fn impact(&self, f: &mut Functions<'_>, host: &mut dyn UseHost, object: u32) -> Option<Launched> {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
-        // Where a projectile flies to (`CProjectile::GetDestination` 0x007E7120).
-        let to = super::destination(f.world, self.target, self.point, self.seen);
+        // The point kept: a ground target's, else the object target's place when last seen.
+        let kept = if target == crate::OBJECT_INVALID {
+            self.point
+        } else {
+            self.seen
+        };
         if let Some(flight) = self.flight {
+            // Where the projectile flies to (`CProjectile::GetDestination` 0x007E7120), its hook the 0 it was made with
+            // (0x007E8522): `StartProjectile` (0x00679B10) is not run for a cast's projectile here.
+            let mut hook = 0;
+            let to = super::get_destination(f.world, target, &mut hook, kept);
             if self.row.flags & 1 != 0 {
                 // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
                 crate::shot_fired(f, object);
@@ -1086,6 +1097,7 @@ impl Casting {
                 crust: self.row.crust,
                 start,
                 target,
+                hook,
                 from,
                 to,
                 flight,
@@ -1109,8 +1121,10 @@ impl Casting {
             ));
             return None;
         }
-        // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), nHit 0.
-        crate::cast_impact(f, object, ability, target, self.item, to, &[]);
+        // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), nHit 0, at the target's place while its
+        // object exists, else the point kept. No projectile flies, so no hook node is read.
+        let at = f.world.get(target).map_or(kept, |o| o.position);
+        crate::cast_impact(f, object, ability, target, self.item, at, &[]);
         host.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} at {target} (health {health:?})"
         ));

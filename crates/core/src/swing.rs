@@ -419,24 +419,20 @@ impl Shot {
     }
 }
 
-/// The aim point of an arrow at a target (`CProjectile::GetTargetHookNode` 0x007E6F00 through `GetDestination` 0x007E7120): the
-/// target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38) as the host last posed it, else its CrustHook1
-/// (0x007E6F4A), else its feet raised by [`ARROW_AIM_HEIGHT`] where the host has posed no node. The exe stores 1 in +0x4A8
-/// when the first lookup misses (0x007E6F4A) and looks again; that store is not made here. None where the target is gone.
-pub fn arrow_aim_of(world: &World, target: u32, hook: Option<u32>) -> Option<Vec3> {
-    world.get(target).map(|o| {
-        let node = |wanted: i32| {
-            o.creature
-                .crust_nodes
-                .iter()
-                .find(|(id, _)| *id == wanted)
-                .map(|(_, at)| *at)
-        };
-        let Vec3 { x, y, z } = o.position;
-        hook.and_then(|h| node(h as i32))
-            .or_else(|| node(1))
-            .unwrap_or(Vec3::new(x, y, z + ARROW_AIM_HEIGHT))
-    })
+/// The aim point of an arrow at a target (`CProjectile::GetTargetHookNode` 0x007E6F00 through `GetDestination` 0x007E7120,
+/// [`crate::cast::get_target_hook_node`]): the target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38; none
+/// is the 0 the arrow was made with, 0x007E8522) as the host last posed it, else its CrustHook1, which the arrow's hook then
+/// becomes for good (0x007E6F4A); else its feet raised by [`ARROW_AIM_HEIGHT`], the stand-in where the host has posed no
+/// such node. None where the target is gone.
+pub fn arrow_aim_of(world: &World, target: u32, hook: &mut Option<u32>) -> Option<Vec3> {
+    let Vec3 { x, y, z } = world.get(target)?.position;
+    let made_with = hook.unwrap_or(0);
+    let mut asked = made_with;
+    let node = crate::cast::get_target_hook_node(world, target, &mut asked);
+    if asked != made_with {
+        *hook = Some(asked);
+    }
+    Some(node.unwrap_or(Vec3::new(x, y, z + ARROW_AIM_HEIGHT)))
 }
 
 /// Whether what lies `to` from a creature is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410): the way to
@@ -649,7 +645,7 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
         if !shot.arrived
             && shot.stuck.is_none()
             && let Some(mut arrow) = shot.arrow
-            && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(f.world, target, shot.hook))
+            && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(f.world, target, &mut shot.hook))
         // 0x007E919D
         {
             // An arrow whose impact is due is brought to its target at once.
@@ -1422,10 +1418,47 @@ mod tests {
         let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 0.0));
         w.get_mut(target).unwrap().creature.crust_nodes =
             vec![(1, Vec3::new(1.0, 2.0, 1.0)), (3, Vec3::new(1.0, 2.0, 1.5))];
-        let aim = |hook| arrow_aim_of(&w, target, hook);
-        assert_eq!(aim(Some(3)), Some(Vec3::new(1.0, 2.0, 1.5)));
-        assert_eq!(aim(Some(9)), Some(Vec3::new(1.0, 2.0, 1.0)), "no such hook: hook 1");
-        assert_eq!(aim(None), Some(Vec3::new(1.0, 2.0, 1.0)));
-        assert_eq!(arrow_aim_of(&w, crate::OBJECT_INVALID, None), None);
+        let aim = |mut hook: Option<u32>| (arrow_aim_of(&w, target, &mut hook), hook);
+        assert_eq!(aim(Some(3)), (Some(Vec3::new(1.0, 2.0, 1.5)), Some(3)));
+        // The arrow keeps hook 1 once its own was not found (0x007E6F4A).
+        assert_eq!(
+            aim(Some(9)),
+            (Some(Vec3::new(1.0, 2.0, 1.0)), Some(1)),
+            "no such hook: hook 1"
+        );
+        assert_eq!(aim(None), (Some(Vec3::new(1.0, 2.0, 1.0)), Some(1)));
+        assert_eq!(aim_gone(&w), None);
+        // A target the host has posed no node of: above its feet, the hook left.
+        w.get_mut(target).unwrap().creature.crust_nodes.clear();
+        let mut hook = Some(3);
+        assert_eq!(
+            arrow_aim_of(&w, target, &mut hook),
+            Some(Vec3::new(1.0, 2.0, ARROW_AIM_HEIGHT))
+        );
+        assert_eq!(hook, Some(3));
+    }
+
+    /// An arrow whose target is no object has no aim.
+    fn aim_gone(w: &World) -> Option<Vec3> {
+        arrow_aim_of(w, crate::OBJECT_INVALID, &mut None)
+    }
+
+    /// An arrow in flight reads `GetDestination` (0x007E7120) each frame as every projectile does (`UpdateFlying` 0x007E9170):
+    /// the hook it fell back to is kept, so a hook the target's model gains later is not gone back to.
+    #[test]
+    fn an_arrow_keeps_the_hook_its_aim_fell_back_to() {
+        let (mut w, area) = crate::test_support::world();
+        let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 0.0));
+        let one = Vec3::new(1.0, 2.0, 1.0);
+        w.get_mut(target).unwrap().creature.crust_nodes = vec![(1, one)];
+        let mut hook = Some(6);
+        assert_eq!(arrow_aim_of(&w, target, &mut hook), Some(one));
+        assert_eq!(hook, Some(1));
+        w.get_mut(target)
+            .unwrap()
+            .creature
+            .crust_nodes
+            .push((6, Vec3::new(1.0, 2.0, 1.5)));
+        assert_eq!(arrow_aim_of(&w, target, &mut hook), Some(one));
     }
 }

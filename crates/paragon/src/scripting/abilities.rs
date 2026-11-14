@@ -31,8 +31,8 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::approach::Approach;
 use paragon_core::carrier::{Blend, CarrierHost};
+use paragon_core::cast::cast_command_seconds;
 use paragon_core::cast::use_ability::{Casting as UseAbility, OwnCast, UseHost, current_of};
-use paragon_core::cast::{PROJECTILE_HEIGHT, cast_command_seconds};
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::move_update::{MoveCx, Walk, walk};
 use paragon_core::{CommandData, USE_ABILITY, World};
@@ -821,17 +821,13 @@ pub(super) fn abilities_frame(
             }
             continue;
         }
-        // One frame of the flight, by the game clock's dt (a pause stops it): the aim re-read (the target where it stands,
-        // else the point it was aimed at: 0x007E7120), the velocity and the move, the step swept against the level, and the
-        // arrival within a step of the aim (0x007E9170).
+        // One frame of the flight, by the game clock's dt (a pause stops it): the aim re-read (the target's hook node, else
+        // where it stands, else the point it was aimed at: `GetDestination` 0x007E7120), the velocity and the move, the step
+        // swept against the level, and the arrival within a step of the aim (0x007E9170).
         let dt = (now - p.last).max(0.0);
         p.last = now;
-        let aim = abilities
-            .world
-            .0
-            .get(p.target)
-            .map_or(p.to.glam(), |o| o.position.glam())
-            + Vec3::Z * PROJECTILE_HEIGHT;
+        let (aimed_at, kept) = (p.target, p.to);
+        let aim = paragon_core::cast::get_destination(&abilities.world.0, aimed_at, &mut p.hook, kept).glam();
         let ground = abilities.ground;
         let mut ray = |a: paragon_core::math::Vec3, b: paragon_core::math::Vec3, m: u32| {
             ground
@@ -856,11 +852,11 @@ pub(super) fn abilities_frame(
             continue;
         }
         if arrived || stop.is_some() {
-            // It lands where it stopped, else at the target's feet: the impact's vector 0 is the projectile's own position
+            // It lands where it stopped, else at its aim: the impact's vector 0 is the projectile's own position
             // (`QueueAbilityCastImpact` 0x007E71C0 from `RaiseImpact` 0x007E89F0, called by `Arrive` 0x007E90B0 at 0x007E961E),
             // its target the cast record's (+4); what a stop hit (+0x4C0, 0x007E9170) only drives `StickInTarget`, and the
             // attack record's result 5 (0x007E94A9) is an attack's alone (`RaiseAttackImpact`).
-            let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| s.stuck.glam());
+            let point = stop.map_or(aim, |s| s.stuck.glam());
             let health = current_of(&abilities.world.0, p.target, 7);
             paragon_core::cast_impact_with(
                 &mut abilities.world.0,
@@ -1013,7 +1009,7 @@ pub(super) fn use_abilities(
                 row: p.row,
                 phase: crate::audio::creature_sound::ProjectilePhase::Launched {
                     from: p.start.glam(),
-                    to: p.to.glam() + Vec3::Z * PROJECTILE_HEIGHT,
+                    to: p.to.glam(),
                     seconds: p.arrives - p.launched,
                 },
             });

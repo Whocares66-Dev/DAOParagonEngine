@@ -109,7 +109,8 @@ pub struct Projectile {
     pub target: u32,
     pub crust: i32,
     /// The crust hook it sticks to (+0x4A8): 0 as the constructor leaves it (0x007E8522, EBX zeroed at 0x007E847C), written when its
-    /// load ends with a target (`projectile_manager::start_hook`, 0x00679B10); the look-at tries it first (0x006CAD18).
+    /// load ends with a target (`projectile_manager::start_hook`, 0x00679B10), and made 1 by a read of its destination that
+    /// finds the target's model without it (`cast::get_destination`, 0x007E6F4A); the look-at tries it first (0x006CAD18).
     pub hook: u32,
     pub wide_angle: bool,
     pub event_target: u32,
