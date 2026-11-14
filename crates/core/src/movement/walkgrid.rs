@@ -7294,4 +7294,26 @@ pub(crate) mod tests {
         );
         assert_eq!(route, Some(vec![s, a, g]));
     }
+
+    /// `RelaxOpenNode` (0x00A533C0) writes the parent only past the compare (the `JP` at 0x00A53408 skips 0x00A5341C): B,
+    /// open from S at g 1, is reached again from A at g 6, which is not lower, so G's route still runs back through S and B.
+    #[test]
+    fn relax_open_node_0x00a533c0_keeps_the_parent_of_a_node_not_relaxed() {
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| match n {
+                n if n == s => vec![b, a],
+                n if n == a => vec![b],
+                n if n == b => vec![g],
+                _ => vec![],
+            },
+            |x, y| if x == a && y == b { 5.0 } else { 1.0 },
+            |n| if n == b { 10.0 } else { 0.0 },
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, b, g]));
+    }
 }
