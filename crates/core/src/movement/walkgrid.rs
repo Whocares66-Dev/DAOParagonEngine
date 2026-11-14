@@ -4369,6 +4369,86 @@ pub(crate) mod tests {
         assert!(!g.trap_detected(PATCHLESS_TRAP));
     }
 
+    /// `UnstampTrapPatch` (0x0074E640): a state with no patch (0x0074E64D, 0x0074E65C, 0x0074E662) changes nothing, a count
+    /// another trap made under it included.
+    #[test]
+    fn unstamp_trap_patch_0x0074e640_with_no_patch_changes_nothing() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        g.count_trap(OTHER_TRAP, Some(&one_cell_patch()), TRAP_AT, Vec2::Y);
+        let before = g.clone();
+        g.spring_trap(None, TRAP_AT, Vec2::Y);
+        assert!(g.same_bytes(&before));
+    }
+
+    /// `UnstampTrapPatch` (0x0074E640) over `RemovePlaceableCounter` (0x00A49110): the count goes no lower than 0 and the
+    /// cell's kind, bits 0-3, is left as it is.
+    #[test]
+    fn unstamp_trap_patch_0x0074e640_floors_the_count_and_keeps_the_kind() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let (r, c) = TRAP_CELL;
+        let patch = one_cell_patch();
+        g.set_kind(r, c, 6);
+        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        g.spring_trap(Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!((g.placeable_counter(r, c), g.kind(r, c)), (0, 6));
+        g.spring_trap(Some(&patch), TRAP_AT, Vec2::Y);
+        assert_eq!((g.placeable_counter(r, c), g.kind(r, c)), (0, 6), "no lower than 0");
+    }
+
+    /// `StampPlaceablePatch` (0x00A46E60) mode 1, as 0x0074E640 calls it: each patch cell's point is turned from +y to the
+    /// facing and moved to the place, and the grid cell RowOfPoint/ColumnOfPoint read there (0x00A49410, 0x00A49440) loses
+    /// one. A 2 by 1 patch faced +x runs along -y from the place, not along +x.
+    #[test]
+    fn unstamp_trap_patch_0x0074e640_takes_off_the_cells_under_the_turned_patch() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = WalkPatch {
+            columns: 2,
+            ..one_cell_patch()
+        };
+        // The patch's cell points (0.25, 0.25) and (0.75, 0.25) turned to +x are (0.25, -0.25) and (0.25, -0.75).
+        let turned = [
+            g.point_cell(TRAP_AT + Vec2::new(0.25, -0.25)),
+            g.point_cell(TRAP_AT + Vec2::new(0.25, -0.75)),
+        ];
+        let unturned = g.point_cell(TRAP_AT + Vec2::new(0.75, 0.25));
+        assert!(!turned.contains(&unturned));
+        for (r, c) in turned.into_iter().chain([unturned]) {
+            g.add_counter(r, c);
+        }
+        g.spring_trap(Some(&patch), TRAP_AT, Vec2::X);
+        for (r, c) in turned {
+            assert_eq!(g.placeable_counter(r, c), 0, "({r}, {c})");
+        }
+        assert_eq!(
+            g.placeable_counter(unturned.0, unturned.1),
+            1,
+            "the unturned cell keeps its count"
+        );
+    }
+
+    /// `StampPlaceablePatch` (0x00A46E60) mode 1 takes one off for each patch cell: two patch cells over one grid cell take
+    /// two off it, as the count put two on.
+    #[test]
+    fn unstamp_trap_patch_0x0074e640_patch_cells_sharing_a_grid_cell_each_take_one() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        // Two quarter-metre patch cells, their points (0.125, 0.125) and (0.375, 0.125), both in one half-metre grid cell.
+        let fine = WalkPatch {
+            columns: 2,
+            rows: 1,
+            cell: 0.25,
+            base: Vec2::ZERO,
+            padding: 0.125,
+            cells: vec![1, 1],
+        };
+        let cell = g.point_cell(TRAP_AT + Vec2::new(0.125, 0.125));
+        assert_eq!(g.point_cell(TRAP_AT + Vec2::new(0.375, 0.125)), cell);
+        g.count_trap(TRAP, Some(&fine), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(cell.0, cell.1), 2, "one a patch cell");
+        g.add_counter(cell.0, cell.1);
+        g.spring_trap(Some(&fine), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(cell.0, cell.1), 1, "two off, the third count left");
+    }
+
     #[test]
     fn the_straight_walk_minds_class_stamps_counters_and_height() {
         let mut g = make(vec![0u8; 100], 10);
