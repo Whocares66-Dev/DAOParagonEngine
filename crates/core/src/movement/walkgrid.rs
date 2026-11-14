@@ -1663,7 +1663,7 @@ impl WalkGrid {
             return cost;
         }
         let side = (self.super_block_cells() * 2) as f32; // ADD EAX, EAX at 0x00A45760 and 0x00A457C0
-        // The mover is not read without the neighbour scan.
+        // 0x00A45670 has no neighbour scan, so any mover gives the same cost.
         self.coarse_penalty(cost, to, side, Mover::default(), false)
     }
 
@@ -5399,7 +5399,7 @@ pub(crate) mod tests {
     }
 
     /// 0x00A45670 reads the cell of the node stepped onto (0x00A4574D, 0x00A45779), not the one stepped from; and as (row,
-    /// column): a charge at (2, 7) is not read for a node at (7, 2).
+    /// column): a charge at (2, 7) adds nothing for a node at (7, 2).
     #[test]
     fn map_super_abstraction_cost_0x00a45670_reads_the_to_cell_alone() {
         let mut g = super_cost_grid();
@@ -5586,7 +5586,7 @@ pub(crate) mod tests {
     }
 
     /// 0x00A457E0: for a wide mover (the environment's byte +4, 0x00A45955) any of the eight neighbours that `CanStepOnto`
-    /// (0x00A455A0) refuses, kind 8 and up or off the grid, adds the charge; a narrow mover's are not read, and a
+    /// (0x00A455A0) refuses, kind 8 and up or off the grid, adds the charge; for a narrow mover 0x00A45958 jumps past the eight calls, and a
     /// neighbour of kind 7 or under is no charge.
     #[test]
     fn map_abstraction_cost_0x00a457e0_a_wide_mover_minds_each_blocked_neighbour() {
@@ -5659,7 +5659,7 @@ pub(crate) mod tests {
     }
 
     /// 0x00A457E0 reads the cell stepped onto (0x00A458BE pushes its column then its row), not the one stepped from, and
-    /// as (row, column): a wall at (2, 7) is not read for a node at (7, 2).
+    /// as (row, column): a wall at (2, 7) adds nothing for a node at (7, 2).
     #[test]
     fn map_abstraction_cost_0x00a457e0_reads_the_to_cell_alone() {
         let mut g = first_cost_grid();
