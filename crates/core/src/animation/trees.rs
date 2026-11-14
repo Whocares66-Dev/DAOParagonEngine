@@ -1755,20 +1755,86 @@ mod weapon_tree_tests {
         assert_eq!(w.get(c).unwrap().state.get(crate::WEAPON_RECORD), Some(&3));
     }
 
-    /// 0x006B8E70: the main hand item's trees, then the record's.
+    /// 0x006B8F09, 0x006B8F5E: the main hand item's bitm_base WieldModel first, then its WieldModelOverlay.
     #[test]
-    fn add_weapon_animation_trees_0x006b8e70() {
+    fn add_weapon_animation_trees_0x006b8e70_the_item_s_wield_model_then_its_overlay() {
+        let mut d = Cells::default();
+        d.put(6, 5, "WieldModelOverlay", "b_overlay.anb");
+        d.put(6, 5, "WieldModel", "a_tree.anb");
+        let item = WieldModel::of(&d, 5);
+        assert_eq!(
+            add_weapon_animation_trees(-1, Some(&item)),
+            ["a_tree.anb", "b_overlay.anb"]
+        );
+    }
+
+    /// 0x006B8F0E, 0x006B8F63: an empty cell is not applied, and the item's other tree still is.
+    #[test]
+    fn add_weapon_animation_trees_0x006b8e70_an_empty_item_cell_is_skipped() {
         let d = data();
-        let staff = WieldModel::of(&d, STAFF);
+        let chest = WieldModel::of(&d, CHEST);
+        assert_eq!(add_weapon_animation_trees(-1, Some(&chest)), ["ArmourOverlay.anb"]);
+        let mut d = Cells::default();
+        d.put(6, 5, "WieldModel", "a_tree.anb");
+        let only_tree = WieldModel::of(&d, 5);
+        assert_eq!(add_weapon_animation_trees(-1, Some(&only_tree)), ["a_tree.anb"]);
+        let sword = WieldModel::of(&data(), SWORD);
+        assert!(add_weapon_animation_trees(-1, Some(&sword)).is_empty());
+    }
+
+    /// 0x006B8ECC: with nothing in the main hand the item's trees are skipped, and the record's are still applied.
+    #[test]
+    fn add_weapon_animation_trees_0x006b8e70_an_empty_hand_still_gives_the_record_s_trees() {
+        assert_eq!(add_weapon_animation_trees(1, None), ["WS.anb", "WSOverlay.anb"]);
+        assert!(add_weapon_animation_trees(-1, None).is_empty());
+    }
+
+    /// 0x006B8FC0, 0x006B8FF9: after the item's trees, the record's tree (+4) and then its overlay tree (+0x20); the none
+    /// record's empty names apply to nothing (0x006B5B3E).
+    #[test]
+    fn add_weapon_animation_trees_0x006b8e70_the_record_s_trees_follow_the_item_s() {
+        let staff = WieldModel::of(&data(), STAFF);
+        for record in 0..4 {
+            let (tree, overlay) = weapon_set_trees(record);
+            assert_eq!(
+                add_weapon_animation_trees(record, Some(&staff)),
+                ["Staff.anb", "StaffOverlay.anb", tree, overlay]
+            );
+        }
         assert_eq!(
             add_weapon_animation_trees(-1, Some(&staff)),
             ["Staff.anb", "StaffOverlay.anb"]
         );
-        assert_eq!(
-            add_weapon_animation_trees(3, Some(&staff)),
-            ["Staff.anb", "StaffOverlay.anb", "DW.anb", "DWOverlay.anb"]
-        );
-        assert!(add_weapon_animation_trees(-1, None).is_empty());
+    }
+
+    /// 0x006B8F22, 0x006B8F77, 0x006B8FC4, 0x006B8FFD: every tree goes to `ApplyAnimationTree` with the caller's kind, so
+    /// kind 0 adds them all to the set in order, and kind 2 removes them all.
+    #[test]
+    fn add_weapon_animation_trees_0x006b8e70_each_tree_is_applied_with_the_caller_s_kind() {
+        let staff = WieldModel::of(&data(), STAFF);
+        let trees = add_weapon_animation_trees(1, Some(&staff));
+        let mut set = TreeSet::default();
+        for tree in &trees {
+            set.apply(APPLY, tree, None);
+        }
+        assert_eq!(names(&set), ["Staff", "StaffOverlay", "WS", "WSOverlay"]);
+        for tree in &trees {
+            set.apply(REMOVE, tree, None);
+        }
+        assert!(names(&set).is_empty());
+    }
+
+    /// 0x006BDC70: `BuildModel` calls this with kind 0, so a built model holds the item's trees in front of the record's.
+    #[test]
+    fn add_weapon_animation_trees_0x006b8e70_build_model_adds_them() {
+        let d = data();
+        let a = AppearanceTrees::of(&d, HUMAN);
+        let staff = WieldModel::of(&d, STAFF);
+        let set = built_trees(&a, false, &none, false, &[], 1, Some(&staff));
+        let n = names(&set);
+        let at = |t: &str| n.iter().position(|x| *x == t).unwrap();
+        assert!(at("Staff") < at("WS"));
+        assert!(at("StaffOverlay") < at("WSOverlay"));
     }
 
     /// 0x007C3500 (`ChooseWeaponSetRecord`) and the records' trees (0x00AD2F20..0x00AD31A0).
