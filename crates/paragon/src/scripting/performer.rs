@@ -504,8 +504,14 @@ pub(super) fn additive_animations(
 /// evaded on the miss). The rule is `paragon_core::performing::play_miss_evade_reaction`; here the target's evade clip (row
 /// 181, its tree's own), its attack under way and its draw are handed to it. The evade queued in front with override 2
 /// (`0x0073D150`: `ClearAllCommands(1, 0)` first) clears the target's whole queue (its own swing cancelled, -2).
-pub(super) fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Performer)>) {
+pub(super) fn evade(
+    mut world: ResMut<ScriptWorld>,
+    install: Option<Res<crate::world::level::Install>>,
+    mut creatures: Query<(&ScriptObject, &mut Performer)>,
+) {
     let now = creature_clock(&world);
+    // The tables the target's ranged weapon and the attacker's reach are read from.
+    let data = install.as_deref().map(|install| InstallData::new(&install.0, None));
     let asked: Vec<(u32, u32)> = creatures
         .iter_mut()
         .filter_map(|(object, mut performer, ..)| performer.evade_for.take().map(|t| (object.0, t)))
@@ -518,8 +524,10 @@ pub(super) fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&Scrip
             // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
             let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
             let Performer { carrying, rng, .. } = &mut *performer;
+            let mut functions = paragon_core::Functions::new(&mut world.0);
+            functions.data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
             if let Some(row) = paragon_core::performing::play_miss_evade_reaction(
-                &mut world.0,
+                &mut functions,
                 attacker,
                 target,
                 carrying.attack.as_ref(),

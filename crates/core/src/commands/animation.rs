@@ -68,7 +68,8 @@ pub enum AnimationStep {
 /// row has no TransitionTo plays, then takes up animation 0 and fails the next step's test: -3
 /// (the exe's quirk, from the code, not seen in play).
 ///
-/// The blends: the first clip at 2.5, or at once where bBlendIn is FALSE (the constructor's int 7 = 2, 0x0066FC20); the
+/// The blends: the first clip at 2.5, or at once where bBlendIn is FALSE (the constructor's int 7 = 2, 0x0066FC20), or at 3.0
+/// where a queued block's int 7 is 1 (0x007A456B: the evade's, `PlayMissEvadeReaction` 0x006AAE20); the
 /// loop's exit at -2.0, a fifth of its length (0x007A4748); a chain's next clip, taken up by the sub-action (an explicit
 /// next animation, int 4, or a lead time, int 5), at 1000 / the lead (0x007A47CB), the step ending the lead before the
 /// clip does (0x007A1AE0), the lead 100 ms at least for an explicit next that is not the TransitionTo (0x007A4530);
@@ -85,6 +86,8 @@ pub struct PlayingAnimation {
     next: bool,
     /// bBlendIn (the constructor's int 7 = 2 where it is FALSE).
     blend_in: bool,
+    /// The data's int 7 is 1 (a queued block's, [`BLOCK_BLEND_FOLLOW_ON`]): the first clip fades in at 3.0 (0x007A456B).
+    follow_on: bool,
     /// The explicit next animation (int 4) and the lead time in ms (int 5).
     explicit: i32,
     lead: i32,
@@ -107,9 +110,28 @@ pub fn command_ints(row: i32, kind: i32) -> Vec<i32> {
     vec![row, 0, 0, 1, 0, 0, kind]
 }
 
+/// The index, in a PlayAnimation command's ints here, of the block's blend as `QueuePlayAnimation` (0x0073D150) stores it
+/// (the exe's data int 7, 0x0073D1B5 to 0x0073D1BD): after the tree kind. A script's command has no such int (its bBlendIn
+/// is int 3 here).
+pub const BLOCK_BLEND_INT: usize = COMMAND_INTS + 1;
+
+/// The block's blend (data int 7) that plays the first clip at 3.0 where 2.5 is the default
+/// (`CSSubActionHandler::PlayAnimation` 0x007A4390: `CMP EAX, 0x1` at 0x007A456B, the float at 0x00AE7130).
+pub const BLOCK_BLEND_FOLLOW_ON: i32 = 1;
+
+/// A PlayAnimation command's ints as `QueuePlayAnimation` (0x0073D150) makes them of a block with a blend of its own (the
+/// block's +4, the data's int 7): [`command_ints`] of the row and the kind (the block's +8), then the blend at
+/// [`BLOCK_BLEND_INT`].
+pub fn block_ints(row: i32, kind: i32, blend: i32) -> Vec<i32> {
+    let mut ints = command_ints(row, kind);
+    ints.push(blend);
+    ints
+}
+
 impl PlayingAnimation {
     /// A PlayAnimation command's: its animation, nLoops, bPlayNext and bBlendIn (the constructor's ints 0 to 2 and 7,
-    /// kept here as ints 0 to 3); ints 4 and 5 are the sub-action's explicit next and lead, which no script gives.
+    /// kept here as ints 0 to 3); ints 4 and 5 are the sub-action's explicit next and lead, which no script gives. A
+    /// queued block's blend of 1 ([`BLOCK_BLEND_INT`]) is the 3.0 fade.
     pub fn new(c: &CommandData) -> Self {
         let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
         Self {
@@ -117,6 +139,7 @@ impl PlayingAnimation {
             loops: int(1),
             next: int(2) != 0,
             blend_in: c.ints.get(3).is_none_or(|&b| b != 0),
+            follow_on: c.ints.get(BLOCK_BLEND_INT) == Some(&BLOCK_BLEND_FOLLOW_ON),
             explicit: int(4),
             lead: int(5),
             phase: None,
@@ -186,8 +209,11 @@ impl PlayingAnimation {
             };
             self.phase = Some(phase);
             play = Some(self.animation);
+            // The data's int 7 (0x007A4566): 1 is 3.0, 2 at once, any other 2.5.
             if !self.blend_in {
                 first = Blend::Instant;
+            } else if self.follow_on {
+                first = Blend::TRANSITION;
             }
             let wake = self.wake(seconds);
             if wake > 0.0 {
