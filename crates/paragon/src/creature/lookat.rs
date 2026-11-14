@@ -349,6 +349,12 @@ impl LookAt {
         self.glance.had = false;
         self.parts.reset();
     }
+
+    /// The parts' clips begun again where they are (`LookAt::StartPartClips` 0x006C9EF0), as `CCCreature::ApplyAnimationTree`
+    /// (0x006B5B30, CALL at 0x006B5CD8) does after its change of the creature's trees.
+    pub fn start_part_clips(&mut self) {
+        self.parts.start_part_clips();
+    }
 }
 
 /// A key's rotation at a time, the keys' ends held.

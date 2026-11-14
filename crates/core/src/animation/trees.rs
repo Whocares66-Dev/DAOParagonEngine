@@ -30,6 +30,13 @@ pub const APPLY: i32 = 0;
 pub const APPLY_FIRST: i32 = 1;
 pub const REMOVE: i32 = 2;
 
+/// Whether `CCCreature::ApplyAnimationTree` (0x006B5B30) begins the look-at's part clips again (`GetLookAt` 0x0069E9D0, then
+/// `LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8): after every kind, one that is none of the three too (0x006B5B8D
+/// jumps to it), given a name; an empty name skips the whole function (0x006B5B6F).
+pub fn apply_animation_tree_restarts_look_at(name: &str) -> bool {
+    !name.is_empty()
+}
+
 /// The animation playing when a tree is removed: its row, whether it loops (`IsAnimationLooping`), and whether a tree has a
 /// node for it (the root tree is the first of the set that has).
 pub struct Playing<'a> {
@@ -649,6 +656,10 @@ mod tests {
             assert_eq!(s.apply(kind, "", Some(playing)), None);
             assert_eq!(order(&s), ["a", "b"]);
         }
+        assert!(
+            !apply_animation_tree_restarts_look_at(""),
+            "the look-at's restart is skipped too"
+        );
     }
 
     /// 0x006B5CA4 (`AddTree`): kind 0 puts the tree last, its .anb, .cub or .dlb cut off, once.
@@ -677,8 +688,12 @@ mod tests {
     #[test]
     fn apply_animation_tree_0x006b5b30_kind_2_removes() {
         let mut s = set(&["a", "b", "c"]);
-        s.apply(REMOVE, "b.anb", None);
+        assert_eq!(s.apply(REMOVE, "b.anb", None), None);
         assert_eq!(order(&s), ["a", "c"]);
+        s.apply(REMOVE, "c", None);
+        assert_eq!(order(&s), ["a"], "named without its .anb");
+        s.apply(REMOVE, "zz", None);
+        assert_eq!(order(&s), ["a"], "a tree the list lacks");
     }
 
     /// 0x006B5BB2: the root is read before the removal, the first tree that has the clip; only that tree's removal replays.
@@ -764,6 +779,16 @@ mod tests {
             assert_eq!(s.apply(kind, "c", None), None);
             assert_eq!(order(&s), ["a", "b"]);
         }
+    }
+
+    /// 0x006B5CCF to 0x006B5CD8: every kind joins at `GetLookAt` and `LookAt::StartPartClips` (0x006C9EF0), a kind that is none
+    /// of the three too (0x006B5B8D jumps there), so the restart hangs on the name alone; an empty one skips it (0x006B5B6F).
+    #[test]
+    fn apply_animation_tree_0x006b5b30_restarts_the_look_at_for_a_name() {
+        assert!(apply_animation_tree_restarts_look_at("stance"));
+        assert!(apply_animation_tree_restarts_look_at("stance.anb"));
+        assert!(apply_animation_tree_restarts_look_at(".anb"));
+        assert!(!apply_animation_tree_restarts_look_at(""));
     }
 
     #[test]

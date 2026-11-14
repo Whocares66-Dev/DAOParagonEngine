@@ -904,20 +904,25 @@ fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> bool {
 /// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150), whose
 /// tree order is carried out as it starts or ends (`paragon_core::performing::animation_tree_order`); a direct one, and an
 /// ability's, is applied at once. A creature with no figure has nothing to show and its orders are dropped.
+///
+/// After each of `ApplyAnimationTree`'s orders with a name the figure's look-at begins its part clips again
+/// (`LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8); `UpdateWeaponTrees`' moves are not that function's and begin none.
 pub(super) fn apply_mode_trees(
     install: Option<Res<crate::world::level::Install>>,
     mut world: ResMut<ScriptWorld>,
     mut rows: MessageWriter<PlayRow>,
     mut creatures: Query<(
+        Entity,
         &ScriptObject,
         &mut Performer,
         Option<&crate::world::level::ClipTree>,
         Option<&ClipSet>,
     )>,
+    mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
 ) {
     use paragon_core::TreeOrder;
     let mut drawn = std::collections::HashSet::new();
-    for (object, mut performer, tree, set) in &mut creatures {
+    for (entity, object, mut performer, tree, set) in &mut creatures {
         // The playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order replays.
         let playing = set.and_then(ClipSet::row);
         drawn.insert(object.0);
@@ -929,6 +934,9 @@ pub(super) fn apply_mode_trees(
                 .map(|(name, kind)| TreeOrder::Apply { kind, name }),
         );
         for order in orders {
+            // The join of every kind at 0x006B5CCF; an empty name has skipped it (0x006B5B6F).
+            let restart_look_at = matches!(&order, TreeOrder::Apply { name, .. }
+                if paragon_core::animation::trees::apply_animation_tree_restarts_look_at(name));
             let replay = match (order, install.as_deref(), tree) {
                 (TreeOrder::Apply { kind, name }, Some(install), Some(tree)) => {
                     apply_tree(&install.0, tree, &mut performer, playing, kind, &name)
@@ -951,6 +959,13 @@ pub(super) fn apply_mode_trees(
             };
             if let Some(row) = replay {
                 rows.write(PlayRow { object: object.0, row });
+            }
+            if restart_look_at {
+                for (of, mut look) in &mut figures {
+                    if of.0 == entity {
+                        look.start_part_clips(); // StartPartClips CALL 0x006C9EF0 at 0x006B5CD8
+                    }
+                }
             }
         }
     }
