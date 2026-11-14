@@ -1942,6 +1942,66 @@ mod tests {
         assert!(met_with(&w, here, cellar).is_empty());
     }
 
+    /// `KDCreatureBranch::Set` (0x0067F960) keeps the children, axis and split it is given (+0x4, +0x8, +0x10, +0xC): a walk
+    /// over all reaches the four creatures, and one about the near pair with a short reach is kept to its side by the split.
+    #[test]
+    fn kd_creature_branch_set_0x0067f960_keeps_its_children_axis_and_split() {
+        let (mut w, here, near, far) = two_pairs();
+        rebuilt(&mut w, &|_| RoomMask::ALL);
+        let mut all = [near[0], near[1], far[0], far[1]];
+        all.sort_unstable();
+        assert_eq!(met_with(&w, here, RoomMask::ALL), all);
+        let mut met = creatures_near(&w, here, RoomMask::ALL, Vec3::ZERO, 2.0);
+        met.sort_unstable();
+        let mut expected = near;
+        expected.sort_unstable();
+        assert_eq!(met, expected);
+    }
+
+    /// Set ORs both children's rooms-seen masks into the branch's (0x0067F99D-0x0067F9D2): with the near pair's two leaves in
+    /// two rooms, a query seeing either room alone enters their branch (and meets both, a leaf having no room test of the
+    /// walk's), while a query seeing neither passes it by.
+    #[test]
+    fn kd_creature_branch_set_0x0067f960_takes_the_union_of_both_childrens_rooms() {
+        let (mut w, here, near, far) = two_pairs();
+        let (hall, cellar, attic) = (
+            RoomMask::from_index(0),
+            RoomMask::from_index(1),
+            RoomMask::from_index(2),
+        );
+        rebuilt(&mut w, &move |id| {
+            if id == near[0] {
+                hall
+            } else if id == near[1] {
+                cellar
+            } else {
+                attic
+            }
+        });
+        let mut expected = near;
+        expected.sort_unstable();
+        assert_eq!(met_with(&w, here, hall), expected);
+        assert_eq!(met_with(&w, here, cellar), expected);
+        let mut expected = far;
+        expected.sort_unstable();
+        assert_eq!(met_with(&w, here, attic), expected);
+    }
+
+    /// A child branch hands up its own mask (GetNodeMasks 0x0067E445) for Set to OR in, so the root holds the room of a leaf
+    /// two levels down: a query seeing only that room goes through the root to that leaf's branch and passes the other by;
+    /// a query seeing no creature's room is passed by at the root.
+    #[test]
+    fn kd_creature_branch_set_0x0067f960_holds_the_rooms_of_every_creature_under_it() {
+        let (mut w, here, near, far) = two_pairs();
+        let all = [near[0], near[1], far[0], far[1]];
+        let own = move |id: u32| RoomMask::from_index(all.iter().position(|&c| c == id).map_or(-1, |i| i as i32));
+        rebuilt(&mut w, &own);
+        let mut expected = far;
+        expected.sort_unstable();
+        assert_eq!(met_with(&w, here, own(far[1])), expected);
+        assert!(met_with(&w, here, RoomMask::from_index(4)).is_empty());
+    }
+
     /// The masks GetNodeMasks gives the branches against a perceiver's query (`FindPerceptionNewcomers` 0x006B8540, made
     /// with the perceiver's room's mask at its turn, 0x006B8674): a pair under a branch whose rooms the perceiver's room
     /// sees none of is not met, though each leaf's own room test would pass; with a mask that shares a room, it is.
