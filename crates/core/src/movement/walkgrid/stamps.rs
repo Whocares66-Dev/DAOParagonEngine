@@ -221,7 +221,7 @@ impl WalkGrid {
     /// moved. A vanilla fault, kept for parity: issue #458.
     pub fn set_radius(&mut self, object: u32, personal_space: f32) {
         let radius = (RADIUS_FACTOR * personal_space).max(MIN_RADIUS);
-        let size = get_stamp_record_size(radius + RECORD_MARGIN, self.cell); // CALL 0x00A62766
+        let size = get_stamp_record_size(Some(self), radius + RECORD_MARGIN); // CALL 0x00A62766
         let held = self.creatures.record_size.get(&object).copied().unwrap_or(0);
         if size <= held {
             return;

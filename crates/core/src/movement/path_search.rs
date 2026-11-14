@@ -242,10 +242,15 @@ pub const RECORD_MARGIN: f32 = 1.0;
 pub const CELLS_PER_BYTE: f32 = 8.0;
 
 /// `Pathfinding::World::GetStampRecordSize` (0x00A468F0): the bytes of a stamp record for a radius, one bit for each cell of
-/// the square of side ceil(2r / cell).
-pub fn get_stamp_record_size(radius: f32, cell: f32) -> i32 {
-    let side = ((radius + radius) / cell).ceil() as i32;
-    ((side * side) as f32 / CELLS_PER_BYTE).ceil() as i32
+/// the square of side ceil(2r / cell) on the area's walk grid. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at
+/// 0x00A468F7) gives for the area: none, or one of no columns (+0x20) or no rows (+0x24), answers -1 (0x00A468FE to
+/// 0x00A46910, 0x00A46979). The side's square is the integer `IMUL` (0x00A46945), wrapping.
+pub fn get_stamp_record_size(grid: Option<&crate::movement::walkgrid::WalkGrid>, radius: f32) -> i32 {
+    let Some(grid) = grid.filter(|g| g.columns > 0 && g.rows > 0) else {
+        return -1;
+    };
+    let side = ((radius + radius) / grid.cell).ceil() as i32;
+    (side.wrapping_mul(side) as f32 / CELLS_PER_BYTE).ceil() as i32
 }
 
 #[cfg(test)]
@@ -329,16 +334,67 @@ mod tests {
         assert_eq!(heap.pop().map(|i| i.key), Some(9));
     }
 
-    /// `GetStampRecordSize` (0x00A468F0): one bit a cell of the square of side ceil(2r / cell).
+    /// A walk grid of the given columns, rows and cell size, nothing else in it.
+    fn grid_of(columns: i32, rows: i32, cell: f32) -> crate::movement::walkgrid::WalkGrid {
+        crate::movement::walkgrid::WalkGrid::new(crate::movement::walkgrid::Grid {
+            columns,
+            rows,
+            cell_size: cell,
+            ..Default::default()
+        })
+    }
+
+    /// `GetStampRecordSize` (0x00A468F0): no grid for the area (`AreaGridMap::Find` null) answers -1 (0x00A46979).
+    #[test]
+    fn get_stamp_record_size_0x00a468f0_answers_minus_one_with_no_grid() {
+        assert_eq!(get_stamp_record_size(None, 1.0), -1);
+    }
+
+    /// `GetStampRecordSize` (0x00A468F0): a grid of no columns (+0x20 <= 0, 0x00A4690A) answers -1.
+    #[test]
+    fn get_stamp_record_size_0x00a468f0_answers_minus_one_with_no_columns() {
+        assert_eq!(get_stamp_record_size(Some(&grid_of(0, 10, 0.5)), 1.0), -1);
+        assert_eq!(get_stamp_record_size(Some(&grid_of(-1, 10, 0.5)), 1.0), -1);
+    }
+
+    /// `GetStampRecordSize` (0x00A468F0): a grid of no rows (+0x24 <= 0, 0x00A46910) answers -1.
+    #[test]
+    fn get_stamp_record_size_0x00a468f0_answers_minus_one_with_no_rows() {
+        assert_eq!(get_stamp_record_size(Some(&grid_of(10, 0, 0.5)), 1.0), -1);
+        assert_eq!(get_stamp_record_size(Some(&grid_of(10, -1, 0.5)), 1.0), -1);
+    }
+
+    /// `GetStampRecordSize` (0x00A468F0): the side is ceil(2r / cell), an exact multiple not rounded up: r 1.0 on a cell of
+    /// 0.5 is side 4, 16 bits, 2 bytes; r 1.01 is side 5 (ceil 4.04), 25 bits, 4 bytes.
+    #[test]
+    fn get_stamp_record_size_0x00a468f0_takes_the_side_as_the_ceil_of_twice_r_over_the_cell() {
+        let g = grid_of(10, 10, 0.5);
+        assert_eq!(get_stamp_record_size(Some(&g), 1.0), 2);
+        assert_eq!(get_stamp_record_size(Some(&g), 1.01), 4);
+    }
+
+    /// `GetStampRecordSize` (0x00A468F0): one bit a cell of the side x side square, rounded up to whole bytes (x 0.125 then
+    /// ceil, 0x00A46950-0x00A46971). A human's stamp radius (0.6 x 0.35) plus the record margin on a half-metre cell: r 1.21,
+    /// side ceil(4.84) = 5, 25 bits, 4 bytes.
     #[test]
     fn get_stamp_record_size_0x00a468f0_counts_a_bit_a_cell() {
-        /// Fixture: a cell of half a metre.
-        const CELL: f32 = 0.5;
-        /// Fixture: a human's stamp radius (0.6 x 0.35).
-        const RADIUS: f32 = 0.21;
-        /// Fixture: the bytes of a 5 x 5 square's 25 bits.
-        const BYTES: i32 = 4;
-        // r 1.21: side ceil(4.84) = 5.
-        assert_eq!(get_stamp_record_size(RADIUS + RECORD_MARGIN, CELL), BYTES);
+        /// Fixture: a human's PersonalSpace.
+        const PERSONAL_SPACE: f32 = 0.35;
+        let g = grid_of(10, 10, 0.5);
+        assert_eq!(
+            get_stamp_record_size(Some(&g), RADIUS_FACTOR * PERSONAL_SPACE + RECORD_MARGIN),
+            4
+        );
+        // Side 3: 9 bits, 2 bytes; side 2: 4 bits, 1 byte; side 8: 64 bits, 8 bytes exactly.
+        let unit = grid_of(10, 10, 1.0);
+        assert_eq!(get_stamp_record_size(Some(&unit), 1.5), 2);
+        assert_eq!(get_stamp_record_size(Some(&unit), 1.0), 1);
+        assert_eq!(get_stamp_record_size(Some(&unit), 4.0), 8);
+    }
+
+    /// `GetStampRecordSize` (0x00A468F0): a radius of 0 is side 0 and no bytes.
+    #[test]
+    fn get_stamp_record_size_0x00a468f0_gives_no_bytes_for_no_radius() {
+        assert_eq!(get_stamp_record_size(Some(&grid_of(10, 10, 0.5)), 0.0), 0);
     }
 }
