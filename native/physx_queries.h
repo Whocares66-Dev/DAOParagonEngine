@@ -77,7 +77,8 @@ class Mesh
 };
 
 // A scene owned by the SDK CCT backend. Shared cooked meshes remain in Mesh;
-// SDK shapes retain their mesh references. Access requires the collision write lock.
+// SDK shapes retain their mesh references. Access requires the collision write lock; across scenes, each one's
+// making, use and release take one process-wide lock (see ControllerLock in physx_queries.cpp).
 class ControllerScene
 {
   public:

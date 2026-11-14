@@ -171,6 +171,31 @@ fn sdk_controller_uses_other_controllers_and_releases_removed_ones() {
     );
 }
 
+/// Collision scenes are many and on many threads (each test, each loaded level), and the SDK's controller managers share
+/// one global list and call each other's deletion listeners (#404). Several threads at once each make a scene, are held
+/// back by another controller, step clear once it is released and drop the scene, and every one moves as it does alone.
+#[test]
+fn controller_scenes_on_many_threads_at_once_each_move_as_alone() {
+    const THREADS: usize = 8;
+    const ROUNDS: usize = 25;
+    let start = std::sync::Barrier::new(THREADS);
+    std::thread::scope(|threads| {
+        for _ in 0..THREADS {
+            threads.spawn(|| {
+                start.wait();
+                for _ in 0..ROUNDS {
+                    let mut scene = controller_floor(false);
+                    let movement = controller_move([2.0, 0.0, -9.81]);
+                    let blocked = scene.move_controller(movement, &[[1.5, 0.0, 0.4, 0.9, 0.3]]).unwrap();
+                    assert!(blocked.centre[0] < 1.0, "other controller: {blocked:?}");
+                    let clear = scene.move_controller(movement, &[]).unwrap();
+                    assert!((clear.centre[0] - 2.0).abs() < 0.01, "removed controller: {clear:?}");
+                }
+            });
+        }
+    });
+}
+
 #[test]
 fn a_box_sweep_preserves_distance_normal_and_mask() {
     let scene = level(

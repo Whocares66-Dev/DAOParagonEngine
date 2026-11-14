@@ -85,6 +85,20 @@ std::shared_ptr<Runtime> GetRuntime()
     return runtime;
 }
 
+// The SDK's character controllers are not safe across threads, one scene each or not (#404):
+// - PxCreateControllerManager and CharacterControllerManager::release push onto, remove from, allocate and delete one
+//   process-global list of managers, gControllerManagers (CctCharacterControllerManager.cpp), with no lock;
+// - every manager is a deletion listener of the one PxPhysics, so releasing an actor or a controller on one thread calls
+//   every other manager's onRelease there, reading its observed-object map unlocked (managers are made with
+//   lockingEnabled false) while its own thread may be changing that map in move().
+// So every ControllerScene's making, adding, posing, moving and release holds this one lock. The game has one level
+// scene; its moves are taken one at a time anyway.
+std::mutex &ControllerLock()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
 PxVec3 Vector(const core::Point &v)
 {
     return {v[0], v[1], v[2]};
@@ -484,6 +498,9 @@ struct ControllerScene::Impl
 
     ~Impl()
     {
+        // Releasing the manager edits the SDK's global manager list; releasing a controller or an actor calls every
+        // live manager's onRelease (ControllerLock).
+        const std::lock_guard lock(ControllerLock());
         if (manager)
             manager->release();
         for (auto *actor : actors)
@@ -547,6 +564,8 @@ struct ControllerScene::Impl
 
 ControllerScene::ControllerScene() : impl_(std::make_unique<Impl>())
 {
+    // Taken in the body: if it throws, the lock is let go before impl_'s release takes it again.
+    const std::lock_guard lock(ControllerLock());
     auto &physics = impl_->runtime->Physics();
     impl_->dispatcher = physx::PxDefaultCpuDispatcherCreate(0);
     physx::PxSceneDesc desc(physics.getTolerancesScale());
@@ -570,6 +589,7 @@ void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const core::coll
 {
     const physx::PxTriangleMeshGeometry geometry(mesh.impl_->mesh, physx::PxMeshScale(),
                                                  physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
+    const std::lock_guard lock(ControllerLock());
     impl_->Add(geometry, Transform(pose), mask);
 }
 
@@ -580,6 +600,7 @@ std::optional<std::size_t> ControllerScene::Add(core::collision::Kind kind, cons
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
     if (!primitive)
         return std::nullopt;
+    const std::lock_guard lock(ControllerLock());
     return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic);
 }
 
@@ -587,6 +608,7 @@ void ControllerScene::SetPose(std::size_t actor, core::collision::Kind kind, con
                               float radius, float height, const core::collision::Pose &pose)
 {
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
+    const std::lock_guard lock(ControllerLock());
     if (primitive && actor < impl_->actors.size())
         impl_->actors[actor]->setGlobalPose(primitive->pose);
 }
@@ -596,6 +618,9 @@ std::uint32_t ControllerScene::Move(const core::Point &centre, float radius, flo
                                     std::span<const core::Capsule> others, core::Point &out)
 {
     const auto position = [](const core::Point &p) { return physx::PxExtendedVec3(p[0], p[1], p[2]); };
+    // Held through the whole move: it makes and releases controllers and changes this manager's observed objects,
+    // which another scene's releases read (ControllerLock).
+    const std::lock_guard lock(ControllerLock());
     if (!impl_->mover)
         impl_->mover = impl_->Controller(radius, height, position(centre));
     auto &mover = *impl_->mover;
