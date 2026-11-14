@@ -1063,6 +1063,7 @@ mod tests {
         ADD_ABILITY, CLEAR_CREATURE_PROPERTIES, CREATE_ITEM_ON_OBJECT, ENGINE_SET_IMMORTAL, EQUIP_ITEM, IS_IMMORTAL,
         IS_PLOT, REMOVE_ABILITY, SET_CREATURE_PROPERTY, SET_PLOT, UPDATE_CREATURE_PROPERTY,
     };
+    use crate::vm::value::Value;
 
     fn rows() -> Rows {
         let attribute = |link| Row {
@@ -2643,6 +2644,73 @@ mod tests {
         for (health, dead) in [(1, false), (0, true), (-3, true), (20, false)] {
             w.get_mut(p).unwrap().state.insert("health", health);
             assert_eq!(w.is_dead(p), dead, "health {health}");
+        }
+    }
+
+    /// A creature's maximum health as the scripts read it: Deprecated_GetMaxHealth (0x0065A2C0), the creature's slot +0x128,
+    /// `CCCreature::GetMaxHealth` (0x006AB530).
+    fn max_health(w: &mut World, c: u32) -> Vec<Value> {
+        crate::test_support::call(
+            w,
+            c,
+            crate::vm::commands::DEPRECATED_GET_MAX_HEALTH,
+            &[Value::Object(c)],
+        )
+    }
+
+    /// `CCCreature::GetMaxHealth` (0x006AB530): Health's (7) total through its slot +0xC, the base, the modifier and the
+    /// CON share (5 a point above 10), as an int.
+    #[test]
+    fn get_max_health_0x006ab530_is_healths_total() {
+        let (mut w, c) = is_dead_world();
+        let o = w.get_mut(c).unwrap();
+        set(&rows(), o, 6, BASE, 14.0);
+        set(&rows(), o, crate::combat::HEALTH, BASE, 20.0);
+        set(&rows(), o, crate::combat::HEALTH, MODIFIER, 3.0);
+        assert_eq!(max_health(&mut w, c), [Value::Int(20 + 3 + 4 * 5)]);
+    }
+
+    /// `CCCreature::GetMaxHealth` (0x006AB530): the total is truncated toward zero (`_ftol2_sse` 0x008E34F0), not rounded.
+    #[test]
+    fn get_max_health_0x006ab530_truncates_the_total() {
+        let (mut w, c) = is_dead_world();
+        set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, BASE, 40.9);
+        assert_eq!(max_health(&mut w, c), [Value::Int(40)]);
+        set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, BASE, 41.5);
+        assert_eq!(max_health(&mut w, c), [Value::Int(41)]);
+    }
+
+    /// `CCCreature::GetMaxHealth` (0x006AB530): a set with no Health property (7 slots or fewer, 0x006AB567, or a null slot 7,
+    /// 0x006AB571) answers 0 (FLDZ at 0x006AB596), whatever was stored for it.
+    #[test]
+    fn get_max_health_0x006ab530_of_a_set_without_health_is_zero() {
+        let mut r = rows();
+        r.remove(&crate::combat::HEALTH);
+        let mut w = World {
+            property_rows: Some(Arc::new(r)),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((crate::combat::HEALTH, BASE), 50.0);
+        assert_eq!(max_health(&mut w, c), [Value::Int(0)]);
+    }
+
+    /// `CCCreature::GetMaxHealth` (0x006AB530) under a passive's Health modifier (`ApplyPassive` 0x0071B600 reads it before and
+    /// after): TRAIT_FRAGILE's -20 lowers the maximum by 20, but not below Health's Min of 1.
+    #[test]
+    fn get_max_health_0x006ab530_follows_a_passives_modifier_within_min() {
+        let mut w = World::default();
+        for (base, expected) in [(100.0, 80), (10.0, 1)] {
+            let c = creature(&mut w);
+            set(&Rows::new(), w.get_mut(c).unwrap(), crate::combat::HEALTH, BASE, base);
+            w.get_mut(c).unwrap().abilities.add_ability(150001);
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Passives);
+            f.sync_passives(c);
+            assert_eq!(max_health(&mut w, c), [Value::Int(expected)], "base {base}");
         }
     }
 
