@@ -217,7 +217,7 @@ pub struct Advance {
 /// The distance is the squared ground length rounded to a float and its root (0x00A640B9 to 0x00A640F9), and every
 /// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::math::NO_DIRECTION_SQUARED`]). Distances
 /// and the aims past a waypoint are across the ground: the exe's aims are three-dimensional with the path's points on the
-/// creature's ground (DistanceToEnd 0x00A63E80), which Paragon's grid heights are not.
+/// creature's ground, which Paragon's grid heights are not.
 pub fn aim_along_path(here: Vec2, path: &[Vec2], next: usize, stop_radius: f32, step: f32, previous: Vec2) -> Advance {
     let n = path.len();
     if n == 0 || next >= n {

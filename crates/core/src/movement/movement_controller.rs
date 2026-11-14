@@ -412,12 +412,12 @@ impl<N> MovementController<N> {
         self.orientation.to_angle()
     }
 
-    /// The straight distance from a creature to its path's last point (`DistanceToEnd` 0x00A63E80), 0 with no path. The
-    /// engine's is in three dimensions, its path's points on the creature's ground; INFERRED (#169): Paragon's path points
-    /// have the walk grid's heights, which differ from the collision's the creature stands on (0.56 m on a dais in Eamon's
-    /// estate), so the distance here is across the ground only.
+    /// `MovementController::DistanceToEnd` (0x00A63E80): the distance from a creature to its path's last point across the
+    /// ground, 0 with no path (0x00A63EA2, 0x00A63EBF). The difference is taken in all four lanes (`SUBPS` at 0x00A63EFD),
+    /// but only x and y are squared: the third term is `FLDZ; FMUL ST0` (0x00A63F15), 0. The squares and their sum stay on
+    /// the x87 stack, rounded once to a float (0x00A63F1B) before the root, as [`crate::in_way::length_2d`] does.
     pub fn distance_to_end(&self, at: Vec3) -> f32 {
-        self.path.last().map_or(0.0, |end| end.xy().distance(at.xy()))
+        self.path.last().map_or(0.0, |&end| crate::in_way::length_2d(at - end))
     }
 
     /// Setting off (`MovementAnimController::UpdateMotion`'s mode 4, `EnterStart` 0x00A6AE30, with the controller's
@@ -2028,15 +2028,73 @@ mod update_tests {
         assert!(walker.path.is_empty());
     }
 
-    /// `DistanceToEnd` (0x00A63E80) across the ground; 0 with no path.
+    fn walker_on(path: Vec<Vec3>) -> MovementController<()> {
+        MovementController::<()> {
+            path,
+            ..Default::default()
+        }
+    }
+
+    /// `DistanceToEnd` (0x00A63E80) measures to the path's last point (`GetWaypoint` of count - 1, 0x00A63EE7), straight,
+    /// not along the waypoints nor to the next one.
     #[test]
-    fn the_distance_to_the_end_is_across_the_ground() {
+    fn the_distance_to_the_end_is_to_the_last_point() {
         let walker = MovementController::<()> {
-            path: vec![Vec3::ZERO, Vec3::new(3.0, 4.0, 2.0)],
+            path: vec![Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0), Vec3::new(3.0, 4.0, 0.0)],
+            next: 1,
             ..Default::default()
         };
         assert_eq!(walker.distance_to_end(Vec3::ZERO), 5.0);
-        assert_eq!(MovementController::<()>::default().distance_to_end(Vec3::X), 0.0);
+        assert_eq!(walker.distance_to_end(Vec3::new(3.0, 1.0, 0.0)), 3.0);
+    }
+
+    /// `DistanceToEnd` (0x00A63E80) squares x and y only; its third term is 0 x 0 (0x00A63F15): a height between the creature
+    /// and the last point does not count.
+    #[test]
+    fn the_distance_to_the_end_is_across_the_ground() {
+        let walker = walker_on(vec![Vec3::ZERO, Vec3::new(3.0, 4.0, 2.0)]);
+        assert_eq!(walker.distance_to_end(Vec3::ZERO), 5.0);
+        assert_eq!(walker.distance_to_end(Vec3::new(0.0, 0.0, -10.0)), 5.0);
+        assert_eq!(walker.distance_to_end(Vec3::new(3.0, 4.0, 7.0)), 0.0);
+    }
+
+    /// `DistanceToEnd` (0x00A63E80): a path with no points gives 0 (0x00A63EA2, 0x00A63EBF), wherever the creature is.
+    #[test]
+    fn the_distance_to_the_end_of_no_path_is_zero() {
+        let none = MovementController::<()>::default();
+        assert_eq!(none.distance_to_end(Vec3::X), 0.0);
+        assert_eq!(none.distance_to_end(Vec3::new(100.0, -50.0, 3.0)), 0.0);
+        let one = walker_on(vec![Vec3::new(1.0, 1.0, 0.0)]);
+        assert_eq!(
+            one.distance_to_end(Vec3::new(4.0, 5.0, 0.0)),
+            5.0,
+            "one point is a path with an end"
+        );
+    }
+
+    /// `DistanceToEnd` (0x00A63E80): the squares and their sum are kept wide and rounded once to a float (0x00A63F1B) before
+    /// the root. Here dx² = 1 + 2^-11 + 2^-24 and dy² = 2^-23 + 2^-26: rounded once the sum is 1 + 2^-11 + 2^-22, while each
+    /// square rounded to a float first gives 1 + 2^-11 + 2^-23, whose root is a different float.
+    #[test]
+    fn the_distance_to_the_end_rounds_its_squared_sum_once() {
+        let (dx, dy) = (1.0 + 2f32.powi(-12), 3.0 * 2f32.powi(-13));
+        let walker = walker_on(vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 5.0)]);
+        let once = ((1.0 + 2f64.powi(-11) + 2f64.powi(-22)) as f32).sqrt();
+        let per_square = (dx * dx + dy * dy).sqrt();
+        assert_ne!(once, per_square);
+        assert_eq!(walker.distance_to_end(Vec3::new(dx, dy, 0.0)), once);
+    }
+
+    /// `FollowPath` (0x00A64350) keeps `DistanceToEnd` as the distance left (+0xE8): on a straight path, a frame's step along
+    /// it ([`crate::movement::aim_along_path`]) takes that much off.
+    #[test]
+    fn the_distance_to_the_end_drops_by_the_step_taken_along_a_straight_path() {
+        let walker = walker_on(vec![Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0)]);
+        let ground = [Vec2::ZERO, Vec2::new(3.0, 4.0)];
+        assert_eq!(walker.distance_to_end(Vec3::ZERO), 5.0);
+        let advance = crate::movement::aim_along_path(Vec2::ZERO, &ground, 1, 0.0, 1.0, Vec2::new(0.6, 0.8));
+        let after = walker.distance_to_end(Vec3::new(advance.position.x, advance.position.y, 0.0));
+        assert!((after - 4.0).abs() < 1e-6, "{after}");
     }
 
     fn three_point_walker(next: usize) -> MovementController<()> {
