@@ -311,6 +311,50 @@ mod tests {
         assert_eq!(h, RootHold::default());
     }
 
+    /// `CCCreature::ResetRootMotion` (0x006A2150) of a creature with no animation, or an animation whose root motion holds
+    /// nothing (the JZ at 0x006A215D, then 0x00A65CF5): nothing is reset and nothing is made.
+    #[test]
+    fn reset_root_motion_0x006a2150_of_nothing_held_leaves_it_empty() {
+        let mut h = RootHold::default();
+        h.reset();
+        assert_eq!(h, RootHold::default());
+    }
+
+    /// `CCCreature::ResetRootMotion` (0x006A2150) -> `RootMotion::Reset` (0x00A65CF0) of a root motion holding a clip (+0x40):
+    /// the clock (+0x3C), the clip, the end time (+0x64) and the three flags (+0x68, +0x69, +0x6A) all to 0.
+    #[test]
+    fn reset_root_motion_0x006a2150_clears_a_held_clip_with_its_clock_end_and_flags() {
+        let mut h = RootHold {
+            clip: true,
+            time_ms: 250,
+            end_ms: 400,
+            ease_position: true,
+            ease_yaw: true,
+            lunge: true,
+        };
+        h.reset();
+        assert_eq!(h, RootHold::default());
+        assert!(!h.runs(), "nothing left to run");
+    }
+
+    /// `CCCreature::ResetRootMotion` (0x006A2150) -> `RootMotion::Reset` (0x00A65CF0) of a root motion holding no clip: the
+    /// return at 0x00A65CF5 leaves the clock, the end time and every flag, so a lunge runs on.
+    #[test]
+    fn reset_root_motion_0x006a2150_without_a_clip_leaves_the_flags_and_times() {
+        let held = RootHold {
+            clip: false,
+            time_ms: 250,
+            end_ms: 400,
+            ease_position: true,
+            ease_yaw: false,
+            lunge: true,
+        };
+        let mut h = held;
+        h.reset();
+        assert_eq!(h, held);
+        assert!(h.runs(), "the lunge still runs");
+    }
+
     /// EndShared clears the three flags and keeps the clip: the knockdown's fall goes on.
     #[test]
     fn end_shared_clears_the_ease_flags_and_keeps_the_clip() {
