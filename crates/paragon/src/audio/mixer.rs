@@ -7,9 +7,9 @@
 //! here, in the voice's source: [`ClipDecoder`] reads two atomics Paragon writes each frame (the
 //! left and right gains), smoothing them over 15 ms, so a fade or a pan never clicks and rodio's
 //! spatial sink (which attenuates by inverse square, not by FMOD's rolloff or a project's envelope
-//! over distance) is not used. A mixer crate (kira) would add buses and effects; what the game
-//! needs of them (ducking is ducking.rs's), and the voice's gain is the
-//! one place they will go.
+//! over distance) is not used. The buses and effect the game's reverb needs are reverb.rs's (a voice
+//! writes its wet signal into its instance's ring), and ducking is ducking.rs's, which reaches a voice
+//! through its gain.
 //!
 //! The state of every voice is in [`Mixer`], not in components, so a voice's owner (the music, an
 //! ambient sound) asks it by the id `play` gave: whether it still sounds, where it is. A voice's
@@ -537,6 +537,22 @@ impl Mixer {
             .is_some_and(|e| self.category_held(&e.spec.category))
     }
 
+    /// Whether the voice has been asked to stop (tests): a fade-out kept for its load, or one under way.
+    #[cfg(test)]
+    pub(crate) fn is_stopping(&self, id: VoiceId) -> bool {
+        self.voices.get(&id).is_some_and(|e| match &e.state {
+            State::Loading(_) => e.stop_after.is_some(),
+            State::Live(l) => l.stopping,
+        })
+    }
+
+    /// The place a voice is heard from and the reverb preset it was given (tests).
+    #[cfg(test)]
+    pub(crate) fn place_and_preset(&self, id: VoiceId) -> Option<(Option<Vec3>, String)> {
+        let e = self.voices.get(&id)?;
+        Some((e.spec.spatial.as_ref().map(|s| s.at), e.spec.reverb_preset.clone()))
+    }
+
     /// `SoundManager::Update`'s restore (0x005BD970): once the mode is neither a conversation nor a cutscene, a voice left
     /// widened by its start goes back to the scale 1.0, and `ApplyMaxDistanceScale` (0x005B6AF0) is run again, which here is
     /// [`Spatial::reach`] reading the scale.
@@ -654,6 +670,14 @@ impl Mixer {
         }) = self.voices.get_mut(&id)
         {
             s.at = at;
+        }
+    }
+
+    /// `SoundEventInstance::SetReverbPresetName` (0x005B69A0): the instance keeps the name (+0x54) and hands it to its content
+    /// (slot +0x8C), whose send follows it from the next frame ([`paragon_core::audio::reverb_send`]).
+    pub fn set_reverb_preset_name(&mut self, id: VoiceId, name: &str) {
+        if let Some(e) = self.voices.get_mut(&id) {
+            name.clone_into(&mut e.spec.reverb_preset);
         }
     }
 }

@@ -5195,7 +5195,6 @@ gog,decision,note
 0x005b7170,replaced,"Core::VectorAtOrEmpty<?>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x005b7470,replaced,"MusicController::ResetTheme: audio/music.rs is the music controller: themes by area, tracks by game mode, the intensity parameter, return to main at a track's end."
 0x005b74e0,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
-0x005b76b0,replaced,SoundEmitter::SetReverbPresetName: pushes the emitter's reverb preset name onto each of its FMOD instances; Paragon's mixer sends by core's audio.rs reverb rules (the listener's stack and each event's send) instead of per-instance preset names.
 0x005b8aa0,not-needed,"SoundEmitter::SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b40,not-needed,"SoundProjectMap::SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b50,not-needed,"SoundProjectMap::~SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -8000,7 +7999,6 @@ gog,decision,note
 0x006aa1b0,not-needed,CCCreature::RegisterHandler_DropItemMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006aa230,not-needed,CCCreature::RegisterHandler_DisplayFloatyMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
 0x006aa2b0,not-needed,CCCreature::RegisterHandler_SetQuickslotMessage: registers the message with the message dispatcher; Paragon calls the handlers directly.
-0x006aa4d0,not-needed,"CCCreature::UpdateSoundEmitters: positions the sound emitters, reads the cell sound byte and picks a reverb preset; audio host"
 0x006aaaa0,replaced,CCCreature::BuildFootDownSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
 0x006aabb0,replaced,CCCreature::OnDeathblowAttackEvent: the deathblow clip event plays the killer's attack row; the app raises the clip events (the row choice is animation.rs StepRows.killer)
 0x006ab040,replaced,"CCCreature::OnAttackImpactReactionEvent: a clip event picks the hand's attack record (""Left"" the off hand) for the miss/evade reaction; the app's clip event carries the hand"

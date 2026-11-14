@@ -6,6 +6,7 @@
 use crate::GameMode;
 use crate::math::{Vec2, Vec3};
 
+pub mod emitters;
 pub mod event;
 pub mod materials;
 pub mod voice;

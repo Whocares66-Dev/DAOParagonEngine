@@ -11,8 +11,9 @@
 //! The walk/run parameter is ramped by the creature's movement state (`UpdateMovementSoundState` 0x006AD8F0, read from the
 //! creature's controller: [`paragon_core::movement::movement_controller::MovementController::sound_state`]), not from its speed.
 //!
-//! Here the weapon emitter is the creature's body, where the engine's is the wield slot's place, and the hit of an ability
-//! cast (`|PlayHit`) takes the creature's attack target.
+//! Each sound plays on one of the creature's two emitters, the body's or the main-hand weapon's, which
+//! `UpdateSoundEmitters` (0x006AA4D0, [`update_sound_emitters`]) places every update and gives the reverb preset of their
+//! place; the hit of an ability cast (`|PlayHit`) takes the creature's attack target.
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec, to_game};
 use crate::audio::soundbank::parts;
@@ -227,6 +228,9 @@ pub fn start_event(
         let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
         spec.category = event.event().category.to_ascii_lowercase();
+        // The event's path, which its reverb send is judged by (`ApplyReverbInstance` 0x005C1B40: `audio_cat` and the parent
+        // group); its preset is the one its emitter gives it later (`update_sound_emitters`), none at its start.
+        spec.reverb_path = path.to_owned();
         // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
         spec.fade_out = sound_event::fade_out_seconds(event.event().fade_out_ms);
         spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
@@ -295,28 +299,43 @@ struct Voice {
     last_foley: u32,
     /// The sound instances the footsteps and the foley keep, a slot each (CCCreature +0x948 and +0x94C the left and right
     /// foot, +0x95C and +0x960 the foley's two, 0x006B6290): a sound started in a slot stops the one that was in it
-    /// (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`).
+    /// (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`). The four instances are the body emitter's,
+    /// attached to it as the creature is made (`InitMembers` 0x006B4070, `SoundEmitter::AttachInstance` 0x005B9520 on +0x870).
     feet: [Vec<VoiceId>; 2],
     foley: [Vec<VoiceId>; 2],
     /// Which foley slot the next sound takes (+0x968, flipped after each one that played).
     foley_flip: bool,
     /// The sounds kept by the clip that raised them, by its name, released with it (`AnimBase::KeepClipEventHandle` 0x00A60260).
     attached: Vec<(Arc<str>, VoiceId)>,
-    /// The sounds the creature's two emitters hold (CCCreature +0x870 and +0x8D0), which `StopAllSounds` ends: every clip sound but the
-    /// footsteps and the foley, which play in slots of their own (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to
-    /// `PlayMovementSoundInstance` 0x006AA940, whose instance no emitter holds; every other id goes to `PlayOnEmitter`).
-    emitter: Vec<VoiceId>,
+    /// The sounds `PlayOnEmitter` (0x005BC940) started on the creature's two emitters, the body's (CCCreature +0x870) and the
+    /// weapon's (+0x8D0): every clip sound but the footsteps and the foley, which play in the slots above
+    /// (`PlayAnimationEventSound` 0x006B6290: ids 14 and 17 go to `PlayMovementSoundInstance` 0x006AA940; ids 1, 3 to 7, 9,
+    /// 10 and 19 to the weapon's emitter, the rest to the body's). [`Voice::held_by_body`] is all the body's emitter holds.
+    body: Vec<VoiceId>,
+    weapon: Vec<VoiceId>,
+    /// Where the two emitters are (+0x8A0 and +0x900), none before the first update has placed them.
+    places: Option<(Vec3, Vec3)>,
+    /// The countdown to the emitters' next reverb preset (+0xA04).
+    reverb: paragon_core::audio::emitters::EmitterReverbCountdown,
     /// The walk/run parameter, 0 to 1.
     gait: f32,
     /// Where it last rustled in the vegetation and the distance for the next (`CCCreature` +0x9F0 and +0xA00).
     rustle: Option<paragon_core::Rustle>,
 }
 
+impl Voice {
+    /// Every sound the body's emitter holds: the movement slots' (attached at `InitMembers` 0x006B4070) and those
+    /// `PlayOnEmitter` started on it.
+    fn held_by_body(&self) -> impl Iterator<Item = VoiceId> + '_ {
+        self.feet.iter().chain(&self.foley).flatten().chain(&self.body).copied()
+    }
+}
+
 #[derive(Resource, Default)]
 struct Voices(HashMap<Entity, Voice>);
 
 /// `CCCreature::StopAllSounds` (0x0069E590): the creature's emitters stop every sound they hold (`SoundEmitter::StopAllInstances`
-/// 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own fade-out).
+/// 0x005B95C0: `SoundEventInstance::Stop(instance, 0)` on each, the event's own fade-out), the movement slots' with the body's.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct StopAllSounds(pub Entity);
 
@@ -324,9 +343,11 @@ pub struct StopAllSounds(pub Entity);
 fn stop_all_sounds(mut stops: MessageReader<StopAllSounds>, mut mixer: ResMut<Mixer>, mut voices: ResMut<Voices>) {
     for StopAllSounds(entity) in stops.read() {
         if let Some(voice) = voices.0.get_mut(entity) {
-            for id in voice.emitter.drain(..) {
+            for id in voice.held_by_body().chain(voice.weapon.iter().copied()) {
                 mixer.stop_event(id);
             }
+            voice.body.clear();
+            voice.weapon.clear();
         }
     }
 }
@@ -347,7 +368,14 @@ impl Plugin for CreatureSoundPlugin {
             .add_message::<StopAllSounds>()
             .add_systems(
                 Update,
-                (gait_and_vegetation, release_clip_sounds, clip_sounds, stop_all_sounds).chain(),
+                (
+                    gait_and_vegetation,
+                    update_sound_emitters,
+                    release_clip_sounds,
+                    clip_sounds,
+                    stop_all_sounds,
+                )
+                    .chain(),
             )
             // In the frame the scripts launch or land a projectile (use_abilities, then carry_out).
             .add_systems(
@@ -475,6 +503,79 @@ fn gait_and_vegetation(
     }
 }
 
+/// `CCCreature::UpdateSoundEmitters` (0x006AA4D0), each creature's update: its two emitters placed
+/// ([`paragon_core::audio::emitters`]), the body's at the creature raised by half its height, the weapon's at its main hand's
+/// model, and every 0.3 to 0.5 s, for a creature in an area that is not the controlled one, the reverb preset of the body's
+/// place given to every sound either holds. The cell's sound byte and the vegetation's rustle it also reads are
+/// [`gait_and_vegetation`]'s and [`surface_byte`]'s.
+///
+/// A sound an emitter holds is moved with it: the emitter keeps its place and marks itself changed (+0x1D, 0x006AA65B and
+/// 0x006AA6D4), and the sound manager's update hands a changed place to every instance it holds
+/// (`SoundEmitter::FlushTransformToInstances` 0x005B7710, from `SoundManager::Update` 0x005BD880).
+fn update_sound_emitters(
+    time: Res<Time>,
+    install: Res<Install>,
+    mut world: ResMut<ScriptWorld>,
+    shown: Res<crate::world::level::AreaToShow>,
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+    creatures: Query<(Entity, &GlobalTransform, &ScriptObject)>,
+    weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
+    models: Query<&GlobalTransform>,
+) {
+    use paragon_core::audio::emitters::{body_emitter_at, emitters_take_reverb, weapon_emitter_at};
+    let _phase = daolib_sys::profile::phase("sys creature_sound::update_sound_emitters");
+    let elapsed = time.delta_secs();
+    let data = InstallData::new(&install.0, None);
+    voices.0.retain(|e, _| creatures.contains(*e));
+    for (entity, g, so) in &creatures {
+        let w = &world.0;
+        let Some(o) = w.get(so.0).filter(|o| o.kind == paragon_core::ObjectType::Creature) else {
+            continue;
+        };
+        let has_area = w.get(o.area).is_some_and(|a| a.kind == paragon_core::ObjectType::Area);
+        let controlled = so.0 == w.hero();
+        // `InitMembers` makes the appearance object with the creature (0x006B4114), so `GetHeight(0)` is always asked.
+        let height = paragon_core::get_height(w, Some(&data), so.0, true); // 0x006AA61C
+        let body = body_emitter_at(game_at(g).core(), Some(height)).glam();
+        // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
+        let main_hand = weapons
+            .of(entity)
+            .and_then(|held| held.0.iter().find(|h| h.slot == crate::world::level::MAIN_HAND_SLOT))
+            .and_then(|h| models.get(h.holder).ok())
+            .map(|m| game_at(m).core());
+        let weapon = weapon_emitter_at(body.core(), main_hand).glam();
+        let state = voices.0.entry(entity).or_default();
+        state.places = Some((body, weapon));
+        state.body.retain(|&v| mixer.alive(v));
+        state.weapon.retain(|&v| mixer.alive(v));
+        for v in state.held_by_body() {
+            mixer.set_at(v, body);
+        }
+        for &v in &state.weapon {
+            mixer.set_at(v, weapon);
+        }
+        // 0x006AA6D8..0x006AA735: the countdown runs out and is drawn again for every creature, before the area and the
+        // controlled creature are asked.
+        if !state.reverb.update(elapsed, || world.0.random.crt_rand()) || !emitters_take_reverb(has_area, controlled) {
+            continue;
+        }
+        // `CCArea::GetReverbPresetAtPoint` (CALL 0x006AA776) at the body's place, then `SetReverbPresetName` on both emitters
+        // (CALL 0x006AA787 on +0x870, CALL 0x006AA796 on +0x8D0).
+        let Some(area) = shown.0.as_ref() else { continue };
+        let preset = crate::audio::ambience::reverb_preset_at(
+            &area.reverb_preset,
+            area.triggers
+                .iter()
+                .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
+            body.truncate(),
+        );
+        for v in state.held_by_body().chain(state.weapon.iter().copied()) {
+            mixer.set_reverb_preset_name(v, preset);
+        }
+    }
+}
+
 /// The clip event a placeable's own sound is (events.gda 27, PlaceableSound: a door's ClosedToOpened).
 const PLACEABLE_SOUND: u32 = 27;
 
@@ -598,17 +699,20 @@ fn clip_sounds(
         }
         let ground = game_at(g);
         let controlled = so.0 == w.hero();
-        let body = ground + Vec3::Z * 0.9;
-        let at = body;
         let left = ev.text.contains("|Left");
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
         let state = voices.0.entry(ev.entity).or_default();
+        // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no creature has
+        // none: its own place).
+        let on_weapon = paragon_core::audio::emitters::plays_on_weapon_emitter(ev.id);
+        let (body, weapon) = state.places.unwrap_or((ground, ground));
+        let at = if on_weapon { weapon } else { body };
         // The voices the last play started, for the sounds that are kept.
         let started = std::cell::RefCell::new(Vec::new());
         // Whether the last `play` had an event path to play: `PlayAnimationEventSound` (0x006B6290) calls
         // `PlayMovementSoundInstance` once per path `LookupSoundEventPaths` gives, so with none the slot is left alone.
         let tried = std::cell::Cell::new(false);
-        // The sounds started through the emitters (every id but 14 and 17, see `Voice::emitter`).
+        // The sounds started through `PlayOnEmitter` (every id but 14 and 17, see `Voice::body`).
         let emitted = std::cell::RefCell::new(Vec::new());
         let stealthed = w
             .get(so.0)
@@ -730,8 +834,10 @@ fn clip_sounds(
         for old in to_stop {
             mixer.stop_event(old);
         }
-        state.emitter.retain(|&v| mixer.alive(v));
-        state.emitter.extend(emitted.into_inner());
+        // `SoundEmitter::AttachInstance` (0x005B9520, from `PlayOnEmitter`): the instance joins the emitter's list.
+        let held = if on_weapon { &mut state.weapon } else { &mut state.body };
+        held.retain(|&v| mixer.alive(v));
+        held.extend(emitted.into_inner());
     }
 }
 
@@ -955,40 +1061,189 @@ mod tests {
         assert_eq!(sound_tables::wall_impact(&data, None, 5), None);
     }
 
-    /// `CCCreature::StopAllSounds` (0x0069E590, the calls at 0x0069E599 and 0x0069E5A5): every sound the creature's emitters hold is
-    /// stopped by its own fade-out, and the list is emptied; another creature's sounds play on.
-    #[test]
-    fn stop_all_sounds_ends_the_creatures_emitter_sounds() {
-        use crate::audio::mixer::VoiceSpec;
+    /// A mixer that plays, with no bank behind it (its voices stay loading).
+    fn test_mixer() -> Mixer {
         use crate::audio::soundbank::SoundBank;
-        use crate::audio::soundbank::Wave;
-        use std::sync::Arc;
         bevy::tasks::AsyncComputeTaskPool::get_or_init(Default::default);
         let mut mixer = Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("."))));
         mixer.off = false;
-        let mut play = || {
-            mixer.play(VoiceSpec::new(
-                "test",
-                Wave {
-                    bank: "none".into(),
-                    index: 0,
-                },
-                1.0,
-            ))
-        };
-        let (mine, other) = (play(), play());
+        mixer
+    }
+
+    /// A voice heard from a place, as a 3-D event's is.
+    fn test_voice(mixer: &mut Mixer, at: Vec3) -> VoiceId {
+        use crate::audio::soundbank::Wave;
+        let mut spec = VoiceSpec::new(
+            "test",
+            Wave {
+                bank: "none".into(),
+                index: 0,
+            },
+            1.0,
+        );
+        spec.spatial = Some(Spatial {
+            at,
+            min: 1.0,
+            max: 40.0,
+            envelope: None,
+            occludable: false,
+            scale: 1.0,
+            custom_rolloff: false,
+            relative: false,
+        });
+        mixer.play(spec)
+    }
+
+    /// `CCCreature::StopAllSounds` (0x0069E590, the calls at 0x0069E599 and 0x0069E5A5): every sound the creature's two emitters
+    /// hold is stopped by its own fade-out, the movement slots' too (the body's emitter holds them, `InitMembers` 0x006B4070);
+    /// another creature's sounds play on.
+    #[test]
+    fn stop_all_sounds_ends_every_sound_the_creatures_emitters_hold() {
+        let mut mixer = test_mixer();
+        let [body, weapon, foot, foley, other] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
         let mut app = App::new();
         let (a, b) = (app.world_mut().spawn_empty().id(), app.world_mut().spawn_empty().id());
         let mut voices = Voices::default();
-        voices.0.entry(a).or_default().emitter.push(mine);
-        voices.0.entry(b).or_default().emitter.push(other);
+        let mine = voices.0.entry(a).or_default();
+        mine.body.push(body);
+        mine.weapon.push(weapon);
+        mine.feet[0].push(foot);
+        mine.foley[1].push(foley);
+        voices.0.entry(b).or_default().body.push(other);
         app.insert_resource(mixer)
             .insert_resource(voices)
             .add_message::<StopAllSounds>()
             .add_systems(Update, stop_all_sounds);
         app.world_mut().write_message(StopAllSounds(a));
         app.update();
-        assert!(app.world().resource::<Voices>().0[&a].emitter.is_empty());
-        assert_eq!(app.world().resource::<Voices>().0[&b].emitter, vec![other]);
+        let mixer = app.world().resource::<Mixer>();
+        for v in [body, weapon, foot, foley] {
+            assert!(mixer.is_stopping(v), "{v}");
+        }
+        assert!(!mixer.is_stopping(other));
+        let voices = &app.world().resource::<Voices>().0;
+        assert!(voices[&a].body.is_empty() && voices[&a].weapon.is_empty());
+        assert_eq!(voices[&b].body, vec![other]);
+    }
+
+    /// The world, mixer and area `update_sound_emitters` runs over: an area holding a creature of apr_base row 1 at (10, 20, 0),
+    /// the hero (the controlled creature) itself where `controlled` and elsewhere where not, and the area shown with its own
+    /// preset `hall` and a reverb region of preset `cave` over the creature's place (outline (5, 15) to (15, 25)).
+    fn emitter_app(install: Arc<Index>, controlled: bool) -> (App, Entity) {
+        use paragon_core::ObjectType;
+        use paragon_core::math::Vec3 as CoreVec3;
+        let mut w = paragon_core::World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), CoreVec3::ZERO);
+        let creature = if controlled {
+            w.hero()
+        } else {
+            w.add(ObjectType::Creature, "c", "c", area, CoreVec3::ZERO)
+        };
+        let o = w.get_mut(creature).unwrap();
+        o.area = area;
+        o.position = CoreVec3::new(10.0, 20.0, 0.0);
+        o.appearance = 1;
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(w));
+        let entity = app
+            .world_mut()
+            .spawn((
+                ScriptObject(creature),
+                GlobalTransform::from_translation(crate::coords::to_bevy(Vec3::new(10.0, 20.0, 0.0))),
+            ))
+            .id();
+        // The reverb region as a whole save gives it (class 3, its points less its place at (10, 20)).
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            triggers: vec![daolib_sys::save::SavedTrigger {
+                tag: "reverb_region".into(),
+                position: [10.0, 20.0, 0.0],
+                orientation: [0.0, 0.0, 0.0, 1.0],
+                active: true,
+                trigger_type: Some(paragon_core::audio::TRIGGER_AUDIO_REVERB),
+                geometry: vec![[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 5.0, 0.0], [-5.0, 5.0, 0.0]],
+                reverb: Some("cave".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut shown = crate::world::area::Area {
+            reverb_preset: "hall".into(),
+            ..Default::default()
+        };
+        crate::save::savegame::overlay_area(&mut shown, &saved, 1);
+        app.insert_resource(Install(install))
+            .insert_resource(crate::world::level::AreaToShow(Some(shown)))
+            .insert_resource(test_mixer())
+            .init_resource::<Voices>()
+            .init_resource::<Time>()
+            .add_systems(Update, update_sound_emitters);
+        (app, entity)
+    }
+
+    /// `UpdateSoundEmitters` (0x006AA4D0) over the install's apr_base: the body's emitter is the creature's place raised by half its
+    /// `GetHeight(0)`, and the sounds the body's emitter holds (a footstep's slot with them) are moved there; the weapon's emitter is the
+    /// body's where the figure holds nothing in its main hand. The first update runs out the countdown of `InitMembers` and gives
+    /// every sound either holds the preset of the body's place.
+    #[test]
+    fn the_emitters_are_placed_at_half_the_creatures_height_and_take_their_places_reverb() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        // apr_base row 1's Height, as the install has it.
+        let height = install.table_number("apr_base.gda", 1, "Height").expect("a height") as f32;
+        let (mut app, entity) = emitter_app(install, false);
+        let mut mixer = app.world_mut().resource_mut::<Mixer>();
+        let [body, weapon, foot] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
+        let mut voices = app.world_mut().resource_mut::<Voices>();
+        let state = voices.0.entry(entity).or_default();
+        state.body.push(body);
+        state.weapon.push(weapon);
+        state.feet[1].push(foot);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(16));
+        app.update();
+        let expected = Vec3::new(10.0, 20.0, height * 0.5);
+        let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+        assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
+        assert_eq!(places.1, places.0);
+        let mixer = app.world().resource::<Mixer>();
+        for v in [body, weapon, foot] {
+            let (at, preset) = mixer.place_and_preset(v).expect("alive");
+            assert!((at.expect("3-D") - expected).length() < 1e-4, "{v}: {at:?}");
+            assert_eq!(preset, "cave", "{v}");
+        }
+    }
+
+    /// 0x006AA74C: the controlled creature's emitters are placed but their sounds are given no preset, and the countdown is drawn
+    /// all the same (0x006AA6FE comes before the test): the shared stream moves on.
+    #[test]
+    fn the_controlled_creatures_emitters_take_no_preset() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let (mut app, entity) = emitter_app(install, true);
+        let mut mixer = app.world_mut().resource_mut::<Mixer>();
+        let body = test_voice(&mut mixer, Vec3::ZERO);
+        app.world_mut()
+            .resource_mut::<Voices>()
+            .0
+            .entry(entity)
+            .or_default()
+            .body
+            .push(body);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(16));
+        let mut stream = app.world().resource::<ScriptWorld>().0.random;
+        app.update();
+        let (at, preset) = app.world().resource::<Mixer>().place_and_preset(body).expect("alive");
+        assert!(at.is_some_and(|p| p.z > 0.0), "{at:?}");
+        assert_eq!(preset, "");
+        stream.crt_rand();
+        assert_eq!(app.world().resource::<ScriptWorld>().0.random, stream);
+        let countdown = app.world().resource::<Voices>().0[&entity].reverb.0;
+        assert!((0.3..0.5).contains(&countdown), "{countdown}");
     }
 }

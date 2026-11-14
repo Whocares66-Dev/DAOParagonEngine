@@ -4,14 +4,16 @@
 //!
 //! The game plays everything through FMOD Ex events (`.fev` projects over `.fsb` sample banks). A
 //! line's voice is the event `<bank>/VO/<strref>_m` of its conversation's voice bank, or `_f` when
-//! the hero is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe`. Here the
-//! event is skipped: the sample of the same name (`<strref>_m.wav`) is taken from `<bank>.fsb`
-//! through core's bank reader (the `#music:` order of the line's event is gamesound.rs's).
+//! the hero is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe`. The event
+//! is played by the mixer as `PlayVO` (0x00A5DA60) plays it, 3-D at its speaker with the event's
+//! volume, category and rolloff ([`speak`], `creature_sound::start_voice`; the `#music:` order of
+//! the line's event is gamesound.rs's).
 //!
-//! Sounds are Bevy's (bevy_audio over rodio): the voice's MPEG frames as stored, decoded by rodio's
-//! MP3 decoder (symphonia, MPL-2.0), and samples made in code as [`Pcm`]. A line's time comes from
-//! its sample's length in the bank, not from the sound playing, so a machine without an audio
-//! device times lines as one with does.
+//! A line with no event of its name (the test tone, a bank the projects lack) is played apart, by
+//! Bevy's audio (bevy_audio over rodio): the sample's MPEG frames as stored, decoded by rodio's MP3
+//! decoder (symphonia, MPL-2.0), or samples made in code as [`Pcm`]. A line's time comes from its
+//! sample's length in the bank, not from the sound playing, so a machine without an audio device
+//! times lines as one with does.
 //!
 //! PARAGON_VOICE chooses where voice comes from: the install's banks unless it says `off` (none:
 //! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
