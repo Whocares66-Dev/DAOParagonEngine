@@ -472,6 +472,57 @@ mod tests {
         assert_eq!(s.run_end, 2);
     }
 
+    /// ComputeTailLength 0x00A4C8D2 to 0x00A4C909: the length is the Distance2D legs from W.30 + 1 to the last point,
+    /// in x and y alone: the points before the tail and the heights do not count.
+    #[test]
+    fn tail_length_sums_the_x_y_legs_from_the_tail_to_the_last_point() {
+        let mut s = Smoother::new(Mover::default(), true);
+        // Before the tail, a point far off; on it, an octile chain (a diagonal then a straight) climbing steeply.
+        s.points = vec![
+            Vec3::new(10.0, 10.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(2.0, 2.0, 5.0),
+            Vec3::new(3.0, 2.0, 10.0),
+        ];
+        s.tail = 1;
+        s.run_end = 1;
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, 3);
+        // The same chain with a detour in it is longer than its octile distance.
+        s.points[2] = Vec3::new(2.0, 3.0, 5.0);
+        s.run_end = 1;
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 1);
+    }
+
+    /// ComputeTailLength 0x00A4C8D9 and 0x00A4C91D: a tail at or past the last point has length 0.
+    #[test]
+    fn tail_length_is_zero_for_a_tail_at_or_past_the_last_point() {
+        let mut s = Smoother::new(Mover::default(), true);
+        s.points = pts(&[(1.0, 1.0), (5.0, 5.0)]);
+        // At the last point: 0 against an octile distance of 0.
+        s.tail = 1;
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, 1);
+        // Past it: 0 against the octile distance from the zero vector to (5, 5).
+        s.tail = 3;
+        s.run_end = 3;
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 3);
+    }
+
+    /// ComputeTailLength through Path::GetWaypoint (0x00A47620): a tail before the vector reads the zero vector, and its
+    /// leg to the first point counts.
+    #[test]
+    fn tail_length_counts_the_leg_from_the_zero_vector_for_a_tail_before_the_points() {
+        let mut s = Smoother::new(Mover::default(), true);
+        s.points = pts(&[(3.0, 0.0), (4.0, 0.0)]);
+        s.tail = -1;
+        // 3 + 1 against the octile distance 4 from the origin.
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, 1);
+    }
+
     #[test]
     fn collapse_erases_the_interior_of_a_clear_line_and_respaces_a_long_one() {
         let g = open(30);
