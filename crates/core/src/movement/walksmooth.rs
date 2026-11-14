@@ -1663,6 +1663,102 @@ mod tests {
         assert_eq!(s.points, line);
     }
 
+    /// A straight line of `count` points a quarter metre apart from (1, 1): any 11 of them span 2.5 m, under twice
+    /// SMOOTH_SIZE, so a Collapse of them re-spaces nothing.
+    fn quarter_line(count: usize) -> Vec<Vec3> {
+        (0..count).map(|i| Vec3::new(1.0 + 0.25 * i as f32, 1.0, 0.0)).collect()
+    }
+
+    /// 0x00A4CE6D to 0x00A4CE75: with the last point past tail + 10, SmoothWindow smooths the tail through tail + 10
+    /// only; the points after that are left as they were.
+    #[test]
+    fn smooth_window_stops_ten_points_past_the_tail_on_a_longer_path() {
+        let g = open(40);
+        let line = quarter_line(20);
+        let mut s = small_mover();
+        s.points = line.clone();
+        assert!(!s.can_corner_pass());
+        assert!(!s.step(&g, 0, false, false));
+        // 0..=10 collapses to its ends: 9 points go, and 11..=19 follow point 10 untouched.
+        let mut want = vec![line[0]];
+        want.extend_from_slice(&line[10..]);
+        assert_eq!(s.points, want);
+    }
+
+    /// 0x00A4CE77 to 0x00A4CE93: with the last point at or before tail + 10, SmoothWindow smooths through the last point.
+    #[test]
+    fn smooth_window_runs_to_the_last_point_within_ten_of_the_tail() {
+        let g = open(40);
+        // The last point is exactly tail + 10, and one short of it.
+        for count in [11, 6] {
+            let line = quarter_line(count);
+            let mut s = small_mover();
+            s.points = line.clone();
+            assert!(!s.step(&g, 0, false, false));
+            assert_eq!(s.points, vec![line[0], line[count - 1]]);
+            assert_eq!(s.tail, 1);
+        }
+    }
+
+    /// 0x00A4CEA9 to 0x00A4CEB3: the tail and the run's end both become the window's end less what Smooth removed.
+    #[test]
+    fn smooth_window_sets_the_tail_and_the_run_end_to_the_end_less_the_removed_points() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = quarter_line(20);
+        // A tail at the follower's waypoint (lead 0) and short of the last point: the window slides.
+        s.tail = 3;
+        s.run_end = 7;
+        s.follow(3);
+        let mut probe = s.clone();
+        let removed = probe.smooth(&g, 3, 3 + 10);
+        assert_eq!(removed, 9);
+        assert!(!s.step(&g, 0, false, false));
+        assert_eq!((s.tail, s.run_end), (3 + 10 - removed, 3 + 10 - removed));
+    }
+
+    /// 0x00A4CEAE to 0x00A4CEC8: the corner pass's W.3C is pulled back to the new tail when past it, else kept.
+    #[test]
+    fn smooth_window_pulls_the_corner_mark_back_to_the_new_tail_only_when_past_it() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = quarter_line(20);
+        s.settled = 15;
+        assert!(!s.step(&g, 0, false, false));
+        assert_eq!((s.tail, s.settled), (1, 1));
+        let mut s = small_mover();
+        s.points = quarter_line(20);
+        s.settled = 0;
+        assert!(!s.step(&g, 0, false, false));
+        assert_eq!((s.tail, s.settled), (1, 0));
+        // At the new tail exactly it is kept (JGE).
+        let mut s = small_mover();
+        s.points = quarter_line(20);
+        s.settled = 1;
+        assert!(!s.step(&g, 0, false, false));
+        assert_eq!(s.settled, 1);
+    }
+
+    /// 0x00A4CEBE and 0x00A4CECD: SmoothWindow answers 3 whatever it did, so the driver's step is a pass, not a leg,
+    /// on an even slice of an unfinished path, on an odd slice and for a done path, and with nothing to collapse.
+    #[test]
+    fn smooth_window_is_always_a_pass() {
+        let g = open(40);
+        for (slice, done) in [(0, false), (1, false), (0, true), (1, true)] {
+            let mut s = small_mover();
+            s.points = quarter_line(20);
+            assert!(!s.step(&g, slice, done, false));
+        }
+        // Two points: Smooth has nothing to do, and it is a pass still.
+        let mut s = small_mover();
+        s.points = quarter_line(3);
+        s.points.remove(1);
+        assert!(!s.can_corner_pass());
+        let before = s.points.clone();
+        assert!(!s.step(&g, 0, false, false));
+        assert_eq!((s.points.clone(), s.tail), (before, 1));
+    }
+
     /// 0x00A4BA70: W.3C six points past W.44 (`CMP EDX, 5; JG` at 0x00A4BA7C) settles the corner pass, W.30 elsewhere.
     #[test]
     fn corner_settled_answers_true_when_the_corner_pass_is_six_points_past_the_follower() {
