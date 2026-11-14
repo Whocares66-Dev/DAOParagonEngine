@@ -3971,6 +3971,79 @@ mod tests {
         assert!(refresh(true).iter().all(|n| !*n));
     }
 
+    /// `MeleeRing::ClearNearOnly` 0x007CB1A0 reads no disabled byte (0x007CB1A7..0x007CB1B9): a place the arc closes loses its
+    /// mark too, where the wall pass would have let it keep it. [`Tables`]' row 2 closes places 8 to 32 facing +Y and 28 to
+    /// 12 facing -Y; marked under both facings, the clear ring then takes every mark off, those inside the arc included.
+    #[test]
+    fn clear_near_only_clears_the_disabled_places_too() {
+        let closed_south = |p: usize| p >= 28 || p <= 12;
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        world.get_mut(target).unwrap().appearance = 2;
+        world.get_mut(target).unwrap().orientation = Vec3::Y;
+        let a = creature(&mut world, Vec3::new(0.0, 8.0, 0.0));
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Tables);
+            melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0)).expect("a place on the open north side");
+        }
+        let no_wedge = |_: [Vec2; 3]| false;
+        let mut refresh = |orientation: Vec3, clear: bool| {
+            world.get_mut(target).unwrap().orientation = orientation;
+            let ring_clear = move |_: Vec2, _: f32| clear;
+            let walls = RingWalls {
+                ring_clear: &ring_clear,
+                wedge_clear: &no_wedge,
+                cell_height: &|_| 0.0,
+            };
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Tables);
+            refresh_melee_ring(&mut f, target, &walls);
+            near_marks(&world, target)
+        };
+        let closed_north = |p: usize| (8..=32).contains(&p);
+        refresh(Vec3::Y, false);
+        let marked = refresh(Vec3::new(0.0, -1.0, 0.0), false);
+        // Open facing +Y, closed facing -Y: marked by the first pass, kept through the second.
+        let kept: Vec<usize> = (0..PLACES).filter(|&p| !closed_north(p) && closed_south(p)).collect();
+        assert!(!kept.is_empty() && kept.iter().all(|&p| marked[p]), "{marked:?}");
+        let cleared = refresh(Vec3::new(0.0, -1.0, 0.0), true);
+        for (p, near) in cleared.iter().enumerate() {
+            assert!(!near, "place {p} (closed {})", closed_south(p));
+        }
+    }
+
+    /// 0x007CB1B2 is the only store, to +9: the ring's holders, a claim and its margin and a perceived body, are as they were
+    /// after the clear ring's refresh takes every near-only mark off.
+    #[test]
+    fn clear_near_only_leaves_the_holders() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        let body = creature(&mut world, Vec3::new(-1.8, 0.0, 0.0));
+        world.get_mut(target).unwrap().creature.perceived = vec![body];
+        let mut refresh = |clear: bool| {
+            let ring_clear = move |_: Vec2, _: f32| clear;
+            let no_wedge = |_: [Vec2; 3]| false;
+            let walls = RingWalls {
+                ring_clear: &ring_clear,
+                wedge_clear: &no_wedge,
+                cell_height: &|_| 0.0,
+            };
+            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            let r = &world.melee.by_target[&target][0];
+            (r.near, r.claim, r.margin, r.body, r.guard)
+        };
+        let (near, claim, margin, body_marks, guard) = refresh(false);
+        assert!(near.iter().all(|n| *n));
+        assert!(claim.iter().any(|h| *h != OBJECT_INVALID) && body_marks.contains(&body));
+        let (near, claim_after, margin_after, body_after, guard_after) = refresh(true);
+        assert!(near.iter().all(|n| !*n));
+        assert_eq!(
+            (claim_after, margin_after, body_after, guard_after),
+            (claim, margin, body_marks, guard)
+        );
+    }
+
     /// 0x006AC7DC..0x006AC8B2: a place's middle (halfway between its two vertices, so the radius times cos 4.5 degrees from
     /// the centre) at its cell's height is near-only when it is more than 60 degrees above or below the centre (0x006AC885
     /// FABS, 0x006AC892 against 60.0), and stays open under that.
