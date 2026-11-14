@@ -34,9 +34,29 @@ const SETBACK_MIN: f32 = 0.55;
 /// path is sparse", b26d38b). Not the mover's size, which is the straight walk's wide test alone (+0xC4, 0x00A4BC2D).
 const SMOOTH_SIZE: f32 = 2.0;
 
-/// Euclid (0x00A4BF00): the length in x and y.
-fn euclid(a: Vec3, b: Vec3) -> f32 {
-    a.xy().distance(b.xy())
+/// How near two legs of [`distance_2d`] must be to count as equal, or a leg as nothing: the double at 0x00AE09B0, a
+/// float's 1e-6 widened, added to and taken off a leg (0x00A4BF6F).
+const DISTANCE_2D_TOLERANCE: f64 = 1e-6_f32 as f64;
+
+/// `Pathfinding::Distance2D` (0x00A4BF00): the length from `a` to `b` in x and y. Legs equal within
+/// [`DISTANCE_2D_TOLERANCE`] give the diagonal `dx * sqrt(2)` (sqrt of the double 2.0 at 0x00AE7108, kept as a float);
+/// a leg within it of nothing gives the other leg; otherwise the square root of the sum of the squares.
+pub fn distance_2d(a: Vec3, b: Vec3) -> f32 {
+    let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
+    // `lo - tol <= hi <= lo + tol`, false for a NaN as the exe's unordered compares fall through (0x00A4BF82-0x00A4BFE9).
+    let near = |lo: f32, hi: f32| {
+        let (lo, hi) = (f64::from(lo), f64::from(hi));
+        hi <= lo + DISTANCE_2D_TOLERANCE && lo - DISTANCE_2D_TOLERANCE <= hi
+    };
+    if near(dx, dy) {
+        dx * std::f32::consts::SQRT_2
+    } else if near(dx, 0.0) {
+        dy
+    } else if near(dy, 0.0) {
+        dx
+    } else {
+        (dx * dx + dy * dy).sqrt()
+    }
 }
 
 /// Octile (0x00A4C090): the longer leg and the shorter one at sqrt(2).
@@ -128,10 +148,10 @@ impl Smoother {
                 return total;
             }
             let at = |s: &Self, i: i64| s.points[i as usize];
-            let mut run = euclid(at(self, lo), at(self, lo + 1));
+            let mut run = distance_2d(at(self, lo), at(self, lo + 1));
             let mut i = lo + 2;
             while i <= hi {
-                run += euclid(at(self, i - 1), at(self, i));
+                run += distance_2d(at(self, i - 1), at(self, i));
                 let o = octile(at(self, lo), at(self, i));
                 if o > run + TOLERANCE || o < run - TOLERANCE {
                     let r = self.collapse(grid, lo, i);
@@ -156,7 +176,7 @@ impl Smoother {
             self.points.drain(lo as usize + 1..hi as usize);
             let mut added = 0;
             if far(p0, p1, 2.0 * SMOOTH_SIZE) {
-                let k = (euclid(p0, p1) / SMOOTH_SIZE) as i64;
+                let k = (distance_2d(p0, p1) / SMOOTH_SIZE) as i64;
                 for j in 1..=k {
                     let point = p1 - (p1 - p0) * (j as f32 / (k + 1) as f32);
                     self.points.insert(lo as usize + 1, point);
@@ -230,14 +250,14 @@ impl Smoother {
         if is_obtuse_turn(a2, b, c2) {
             return (0, false);
         }
-        let d1 = euclid(b, a2);
+        let d1 = distance_2d(b, a2);
         if d1 < SETBACK_MIN {
             return (0, false);
         }
         // Both setback points keep b's height: the exe copies b into each and writes only x and y (0x00A4CC4E, 0x00A4CCB1).
         let p1 = a2.xy() + (b - a2).xy() * ((d1 - SETBACK) / d1);
         let p1 = p1.extend(b.z);
-        let d2 = euclid(b, c2);
+        let d2 = distance_2d(b, c2);
         if d2 < SETBACK_MIN {
             return (0, false);
         }
@@ -369,7 +389,7 @@ impl Smoother {
             return true;
         }
         let length: f32 = (self.tail + 1..n)
-            .map(|i| euclid(self.waypoint(i - 1), self.waypoint(i)))
+            .map(|i| distance_2d(self.waypoint(i - 1), self.waypoint(i)))
             .sum();
         let o = octile(self.waypoint(self.tail), self.waypoint(n - 1));
         if o > length + TOLERANCE || o < length - TOLERANCE {
@@ -394,7 +414,7 @@ mod tests {
     }
 
     fn length(p: &[Vec3]) -> f32 {
-        p.windows(2).map(|w| euclid(w[0], w[1])).sum()
+        p.windows(2).map(|w| distance_2d(w[0], w[1])).sum()
     }
 
     /// TailCollapsible 0x00A4CEE0 has no guard for an empty vector or a tail past the end (0x00A4CF56): a missing waypoint
@@ -440,7 +460,7 @@ mod tests {
         assert!(
             s.points
                 .windows(2)
-                .all(|w| (euclid(w[0], w[1]) - 9.0 / 5.0).abs() < 1e-4)
+                .all(|w| (distance_2d(w[0], w[1]) - 9.0 / 5.0).abs() < 1e-4)
         );
         // A line under 4 m: just the two ends, a small mover's size notwithstanding.
         s.points = pts(&[(2.0, 2.0), (3.5, 2.0), (5.0, 2.0), (5.5, 2.0)]);
@@ -558,8 +578,8 @@ mod tests {
         s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
         assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (2, true));
         assert_eq!(s.points.len(), 4);
-        assert!(euclid(s.points[1], Vec3::new(4.0, 1.0, 0.0)) < 1e-4);
-        assert!(euclid(s.points[2], Vec3::new(7.0, 4.0, 0.0)) < 1e-4);
+        assert!(distance_2d(s.points[1], Vec3::new(4.0, 1.0, 0.0)) < 1e-4);
+        assert!(distance_2d(s.points[2], Vec3::new(7.0, 4.0, 0.0)) < 1e-4);
         // A corner with short edges (2 m, under 3): the ends themselves are tried, and the corner goes if clear.
         s.points = pts(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0)]);
         assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
@@ -604,8 +624,8 @@ mod tests {
         /// Fixture: the setback points' places in the path.
         const FIRST_AT: usize = 1;
         const SECOND_AT: usize = FIRST_AT + 1;
-        assert!(euclid(s.points[FIRST_AT], FIRST) < CLOSE, "{:?}", s.points);
-        assert!(euclid(s.points[SECOND_AT], SECOND) < CLOSE, "{:?}", s.points);
+        assert!(distance_2d(s.points[FIRST_AT], FIRST) < CLOSE, "{:?}", s.points);
+        assert!(distance_2d(s.points[SECOND_AT], SECOND) < CLOSE, "{:?}", s.points);
         assert_eq!(
             (s.points[FIRST_AT].z, s.points[SECOND_AT].z),
             (CORNER_HEIGHT, CORNER_HEIGHT)
@@ -807,6 +827,80 @@ mod tests {
         let s = Smoother::new(Mover::default(), true);
         assert!(s.points.is_empty());
         assert!(s.is_smoothing_done(false));
+    }
+
+    fn flat(x: f32, y: f32) -> Vec3 {
+        Vec3::new(x, y, 0.0)
+    }
+
+    /// 0x00A4BF00: equal legs give the diagonal dx * sqrt(2) (0x00A4BF97), the float sqrt of 2.0 at 0x00AE7108.
+    #[test]
+    fn distance_2d_takes_the_diagonal_for_equal_legs() {
+        assert_eq!(
+            distance_2d(flat(0.0, 0.0), flat(3.0, 3.0)),
+            3.0 * std::f32::consts::SQRT_2
+        );
+        assert_eq!(
+            distance_2d(flat(1.0, 2.0), flat(-2.0, 5.0)),
+            3.0 * std::f32::consts::SQRT_2
+        );
+    }
+
+    /// 0x00A4BF00: a y leg within the tolerance (0x00AE09B0) over or under the x leg still takes the diagonal of the x leg.
+    #[test]
+    fn distance_2d_takes_the_diagonal_for_legs_within_the_tolerance() {
+        let half = (DISTANCE_2D_TOLERANCE / 2.0) as f32;
+        assert_eq!(
+            distance_2d(flat(0.0, 0.0), flat(1.0, 1.0 + half)),
+            std::f32::consts::SQRT_2
+        );
+        assert_eq!(
+            distance_2d(flat(0.0, 0.0), flat(1.0, 1.0 - half)),
+            std::f32::consts::SQRT_2
+        );
+    }
+
+    /// 0x00A4BF00: legs farther apart than the tolerance, both nonzero, take the square root of the squares' sum.
+    #[test]
+    fn distance_2d_takes_the_root_of_the_squares_for_unequal_legs() {
+        assert_eq!(distance_2d(flat(0.0, 0.0), flat(3.0, 4.0)), 5.0);
+        let (dx, dy) = (1.0_f32, 1.000_01_f32);
+        let d = distance_2d(flat(0.0, 0.0), flat(dx, dy));
+        assert_eq!(d, (dx * dx + dy * dy).sqrt());
+        assert_ne!(d, dx * std::f32::consts::SQRT_2);
+    }
+
+    /// 0x00A4BF00: an x leg within the tolerance of nothing gives the y leg exactly (0x00A4BFA9-0x00A4BFCA).
+    #[test]
+    fn distance_2d_gives_the_y_leg_when_the_x_leg_is_nothing() {
+        let tiny = (DISTANCE_2D_TOLERANCE / 2.0) as f32;
+        assert_eq!(distance_2d(flat(0.0, 0.0), flat(tiny, 0.001)), 0.001);
+        assert_eq!(distance_2d(flat(2.0, 9.0), flat(2.0, 1.0)), 8.0);
+    }
+
+    /// 0x00A4BF00: a y leg within the tolerance of nothing gives the x leg exactly (0x00A4BFCD-0x00A4BFEE).
+    #[test]
+    fn distance_2d_gives_the_x_leg_when_the_y_leg_is_nothing() {
+        let tiny = (DISTANCE_2D_TOLERANCE / 2.0) as f32;
+        assert_eq!(distance_2d(flat(0.0, 0.0), flat(0.001, tiny)), 0.001);
+        assert_eq!(distance_2d(flat(9.0, 2.0), flat(1.0, 2.0)), 8.0);
+    }
+
+    /// 0x00A4BF00: one point in x and y is no distance, whatever the heights.
+    #[test]
+    fn distance_2d_of_a_point_to_itself_is_zero() {
+        assert_eq!(distance_2d(Vec3::new(4.0, 5.0, 1.0), Vec3::new(4.0, 5.0, -3.0)), 0.0);
+    }
+
+    /// 0x00A4BF00 reads x and y only and takes the legs' sizes (FABS at 0x00A4BF3F, 0x00A4BF5B): heights change nothing
+    /// and the points' order does not matter.
+    #[test]
+    fn distance_2d_ignores_heights_and_the_points_order() {
+        let (a, b) = (Vec3::new(1.0, 2.0, 0.0), Vec3::new(4.0, 6.0, 0.0));
+        let (a_high, b_low) = (Vec3::new(1.0, 2.0, 30.0), Vec3::new(4.0, 6.0, -12.0));
+        assert_eq!(distance_2d(a_high, b_low), distance_2d(a, b));
+        assert_eq!(distance_2d(b, a), distance_2d(a, b));
+        assert_eq!(distance_2d(a, b), 5.0);
     }
 
     /// 0x00A4BB00: the squares of the sides a-b and b-c (5 + 5) under the square of a-c (16): obtuse.
