@@ -15,6 +15,7 @@ pub mod transition;
 pub mod walkgrid;
 pub mod walksmooth;
 
+use crate::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
@@ -69,13 +70,11 @@ pub fn controller_ms(seconds: f32) -> i32 {
     (f64::from(seconds) * f64::from(crate::ai_slice::MS_PER_SECOND)) as i32
 }
 
-/// The seconds in a millisecond as the controller multiplies by them: the double at 0x00AE7118, which holds 0.001f.
-pub const SECONDS_PER_MS: f32 = 0.001;
-
 /// `MovementController::StepLength` (0x00A63100): the speed (+0xE0) times the frame's whole milliseconds (`FIMUL`) times
-/// [`SECONDS_PER_MS`], rounded to a float once (0x00A63110).
+/// the double 0.001 at 0x00AE7118 (`ai_slice::SECONDS_PER_MS`, `FMUL double`), all on the x87 stack, rounded to a float once
+/// (`FSTP float` at 0x00A63110).
 pub fn step_length(speed: f32, ms: i32) -> f32 {
-    (f64::from(speed) * f64::from(ms) * f64::from(SECONDS_PER_MS)) as f32
+    (f64::from(speed) * f64::from(ms) * SECONDS_PER_MS) as f32
 }
 
 /// The seconds of `ms` as the controller takes them: `ms` x 0.001 (the double 0x00AE7118, 0.001f).
@@ -1799,7 +1798,6 @@ mod tests {
     fn the_follower_steps_by_the_step_length_times_the_slope() {
         assert!((step_length(3.5, 16) - 0.056).abs() < 1e-7);
         assert_eq!(step_length(3.5, 0), 0.0);
-        assert!((f64::from(SECONDS_PER_MS) - 0.001).abs() < 1e-9);
         let f = follow_path(FollowPathInput {
             step: step_length(2.0, 50),
             slope: 0.5,
@@ -1809,6 +1807,34 @@ mod tests {
         assert!(near(step.position, Vec2::new(0.0, 0.05)), "{:?}", step.position);
         assert_eq!(step.slope, 0.5);
         assert!(!f.stop);
+    }
+
+    /// 0x00A63100..0x00A63114: the speed times the whole ms times the double 0.001 at 0x00AE7118, rounded to a float
+    /// once. 1.875 x 1000 is 1.875 by the double; by the float 0.001 (0.0010000000475) it would be 1.87500009, over half a
+    /// float's step at 1.875, so a float factor would give the next float up.
+    #[test]
+    fn step_length_0x00a63100_multiplies_by_the_double_thousandth_and_rounds_once() {
+        assert_eq!(step_length(1.875, 1000), 1.875);
+        assert_ne!((1.875_f64 * 1000.0 * f64::from(0.001_f32)) as f32, 1.875);
+        assert_eq!(step_length(2.0, 50), 0.1);
+        assert_eq!(step_length(1.0, 1), 0.001);
+    }
+
+    /// 0x00A63106 `FIMUL dword`: the ms are a signed whole number taken as given; 0 steps nothing, a negative count steps
+    /// backward.
+    #[test]
+    fn step_length_0x00a63100_takes_the_ms_as_a_signed_integer() {
+        assert_eq!(step_length(3.5, 0), 0.0);
+        assert_eq!(step_length(2.0, -50), -0.1);
+        assert_eq!(step_length(2.0, 50), -step_length(2.0, -50));
+    }
+
+    /// 0x00A63100: only the speed (+0xE0) is read, its sign and size as they are: no clamp, no absolute value.
+    #[test]
+    fn step_length_0x00a63100_scales_the_speed_unclamped() {
+        assert_eq!(step_length(-2.0, 50), -0.1);
+        assert_eq!(step_length(1000.0, 1000), 1000.0);
+        assert_eq!(step_length(0.0, 1000), 0.0);
     }
 
     /// 0x00A6345F: the band's stop comes before SlopeFactor, which finds state 3: the step is not cut and the factor is 1.
