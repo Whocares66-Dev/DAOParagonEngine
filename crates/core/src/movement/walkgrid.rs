@@ -3580,6 +3580,82 @@ pub(crate) mod tests {
         assert_eq!(g.point_cell(Vec2::new(0.0, 1.0)).0, 2);
     }
 
+    /// `ColumnOfPoint` (0x00A49440): the column is the point's x (point+0x0, 0x00A49444) against the base's x (+0x0,
+    /// 0x00A49449); the point's y plays no part.
+    #[test]
+    fn column_of_point_0x00a49440_reads_the_points_x_alone() {
+        let g = offset_grid();
+        for y in [-1000.0, 0.0, 10.0, 100.4, 1.0e12, f32::NAN] {
+            assert_eq!(g.point_cell(Vec2::new(100.4, y)).1, 1, "y {y}");
+        }
+    }
+
+    /// `ColumnOfPoint` (0x00A49440): trunc((x - padding - base x) / cell + 0.5) (0x00A49446-0x00A49454, the 0.5 the double
+    /// at 0x00AE70F8): with a padding of 0.1 and cells of 0.5 the columns change at base + 0.1 + (k - 0.5) * 0.5.
+    #[test]
+    fn column_of_point_0x00a49440_subtracts_padding_and_base_and_rounds_at_half_a_cell() {
+        let g = offset_grid();
+        // (100.3 - 0.1 - 100) / 0.5 + 0.5 = 0.9; 100.4 gives 1.1; 100.8 gives 1.9; 100.9 gives 2.1.
+        assert_eq!(g.point_cell(Vec2::new(100.3, 10.0)).1, 0);
+        assert_eq!(g.point_cell(Vec2::new(100.4, 10.0)).1, 1);
+        assert_eq!(g.point_cell(Vec2::new(100.8, 10.0)).1, 1);
+        assert_eq!(g.point_cell(Vec2::new(100.9, 10.0)).1, 2);
+    }
+
+    /// `ColumnOfPoint` (0x00A49440): a point left of the first column, whose index is negative, reads column 0
+    /// (0x00A49459-0x00A49463).
+    #[test]
+    fn column_of_point_0x00a49440_left_of_the_base_reads_column_0() {
+        let g = offset_grid();
+        // (99 - 0.1 - 100) / 0.5 + 0.5 = -1.7.
+        assert_eq!(g.point_cell(Vec2::new(99.0, 10.0)).1, 0);
+        assert_eq!(g.point_cell(Vec2::new(-1000.0, 10.0)).1, 0);
+    }
+
+    /// `ColumnOfPoint` (0x00A49440): an x past the 32-bit range of columns, infinite or NaN reads column 0, not the last:
+    /// `_ftol2_sse` (0x008E34F0, at 0x00A49454) answers 0x80000000 and the negative clamp zeroes it.
+    #[test]
+    fn column_of_point_0x00a49440_an_x_past_the_integer_range_reads_column_0() {
+        let g = offset_grid();
+        for x in [1.0e12, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert_eq!(g.point_cell(Vec2::new(x, 10.0)).1, 0, "x {x}");
+        }
+    }
+
+    /// `ColumnOfPoint` (0x00A49440) does not read the grid's columns (+0x20): a point past the far edge reads its column
+    /// as computed, so the cell it names is off the grid (`CellKind` 0x00A49070 answers 9 there).
+    #[test]
+    fn column_of_point_0x00a49440_has_no_upper_clamp() {
+        let g = offset_grid();
+        // (105.1 - 0.1 - 100) / 0.5 + 0.5 = 10.5.
+        let (row, column) = g.point_cell(Vec2::new(105.1, 10.0));
+        assert_eq!(column, 10);
+        assert!(column >= g.columns);
+        assert_eq!(g.kind(row, column), OFF_GRID);
+    }
+
+    /// `ColumnOfPoint` (0x00A49440) truncates the shifted value toward zero (`_ftol2_sse` at 0x00A49454): a value in
+    /// [k, k + 1) reads column k, a value of exactly k included.
+    #[test]
+    fn column_of_point_0x00a49440_truncates_to_the_column_below() {
+        let g = make(vec![0u8; 4], 2);
+        // Base 0, padding a quarter, cells of a half: the shifted value is 2x exactly.
+        assert_eq!(g.point_cell(Vec2::new(0.0, 0.0)).1, 0);
+        assert_eq!(g.point_cell(Vec2::new(0.49, 0.0)).1, 0);
+        assert_eq!(g.point_cell(Vec2::new(0.5, 0.0)).1, 1);
+        assert_eq!(g.point_cell(Vec2::new(0.99, 0.0)).1, 1);
+        assert_eq!(g.point_cell(Vec2::new(1.0, 0.0)).1, 2);
+    }
+
+    /// The callers take a point's cell as (`RowOfPoint` 0x00A49410 of y, `ColumnOfPoint` 0x00A49440 of x), each against
+    /// its own base: rows and columns are not swapped.
+    #[test]
+    fn row_and_column_of_point_take_y_and_x_against_their_own_bases() {
+        let g = offset_grid();
+        assert_eq!(g.point_cell(Vec2::new(100.9, 10.3)), (0, 2));
+        assert_eq!(g.point_cell(Vec2::new(100.3, 10.9)), (2, 0));
+    }
+
     /// `CCArea::GetGridHeightAt` (0x0073DE20) is `GetCellHeight` (its tail call at 0x0073DE3C): a point below the grid's base
     /// reads the first row and column's height, where the plain floor of the cell would fall off the grid and read 0.
     #[test]
