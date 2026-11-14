@@ -168,6 +168,101 @@ mod tests {
         let plain = [effect(1, 4, 3, false), effect(2, 6, 2, false)];
         assert_eq!(saved_effects(&plain).len(), 2);
     }
+
+    /// The ability whose `syncabilityanimations` row has a Percentage above 0: its effects are sync.
+    const SYNC_ABILITY: i32 = 1;
+    /// An ability with no sync row.
+    const PLAIN_ABILITY: i32 = 2;
+
+    /// The sync table with one row, [`SYNC_ABILITY`]'s.
+    struct SyncRows;
+
+    impl crate::world::game::Data for SyncRows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == crate::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY).then_some(0.5)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A scripted effect with an ability, an animation and a priority: sync where its ability has a sync row.
+    fn scripted(id: i32, ability: i32, duration_type: i32) -> EffectData {
+        EffectData {
+            ability,
+            animation: 148,
+            priority: 981,
+            ..effect(id, crate::sync::TYPE_GRABBED, duration_type, false)
+        }
+    }
+
+    /// The ids left on a creature after `RemoveSyncEffects` over the effects given.
+    fn kept_after_remove_sync(effects: Vec<EffectData>) -> Vec<i32> {
+        use crate::math::Vec3;
+        use crate::world::{ObjectType, World};
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().effects = effects;
+        let rows = SyncRows;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&rows);
+        f.remove_sync_effects(c);
+        w.get(c).unwrap().effects.iter().map(|e| e.id).collect()
+    }
+
+    /// 0x007A0DEA: the filter's one matcher is `IsSync`; each sync effect the holder has is ended and leaves its list.
+    #[test]
+    fn remove_sync_effects_0x007a0dc0_ends_every_sync_effect() {
+        let kept = kept_after_remove_sync(vec![
+            scripted(1, SYNC_ABILITY, crate::effects::DURATION_TEMPORARY),
+            scripted(2, SYNC_ABILITY, crate::effects::DURATION_PERMANENT),
+        ]);
+        assert!(kept.is_empty());
+    }
+
+    /// An effect `IsSync` refuses (no sync row for its ability) is not matched and stays.
+    #[test]
+    fn remove_sync_effects_0x007a0dc0_keeps_an_effect_that_is_not_sync() {
+        let kept = kept_after_remove_sync(vec![
+            scripted(1, PLAIN_ABILITY, crate::effects::DURATION_TEMPORARY),
+            scripted(2, SYNC_ABILITY, crate::effects::DURATION_TEMPORARY),
+        ]);
+        assert_eq!(kept, [1]);
+    }
+
+    /// `RemoveMatchingEffects` with includeProtected false (`PUSH 0x0` at 0x007A0DF8): duration types 6, 5 and 4 are excluded
+    /// (0x007A0CAE..0x007A0D0C), so a sync effect of the death's, an innate or an equipped duration stays.
+    #[test]
+    fn remove_sync_effects_0x007a0dc0_spares_death_innate_and_equipped_durations() {
+        let kept = kept_after_remove_sync(vec![
+            scripted(1, SYNC_ABILITY, crate::effects::DURATION_DEATH),
+            scripted(2, SYNC_ABILITY, crate::effects::DURATION_INNATE),
+            scripted(3, SYNC_ABILITY, crate::effects::DURATION_EQUIPPED),
+            scripted(4, SYNC_ABILITY, crate::effects::DURATION_TEMPORARY),
+        ]);
+        assert_eq!(kept, [1, 2, 3]);
+    }
+
+    /// A death effect is sync by its int 0 above 0 (`IsSync` 0x00A653D0), no table asked: one of a temporary duration is
+    /// ended, one with int 0 of 0 stays.
+    #[test]
+    fn remove_sync_effects_0x007a0dc0_ends_a_sync_death_of_an_unprotected_duration() {
+        let death = |id, int0| EffectData {
+            ints: vec![int0],
+            ..effect(
+                id,
+                crate::effects::TYPE_DEATH,
+                crate::effects::DURATION_TEMPORARY,
+                false,
+            )
+        };
+        let kept = kept_after_remove_sync(vec![death(1, 1), death(2, 0)]);
+        assert_eq!(kept, [2]);
+    }
 }
 
 /// What a save keeps of an effect (`EffectsHolder::WriteToSave` 0x00A64E20, `CGameEffect::WriteToSave` 0x00A65490): which
