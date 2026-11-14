@@ -4,6 +4,7 @@
 //! systems, and should call these in place of its own copies (the wiring is in the batch report).
 
 pub mod shake;
+pub mod step;
 
 // Ledger: the exe functions ported or covered by this module, by address (the doc comments cite them where they are used).
 // 0x007ccf90 Bezier::DerivativeAt
@@ -1979,6 +1980,48 @@ mod cutscene_tests {
     };
     use crate::math::Vec3;
     use crate::shadow_maps::{CREATED_REACHES, ShadowReach};
+
+    /// `GetExtendedGadOrientation` (0x007D3A90): an extended entry turns the clips after it only if it sets ApplyFutureGads,
+    /// and the later entry goes on the left, `entry x product`; an entry that does not still turns the actor itself.
+    #[test]
+    fn an_extended_turn_turns_later_clips_only_with_apply_future_gads_and_later_on_the_left() {
+        use crate::math::{Quat, Vec3};
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let entry = |turn: Vec3, future: bool| super::Extended {
+            position: Vec3::ZERO,
+            orientation: Quat::from_xyzw(turn.x * s, turn.y * s, turn.z * s, s),
+            weight: None,
+            future,
+        };
+        let yaw = entry(Vec3::Z, true); // 90 degrees about z
+        let roll = entry(Vec3::X, true); // 90 degrees about x
+        let v = Vec3::X;
+        let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
+        // Yaw then roll: roll x yaw, so yaw turns x to y, then roll turns y to z.
+        assert!(close(
+            super::get_extended_gad_orientation(&[yaw, roll]).rotate(v),
+            Vec3::Z
+        ));
+        // Roll then yaw: yaw x roll: roll leaves x, then yaw turns it to y.
+        assert!(close(
+            super::get_extended_gad_orientation(&[roll, yaw]).rotate(v),
+            Vec3::Y
+        ));
+        // An entry without ApplyFutureGads, or a blend one, is left out of the product.
+        let yaw_without = super::Extended { future: false, ..yaw };
+        assert!(close(
+            super::get_extended_gad_orientation(&[yaw_without, roll]).rotate(v),
+            Vec3::X
+        ));
+        let blended = super::Extended {
+            weight: Some(0.5),
+            ..yaw
+        };
+        assert!(close(
+            super::get_extended_gad_orientation(&[blended]).rotate(v),
+            Vec3::X
+        ));
+    }
 
     /// Fixture: a frame's seconds fed to the clock.
     const FRAME: f32 = 0.5;

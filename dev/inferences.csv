@@ -40,15 +40,13 @@ unknown,crates/paragon/src/audio.rs,every installed add-in's,seed
 0x006C4C60,crates/paragon/src/camera/near_fade.rs,"only creatures are met (a placeable's .phy shapes carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):",seed
 0x00414700,crates/paragon/src/camera/orbit.rs,"that the manager's clock is the frame's, not read).",seed
 0x006B1790,crates/paragon/src/conversation/cutscene.rs,A cutscene's end place with a z under,seed
-0x004EE570,crates/paragon/src/conversation/cutscene.rs,in the,seed
+0x004EE570,crates/core/src/cutscene/step.rs,"heading_turn: the velocity an actor's position track stores (+0x70) is zero before one has, so the heading is a yaw of 0","the Actor constructor 0x007DFC60's store to +0x70"
 0x00691EE0,crates/paragon/src/conversation/cutscene.rs,in the reading).,seed
 0x007E36B0,crates/paragon/src/conversation/cutscene.rs,"inferred, #169).",seed
-0x007D3C80,crates/paragon/src/conversation/cutscene.rs,only that the actor the player holds at +0x22C is the one the cut's,seed
-0x007DA0F0,crates/paragon/src/conversation/cutscene.rs,step has no time before it. The look-at blends' ends the exe adds are not here (no actor of Paragon's has the blend: INFERRED,seed
+0x007D3C80,crates/core/src/cutscene/step.rs,"rotate_gad_delta: the actor whose own turn RotateGadDelta applies first (the player's +0x22C) is taken to be the one the cut's CutsceneHenchmanTag names","the writer of the player's +0x22C (the bind of the henchman actor), to show it is that actor"
+0x007DA0F0,crates/core/src/cutscene.rs,"step_times: the ends of the look-at blends, which the earlier reading has Actor::CollectStepTimes (0x007D8B00) add as step times, are not among the extra times (no actor of Paragon's holds such a blend)",the part of Actor::CollectStepTimes 0x007D8B00 that pushes a look-at blend's end and what gives an actor the blend; then step_times takes those ends as it takes the follower pose's
 0x007E3618,crates/paragon/src/conversation/cutscene.rs,that an empty one means those).,seed
-0x007D0ED0,crates/paragon/src/conversation/cutscene.rs,the reading says,seed
-0x007DA4F0,crates/paragon/src/conversation/cutscene.rs,"the same), facing S.q ⊗ place.ori,",seed
-0x007D8481,crates/paragon/src/conversation/cutscene.rs,ties by action order).,seed
+0x007D0ED0,crates/core/src/cutscene/step.rs,"shake: the turn is applied as old x q and the move as S.q x v; ActionShake::Update shows only that both are in the stage's frame","SetOrientationInStage and SetPositionInStage as ActionShake::Update 0x007D0ED0 calls them, for the order of the products"
 0x007F2800,crates/paragon/src/conversation/cutscene.rs,what,seed
 0x0068DC10,crates/paragon/src/conversation/dialogue.rs,a request's owner is an object of,seed
 0x007F1100,crates/paragon/src/conversation/dialogue.rs,"by conv-4: here about its action, the after ones run even where the action fails (inferred, #169).",seed
