@@ -1363,3 +1363,81 @@ mod commands_tests {
         assert!(w.failed_uses.is_empty());
     }
 }
+
+/// `CSSubActionHandler::FilterMoveResult` (0x007A3190): which of the move update's answers hold position turns into -8.
+#[cfg(test)]
+mod filter_move_result_tests {
+    use super::{TABLE_COMMANDS, filter_move_result};
+    use crate::combat::ability::DISABLED;
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::{CommandData, FAILED, MOVE_TO_LOCATION, World};
+
+    /// commands.gda with every command type respecting hold position.
+    struct Respects;
+
+    impl crate::world::game::Data for Respects {
+        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+            (table == TABLE_COMMANDS && column == "RespectHoldPosition").then_some(1)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A party member moving on its own (not the player's order), with the party's HoldPositions as given: held where it is
+    /// set (`MoveBlockedByHoldPosition` 0x007A2AE0 true), free where it is not.
+    fn mover(hold: bool) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        w.add_command(
+            c,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        w.party_state.hold = hold;
+        (w, c)
+    }
+
+    fn filter(w: &World, c: u32, result: i32) -> i32 {
+        filter_move_result(w, Some(&Respects), c, result)
+    }
+
+    /// 0x007A3195 (`TEST ESI, ESI; JZ`): a going-on answer of a held creature becomes -8 (`MOV EAX, 0xfffffff8` at 0x007A31AA).
+    #[test]
+    fn filter_move_result_0x007a3190_turns_a_held_creatures_0_into_disabled() {
+        let (w, c) = mover(true);
+        assert_eq!(filter(&w, c, 0), DISABLED);
+    }
+
+    /// 0x007A3199 (`CMP ESI, 0x2`): an answer of 2 is filtered as 0 is.
+    #[test]
+    fn filter_move_result_0x007a3190_turns_a_held_creatures_2_into_disabled() {
+        let (w, c) = mover(true);
+        assert_eq!(filter(&w, c, 2), DISABLED);
+    }
+
+    /// 0x007A31AF (`JNZ` not taken, `MOV EAX, ESI` at 0x007A31B1): a creature hold position does not block keeps its 0 and 2.
+    #[test]
+    fn filter_move_result_0x007a3190_keeps_0_and_2_of_a_creature_not_held() {
+        let (w, c) = mover(false);
+        assert_eq!(filter(&w, c, 0), 0);
+        assert_eq!(filter(&w, c, 2), 2);
+    }
+
+    /// 0x007A319C (`JNZ 0x007a31b1`): any other answer, done (1) or a failure, stands even for a held creature.
+    #[test]
+    fn filter_move_result_0x007a3190_passes_other_answers_through_for_a_held_creature() {
+        let (w, c) = mover(true);
+        assert_eq!(filter(&w, c, 1), 1);
+        assert_eq!(filter(&w, c, FAILED), FAILED);
+        assert_eq!(filter(&w, c, 3), 3);
+    }
+}
