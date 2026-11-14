@@ -214,7 +214,7 @@ impl<N> MovementController<N> {
         match to {
             Motion::Idle => {
                 self.driven = false;
-                self.move_target = None;
+                self.clear_move_target();
                 self.speed = 0.0;
                 self.target_speed = 0.0;
             }
@@ -222,6 +222,13 @@ impl<N> MovementController<N> {
             Motion::Moving | Motion::Turning => {}
         }
         true
+    }
+
+    /// `MovementController::ClearMoveTarget` (0x00742D30): no move target (+0xD0 = -1, +0xF8 = 0), whether or not it had one;
+    /// nothing else of the controller changes. The point it zeroes (+0xC0..+0xC8) is zero whatever sets the target
+    /// (`SetMoveTarget` 0x007A3400 zeroes it too), and the aim byte (+0xF7) goes with the target.
+    pub fn clear_move_target(&mut self) {
+        self.move_target = None;
     }
 
     /// The direction `MovementController::Update` (0x00A644E0) steps the creature along this frame: its desired direction while
@@ -612,6 +619,67 @@ mod set_state_tests {
 
     fn kept(w: &MovementController) -> (Option<u32>, bool, f32) {
         (w.move_target, w.driven, w.speed)
+    }
+
+    /// `MovementController::ClearMoveTarget` (0x00742D30): a move target set is gone (+0xD0 = -1 at 0x00742D34, +0xF8 = 0 at
+    /// 0x00742D56), from every state.
+    #[test]
+    fn clear_move_target_0x00742d30_drops_the_target() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = walker_in(motion);
+            w.clear_move_target();
+            assert_eq!(w.move_target, None, "{motion:?}");
+        }
+    }
+
+    /// 0x00742D30: the stores are unconditional: a controller with no move target still has none.
+    #[test]
+    fn clear_move_target_0x00742d30_with_none_leaves_none() {
+        let mut w = MovementController::<()>::default();
+        w.clear_move_target();
+        assert_eq!(w.move_target, None);
+        w.clear_move_target();
+        assert_eq!(w.move_target, None);
+    }
+
+    /// 0x00742D30 writes +0xC0..+0xC8, +0xD0, +0xF7 and +0xF8 only: the state, the speed, the target speed, the drive, the
+    /// path and the facing stay (unlike `SetState(0)`, which calls it and zeroes the speed and the drive itself).
+    #[test]
+    fn clear_move_target_0x00742d30_changes_nothing_else() {
+        let mut w = MovementController::<()> {
+            motion: Motion::Moving,
+            move_target: Some(TARGET),
+            driven: true,
+            speed: SPEED,
+            target_speed: SPEED,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            desired: Some(Vec2::X),
+            desired_facing: Vec3::X,
+            orientation: Vec3::Y,
+            ..Default::default()
+        };
+        w.clear_move_target();
+        assert_eq!(w.motion, Motion::Moving);
+        assert_eq!((w.driven, w.speed, w.target_speed), (true, SPEED, SPEED));
+        assert_eq!((w.path.len(), w.next), (2, 1));
+        assert_eq!(w.desired, Some(Vec2::X));
+        assert_eq!((w.desired_facing, w.orientation), (Vec3::X, Vec3::Y));
+    }
+
+    /// `SetState(0)` (0x00A63800) calls `ClearMoveTarget` at 0x00A63841 only where the state changes: a new idle drops the
+    /// target, an idle controller told idle again keeps it (0x00A6380D).
+    #[test]
+    fn clear_move_target_0x00742d30_runs_from_set_state_only_on_a_change_to_idle() {
+        let mut moving = walker_in(Motion::Moving);
+        moving.set_state(Motion::Idle);
+        assert_eq!(moving.move_target, None);
+        let mut idle = walker_in(Motion::Idle);
+        idle.set_state(Motion::Idle);
+        assert_eq!(idle.move_target, Some(TARGET));
+        let mut stopping = walker_in(Motion::Moving);
+        stopping.set_state(Motion::Stopping);
+        assert_eq!(stopping.move_target, Some(TARGET), "state 3 does not clear it");
     }
 
     /// `MovementController::SetState` (0x00A63800): a state equal to the current one changes nothing (CMP and JZ at

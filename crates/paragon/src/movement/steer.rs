@@ -258,6 +258,6 @@ pub(crate) fn drive_leader(
         });
     }
     if step.ended {
-        walker.move_target = None;
+        walker.clear_move_target();
     }
 }
