@@ -3248,9 +3248,9 @@ pub fn spawn_level(
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    // The rooms' animation trees, each read once for the models' default animations (room_anim.rs).
+    let mut room_trees = crate::world::room_anim::RoomTrees::default();
     for (room_name, room) in &rooms {
-        // Each of its models' default animation, in the file's order (room_anim.rs).
-        let animations = crate::world::room_anim::room_animations(&install.0, room_name);
         let (at, turn) = room.transform();
         let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
         let room_id = room_ids
@@ -3282,7 +3282,7 @@ pub fn spawn_level(
             let _phase = daolib_sys::profile::phase("room.models() (shim)");
             room.models()
         };
-        for (model_index, placed) in models.into_iter().enumerate() {
+        for placed in models {
             placed_count += 1;
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
             let p = quat(turn) * Vec3::from_array(placed.at) + Vec3::from_array(at);
@@ -3340,17 +3340,14 @@ pub fn spawn_level(
             // The placed model's Object is flagged 0x10000 by any prop-class mesh (`ObjectLighting::owner_prop`).
             let owner_prop = loader.owner_prop(&nodes);
             // Its default animation: its nodes are driven by a player on the placed model's entity.
-            let room_animation = animations
-                .get(model_index)
-                .filter(|(file, _)| file.eq_ignore_ascii_case(&placed.file))
-                .and_then(|(_, found)| found.clone());
+            let room_animation = crate::world::room_anim::animation_of(&install.0, &placed, &mut room_trees);
             if let Some(found) = &room_animation {
                 commands
                     .entity(placed_entity)
                     .insert(crate::world::room_anim::RoomAnimation {
                         clip: found.clip.clone(),
                         speed: found.speed,
-                        looping: found.looping,
+                        looping: !found.no_loop,
                         rest: nodes
                             .iter()
                             .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))

@@ -152,6 +152,7 @@ pub mod ffi {
     pub type Mesh = Opaque;
     pub type Model = Opaque;
     pub type Room = Opaque;
+    pub type RoomAnimTree = Opaque;
     pub type Mao = Opaque;
     pub type Image = Opaque;
     pub type Layout = Opaque;
@@ -556,6 +557,16 @@ pub mod ffi {
         pub fn dl_room_model(room: *const Room, model: u32, out: *mut dl_placed) -> i32;
         pub fn dl_room_model_instance_id(room: *const Room, model: u32) -> *const c_char;
         pub fn dl_room_model_file(room: *const Room, model: u32) -> *const c_char;
+        pub fn dl_room_model_default_animation(room: *const Room, model: u32) -> *const c_char;
+        pub fn dl_room_model_blend_tree(room: *const Room, model: u32) -> *const c_char;
+        pub fn dl_room_anim_tree_parse(xml: *const c_char, len: usize) -> *mut RoomAnimTree;
+        pub fn dl_room_anim_tree_free(tree: *mut RoomAnimTree);
+        pub fn dl_room_anim_tree_find(
+            tree: *const RoomAnimTree,
+            node: *const c_char,
+            speed: *mut f32,
+            no_loop: *mut i32,
+        ) -> *const c_char;
         pub fn dl_room_model_param_count(room: *const Room, model: u32) -> u32;
         pub fn dl_room_model_param(room: *const Room, model: u32, param: u32, value: *mut f32) -> *const c_char;
         pub fn dl_room_part_name(room: *const Room, model: u32, part: u32) -> *const c_char;
@@ -1829,6 +1840,7 @@ handle!(Index, ffi::Index, ffi::dl_index_free);
 handle!(Mesh, ffi::Mesh, ffi::dl_mesh_free);
 handle!(Model, ffi::Model, ffi::dl_model_free);
 handle!(Room, ffi::Room, ffi::dl_room_free);
+handle!(RoomAnimTree, ffi::RoomAnimTree, ffi::dl_room_anim_tree_free);
 handle!(Mao, ffi::Mao, ffi::dl_mao_free);
 handle!(Materials, ffi::Materials, ffi::dl_materials_free);
 handle!(Gff4, ffi::Gff4, ffi::dl_gff4_free);
@@ -2289,6 +2301,45 @@ pub struct Placed {
     /// EnvModelCutAwayOverride (core's level::Placed::cutAwayOverride, DAOLib #241): 0 none, 1 none of its meshes cut
     /// away, 2 all of them and its effects faded by the area's cutoff (DAOLib dev/CAMERA.md, "Object flag 8").
     pub cut_away_override: u8,
+    /// EnvModelDefaultAnimation (3504, core's level::Placed::defaultAnimation, DAOLib #262): the node of its blend tree
+    /// it plays from the start, a windmill's wheel turning (`fhec_windmillwhl_0.wind`); empty for none.
+    pub default_animation: String,
+    /// EnvModelBlendTreeName (3505, core's level::Placed::blendTree): that tree, `<this>.anb`, the room's own
+    /// ([`RoomAnimTree`]); empty for none.
+    pub blend_tree: String,
+}
+
+/// A node of a room's animation tree ([`RoomAnimTree::find`]): its clip, Speed and NoLoop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomAnimNode {
+    /// The clip's file, `fhec_windmillwhl_0.wind.ani`.
+    pub clip: String,
+    pub speed: f32,
+    pub no_loop: bool,
+}
+
+impl RoomAnimTree {
+    /// A room's animation tree (`<room>.anb` in the level's rim, XML; core's anb::RoomTreeOf, DAOLib #262).
+    pub fn parse(xml: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_room_anim_tree_parse(xml.as_ptr().cast(), xml.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    /// The node of a name, in any case (core's RoomTree::Find); none for a name no node with a clip has.
+    pub fn find(&self, node: &str) -> Option<RoomAnimNode> {
+        let node = CString::new(node).ok()?;
+        let (mut speed, mut no_loop) = (0f32, 0i32);
+        let clip = unsafe { ffi::dl_room_anim_tree_find(self.0, node.as_ptr(), &mut speed, &mut no_loop) };
+        (!clip.is_null()).then(|| RoomAnimNode {
+            clip: text(clip),
+            speed,
+            no_loop: no_loop != 0,
+        })
+    }
 }
 
 /// A SpeedTree tree or grass placed in a room (core's level::PlacedTree, DAOLib #182), in the
@@ -2391,6 +2442,8 @@ impl Room {
                     instance_id: text(unsafe { ffi::dl_room_model_instance_id(self.0, m) }),
                     user_params,
                     cut_away_override: raw.cut_away_override,
+                    default_animation: text(unsafe { ffi::dl_room_model_default_animation(self.0, m) }),
+                    blend_tree: text(unsafe { ffi::dl_room_model_blend_tree(self.0, m) }),
                 }
             })
             .collect()
@@ -8119,5 +8172,59 @@ mod gff4_has_field_tests {
         let file = sample();
         let root = file.root().expect("the top struct");
         assert_eq!(root.int(101), Some(0));
+    }
+}
+
+#[cfg(test)]
+mod room_anim_tree_tests {
+    //! A room's animation tree (core's anb::RoomTreeOf), as room model creation (0x0053A510) plays a placed model's
+    //! DefaultAnimation from its BlendTreeName + ".anb".
+    use super::{RoomAnimNode, RoomAnimTree};
+
+    /// Fixture: Redcliffe's water-wheel room's tree as the game ships it (lak100d_4_4_0.anb), with a third node added
+    /// that plays once at half speed, to tell Speed and NoLoop from their defaults.
+    const TREE: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        "\r\n<!-- Exported by EditorLvl --><ModelAnimationTree Name=\"lak100d_4_4_0\">\r\n",
+        "\t<AnimationTree Name=\"VectorBlend\" Type=\"Vector3\">\r\n",
+        "\t\t<AnimationNode Name=\"RootAnimationNode\" WeightType=\"Dynamic\" StartWeight=\"1.0\" EndWeight=\"1.0\" ",
+        "Speed=\"1.0\">\r\n",
+        "\t\t\t<AnimationNode Name=\"FHE_WtrWhl_0.Turn\" WeightType=\"Dynamic\" StartWeight=\"1.0\" EndWeight=\"1.0\" ",
+        "Speed=\"1.0\" NoLoop=\"False\" Animation=\"FHE_WtrWhl_0.Turn.ani\"/>\r\n",
+        "\t\t\t<AnimationNode Name=\"prp_rowboat01_0.boat\" WeightType=\"Dynamic\" StartWeight=\"1.0\" EndWeight=\"1.0\" ",
+        "Speed=\"1.0\" NoLoop=\"False\" Animation=\"prp_rowboat01_0.boat.ani\"/>\r\n",
+        "\t\t\t<AnimationNode Name=\"once\" WeightType=\"Dynamic\" StartWeight=\"1.0\" EndWeight=\"1.0\" ",
+        "Speed=\"0.5\" NoLoop=\"True\" Animation=\"once.ani\"/>\r\n",
+        "\t\t</AnimationNode>\r\n\t</AnimationTree>\r\n</ModelAnimationTree>"
+    );
+
+    /// A placed model's DefaultAnimation names its node in any case, and the node gives its clip, its Speed and whether
+    /// it loops.
+    #[test]
+    fn a_default_animation_finds_its_node_in_any_case() {
+        let tree = RoomAnimTree::parse(TREE.as_bytes()).expect("a room tree");
+        let wheel = RoomAnimNode {
+            clip: "FHE_WtrWhl_0.Turn.ani".into(),
+            speed: 1.0,
+            no_loop: false,
+        };
+        assert_eq!(tree.find("fhe_wtrwhl_0.turn"), Some(wheel));
+        let once = tree.find("ONCE").expect("the node that plays once");
+        assert_eq!((once.clip.as_str(), once.speed, once.no_loop), ("once.ani", 0.5, true));
+    }
+
+    /// A node with no clip of its own (the tree's root, which holds the others) is no animation to play, and a name no
+    /// node has finds none.
+    #[test]
+    fn a_node_without_a_clip_or_a_name_not_there_is_none() {
+        let tree = RoomAnimTree::parse(TREE.as_bytes()).expect("a room tree");
+        assert_eq!(tree.find("RootAnimationNode"), None);
+        assert_eq!(tree.find("fhec_windmillwhl_0.wind"), None);
+    }
+
+    /// Text that is no ModelAnimationTree is refused, rather than taken as a tree with no nodes.
+    #[test]
+    fn text_that_is_no_room_tree_is_refused() {
+        assert!(RoomAnimTree::parse(b"<MaterialObject Name=\"x\"/>").is_err());
     }
 }

@@ -371,8 +371,16 @@ struct dl_room
     };
     std::vector<std::string> files;
     std::vector<std::string> instanceIds; // each placed model's EnvModelInstanceID
+    std::vector<std::string> defaultAnimations; // each placed model's EnvModelDefaultAnimation
+    std::vector<std::string> blendTrees;        // each placed model's EnvModelBlendTreeName
     std::vector<std::vector<PartText>> parts;
     std::vector<std::vector<std::string>> paramNames; // each placed model's user params' names
+};
+
+struct dl_room_anim_tree
+{
+    core::anb::RoomTree tree;
+    std::vector<std::string> files; // each node's clip in UTF-8, in the tree's order
 };
 
 struct dl_mao
@@ -1702,6 +1710,8 @@ extern "C"
             {
                 out->files.push_back(Utf8(placed.file));
                 out->instanceIds.push_back(Utf8(placed.instanceId));
+                out->defaultAnimations.push_back(Utf8(placed.defaultAnimation));
+                out->blendTrees.push_back(Utf8(placed.blendTree));
                 auto &parts = out->parts.emplace_back();
                 for (const auto &part : placed.parts)
                     parts.push_back({Utf8(part.part), Utf8(part.atlas)});
@@ -1782,6 +1792,48 @@ extern "C"
     const char *dl_room_model_instance_id(const dl_room *room, uint32_t model)
     {
         return model < room->instanceIds.size() ? room->instanceIds[model].c_str() : "";
+    }
+
+    const char *dl_room_model_default_animation(const dl_room *room, uint32_t model)
+    {
+        return model < room->defaultAnimations.size() ? room->defaultAnimations[model].c_str() : "";
+    }
+
+    const char *dl_room_model_blend_tree(const dl_room *room, uint32_t model)
+    {
+        return model < room->blendTrees.size() ? room->blendTrees[model].c_str() : "";
+    }
+
+    dl_room_anim_tree *dl_room_anim_tree_parse(const char *xml, size_t len)
+    {
+        return Guard([&]() -> dl_room_anim_tree * {
+            auto tree = core::anb::RoomTreeOf(std::string_view(xml, len));
+            if (!tree)
+            {
+                Fail("not a room animation tree");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_room_anim_tree>();
+            out->tree = std::move(*tree);
+            for (const auto &node : out->tree.nodes)
+                out->files.push_back(Utf8(node.file));
+            return out.release();
+        });
+    }
+
+    void dl_room_anim_tree_free(dl_room_anim_tree *tree)
+    {
+        delete tree;
+    }
+
+    const char *dl_room_anim_tree_find(const dl_room_anim_tree *tree, const char *node, float *speed, int *no_loop)
+    {
+        const auto *found = tree->tree.Find(Wide(node));
+        if (found == nullptr)
+            return nullptr;
+        *speed = found->speed;
+        *no_loop = found->noLoop ? 1 : 0;
+        return tree->files[static_cast<std::size_t>(found - tree->tree.nodes.data())].c_str();
     }
 
     const char *dl_room_part_name(const dl_room *room, uint32_t model, uint32_t part)

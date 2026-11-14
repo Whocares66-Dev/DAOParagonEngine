@@ -963,6 +963,64 @@ fn the_towers_fire_bowls_give_their_fire() {
     assert!(bowls > 0);
 }
 
+/// A room model's default animation (core's level::Placed defaultAnimation and blendTree, and anb::RoomTreeOf; issue
+/// #252, where Paragon read them with the generic GFF4 walker). Over every room of Redcliffe's levels (lak1*: the village
+/// by day and night, the mill, the boats), each model's EnvModelDefaultAnimation (3504) and EnvModelBlendTreeName (3505) are the
+/// file's own, read generically through the room's model list (3050); every one named is a node of its tree with a clip
+/// the install has; and Redcliffe's windmill (lak100d_1_3_0) turns its wheel, fhec_windmillwhl_0.wind.ani, looping at
+/// speed 1 as the game shows it (room_anim.rs).
+#[test]
+fn a_room_models_default_animation_is_its_trees_node() {
+    /// The .rml's list of placed models and a model's fields in it (DAOLib dev/gff4_fields.csv).
+    const ROOM_MODELS: u32 = 3050;
+    const DEFAULT_ANIMATION: u32 = 3504;
+    const BLEND_TREE: u32 = 3505;
+    let Some(index) = index() else { return };
+    let rooms: Vec<String> = index
+        .names()
+        .filter(|n| n.starts_with("lak1") && n.ends_with(".rml"))
+        .collect();
+    let mut animated = 0;
+    let mut windmill = None;
+    for name in &rooms {
+        let bytes = index.read(name).expect("room");
+        let models = Room::parse(&bytes).expect("parse room").models();
+        let generic = daolib_sys::Gff4::parse(&bytes).expect("a GFF4 room");
+        let listed = generic.root().expect("the top struct").list(ROOM_MODELS);
+        assert_eq!(models.len(), listed.len(), "{name}");
+        for (placed, record) in models.iter().zip(&listed) {
+            assert_eq!(
+                (placed.default_animation.as_str(), placed.blend_tree.as_str()),
+                (
+                    record.string(DEFAULT_ANIMATION).unwrap_or_default().as_str(),
+                    record.string(BLEND_TREE).unwrap_or_default().as_str()
+                ),
+                "{name}: {}",
+                placed.file
+            );
+            if placed.default_animation.is_empty() {
+                continue;
+            }
+            let tree = index.read(&format!("{}.anb", placed.blend_tree)).expect("its tree");
+            let node = daolib_sys::RoomAnimTree::parse(&tree)
+                .expect("parse its tree")
+                .find(&placed.default_animation)
+                .unwrap_or_else(|| panic!("{name}: {} has no node {}", placed.blend_tree, placed.default_animation));
+            assert!(index.has(&node.clip), "{name}: {}", node.clip);
+            animated += 1;
+            if name == "lak100d_1_3_0.rml" && placed.default_animation == "fhec_windmillwhl_0.wind" {
+                windmill = Some(node);
+            }
+        }
+    }
+    println!("{animated} animated models in {} rooms", rooms.len());
+    let windmill = windmill.expect("Redcliffe's windmill turns its wheel");
+    assert_eq!(
+        (windmill.clip.as_str(), windmill.speed, windmill.no_loop),
+        ("fhec_windmillwhl_0.wind.ani", 1.0, false)
+    );
+}
+
 /// SetPosition's overlap query (DAOLib #233, issue #144): a creature's capsule against the Fade scarecrow's shapes
 /// (`plc_fadob04_0.phy`, a placeable of the Harrowing). A thin capsule stood inside it overlaps, one beside it does not,
 /// and a switched-off placeable is not met.

@@ -24,6 +24,7 @@ extern "C"
     typedef struct dl_mesh dl_mesh;
     typedef struct dl_model dl_model;
     typedef struct dl_room dl_room;
+    typedef struct dl_room_anim_tree dl_room_anim_tree;
     typedef struct dl_mao dl_mao;
     typedef struct dl_image dl_image;
     typedef struct dl_layout dl_layout;
@@ -290,6 +291,11 @@ extern "C"
     // EnvModelInstanceID (3320, core's level::Placed::instanceId, DAOLib ccbd42e): the name part of a room model's own
     // lightmap, `lm` + this + a mesh node's MMHID + `.dds`, used only where it has no atlas (DAOLib dev/MATERIALS.md).
     const char *dl_room_model_instance_id(const dl_room *room, uint32_t model);
+    // EnvModelDefaultAnimation (3504) and EnvModelBlendTreeName (3505), core's level::Placed::defaultAnimation and
+    // blendTree (DAOLib #262): the node of the room's own tree (<blend tree>.anb) the model plays from the
+    // start, as a windmill's wheel turns; "" for none. The tree is a dl_room_anim_tree.
+    const char *dl_room_model_default_animation(const dl_room *room, uint32_t model);
+    const char *dl_room_model_blend_tree(const dl_room *room, uint32_t model); // no extension
     const char *dl_room_part_name(const dl_room *room, uint32_t model, uint32_t part);
     const char *dl_room_part_atlas(const dl_room *room, uint32_t model, uint32_t part);
     // u and v offset, u and v scale into the atlas.
@@ -309,6 +315,15 @@ extern "C"
 
     uint32_t dl_room_tree_count(const dl_room *room);
     int dl_room_tree(const dl_room *room, uint32_t at, dl_placed_tree *out);
+
+    // -- A room's animation tree (<room>.anb in the level's rim, XML; core's anb::RoomTreeOf, DAOLib #262): its nodes
+    // with a clip, each named for what a placed model's default animation names.
+
+    dl_room_anim_tree *dl_room_anim_tree_parse(const char *xml, size_t len);
+    void dl_room_anim_tree_free(dl_room_anim_tree *tree);
+    // The node of a name, in any case (core's RoomTree::Find): its clip's file (UTF-8, alive as long as the tree), its
+    // Speed, and 1 in no_loop where its NoLoop is true. Null for no such node.
+    const char *dl_room_anim_tree_find(const dl_room_anim_tree *tree, const char *node, float *speed, int *no_loop);
 
     // -- A material object (.mao, XML).
 
