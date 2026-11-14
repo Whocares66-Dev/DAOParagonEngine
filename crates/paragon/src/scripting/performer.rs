@@ -872,17 +872,13 @@ pub(crate) fn state_zero(performer: &mut Performer, walker: &mut crate::world::l
     walker.drop_walk();
 }
 
-/// [`hard_stop`] on the performer and walker alone; the caller ends the clip's root motion (`RootMotion` taken off).
+/// [`hard_stop`] on the performer and walker alone (`MovementController::hard_stop`); the caller ends the clip's root motion
+/// (`RootMotion` taken off). The path is dropped too: the exe's HardStop keeps it and the move sub-action sets the controller
+/// moving again on its next run (`SetMoving`, 0x007A935F), where Paragon's walk system sets off from any path left at once.
 pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
     performer.carrying.moving = false;
     walker.clear_path();
-    walker.set_state(paragon_core::movement::Motion::Idle);
-    walker.held = None;
-    walker.stop_row = 0;
-    walker.stop_pending = false;
-    walker.speed = 0.0;
-    walker.running = false;
-    walker.turning = None;
+    walker.hard_stop();
 }
 
 /// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.

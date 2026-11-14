@@ -316,6 +316,26 @@ impl<N> MovementController<N> {
         self.turning = None;
     }
 
+    /// `MovementController::HardStop` (0x00A63AF0): the controller idle at once, with no clip of its own left. `SetState(0)`
+    /// where the state is not 0 already (0x00A63AF3; [`Self::set_state`], which also clears the drive, the move target and
+    /// the speeds), its run flag +0xF2 cleared with it; then the animation controller's `HardStop` (0x00A6BE10, the tail jump
+    /// at 0x00A63B0B): `SetMode(1, 0)` (idle, whose `ClearTransition` 0x00A6A2B0 lets the held start, stop or turn clip go),
+    /// `ZeroTreeWeights` (0x00A69CF0) and `StopLeafClips` (0x00A69AA0). No stop clip is asked, and a standing turn asked is
+    /// dropped with the state. The path is not touched (`MovementPath` is not the controller's), nor the stop row named
+    /// (+0x60) or the desired facing (+0x8C). The app ends the held clip's root motion (`RootMotion::Reset`, 0x00A6A2D2).
+    pub fn hard_stop(&mut self) {
+        if self.set_state(Motion::Idle) {
+            // `SetState`'s case 0 zeroes +0xF2, the flag its case 2 (the run) sets.
+            self.running = false;
+        }
+        self.stop_pending = false;
+        self.turning = None;
+        // `ClearTransition` (0x00A6A2B0): +0x5C, the clip held, zeroed.
+        self.held = None;
+        // `ZeroTreeWeights` (0x00A69CF0).
+        self.weights = None;
+    }
+
     /// The controller's `SetNodeWeight`s of a frame on the movement tree's weights (`UpdateMotionWeights` 0x00A6B7A0 at
     /// [`super::WEIGHT_RATE`], [`MoveTweens::set`]): while `walking`, `paramRun` toward `run`, `runf` toward `straight`
     /// where the move is forward, the lean pair toward `lean` where it is set, each going on to the target it last had where
@@ -1598,5 +1618,140 @@ mod move_weight_tests {
         c.motion = Motion::Idle;
         c.set_move_weights(false, 0.0, None, None);
         assert!(c.weights.is_none());
+    }
+}
+
+/// `MovementController::HardStop` (0x00A63AF0) and the animation controller's `HardStop` it ends in (0x00A6BE10).
+#[cfg(test)]
+mod hard_stop_tests {
+    use super::*;
+    use crate::movement::transition::Kind;
+
+    /// Fixture: an object id a move target names.
+    const TARGET: u32 = 7;
+
+    /// A controller running a path toward a move target, the keys driving it, a start clip held and its tree weighed.
+    fn running() -> MovementController {
+        MovementController {
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            motion: Motion::Moving,
+            running: true,
+            speed: 5.0,
+            target_speed: 5.0,
+            driven: true,
+            move_target: Some(TARGET),
+            held: Some(Held {
+                kind: Kind::Start,
+                row: 3,
+                node: (),
+            }),
+            weights: Some(MoveTweens::at(MoveWeights {
+                run: 1.0,
+                straight: 1.0,
+                left: 0.0,
+                right: 0.0,
+            })),
+            ..Default::default()
+        }
+    }
+
+    /// 0x00A63AF3 to 0x00A63AFE: a controller not in state 0 is set to it, `SetState(0)` clearing the drive, the move target
+    /// and both speeds.
+    #[test]
+    fn hard_stop_0x00a63af0_sets_a_moving_controller_idle() {
+        let mut c = running();
+        c.hard_stop();
+        assert_eq!(c.motion, Motion::Idle);
+        assert!(!c.driven);
+        assert_eq!(c.move_target, None);
+        assert_eq!((c.speed, c.target_speed), (0.0, 0.0));
+    }
+
+    /// 0x00A63AFA: a controller already in state 0 is not given `SetState`, so a move target set while idle is kept.
+    #[test]
+    fn hard_stop_0x00a63af0_leaves_an_idle_controllers_state_alone() {
+        let mut c = MovementController::<()> {
+            move_target: Some(TARGET),
+            ..Default::default()
+        };
+        c.hard_stop();
+        assert_eq!(c.motion, Motion::Idle);
+        assert_eq!(c.move_target, Some(TARGET));
+    }
+
+    /// `SetState(0)` (0x00A63800, case 0): the run flag +0xF2 is cleared with the state.
+    #[test]
+    fn hard_stop_0x00a63af0_clears_the_run_flag() {
+        let mut c = running();
+        c.hard_stop();
+        assert!(!c.running);
+    }
+
+    /// 0x00A6BE1D: `SetMode(1, 0)` enters idle, whose `ClearTransition` (0x00A6A2B0) lets the held clip go, whatever its kind.
+    #[test]
+    fn hard_stop_0x00a63af0_lets_the_held_clip_go() {
+        for kind in [Kind::Start, Kind::Stop, Kind::Turn] {
+            let mut c = running();
+            c.held = Some(Held { kind, row: 3, node: () });
+            c.hard_stop();
+            assert_eq!(c.held, None, "{kind:?}");
+        }
+    }
+
+    /// 0x00A6BE24: `ZeroTreeWeights` (0x00A69CF0) zeroes the movement tree's weights.
+    #[test]
+    fn hard_stop_0x00a63af0_zeroes_the_tree_weights() {
+        let mut c = running();
+        c.hard_stop();
+        assert!(c.weights.is_none());
+    }
+
+    /// The animation controller goes to idle mode, not the stop's mode 8: a stop asked of a walk (`stop_movement`, state 3)
+    /// and not yet played is not played.
+    #[test]
+    fn hard_stop_0x00a63af0_plays_no_stop() {
+        let mut c = running();
+        c.held = None;
+        c.stop_movement(true);
+        assert!(c.stop_pending);
+        c.hard_stop();
+        assert!(!c.stop_pending);
+        assert_eq!(c.motion, Motion::Idle);
+    }
+
+    /// A standing turn (state 4) ends at state 0, and the facing it was asked for is not asked again.
+    #[test]
+    fn hard_stop_0x00a63af0_ends_a_standing_turn() {
+        let mut c = MovementController::<()> {
+            motion: Motion::Turning,
+            turning: Some(Vec3::X),
+            ..Default::default()
+        };
+        c.hard_stop();
+        assert_eq!(c.motion, Motion::Idle);
+        assert_eq!(c.turning, None);
+    }
+
+    /// Neither `SetState`, `ClearTransition`, `ZeroTreeWeights` nor `StopLeafClips` writes the stop row named (+0x60) or the
+    /// desired facing (+0x8C).
+    #[test]
+    fn hard_stop_0x00a63af0_keeps_the_stop_row_and_the_desired_facing() {
+        let mut c = running();
+        c.stop_row = 74;
+        c.desired_facing = Vec3::X;
+        c.hard_stop();
+        assert_eq!(c.stop_row, 74);
+        assert_eq!(c.desired_facing, Vec3::X);
+    }
+
+    /// `MovementController::HardStop` does not touch the path (`MovementPath` is the creature's +0xA40, not the controller's):
+    /// the move sub-action finds its waypoints and sets the controller moving again (0x007A935F).
+    #[test]
+    fn hard_stop_0x00a63af0_keeps_the_path() {
+        let mut c = running();
+        c.hard_stop();
+        assert_eq!(c.path, vec![Vec3::ZERO, Vec3::X]);
+        assert_eq!(c.next, 1);
     }
 }
