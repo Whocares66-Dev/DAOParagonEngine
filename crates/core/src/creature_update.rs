@@ -83,8 +83,17 @@ const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
 pub const IS_SUMMONED_CREATURE: &str = "is_summoned_creature";
 pub const SUMMONED_CREATURE_ID: &str = "summoned_creature_id";
 
-/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), the client update's call (`RefreshIsInParty` 0x006BD4D0, CALL at 0x006BD6DC,
-/// in the Combatant block): nothing unless the dirty byte (+0xC3D, tested at 0x006BBCE0) is set, which it clears (0x006BBCE6), a party
+/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), as the client update runs it (`RefreshIsInParty` 0x006BD4D0, CALL at
+/// 0x006BD6DC, in the Combatant block): [`refresh_pool_member_state`] for a creature that gets into that block.
+pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
+    if updates_combatant(world, id) {
+        refresh_pool_member_state(world, data, id);
+    }
+}
+
+/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), called by the client update ([`refresh_pool_member_state_in_update`])
+/// and, for each member, by the party's GUI pass (`CCParty::UpdateMemberGuiStats` 0x0062FD60, CALL at 0x0062FE2A, with no
+/// test of the creature's update): nothing unless the dirty byte (+0xC3D, tested at 0x006BBCE0) is set, which it clears (0x006BBCE6), a party
 /// exists (0x006BBD00) and the creature is in the party's pool (`IsInPartyPool` 0x006316F0, CALL 0x006BBD13). Then the quickbar lock of its stats is the effects' flag 8
 /// (`SetQuickbarLocked`, CALL 0x006BBD78), the creature's `CanChangeEquipment` (+0x5F4) is NOT flag 9 (`NOT AL` 0x006BBD87, the store
 /// at 0x006BBDA3), and the summon-link pair is set from a lone effect of type 0x3F1 (the count at 0x006BBE47 and 0x006BBE55, the stores
@@ -95,9 +104,6 @@ pub const SUMMONED_CREATURE_ID: &str = "summoned_creature_id";
 /// (`RefreshInputEffectGroups`, [`effect_input_groups`]) are asked of the host by [`crate::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
-    if !updates_combatant(world, id) {
-        return;
-    }
     let Some(o) = world.get_mut(id) else { return };
     if !std::mem::take(&mut o.creature.timers.effects_dirty) {
         return;

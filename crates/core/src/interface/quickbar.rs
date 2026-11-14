@@ -202,7 +202,11 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
 /// The quickbar part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, each frame of the explore, combat, GUI and creation
 /// modes' updates: `GameModeExplore::Update` 0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls, `GameModeGUI`
 /// 0x00717FA0, `GameModeCharGen` 0x007193C0): [`update_quickbar_usable`] for each member of the active party in its order,
-/// or of the pool while the party is in camp; and the party's purse, told to the module when written (0x0062FE98).
+/// or of the pool while the party is in camp, then its pool member's state
+/// ([`crate::creature_update::refresh_pool_member_state`]); and the party's purse, told to the module when written (0x0062FE98).
+/// The other calls of the pass are the host's: the stats' attribute mirror (`RefreshCreatureAttributes` 0x0071E300, read where
+/// it is used, perception.rs), the command strings (`RefreshCommandDisplayStrings` 0x006AE550, the tree's refresh), and
+/// the queued abilities' ready flags (`RefreshQueuedAbilities` 0x0071E1D0), which Paragon has not.
 pub fn update_quickbars(f: &mut Functions<'_>) {
     let members = if crate::party::in_camp(f.world) {
         crate::party::pool(f.world)
@@ -215,7 +219,10 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
         if f.world.get(o).is_some() {
             // The creature's own update runs the rebuild each frame (`RefreshIsInParty` 0x006BD4D0, 0x006BD6BE).
             rebuild_movie_quick_slots(f.world, o);
-            update_quickbar_usable(f, o);
+            update_quickbar_usable(f, o); // CALL 0x0062FE23
+            // The pool member's state, whatever the creature's own update does (CALL 0x0062FE2A): the GUI mode, whose world
+            // stands still, takes a member's changed effects here.
+            crate::creature_update::refresh_pool_member_state(f.world, f.data, o);
             // 0x0062FE98: the Money attribute's change byte, cleared as it is tested; the event once per pass.
             if crate::party::selection::take_money_changed(f.world, o) && !money_told {
                 money_told = true;
@@ -1020,6 +1027,137 @@ mod tests {
             Some(SPELL + 20),
             "the smallest key above from: from itself"
         );
+    }
+
+    /// The hero and one member active, and one member AVAILABLE (in the pool, out of the active party), all in one area.
+    fn gui_party() -> (World, u32, u32, u32) {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().active = true;
+        crate::restore_follower_state(&mut w, hero, crate::party::ACTIVE);
+        let member = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
+        crate::restore_follower_state(&mut w, member, crate::party::ACTIVE);
+        let benched = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        crate::restore_follower_state(&mut w, benched, crate::party::AVAILABLE);
+        (w, hero, member, benched)
+    }
+
+    /// Whether the creature's effects-dirty byte (+0xC3D) is still set: the pool member's state not yet refreshed.
+    fn dirty(w: &World, o: u32) -> bool {
+        w.get(o).unwrap().creature.timers.effects_dirty
+    }
+
+    /// The money events queued, as (target, creator, ints).
+    fn money_events(w: &mut World) -> Vec<(u32, u32, Vec<i32>)> {
+        std::iter::from_fn(|| w.next_due_to())
+            .filter(|(_, q)| q.event.kind == crate::PARTY_MONEY_CHANGED)
+            .map(|(to, q)| (to, q.event.creator, q.event.ints))
+            .collect()
+    }
+
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FD8F-0x0062FDA7): outside camp the pass walks the active party
+    /// (+0x234), so a pool member out of it is not refreshed; in camp (+0x2E0) it walks the pool (+0x244), that member too.
+    #[test]
+    fn update_member_gui_stats_0x0062fd60_walks_the_active_party_or_in_camp_the_pool() {
+        let (mut w, hero, member, benched) = gui_party();
+        for o in [hero, member, benched] {
+            w.get_mut(o).unwrap().creature.timers.effects_dirty = true;
+        }
+        update_quickbars(&mut Functions::new(&mut w));
+        assert!(
+            !dirty(&w, hero) && !dirty(&w, member),
+            "the active party's members are walked"
+        );
+        assert!(
+            dirty(&w, benched),
+            "a pool member out of the active party is not walked outside camp"
+        );
+        let area = w.get(hero).unwrap().area;
+        w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
+        update_quickbars(&mut Functions::new(&mut w));
+        assert!(!dirty(&w, benched), "in camp the pool is walked");
+    }
+
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FDF3-0x0062FE00): an id that `GetCreatureById` does not find is skipped, and the
+    /// members after it are still walked.
+    #[test]
+    fn update_member_gui_stats_0x0062fd60_skips_an_id_that_is_no_creature() {
+        let (mut w, hero, member, _) = gui_party();
+        let gone = w.add(ObjectType::Creature, "g", "g", w.get(hero).unwrap().area, Vec3::ZERO);
+        crate::restore_follower_state(&mut w, gone, crate::party::ACTIVE);
+        let late = w.add(ObjectType::Creature, "l", "l", w.get(hero).unwrap().area, Vec3::ZERO);
+        crate::restore_follower_state(&mut w, late, crate::party::ACTIVE);
+        w.destroy(gone);
+        w.set_money(hero, 3);
+        update_quickbars(&mut Functions::new(&mut w));
+        assert!(w.get(gone).is_none());
+        assert!(!w.interface.quickbar_cursor.contains_key(&gone));
+        assert!(
+            !dirty(&w, member) && !dirty(&w, late),
+            "the members around it are walked"
+        );
+        assert_eq!(money_events(&mut w).len(), 1);
+    }
+
+    /// `CCParty::UpdateMemberGuiStats` (CALL 0x0062FE23): each member's quickbar takes one step of its usable marks
+    /// (`UpdateQuickbarUsable` 0x0071D4A0), which moves the controlled creature's cursor and leaves a member that is neither
+    /// controlled nor the selected character alone.
+    #[test]
+    fn update_member_gui_stats_0x0062fd60_steps_each_members_quickbar() {
+        let (mut w, hero, member, _) = gui_party();
+        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.interface.quickbars.insert(member, Quickbar::default());
+        w.interface.selected_char = None;
+        assert!(!w.interface.quickbar_cursor.contains_key(&hero));
+        update_quickbars(&mut Functions::new(&mut w));
+        assert_eq!(
+            w.interface.quickbar_cursor.get(&hero),
+            Some(&1),
+            "an empty bar's cursor counts on"
+        );
+        assert!(!w.interface.quickbar_cursor.contains_key(&member));
+        update_quickbars(&mut Functions::new(&mut w));
+        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2));
+    }
+
+    /// `CCParty::UpdateMemberGuiStats` (CALL 0x0062FE2A): each member's pool state is refreshed (`RefreshPoolMemberState`
+    /// 0x006BBCB0), with no test of the creature's own update: a member with `Combatant` (+0xBD4) set, whose update skips
+    /// the refresh, takes its changed effects here (the dirty byte cleared, `CanChangeEquipment` written).
+    #[test]
+    fn update_member_gui_stats_0x0062fd60_refreshes_the_pool_state_whatever_the_creatures_update() {
+        let (mut w, _, member, _) = gui_party();
+        w.get_mut(member).unwrap().state.insert("combatant", 1);
+        w.get_mut(member).unwrap().creature.timers.effects_dirty = true;
+        w.get_mut(member).unwrap().state.remove("can_change_equipment");
+        crate::refresh_pool_member_state_in_update(&mut w, None, member);
+        assert!(dirty(&w, member), "the creature's own update does not get to it");
+        update_quickbars(&mut Functions::new(&mut w));
+        assert!(!dirty(&w, member));
+        assert_eq!(w.get(member).unwrap().state.get("can_change_equipment"), Some(&1));
+    }
+
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FE94, 0x0062FF26-0x0062FF57): a written purse raises EVENT_TYPE_PARTY_MONEY_CHANGED
+    /// to the module, created by it, with the money (the Money record's +0x90) as its integer 0.
+    #[test]
+    fn update_member_gui_stats_0x0062fd60_tells_the_module_the_written_purse() {
+        let (mut w, _, member, _) = gui_party();
+        let module = w.module();
+        w.set_money(member, 7);
+        update_quickbars(&mut Functions::new(&mut w));
+        assert_eq!(money_events(&mut w), [(module, module, vec![7])]);
+    }
+
+    /// `CCParty::UpdateMemberGuiStats` (0x0062FE98): with no purse written since the last pass, no money event, whatever the
+    /// purse holds.
+    #[test]
+    fn update_member_gui_stats_0x0062fd60_raises_no_money_event_without_a_write() {
+        let (mut w, _, member, _) = gui_party();
+        w.set_money(member, 7);
+        update_quickbars(&mut Functions::new(&mut w));
+        money_events(&mut w);
+        update_quickbars(&mut Functions::new(&mut w));
+        assert!(money_events(&mut w).is_empty());
+        assert_eq!(w.money(member), 7);
     }
 }
 
