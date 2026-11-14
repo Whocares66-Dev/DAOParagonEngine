@@ -1941,6 +1941,94 @@ mod tests {
         assert_eq!(met, expected);
     }
 
+    /// One creature in the hero's area, alive and active, standing well away from the hero. Returns the world, the area
+    /// and the creature.
+    fn one_node() -> (World, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        w.get_mut(hero).unwrap().position = Vec3::new(100.0, 0.0, 0.0);
+        let c = w.add(ObjectType::Creature, "c", "c", here, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(c).unwrap().active = true;
+        w.set_dead_for_test(c, false);
+        (w, here, c)
+    }
+
+    /// Whether the area's sphere query, 5 m about (1, 0, 0), meets `c`.
+    fn met(w: &World, here: u32, c: u32) -> bool {
+        creatures_near(w, here, RoomMask::ALL, Vec3::new(1.0, 0.0, 0.0), 5.0).contains(&c)
+    }
+
+    fn rebuild(w: &mut World) {
+        rebuild_creature_trees(w, &|_, _, _| true, &|_, _| RoomMask::ALL);
+    }
+
+    /// `KDCreatureNode::SetCreature` (0x0067A2F0) keeps its creature (+0x4, 0x0067A303): the query hands back that one.
+    #[test]
+    fn kd_creature_node_set_creature_0x0067a2f0_keeps_the_creature() {
+        let (mut w, here, c) = one_node();
+        rebuild(&mut w);
+        assert_eq!(
+            creatures_near(&w, here, RoomMask::ALL, Vec3::new(1.0, 0.0, 0.0), 5.0),
+            vec![c]
+        );
+    }
+
+    /// A creature `IsDead` answers 1 for at the rebuild has bit 0 (0x0067A317), which the query leaves out (0x00685B84),
+    /// within the radius, until the next rebuild, a revive before it notwithstanding.
+    #[test]
+    fn kd_creature_node_set_creature_0x0067a2f0_a_dead_creature_is_left_out() {
+        let (mut w, here, c) = one_node();
+        w.set_dead_for_test(c, true);
+        rebuild(&mut w);
+        assert!(!met(&w, here, c));
+        w.set_dead_for_test(c, false);
+        assert!(!met(&w, here, c), "revived since the rebuild: still left out");
+    }
+
+    /// Bit 2 is set only for a creature active (slot 0x6C on +0x70) at the rebuild (0x0067A329); the query takes a leaf
+    /// with it alone (0x00685B8F), so an inactive creature, alive and within the radius, is left out.
+    #[test]
+    fn kd_creature_node_set_creature_0x0067a2f0_an_inactive_creature_is_left_out() {
+        let (mut w, here, c) = one_node();
+        w.get_mut(c).unwrap().active = false;
+        rebuild(&mut w);
+        assert!(!met(&w, here, c));
+    }
+
+    /// The flags start from nothing at each set (+0x8 cleared, 0x0067A2FA): one dead and inactive at a rebuild, alive and
+    /// active at the next, is taken again.
+    #[test]
+    fn kd_creature_node_set_creature_0x0067a2f0_flags_start_afresh_each_rebuild() {
+        let (mut w, here, c) = one_node();
+        w.set_dead_for_test(c, true);
+        w.get_mut(c).unwrap().active = false;
+        rebuild(&mut w);
+        assert!(!met(&w, here, c));
+        w.set_dead_for_test(c, false);
+        w.get_mut(c).unwrap().active = true;
+        rebuild(&mut w);
+        assert!(met(&w, here, c));
+    }
+
+    /// The flags are read at the set, the rebuild, not at the query: a creature killed or deactivated after it is still
+    /// met until the next rebuild, which leaves it out.
+    #[test]
+    fn kd_creature_node_set_creature_0x0067a2f0_flags_are_the_rebuilds_not_the_querys() {
+        let (mut w, here, c) = one_node();
+        rebuild(&mut w);
+        w.set_dead_for_test(c, true);
+        assert!(met(&w, here, c), "died since the rebuild: still met");
+        rebuild(&mut w);
+        assert!(!met(&w, here, c));
+        w.set_dead_for_test(c, false);
+        rebuild(&mut w);
+        w.get_mut(c).unwrap().active = false;
+        assert!(met(&w, here, c), "deactivated since the rebuild: still met");
+        rebuild(&mut w);
+        assert!(!met(&w, here, c));
+    }
+
     /// Four creatures in the hero's area, two near the origin and two ten metres up x, the hero left out of the tree (in
     /// no room): the root's split on x (the middle of 0 and 11) puts each pair alone under its own branch. Returns the
     /// world, the area, the near pair and the far pair.
