@@ -851,6 +851,108 @@ fn set_location_0x00696f90_with_no_area_leaves_the_object_in_none() {
     assert_eq!((o.area, o.position), (OBJECT_INVALID, before));
 }
 
+/// `CCObject::RemoveFromArea` (0x00697060), reached by SetLocation with no area: an object in no area (`CCObject::Area` null,
+/// `JZ` at 0x0069706D) is left as it is: no EXIT for it, even the controlled creature, and still in no area.
+#[test]
+fn remove_from_area_0x00697060_leaves_an_object_in_no_area_as_it_is() {
+    let mut w = World::default();
+    let c = w.hero();
+    w.get_mut(c).unwrap().area = OBJECT_INVALID;
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        OBJECT_INVALID,
+        Vec3::ZERO,
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert!(!w.has_queued(crate::vm::events::EXIT));
+    assert_eq!(w.get(c).unwrap().area, OBJECT_INVALID);
+}
+
+/// `CCObject::RemoveFromArea` (0x00697060): any object taken out of its area, a placeable as well as a creature, is in none
+/// (+0x254 = -1, 0x00697079).
+#[test]
+fn remove_from_area_0x00697060_leaves_the_object_in_no_area() {
+    let mut w = World::default();
+    let (_, here, _) = controlled_in_area(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", here, Vec3::ZERO);
+    let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    for o in [p, d] {
+        crate::commands::functions::set_location(
+            &mut Functions::new(&mut w),
+            o,
+            OBJECT_INVALID,
+            Vec3::ZERO,
+            SET_LOCATION_MODE_MOVE,
+        );
+        assert_eq!(w.get(o).unwrap().area, OBJECT_INVALID);
+    }
+}
+
+/// `CCObject::RemoveFromArea` (0x00697060): the object is taken off its team in the area it leaves (`RemoveObjectFromTeam`
+/// 0x00687A50 with +0x3C4, CALL at 0x00697083), so GetTeam in that area no longer lists it.
+#[test]
+fn remove_from_area_0x00697060_takes_the_object_off_its_team() {
+    /// Fixture: a team id.
+    const TEAM: i32 = 7;
+    let mut w = World::default();
+    let (c, here, _) = controlled_in_area(&mut w);
+    let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    w.get_mut(d).unwrap().state.insert("team", TEAM);
+    let team = |w: &mut World| call(w, c, crate::script_commands::GET_TEAM, &[I(TEAM)]);
+    assert!(matches!(&team(&mut w)[..], [Value::Array(_, l)] if l == &[O(d)]));
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        d,
+        OBJECT_INVALID,
+        Vec3::ZERO,
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert!(matches!(&team(&mut w)[..], [Value::Array(_, l)] if l.is_empty()));
+}
+
+/// `CCObject::RemoveFromArea` (0x00697060): `CCArea::RemoveObject` (0x0068B050) takes the object off the area's lists
+/// (`RemoveFromObjectLists`, CALL at 0x0068B07B), so put back it is at the end (`AddToObjectLists` 0x00682450), after an object
+/// that joined while it was out.
+#[test]
+fn remove_from_area_0x00697060_puts_the_object_back_at_the_end_of_the_list() {
+    let mut w = World::default();
+    let (_, here, _) = controlled_in_area(&mut w);
+    let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        d,
+        OBJECT_INVALID,
+        Vec3::ZERO,
+        SET_LOCATION_MODE_MOVE,
+    );
+    let e = w.add(ObjectType::Creature, "e", "e", here, Vec3::ZERO);
+    crate::commands::functions::set_location(&mut Functions::new(&mut w), d, here, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
+    assert!(w.get(d).unwrap().area_joined > w.get(e).unwrap().area_joined);
+}
+
+/// `CCObject::RemoveFromArea` (0x00697060) -> `CCArea::RemoveObject` (0x0068B050): the area left is queued EXIT for the
+/// controlled creature alone (its id compared at 0x0068B115); another creature taken out queues none.
+#[test]
+fn remove_from_area_0x00697060_queues_exit_for_the_controlled_creature_alone() {
+    let mut w = World::default();
+    let (c, here, _) = controlled_in_area(&mut w);
+    let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    let remove = |w: &mut World, o: u32| {
+        crate::commands::functions::set_location(
+            &mut Functions::new(w),
+            o,
+            OBJECT_INVALID,
+            Vec3::ZERO,
+            SET_LOCATION_MODE_MOVE,
+        )
+    };
+    remove(&mut w, d);
+    assert!(!w.has_queued(crate::vm::events::EXIT), "not the controlled creature");
+    remove(&mut w, c);
+    assert!(w.has_queued(crate::vm::events::EXIT));
+}
+
 /// `CCObject::SetLocation` (0x00696F90) with an area: the position is set (`SetPosition(position, 1)`, 0x00696FD4), whether the
 /// object was taken out or not.
 #[test]
