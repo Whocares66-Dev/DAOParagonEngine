@@ -966,6 +966,107 @@ mod tests {
         assert_eq!(world.queue_len(), 0, "the loading mode drains them all");
     }
 
+    /// A world whose frame the host runs (`begin_frame`), `count` events due now on the hero, and a clock giving `readings`
+    /// in order, the last one repeated: the drain's start is the first reading, each test before a later event the next.
+    fn budgeted_world(count: usize, readings: Vec<i64>) -> World {
+        let mut world = World::default();
+        crate::ai_slice::begin_frame(&mut world, 16.0, false);
+        let hero = world.hero();
+        for _ in 0..count {
+            world.queue(delayed(hero, 0.0));
+        }
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        world.slice.set_clock(move || {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            readings[i.min(readings.len() - 1)]
+        });
+        world
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30): the first event runs with no reading of the clock (BL set at 0x0064AE3E, tested
+    /// at 0x0064AEA7, cleared only after its `ProcessEvent` at 0x0064AEE5), however far past the budget the clock already is.
+    #[test]
+    fn update_state_0x0064ae30_runs_the_first_event_whatever_the_clock() {
+        let mut world = budgeted_world(20, vec![0, 1_000_000]);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 19);
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30): before each event after the first the time since the start is compared with the
+    /// budget, `CMP EAX, EDI; JA 0x0064AEF0` (0x0064AEBE): exactly the budget still runs the event, one microsecond past it
+    /// stops the drain and the rest stay queued.
+    #[test]
+    fn update_state_0x0064ae30_stops_only_strictly_past_the_budget() {
+        // 20 queued: 1000 + 100 x 2 = 1200 us.
+        let budget = BUDGET_BASE_US + BUDGET_US_PER_STEP * 2;
+        let mut world = budgeted_world(20, vec![500, 500 + budget, 500 + budget + 1]);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        // The first runs untested, the second at exactly the budget, the third finds the clock past it.
+        assert_eq!(world.queue_len(), 18);
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30): the budget is `1000 + 100 x (n / 10)` us with `n` the count queued as the drain
+    /// begins, the division an integer one (`DIV [0x00C01380]` at 0x0064AE65, `IMUL [0x00C01384]` at 0x0064AE6F, `ADD 0x3E8`
+    /// at 0x0064AE76): 9 queued give 1000 us, 10 give 1100.
+    #[test]
+    fn update_state_0x0064ae30_grows_the_budget_for_each_ten_events_queued() {
+        let at = BUDGET_BASE_US + BUDGET_US_PER_STEP / 2;
+        let mut nine = budgeted_world(EVENTS_PER_BUDGET_STEP - 1, vec![0, at]);
+        dispatch_budgeted(&mut nine, &mut table(), None);
+        assert_eq!(
+            nine.queue_len(),
+            EVENTS_PER_BUDGET_STEP - 2,
+            "9 queued: 1050 us is past 1000"
+        );
+        let mut ten = budgeted_world(EVENTS_PER_BUDGET_STEP, vec![0, at]);
+        dispatch_budgeted(&mut ten, &mut table(), None);
+        assert_eq!(ten.queue_len(), 0, "10 queued: 1050 us is within 1100");
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30) called with its flag clear (`CMP byte [ESP+0x18], 0; JZ 0x0064AE57`), the loading
+    /// mode's world update: the drain is unbounded and every due event runs, however far past the budget the clock is.
+    #[test]
+    fn update_state_0x0064ae30_drains_every_event_in_the_loading_mode() {
+        let mut world = budgeted_world(20, vec![0, 1_000_000]);
+        world.switch_mode(crate::interface::GameMode::Loading, true);
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 0);
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30): more than `s_unboundedQueueLength` (0x00C0137C, 500) queued makes the drain
+    /// unbounded (`CMP EAX, [0x00C0137C]; JBE` at 0x0064AE4A); exactly 500 is still budgeted.
+    #[test]
+    fn update_state_0x0064ae30_drains_every_event_past_the_unbounded_queue_length() {
+        let mut over = budgeted_world(UNBOUNDED_QUEUE_LENGTH + 1, vec![0, 1_000_000]);
+        dispatch_budgeted(&mut over, &mut table(), None);
+        assert_eq!(over.queue_len(), 0, "501 queued: all run");
+        let mut at = budgeted_world(UNBOUNDED_QUEUE_LENGTH, vec![0, 1_000_000]);
+        dispatch_budgeted(&mut at, &mut table(), None);
+        assert_eq!(
+            at.queue_len(),
+            UNBOUNDED_QUEUE_LENGTH - 1,
+            "500 queued: budgeted, only the first runs"
+        );
+    }
+
+    /// `AIMaster::UpdateState` (0x0064AE30) takes events while `EventPending` (0x0064A850) finds one due (0x0064AE95,
+    /// 0x0064AEE7): it returns once none is (0x0064AE9C, 0x0064AEEE), and an event queued for later stays queued, though the
+    /// budget is far from spent.
+    #[test]
+    fn update_state_0x0064ae30_leaves_events_not_yet_due() {
+        let mut world = budgeted_world(3, vec![0]);
+        let hero = world.hero();
+        let later = world.now + 1000.0;
+        world.queue(delayed(hero, later));
+        dispatch_budgeted(&mut world, &mut table(), None);
+        assert_eq!(world.queue_len(), 1);
+        assert_eq!(
+            world.next_due_to().map(|(_, q)| q.at),
+            None,
+            "the one left is the later one"
+        );
+    }
+
     /// `World_Update` (0x0064B010) returns at its first test when the app's hold byte is set (0x0064B027): the frame's drain
     /// of the AI events is not reached, so the queued events wait for the hold's end.
     #[test]
