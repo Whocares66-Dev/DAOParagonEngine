@@ -349,9 +349,11 @@ const BEHAVIOUR_UNSET: i32 = -1;
 /// A script named as the scripts name one (HandleEvent's resource, SetEventScript's, a plot's
 /// script), without its extension: ".ncs", or ".nss", as sp_module_item_acq's
 /// RESOURCE_SCRIPT_PRE_ITEM_ACQUIRED (R"preev_item_acquired.nss") names the prelude's handler for
-/// the darkspawn blood and the treaties (sf-creatures, #18). The exe strips the extension at a dot (DAOLib
-/// dev/NCS.md, "A script named with \".nss\"": the name stripped, `<stem>.ncs` loaded, the VM appending ".ncs"
-/// itself, ExecuteScript 0x00A31E70 over 0x00A2DC10).
+/// the darkspawn blood and the treaties (sf-creatures, #18). Only the commands that cut a name themselves cut it
+/// (HandleEvent, SetEventScript): the VM's own loader does not. RunScript 0x00A31E70 hands the name to LoadScript
+/// 0x00A2DC10, which formats L"%ls%ls" of the name and ".ncs" and asks `Resources::Find` (0x004D5BA0) for that,
+/// stripping nothing, so "x.ncs" is asked as "x.ncs.ncs" and misses (DAOLib dev/FILES.md, "A name asked of
+/// `Resources::Find`"; #46, #44).
 pub(crate) fn script_stem(name: &str) -> &str {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".ncs") || lower.ends_with(".nss") {
@@ -641,7 +643,9 @@ impl Host for Functions<'_> {
                 // Its OBJECT_SELF is the target where that is an object; for one that is not, the
                 // script still runs, OBJECT_SELF invalid (script.ldf's "will fail" is not so). An
                 // empty name, or a script that does not load, runs nothing (RunScript returns at
-                // once; its result is not read).
+                // once; the handler drops its EAX, going straight on to the strings' destructors at
+                // 0x00653EAD). The name goes to RunScript (0x00A31E70) as popped,
+                // nothing cut: its loader (0x00A2DC10) appends ".ncs" to it, so "x.ncs" misses.
                 let name = m.pop_string()?;
                 let target = m.pop_object()?;
                 if name.is_empty() {
@@ -656,8 +660,7 @@ impl Host for Functions<'_> {
                     .scripts
                     .as_deref_mut()
                     .ok_or("Deprecated_ExecuteScript with no scripts to run")?;
-                let stem = script_stem(&name);
-                let Some(script) = scripts.load(stem) else {
+                let Some(script) = scripts.load(&name) else {
                     return Ok(());
                 };
                 let mut inner = Functions {
@@ -2276,12 +2279,12 @@ mod tests {
             ],
         );
         let mut scripts = Table([("bark".to_owned(), Arc::new(bark))].into_iter().collect());
-        // Deprecated_ExecuteScript(R"bark.ncs", dog); then go on.
+        // Deprecated_ExecuteScript(R"bark", dog); then go on.
         let script = Arc::new(Script::assemble(
             "test",
             vec![
                 Op::Const(Value::Object(dog)),
-                s("bark.ncs"),
+                s("bark"),
                 Op::Action {
                     command: DEPRECATED_EXECUTE_SCRIPT,
                     args: 2,
@@ -2794,7 +2797,8 @@ mod tests {
     }
 
     /// Deprecated_ExecuteScript runs the script with OBJECT_SELF invalid for a target that is
-    /// not there, and nothing for a script that does not load (actionsys.md).
+    /// not there, and nothing for a script that does not load (actionsys.md). A name with its
+    /// extension does not load: the loader (0x00A2DC10) asks for "bark.ncs.ncs" (#44).
     #[test]
     fn a_script_executed_on_no_object() {
         let mut world = World::default();
@@ -2819,6 +2823,8 @@ mod tests {
         assert_eq!(functions.log, ["0bark", "ffffffff"]);
         functions.log.clear();
         Machine::default().run(&script("nothing"), &mut functions).unwrap();
+        assert!(functions.log.is_empty());
+        Machine::default().run(&script("bark.ncs"), &mut functions).unwrap();
         assert!(functions.log.is_empty());
     }
 
