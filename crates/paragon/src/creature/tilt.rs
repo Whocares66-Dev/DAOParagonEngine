@@ -16,15 +16,15 @@
 //!   creature's facing, place and walk are untouched. Here the model's trees hang from a [`Body`] node
 //!   under the creature (`spawn_creature`), and that node is turned.
 //! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a
-//!   second, t = min(|d| / 180, 1); k 0.2 running, 0.8 walking, 1 otherwise.
+//!   second, t = min(|d| / 180, 1); k by the mover's state (+0xB20): 0.2 running, 0.8 walking, 0.1 standing with a
+//!   root-motion clip held, 1 otherwise (stopping and a standing turn too).
 //!
 //! - **When the target is taken:** only while the creature's placement mark is set (`paragon_core::animation::tilt::Tilt`):
 //!   `MarkPlacementDirty` 0x0069EE60 from `Play` on a change of State, a new place, a new facing and `BuildModel`, which also
 //!   makes the tilt snap.
 //!
-//! INFERRED, not in the engine's reading: the idle rate 0.1 while a root-motion clip plays is not
-//! applied (1.0 is); the current row is the clip set's last played row (`ClipSet::row`), where the engine's is
-//! AnimBase +0x13C, which a movement cycle also sets.
+//! INFERRED, not in the engine's reading: the current row is the clip set's last played row (`ClipSet::row`), where the
+//! engine's is AnimBase +0x13C, which a movement cycle also sets.
 
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::RootMotion;
@@ -209,9 +209,9 @@ fn tilt(
         let p = *known
             .entry(drawn.0)
             .or_insert_with(|| params(&install.0, &data, drawn.0));
+        // By the mover's state (+0xB20, 0x006A7AED), 0 for a creature with no controller.
         let rate = rate(
-            walker.is_some_and(|w| w.speed > 0.01),
-            walker.is_some_and(|w| w.running),
+            walker.map_or(tilt_rules::STATE_STANDING, |w| w.sound_state()),
             root_motion.is_some_and(RootMotion::is_root_motion_clip_held),
         );
         // The area is the ground's: a creature is only here with a level up.

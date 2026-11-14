@@ -6,7 +6,7 @@
 //!   down). Precision 0: the one normal at the creature. Precision 1: GroundHeight's normals at pos +- facing * PerSpace,
 //!   from the creature's height up, the two (pitch, roll) pairs averaged; a missed ray gives 0 and 0. Clamped to the limits.
 //! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a second, t = min(|d| /
-//!   180, 1); k 0.2 running, 0.8 walking, 0.1 at rest with a root-motion clip held, 1 otherwise.
+//!   180, 1); k 0.2 running, 0.8 walking, 0.1 standing with a root-motion clip held, 1 otherwise ([`rate`]).
 //!
 //! - **When the target is taken:** only while the creature's placement mark is set ([`Tilt`]); after `BuildModel` the tilt snaps.
 //!
@@ -70,13 +70,27 @@ pub const RATE_WALKING: f32 = 0.8;
 /// At rest while a root-motion clip is held (`s_bodyTiltRateScaleRootMotion`, 0x00C021EC: CD CC CC 3D).
 pub const RATE_ROOT_MOTION: f32 = 0.1;
 
-/// The slew's rate factor (`UpdateBodyTilt` 0x006A7AE0, 0x006A7AF7 to 0x006A7B26): 0.2 running, 0.8 walking, 0.1 at rest with a
-/// root-motion clip held, 1 otherwise (`moving` is a speed over 0.01).
-pub fn rate(moving: bool, running: bool, root_motion_clip_held: bool) -> f32 {
-    match (moving, running, root_motion_clip_held) {
-        (true, true, _) => RATE_RUNNING,
-        (true, false, _) => RATE_WALKING,
-        (false, _, true) => RATE_ROOT_MOTION,
+/// The creature's movement state (+0xB20, `MovementController::sound_state`) standing: the one state in which a held
+/// root-motion clip slows the tilt (`TEST EAX, EAX` at 0x006A7B11).
+pub const STATE_STANDING: u8 = 0;
+/// Walking (`CMP EAX, 0x1` at 0x006A7B04).
+pub const STATE_WALKING: u8 = 1;
+/// Running (`CMP EAX, 0x2` at 0x006A7AF7).
+pub const STATE_RUNNING: u8 = 2;
+
+/// The slew's rate factor (`UpdateBodyTilt` 0x006A7AE0, 0x006A7AF7 to 0x006A7B26), by the creature's movement state (+0xB20)
+/// alone, no speed read: 0.2 running (2), 0.8 walking (1), 0.1 standing (0) with a root-motion clip held
+/// (`IsRootMotionClipHeld` 0x00695670, asked only then, 0x006A7B17), 1 otherwise: stopping (3) and a standing turn (4) too,
+/// a clip held or not (`JNZ` at 0x006A7B13 keeps the 1 stored at 0x006A7AF3).
+///
+/// The tilt it slews is read by the exe from the model's quaternion (`AnimBase::GetOrientation` at 0x006A7B35, its yaw at
+/// 0x006A7B3F) and written back with that yaw; here [`Tilt`] keeps the pitch and roll themselves and the app turns a body
+/// node under the creature, whose own transform holds the yaw, so no quaternion is read back or rebuilt.
+pub fn rate(state: u8, root_motion_clip_held: bool) -> f32 {
+    match state {
+        STATE_RUNNING => RATE_RUNNING,
+        STATE_WALKING => RATE_WALKING,
+        STATE_STANDING if root_motion_clip_held => RATE_ROOT_MOTION,
         _ => 1.0,
     }
 }
@@ -255,8 +269,7 @@ mod tests {
         assert_eq!(weight(180.0), 720.0);
     }
 
-    /// A lying creature tilts by at least 60 degrees at precision 1, whatever its appearance; the rates are 0.2 running, 0.8
-    /// walking, 1 still.
+    /// A lying creature tilts by at least 60 degrees at precision 1, whatever its appearance.
     #[test]
     fn a_dying_creature_lies_along_the_slope() {
         let p = Params {
@@ -267,14 +280,6 @@ mod tests {
         };
         assert_eq!(limits_of(&p, false), ((16.0, 4.0), 0));
         assert_eq!(limits_of(&p, true), ((60.0, 60.0), 1));
-        assert_eq!(
-            (
-                rate(true, true, false),
-                rate(true, false, false),
-                rate(false, true, false)
-            ),
-            (0.2, 0.8, 1.0)
-        );
     }
 
     use crate::GameMode;
@@ -588,14 +593,20 @@ mod tests {
         assert_eq!(tilt.current().0, 10.0);
     }
 
-    /// UpdateBodyTilt 0x006A7AE0, the rate factor (0x006A7AF7 to 0x006A7B26): 0.2 in mode 2, 0.8 in mode 1, 0.1 at rest with a root-motion
-    /// clip held (0x00C021EC), else 1.
+    /// UpdateBodyTilt 0x006A7AE0, the rate factor (0x006A7AF7 to 0x006A7B26) by the movement state +0xB20: 2 the float at
+    /// 0x00C021E4, 1 the one at 0x00C021E8, 0 with a root-motion clip held the one at 0x00C021EC; else 1, a clip held or not,
+    /// stopping (3) and a standing turn (4) too.
     #[test]
-    fn cccreature_update_body_tilt_picks_its_rate_by_mode_and_the_root_motion_clip() {
-        assert_eq!(rate(true, true, false), RATE_RUNNING);
-        assert_eq!(rate(true, false, true), RATE_WALKING);
-        assert_eq!(rate(false, false, true), RATE_ROOT_MOTION);
-        assert_eq!(rate(false, false, false), 1.0);
+    fn cccreature_update_body_tilt_picks_its_rate_by_the_movement_state() {
+        for held in [false, true] {
+            assert_eq!(rate(STATE_RUNNING, held), RATE_RUNNING);
+            assert_eq!(rate(STATE_WALKING, held), RATE_WALKING);
+            assert_eq!(rate(3, held), 1.0, "stopping");
+            assert_eq!(rate(4, held), 1.0, "a standing turn");
+        }
+        assert_eq!(rate(STATE_STANDING, true), RATE_ROOT_MOTION);
+        assert_eq!(rate(STATE_STANDING, false), 1.0);
+        assert_eq!((RATE_RUNNING, RATE_WALKING, RATE_ROOT_MOTION), (0.2, 0.8, 0.1));
     }
 
     /// UpdateBodyTilt 0x006A7AE0 calls UpdateTerrainTilt 0x006A7520 first (0x006A7AE6): a mark set before the update is slewed
