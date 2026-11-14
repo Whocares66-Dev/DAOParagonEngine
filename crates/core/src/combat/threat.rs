@@ -26,8 +26,8 @@ const PROXIMITY_BONUS: f32 = 100.0;
 /// updated in its statue block (its turn's [`crate::world_update::Turn::statue_block`]: `Combatant` +0xBD4 and the statue
 /// byte +0xC94 both 0 (`SetCreatureIsStatue`), which the turn decides) and is in combat (state non-zero), dead or alive (`UpdateThreatTable` 0x006AB620 asks only the
 /// combat state), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
-/// proximity term becomes 100 * (60 - d) / 60 for the flat distance d to that enemy under 60 (0 otherwise, or if it
-/// is not a creature), and the table is sorted again by stored plus proximity, stably (see `sort_threat`). One creature,
+/// proximity term becomes (60 - d) / 60 * 100 for the flat distance d to that enemy under 60 (0 otherwise, or if it
+/// is not a creature: see `proximity`), and the table is sorted again by stored plus proximity, stably (see `sort_threat`). One creature,
 /// at its turn in the world pass: the others are where their updates this frame left them.
 pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     let rows = f.property_rows();
@@ -72,8 +72,11 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
 /// `at`. The distance is flat: the z term is `FLDZ` squared (0x00741BA7). The squares are summed on the x87 stack and
 /// rounded to a float (0x00741BBD), and the square root (`_CIsqrt` 0x008E6240) is rounded to a float again (0x00741BCA).
 /// The term is ((range - d) / range) * max, worked on the x87 stack and rounded once to a float (0x00741C2D-0x00741C39),
-/// for d strictly under the range (`TEST AH, 0x41` at 0x00741C28); otherwise 0. A term below 0 is stored as 0
-/// (0x00741C73-0x00741C82).
+/// for d strictly under the range (`TEST AH, 0x41` at 0x00741C28); otherwise, a NaN distance too (unordered), 0.
+///
+/// Not ported, as nothing reaches them: the exe's floor of the term at 0 (0x00741C73-0x00741C82), since a root is never
+/// below 0 and a d under the range gives a term above 0; and its second working of the same root where the first is not
+/// below 0 (0x00741BD2-0x00741C12), which gives the same float.
 fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
     let (dx, dy) = (f64::from(at.x - enemy.x), f64::from(at.y - enemy.y));
     let d = ((dx * dx + dy * dy) as f32).sqrt();
@@ -81,8 +84,7 @@ fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
         return 0.0;
     }
     let range = f64::from(PROXIMITY_RANGE);
-    let near = ((range - f64::from(d)) / range * f64::from(PROXIMITY_BONUS)) as f32;
-    if near < 0.0 { 0.0 } else { near }
+    ((range - f64::from(d)) / range * f64::from(PROXIMITY_BONUS)) as f32
 }
 
 /// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of the
@@ -299,18 +301,18 @@ mod tests {
     }
 
     /// 0x00741B7E: an id GetCreatureById (0x005D58C0) finds no creature for, a placeable beside the creature or no object
-    /// at all, gets no proximity.
+    /// at all, gets no proximity; its stored threat is changed all the same (0x00741B39 comes before the lookup).
     #[test]
     fn update_and_sort_0x00741ac0_gives_no_proximity_to_an_entry_that_is_no_creature() {
         let mut w = World::default();
-        let (c, _) = in_combat(&mut w, 0.0);
+        let (c, _) = in_combat(&mut w, -0.5);
         let area = w.get(c).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         /// Fixture: an id no object has.
         const NONE: u32 = 0x7FFF_0000;
         w.get_mut(c).unwrap().creature.threat = vec![(p, 5.0, 9.0), (NONE, 4.0, 9.0)];
         update(&mut w, c, 1000.0);
-        assert_eq!(w.get(c).unwrap().creature.threat, [(p, 5.0, 0.0), (NONE, 4.0, 0.0)]);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(p, 4.5, 0.0), (NONE, 3.5, 0.0)]);
     }
 
     /// 0x00741BA7: z is no part of the distance (FLDZ squared); the squares' sum is rounded to a float and so is its root.
@@ -334,24 +336,39 @@ mod tests {
         assert_eq!(w.get(c).unwrap().creature.threat, [(e, 1.0, PROXIMITY_BONUS / 2.0)]);
     }
 
-    /// 0x00741C24-0x00741C39: under the range the term falls off in a line to 0; at the range (TEST AH, 0x41) it is 0.
+    /// 0x00741C2D-0x00741C39: under the range the term is ((range - d) / range) * max, the maximum at no distance and
+    /// falling in a line toward 0 at the range.
     #[test]
-    fn update_and_sort_0x00741ac0_gives_proximity_only_strictly_under_the_range() {
+    fn update_and_sort_0x00741ac0_gives_proximity_in_a_line_under_the_range() {
         let mut w = World::default();
         let (c, _) = in_combat(&mut w, 0.0);
-        let at_range = enemy(&mut w, c, Vec3::new(PROXIMITY_RANGE, 0.0, 0.0));
         let inside = enemy(&mut w, c, Vec3::new(0.0, PROXIMITY_RANGE - 1.0, 0.0));
+        let third = enemy(&mut w, c, Vec3::new(-20.0, 0.0, 0.0));
         let touching = enemy(&mut w, c, Vec3::ZERO);
-        w.get_mut(c).unwrap().creature.threat =
-            vec![(at_range, 300.0, 0.0), (inside, 200.0, 0.0), (touching, 100.0, 0.0)];
+        w.get_mut(c).unwrap().creature.threat = vec![(inside, 300.0, 0.0), (third, 200.0, 0.0), (touching, 50.0, 0.0)];
         update(&mut w, c, 1000.0);
         assert_eq!(
             w.get(c).unwrap().creature.threat,
             [
-                (at_range, 300.0, 0.0),
-                (inside, 200.0, term(PROXIMITY_RANGE - 1.0)),
-                (touching, 100.0, PROXIMITY_BONUS)
+                (inside, 300.0, term(PROXIMITY_RANGE - 1.0)),
+                (third, 200.0, term(20.0)),
+                (touching, 50.0, PROXIMITY_BONUS)
             ]
+        );
+    }
+
+    /// 0x00741C28-0x00741C2B (TEST AH, 0x41, JNZ): at the range exactly, and beyond it, the term is 0.
+    #[test]
+    fn update_and_sort_0x00741ac0_gives_no_proximity_at_the_range_or_beyond() {
+        let mut w = World::default();
+        let (c, _) = in_combat(&mut w, 0.0);
+        let at_range = enemy(&mut w, c, Vec3::new(PROXIMITY_RANGE, 0.0, 0.0));
+        let beyond = enemy(&mut w, c, Vec3::new(0.0, -(PROXIMITY_RANGE + 1.0), 0.0));
+        w.get_mut(c).unwrap().creature.threat = vec![(at_range, 3.0, 9.0), (beyond, 2.0, 9.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(
+            w.get(c).unwrap().creature.threat,
+            [(at_range, 3.0, 0.0), (beyond, 2.0, 0.0)]
         );
     }
 
