@@ -920,6 +920,50 @@ mod tests {
         );
     }
 
+    /// `GetInteractionRadius` (0x006953D0) returns +0x3CC as it is: the constructor's 0 for a new object, so
+    /// StartConversationStart's radius test (0x00745368) follows the target to max(3, PerSpace + 1).
+    #[test]
+    fn get_interaction_radius_0x006953d0_is_0_for_a_new_object_so_a_talk_follows() {
+        let (w, door, _) = door_and_user();
+        let o = w.get(door).unwrap();
+        assert_eq!(o.interaction_radius, 0.0);
+        assert_eq!(
+            talk_approach(
+                o.interaction_radius,
+                0.5,
+                o.position,
+                Vec3::new(0.0, 1.0, 0.0),
+                Vec3::new(9.0, 0.0, 0.0)
+            ),
+            TalkApproach::Follow {
+                reach: TALK_REACH.max(1.5)
+            }
+        );
+    }
+
+    /// `GetInteractionRadius` (0x006953D0) returns the radius the object holds, unchanged: the talk's spot is that radius
+    /// plus PerSpace out along the target's facing (0x00745357).
+    #[test]
+    fn get_interaction_radius_0x006953d0_returns_the_set_radius_for_the_talk_spot() {
+        let (mut w, door, _) = door_and_user();
+        w.get_mut(door).unwrap().interaction_radius = 2.0;
+        let o = w.get(door).unwrap();
+        assert_eq!(o.interaction_radius, 2.0);
+        match talk_approach(
+            o.interaction_radius,
+            0.5,
+            o.position,
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 20.0, 0.0),
+        ) {
+            TalkApproach::ToSpot { spot, range, face } => {
+                assert!((spot - Vec3::new(0.0, 3.5, 0.0)).length() < 1e-6, "{spot:?}");
+                assert_eq!((range, face), (0.5, o.position));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     fn sub(kind: u32, elapsed_ms: i32, length_ms: i32) -> Subaction {
         Subaction {
             kind,
