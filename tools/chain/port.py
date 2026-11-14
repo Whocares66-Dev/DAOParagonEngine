@@ -220,15 +220,15 @@ def cut_short(last, tail):
     return None
 
 
-def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA, effort=None, tools=None):
+def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA, effort=None, tools=None, turns=80):
     """One message to an agent on a worktree, in a new session or the one given: (answer, cost, turns, minutes, session).
     The message and every event of the run go to `log` (stream-json); with no answer, a port's is `cannot`. `effort`
-    and `tools` are a kind's own (drive.py); a port's are EFFORT and TOOLS."""
+    and `tools` are a kind's own (drive.py); a port's are EFFORT and TOOLS. `turns` caps the call's turns."""
     effort = EFFORT if effort is None else effort
     t0 = time.time()
     with open(log[:-6] + ".prompt.md", "w", encoding="utf-8") as f:
         f.write(prompt)
-    cmd = ["claude", "-p", "--model", model, "--max-turns", "80", "--output-format", "stream-json", "--verbose",
+    cmd = ["claude", "-p", "--model", model, "--max-turns", str(turns), "--output-format", "stream-json", "--verbose",
            "--json-schema", schema, "--strict-mcp-config", *(["--effort", effort] if effort else []),
            # Nothing of the project's own setup is loaded (its instructions, skills, plugins and hooks), and only the tools
            # a porter uses: the brief and the packet are the whole of what it is told (42k tokens of context a call became 8k).

@@ -5,6 +5,7 @@ driver:
   agents: single
   model: opus
   effort: high
+  turns: 150  # a whole issue's fix: two of the first run's took more than porting's 80
   batch: 4
   gather: "python tools/chain/kinds/issue.py gather {payload}"
   record: "python tools/chain/kinds/issue.py record {payload} {result}"

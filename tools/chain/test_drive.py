@@ -120,7 +120,7 @@ class Verdicts(Records):
         """The item through its stages with these answers; (its record, the prompts, the patched calls)."""
         prompts, sessions = [], []
 
-        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None):
+        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80):
             prompts.append(prompt)
             sessions.append(session)
             return answers.pop(0), 0.5, 3, 1.0, "s1"
@@ -140,6 +140,20 @@ class Verdicts(Records):
         commit.assert_not_called()
         record.assert_called_once()
         self.assertEqual(len(prompts), 1)
+
+    def test_a_cut_short_stage_finishes_once_in_the_same_session_its_edits_kept(self):
+        cut = {"verdict": "", "summary": "no answer (exit 1)", "question": "", "commit": ""}
+        rec, prompts, sessions, discard, commit, _ = self.work([cut, answer("fixed", commit="The fix")])
+        self.assertEqual(rec["state"], "written")
+        self.assertTrue(prompts[1].startswith(drive.FINISH))
+        self.assertEqual(sessions[1], "s1")
+        discard.assert_not_called()
+
+    def test_a_stage_cut_short_twice_fails_and_is_discarded(self):
+        cut = {"verdict": "", "summary": "no answer (exit 1)", "question": "", "commit": ""}
+        rec, prompts, _, discard, _, _ = self.work([cut, dict(cut)])
+        self.assertEqual((rec["state"], len(prompts)), ("failed", 2))
+        discard.assert_called_once()
 
     def test_keep_records_at_once_and_asks_no_one(self):
         rec, _, _, discard, commit, record = self.work([answer("keep", "a vanilla bug kept for parity")])
@@ -184,7 +198,7 @@ class Resume(Records):
         prompts = []
 
         def ask(answer_):
-            def f(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None):
+            def f(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80):
                 prompts.append((prompt, session))
                 return answer_, 0.2, 1, 0.5, "s1"
             return f

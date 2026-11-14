@@ -62,6 +62,9 @@ nothing to do now: the reason in `summary`), `user`
 `summary` is what you found and did, as the record will keep it. Empty strings for the fields your verdict does not
 use."""
 NEXT = "Your next stage on the same item: %s. The same rules.\n\n"
+FINISH = ("Your turns ran out before you answered. Your edits are in the worktree as you left them (if the run was "
+          "restarted since, they may be gone: `git status` says, and you redo what is missing). Finish this stage in as "
+          "few steps as it takes, and answer.\n\n")
 AGAIN = "The run stopped before your answer, and the worktree was put back to its last commit: do this stage again, whole.\n\n"
 FIX = """The batch's check failed. Its whole report is below (and at {path}). Your item's files: {files}. Fix every finding
 in your files or caused by your change, all of them in this one pass, then answer as before; nothing builds while you
@@ -267,16 +270,18 @@ def work(it, k, wt, env):
     while rec["state"] in ("gathered", "working"):
         n = rec.get("stage", 0)
         name, text = k["stages"][n]
-        if rec.get("session"):
+        if rec.get("session") and rec.get("press"):
+            prompt = FINISH + ANSWER
+        elif rec.get("session"):
             prompt = (AGAIN if rec.get("asking") else "") + (NEXT % name if rec.get("asked") else "") + text + ANSWER
         else:
             given = open(os.path.join(folder(i), "input.md"), encoding="utf-8").read()
             prompt = "\n\n".join([principles(), "# Your stage: " + name, text + ANSWER, "# The item: %s\n\n%s" % (i, given)])
-        rec.update(state="working", stage=n, asking=True)
+        rec.update(state="working", stage=n, asking=True, press=False)
         save(i, rec)
         log = os.path.join(folder(i), "%s.%d.jsonl" % (name, len(rec.get("answers", []))))
         a, cost, turns, minutes, rec["session"] = ask(prompt, wt, env, k["model"], log, rec.get("session"), SCHEMA,
-                                                      str(k.get("effort", "")), TOOLS)
+                                                      str(k.get("effort", "")), TOOLS, int(k.get("turns", 80)))
         v = a.get("verdict")
         if v not in VERDICTS and port.STOP:  # cut short by a usage limit or the service: the same stage again next run
             save(i, rec)
@@ -296,6 +301,8 @@ def work(it, k, wt, env):
                 rec.update(state="written", verdict="fixed", summary=a["summary"], subject=s, files=files_of(wt, c))
             else:
                 rec.update(state="failed", why="answered fixed with no change")
+        elif v not in VERDICTS and not rec.get("pressed"):  # cut short (its turns ran out): once, the same session finishes, its edits kept
+            rec.update(pressed=True, press=True)
         else:
             discard(wt)
             rec.update(state="failed", why="no verdict at stage %s: %s" % (name, a.get("summary", "")[:300]))
@@ -367,7 +374,8 @@ def check_batch(b, k, wt, env):
             r = recs[i]
             log = os.path.join(folder(i), "fix.%d.jsonl" % n)
             a, cost, turns, minutes, r["session"] = ask(FIX.format(path=path, files=" ".join(r["files"]), report=out[-port.FINDINGS:]),
-                                                        wt, env, k["model"], log, r["session"], SCHEMA, str(k.get("effort", "")), TOOLS)
+                                                        wt, env, k["model"], log, r["session"], SCHEMA, str(k.get("effort", "")), TOOLS,
+                                                        int(k.get("turns", 80)))
             r.update(cost=max(r.get("cost", 0.0), cost), turns=r.get("turns", 0) + turns)
             r.setdefault("answers", []).append({"stage": "fix-pass-%d" % n, **a})
             fold(wt, env, recs, owner=i)
