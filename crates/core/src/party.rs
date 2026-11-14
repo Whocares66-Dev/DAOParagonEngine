@@ -176,8 +176,13 @@ pub fn in_pool(world: &World, o: u32) -> bool {
 /// `CCPlayer::DestroyParty` (0x0069DDA0): each creature of the pool (a copy of the list at +0x244) deleted, the areas of
 /// effect it owns first (its list +0xB9C, the ones `ReattachAreasOfEffect` 0x006B3070 carries with their owner), then the
 /// party object itself (+0x58, deleted and the pointer cleared). An id that names no creature is passed over, as
-/// `GetCreatureById` answering none is.
+/// `GetCreatureById` answering none is. With no party object (`GetParty` none, 0x0069DDDC) the pool is not walked: its
+/// members are left, and there is no party to delete (0x0069DEEB).
 pub fn destroy_party(world: &mut World) {
+    let party = world.party();
+    if world.get(party).is_none() {
+        return;
+    }
     for member in pool(world) {
         if !is_creature(world, member) {
             continue;
@@ -197,7 +202,6 @@ pub fn destroy_party(world: &mut World) {
         }
         world.destroy(member);
     }
-    let party = world.party();
     world.destroy(party);
 }
 
@@ -4122,24 +4126,37 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let f = follower(&mut w, Some(ACTIVE));
-        let owned = [aoe_of(&mut w, f), aoe_of(&mut w, f), aoe_of(&mut w, hero)];
+        let owned = [
+            (aoe_of(&mut w, f), f),
+            (aoe_of(&mut w, f), f),
+            (aoe_of(&mut w, hero), hero),
+        ];
+        w.destroyed.clear();
         destroy_party(&mut w);
-        for a in owned {
+        let at = |id: u32| w.destroyed.iter().position(|&d| d == id);
+        for (a, owner) in owned {
             assert!(w.get(a).is_none(), "{a} is deleted");
+            assert!(
+                at(a).is_some() && at(a) < at(owner),
+                "{a} goes before its owner (0x0069DEAF, then 0x0069DEC0)"
+            );
         }
     }
 
-    /// 0x0069DDA0: only the members' own lists are walked: an area of effect a creature outside the pool owns, or one
-    /// with no owner, stays.
+    /// 0x0069DDA0: only the pool and its members' own lists are walked: a creature with no follower state, an area of
+    /// effect it owns, and one with no owner stay, while a member beside them goes.
     #[test]
-    fn destroy_party_0x0069dda0_leaves_other_areas_of_effect() {
+    fn destroy_party_0x0069dda0_leaves_what_is_outside_the_pool() {
         let mut w = World::default();
-        let outsider = follower(&mut w, None);
-        let theirs = aoe_of(&mut w, outsider);
+        let stranger = follower(&mut w, None);
+        let theirs = aoe_of(&mut w, stranger);
         let nobodys = aoe_of(&mut w, OBJECT_INVALID);
+        let member = follower(&mut w, Some(ACTIVE));
         destroy_party(&mut w);
+        assert!(w.get(stranger).is_some());
         assert!(w.get(theirs).is_some());
         assert!(w.get(nobodys).is_some());
+        assert!(w.get(member).is_none());
     }
 
     /// 0x0069DE55: a pool id that names no creature (the hero already deleted, as `ResetForCharGen` 0x0069E120 does
@@ -4156,25 +4173,37 @@ mod tests {
         assert!(w.get(aoe).is_none());
     }
 
-    /// 0x0069DEF3: the party object (the player's +0x58) is deleted after the pool.
+    /// 0x0069DEF3: the party object (the player's +0x58) is deleted after the pool, and the player is left with no
+    /// party (0x0069DEF5) until one is made again.
     #[test]
     fn destroy_party_0x0069dda0_deletes_the_party_object() {
         let mut w = World::default();
         let party = w.party();
+        let f = follower(&mut w, Some(ACTIVE));
         assert!(w.get(party).is_some());
+        w.destroyed.clear();
         destroy_party(&mut w);
         assert!(w.get(party).is_none());
+        assert!(w.get(w.party()).is_none(), "the player names no party");
+        let at = |id: u32| w.destroyed.iter().position(|&d| d == id).unwrap();
+        assert!(at(f) < at(party), "the pool goes first");
     }
 
-    /// 0x0069DDA0: only the pool is walked: a creature with no follower state stays, while a member beside it goes.
+    /// 0x0069DDDC: with no party object (`GetParty` none) the pool is not walked: its creatures and what they own stay.
     #[test]
-    fn destroy_party_0x0069dda0_leaves_creatures_outside_the_pool() {
+    fn destroy_party_0x0069dda0_without_a_party_leaves_the_pool() {
         let mut w = World::default();
-        let stranger = follower(&mut w, None);
-        let member = follower(&mut w, Some(ACTIVE));
+        let hero = w.hero();
+        let f = follower(&mut w, Some(ACTIVE));
+        let aoe = aoe_of(&mut w, f);
+        let party = w.party();
+        w.destroy(party);
+        w.destroyed.clear();
         destroy_party(&mut w);
-        assert!(w.get(stranger).is_some());
-        assert!(w.get(member).is_none());
+        assert!(w.get(hero).is_some());
+        assert!(w.get(f).is_some());
+        assert!(w.get(aoe).is_some());
+        assert!(w.destroyed.is_empty(), "nothing is deleted");
     }
 }
 
