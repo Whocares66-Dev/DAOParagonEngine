@@ -2593,13 +2593,31 @@ mod tests {
         assert_eq!(p.restart(false, 0.0, 0.0), Some(0.0));
     }
 
-    /// `AdvanceWaypoint` (0x00A63E10) refuses at the last waypoint (0x00A63E4A) and with no points (0x00A63E3E).
+    /// `AdvanceWaypoint` (0x00A63E10): an index under the count less one moves on by exactly one (`SetNextWaypoint`
+    /// 0x00A625F0 of `NextWaypoint` + 1), and the answer is true.
     #[test]
-    fn advance_waypoint_never_passes_the_last_waypoint() {
+    fn advance_waypoint_moves_an_index_short_of_the_last_on_by_one() {
+        assert_eq!(advance_waypoint(0, 4), Some(1));
         assert_eq!(advance_waypoint(1, 4), Some(2));
         assert_eq!(advance_waypoint(2, 4), Some(3));
+        assert_eq!(advance_waypoint(0, 2), Some(1));
+    }
+
+    /// `AdvanceWaypoint` (0x00A63E10): at the last waypoint, or past it, the index is kept and the answer is false (the
+    /// signed `JGE` at 0x00A63E4A).
+    #[test]
+    fn advance_waypoint_refuses_at_the_last_waypoint() {
         assert_eq!(advance_waypoint(3, 4), None);
+        assert_eq!(advance_waypoint(4, 4), None);
+        assert_eq!(advance_waypoint(7, 4), None);
+    }
+
+    /// `AdvanceWaypoint` (0x00A63E10): a path with no points refuses (`JLE` at 0x00A63E3E), whatever its index; one with a
+    /// single point has no waypoint after it and refuses too.
+    #[test]
+    fn advance_waypoint_refuses_on_an_empty_or_single_point_path() {
         assert_eq!(advance_waypoint(0, 0), None);
+        assert_eq!(advance_waypoint(1, 0), None);
         assert_eq!(advance_waypoint(0, 1), None);
     }
 

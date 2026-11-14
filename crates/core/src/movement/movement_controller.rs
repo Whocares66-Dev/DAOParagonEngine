@@ -1997,7 +1997,10 @@ mod update_tests {
         assert_eq!(walker.speed, 1.5);
     }
 
-    /// `AdvanceWaypoint` (0x00A63E10): on to the next waypoint, and past the path at the last.
+    /// `AdvanceWaypoint` (0x00A63E10), called by `AdvanceAlongPath` (0x00A63F40) for each waypoint passed: from index 1 the
+    /// walker takes each waypoint in turn; at the last the exe refuses (0x00A63E4A) and keeps its index there, which this
+    /// controller marks by an index past the path, and a further pass changes nothing. The point the end holds is still the
+    /// last waypoint.
     #[test]
     fn a_waypoint_passed_moves_the_index_on_and_the_last_ends_the_path() {
         let mut walker = MovementController::<()> {
@@ -2009,8 +2012,20 @@ mod update_tests {
         assert_eq!(walker.next, 2);
         walker.pass_waypoint();
         assert_eq!(walker.next, 3);
+        assert_eq!(walker.hold_at_waypoint(), Some(Vec3::Y));
         walker.pass_waypoint();
         assert_eq!(walker.next, 3);
+        assert_eq!(walker.hold_at_waypoint(), Some(Vec3::Y));
+    }
+
+    /// `AdvanceWaypoint` (0x00A63E10) refuses on a path with no points (0x00A63E3E): passing a waypoint there leaves the
+    /// index alone.
+    #[test]
+    fn a_waypoint_passed_on_an_empty_path_changes_nothing() {
+        let mut walker = MovementController::<()>::default();
+        walker.pass_waypoint();
+        assert_eq!(walker.next, 0);
+        assert!(walker.path.is_empty());
     }
 
     /// `DistanceToEnd` (0x00A63E80) across the ground; 0 with no path.
