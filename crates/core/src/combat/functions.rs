@@ -268,6 +268,8 @@ impl Functions<'_> {
                         let d = crate::combat::perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
                         a != b
                             && !x.creature.perceived.contains(&b)
+                            // The perceiver's area (0x006A2BB9: none, 0) and the other in it (+0x254, 0x006A2BF2).
+                            && self.world.get(x.area).is_some()
                             && x.area == y.area
                             && self
                                 .data

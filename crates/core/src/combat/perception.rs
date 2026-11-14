@@ -1668,6 +1668,56 @@ mod tests {
         assert!(perceives(&w, me, foe));
     }
 
+    /// `CCCreature::CanPerceive` (0x006A2BB0) answers 0 at once for a perceiver in no area (0x006A2BB9): two creatures
+    /// both outside any area, though their area ids agree, do not perceive each other.
+    #[test]
+    fn trigger_perception_refuses_a_perceiver_in_no_area() {
+        let (mut w, area, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        for o in [me, foe] {
+            w.get_mut(o).unwrap().area = crate::vm::value::OBJECT_INVALID;
+        }
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
+        assert!(!perceives(&w, me, foe));
+        assert!(events(&mut w).is_empty());
+        for o in [me, foe] {
+            w.get_mut(o).unwrap().area = area;
+        }
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
+    }
+
+    /// The other must be a creature (`GetCreatureById` 0x006A2BDD) in the perceiver's own area (+0x254, 0x006A2BF2): one
+    /// in another area at the same spot, or a placeable beside it, is not perceived.
+    #[test]
+    fn trigger_perception_takes_only_a_creature_of_the_perceiver_s_area() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        w.get_mut(foe).unwrap().area = elsewhere;
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
+        assert!(!perceives(&w, me, foe));
+        let area = w.get(me).unwrap().area;
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(chest)]), [I(0)]);
+        assert!(!perceives(&w, me, chest));
+        w.get_mut(foe).unwrap().area = area;
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
+    }
+
+    /// The other must be active (+0x70 slot 0x6C, 0x006A2C32) and not dead (slot 0x1D0, 0x006A2C42).
+    #[test]
+    fn trigger_perception_refuses_an_inactive_or_dead_other() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        w.get_mut(foe).unwrap().active = false;
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
+        w.get_mut(foe).unwrap().active = true;
+        w.set_dead_for_test(foe, true);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
+        assert!(!perceives(&w, me, foe));
+        assert!(events(&mut w).is_empty());
+        w.set_dead_for_test(foe, false);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
+        assert!(perceives(&w, me, foe));
+    }
+
     /// TriggerPerception's add (0x006B3240): APPEAR is raised for a stealthed hostile, which is not put in the set.
     #[test]
     fn trigger_perception_raises_appear_but_keeps_a_stealthed_hostile_out_of_the_set() {
