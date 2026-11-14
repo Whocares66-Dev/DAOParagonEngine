@@ -355,16 +355,6 @@ def dirty(wt):
     return bool(sh("git", "status", "--porcelain", cwd=wt)[1].strip())
 
 
-def typechecks(wt, env):
-    """None when what the worktree changes type-checks, tests included, else the errors: the core crate, and the app
-    too when a change is outside crates/core."""
-    changed = sh("git", "status", "--porcelain", cwd=wt)[1]
-    for package in ["paragon-core"] + (["paragon"] if re.search(r"crates/(?!core/)", changed) else []):
-        rc, out = cargo("check", "-p", package, "--tests", cwd=wt, env=env)
-        if rc:
-            return "cargo check -p %s --tests fails:\n" % package + "\n".join(
-                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-FINDINGS:]
-    return None
 
 
 def no_contract(a):
@@ -382,12 +372,13 @@ def test_names(a):
 
 
 def untested(a, wt, env):
-    """Why an answer's tests are not its contract's: an item naming no test fn in the worktree, or tests that do not
-    type-check."""
+    """Why an answer's tests are not its contract's: an item naming no test fn in the worktree. No type-check here: the
+    batch's check, minutes later in the same worktree, sends a compile error to the same session; the type-check after
+    each function cost about 24 s, ran 399 times and caught 5 (the user's decision, 2026-11-14)."""
     missing = [n for n in test_names(a) if not re.fullmatch(r"\w+", n) or sh("git", "grep", "--untracked", "-q", "-E", r"fn %s\b" % n, "--", "crates", cwd=wt)[0] != 0]
     if missing or not a["contract"]:
         return "these items of your contract name no test fn that exists in the worktree: %s" % (", ".join(missing) or "(no contract)")
-    return typechecks(wt, env)
+    return None
 
 
 def subject(name, addr, a, fallback):
