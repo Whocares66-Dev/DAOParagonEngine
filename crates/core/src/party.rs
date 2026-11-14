@@ -4052,6 +4052,34 @@ mod tests {
     /// A frame longer than the fade's half second (`UpdateFade` 0x00695A90, 500 ms): a hidden placeable ends its fade in it.
     const PAST_THE_FADE: f32 = 0.6;
 
+    /// `ClientAIMaster::AddObject` (0x00649BE0) appends the shown object's id at the list's end (push_back at 0x00649C10),
+    /// after those already on it.
+    #[test]
+    fn add_object_0x00649be0_appends_at_the_end() {
+        let (mut w, ids) = listed_placeables(2);
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        set_visibility_immediate(&mut w, p, true);
+        set_visible(&mut w, p, true, 0.0, 0.0);
+        let order = w.visible_order();
+        assert_eq!(order.last(), Some(&p));
+        let at = |o: u32| order.iter().position(|&v| v == o);
+        assert!(at(ids[0]) < at(ids[1]) && at(ids[1]) < at(p));
+    }
+
+    /// `SetVisible` (0x0069A950) calls `AddObject` only while the registered byte (+0x431) is clear (0x0069A991): an object
+    /// shown again while listed is not appended a second time, and keeps its place.
+    #[test]
+    fn add_object_0x00649be0_lists_an_object_once() {
+        let (mut w, ids) = listed_placeables(2);
+        let before = w.visible_order().to_vec();
+        for _ in 0..3 {
+            set_visible(&mut w, ids[0], true, 0.0, 0.0);
+        }
+        assert_eq!(w.visible_order(), before.as_slice());
+        assert_eq!(w.visible_order().iter().filter(|&&v| v == ids[0]).count(), 1);
+    }
+
     /// `ClientAIMaster::FlushDeferredRemovals` (0x00649C80): an object whose fade-out ends in the client pass
     /// (`UpdateFade` 0x00695A90 -> `UnregisterObject` 0x00649C30, held while +0x5C is set) is off the id list once the pass
     /// is over (the flush's `ListRemoveValue` 0x00745230, CALL at 0x00649CBB).
