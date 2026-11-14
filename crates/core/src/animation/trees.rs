@@ -1091,6 +1091,148 @@ mod weapon_tree_tests {
         assert_eq!(WieldTrees::of(-1, None), WieldTrees::default());
     }
 
+    /// A set of the trees named, in that order.
+    fn set_of(list: &[&str]) -> TreeSet {
+        let mut set = TreeSet::default();
+        for name in list {
+            set.add(name);
+        }
+        set
+    }
+
+    fn humanoid() -> AppearanceTrees {
+        AppearanceTrees {
+            model: "humanoid.anb".into(),
+            combat_model: "combat_humanoid.anb".into(),
+            overlay: "humanoid_overlay.anb".into(),
+            ..AppearanceTrees::default()
+        }
+    }
+
+    fn wield(tree: &str, overlay: &str) -> WieldTrees {
+        WieldTrees {
+            tree: tree.into(),
+            overlay: overlay.into(),
+        }
+    }
+
+    /// 0x006A58BE..0x006A58EB: 3 and 5 the main hand, 4 and 6 the off hand, any other id (the refresh's 0) both.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_event_hand() {
+        use crate::world::creature::event_hand;
+        assert_eq!(event_hand(3), DrawnHand::Main);
+        assert_eq!(event_hand(5), DrawnHand::Main);
+        assert_eq!(event_hand(4), DrawnHand::Off);
+        assert_eq!(event_hand(6), DrawnHand::Off);
+        for other in [0, 1, 2, 7, -1] {
+            assert_eq!(event_hand(other), DrawnHand::Both);
+        }
+    }
+
+    /// 0x006A5917 and 0x006A5945: a draw sets the hands' byte to 1 and a sheathe to 0, whatever the trees; both hands for `Both`.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_sets_the_drawn_bytes() {
+        let mut w = World::default();
+        let module = w.module();
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        crate::update_weapon_trees(w.get_mut(c).unwrap(), true, DrawnHand::Both);
+        let o = w.get(c).unwrap();
+        assert!(crate::hand_drawn(o, true) && crate::hand_drawn(o, false));
+        crate::update_weapon_trees(w.get_mut(c).unwrap(), false, DrawnHand::Off);
+        let o = w.get(c).unwrap();
+        assert!(crate::hand_drawn(o, true) && !crate::hand_drawn(o, false));
+        crate::update_weapon_trees(w.get_mut(c).unwrap(), false, DrawnHand::Both);
+        let o = w.get(c).unwrap();
+        assert!(!crate::hand_drawn(o, true) && !crate::hand_drawn(o, false));
+    }
+
+    /// 0x006A592B then 0x006A5969: at a draw the wield tree goes in front of CombatModelTree, the wield overlay in front of
+    /// OverlayTree; the ModelTree is not moved.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_draw_moves_the_wield_trees_in_front() {
+        let mut set = set_of(&["humanoid", "combat_humanoid", "humanoid_overlay", "WS", "WSOverlay"]);
+        set.update_weapon_trees(true, &humanoid(), &wield("WS.anb", "WSOverlay.anb"));
+        assert_eq!(
+            names(&set),
+            ["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"]
+        );
+    }
+
+    /// 0x006A5959 then 0x006A5969: at a sheathe CombatModelTree goes in front of the wield tree, OverlayTree in front of the wield
+    /// overlay.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_sheathe_moves_the_appearance_trees_in_front() {
+        let mut set = set_of(&["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"]);
+        set.update_weapon_trees(false, &humanoid(), &wield("WS.anb", "WSOverlay.anb"));
+        assert_eq!(
+            names(&set),
+            ["humanoid", "combat_humanoid", "WS", "humanoid_overlay", "WSOverlay"]
+        );
+    }
+
+    /// `MoveTreeBefore` (0x00A60980): a tree already in front, a tree the set lacks, or an empty wield name moves nothing.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_moves_nothing_already_in_place_or_missing() {
+        let order = ["humanoid", "WS", "combat_humanoid", "WSOverlay", "humanoid_overlay"];
+        let mut set = set_of(&order);
+        set.update_weapon_trees(true, &humanoid(), &wield("WS.anb", "WSOverlay.anb"));
+        assert_eq!(names(&set), order);
+        let order = ["humanoid", "combat_humanoid", "humanoid_overlay", "WS"];
+        let mut set = set_of(&order);
+        set.update_weapon_trees(true, &humanoid(), &wield("", ""));
+        set.update_weapon_trees(false, &humanoid(), &wield("", ""));
+        set.update_weapon_trees(true, &humanoid(), &wield("TW.anb", "TWOverlay.anb"));
+        assert_eq!(names(&set), order);
+    }
+
+    /// The weapon set records' trees (+4, +0x20): OW, WS, TW, DW, and the none record's (-1) empty names.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_record_trees() {
+        assert_eq!(WieldTrees::of(0, None), wield("OW.anb", "OWOverlay.anb"));
+        assert_eq!(WieldTrees::of(1, None), wield("WS.anb", "WSOverlay.anb"));
+        assert_eq!(WieldTrees::of(2, None), wield("TW.anb", "TWOverlay.anb"));
+        assert_eq!(WieldTrees::of(3, None), wield("DW.anb", "DWOverlay.anb"));
+        assert_eq!(WieldTrees::of(-1, None), wield("", ""));
+    }
+
+    /// 0x006A57C7 and 0x006A5894: each empty record name takes the item's own column, by itself, where that is not empty; a
+    /// record that names its trees keeps them.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_item_fills_each_empty_name() {
+        let item = |tree: &str, overlay: &str| WieldModel {
+            tree: tree.into(),
+            overlay: overlay.into(),
+            equippable_slots: 0,
+        };
+        assert_eq!(WieldTrees::of(-1, Some(&item("", "X.anb"))), wield("", "X.anb"));
+        assert_eq!(WieldTrees::of(-1, Some(&item("Y.anb", ""))), wield("Y.anb", ""));
+        assert_eq!(
+            WieldTrees::of(1, Some(&item("Y.anb", "X.anb"))),
+            wield("WS.anb", "WSOverlay.anb")
+        );
+        // Read from bitm_base (table 6) by the item's base row.
+        let mut d = Cells::default();
+        d.put(TABLE_ITEMS, 9, "WieldModel", "Mace.anb");
+        d.put(TABLE_ITEMS, 9, "WieldModelOverlay", "MaceOverlay.anb");
+        assert_eq!(
+            WieldTrees::of(-1, Some(&WieldModel::of(&d, 9))),
+            wield("Mace.anb", "MaceOverlay.anb")
+        );
+    }
+
+    /// +0x28 and +0x44: the appearance's CombatModelTree and OverlayTree of its apr_base row are the trees moved, not its ModelTree.
+    #[test]
+    fn update_weapon_trees_0x006a56b0_moves_the_rows_combat_and_overlay_trees() {
+        let mut d = Cells::default();
+        d.put(TABLE_APPEARANCE, 4, "ModelTree", "body.anb");
+        d.put(TABLE_APPEARANCE, 4, "CombatModelTree", "fight.anb");
+        d.put(TABLE_APPEARANCE, 4, "OverlayTree", "layer.anb");
+        let a = AppearanceTrees::of(&d, 4);
+        let mut set = set_of(&["body", "fight", "layer", "OW", "OWOverlay"]);
+        set.update_weapon_trees(true, &a, &wield("OW.anb", "OWOverlay.anb"));
+        assert_eq!(names(&set), ["body", "OW", "fight", "OWOverlay", "layer"]);
+    }
+
     /// 0x006A58D0..0x006A58DF (the event's hand: 3 and 5 the main, 4 and 6 the off, any other both), 0x006A590D (the byte set before
     /// the trees move), and the order a draw asks the set to move its trees in: an event is a draw at 3 and 4.
     #[test]
