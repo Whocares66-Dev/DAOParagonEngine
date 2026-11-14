@@ -7509,7 +7509,7 @@ gog,decision,note
 0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
 0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object
 0x0067f5f0,replaced,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
-0x0067f660,left,"CCArea::ResortObjectByX: differs only for a dangling id next to the moved object, a stale list the shipped game never builds."
+0x0067f660,left,"CCArea::ResortObjectByX: run by every kind's OnPositionChanged, so the list is always sorted by current x, which area_by_x rebuilds; differs only for a dangling id next to the moved object (a stale list the shipped game never builds) and for a moved object landing on exactly another's x, which keeps the side it came from where area_by_x keeps join order."
 0x0067f960,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
 0x0067f9e0,not-needed,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
 0x0067fb20,replaced,CCArea::DestroyMobileObject: World::destroy removes the object from its area

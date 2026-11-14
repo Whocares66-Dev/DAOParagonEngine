@@ -614,24 +614,13 @@ pub(crate) fn clear_ai_level(world: &mut World, o: u32) {
     world.slice.move_level(o, held, -1);
 }
 
-/// The objects of an area in the order of its object list (+0x694, kept in x order: `AddToObjectLists` 0x00682450 inserts
-/// by `FindObjectIndexByX`, `ResortObjectByX` 0x0067F660), objects of one x in id order (the order the list's insertion
-/// keeps them is not modelled).
+/// The objects of an area in the order of its object list (+0x694, [`crate::world::creature::area_by_x`]), the area itself
+/// not among them (it is not in its own list).
 fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
-    let mut ids: Vec<u32> = world
-        .ids()
+    crate::world::creature::area_by_x(world, area)
         .into_iter()
-        .filter(|&id| {
-            world
-                .get(id)
-                .is_some_and(|o| o.area == area && o.kind != ObjectType::Area)
-        })
-        .collect();
-    ids.sort_by(|&a, &b| {
-        let x = |id: u32| world.get(id).map_or(0.0, |o| o.position.x);
-        x(a).total_cmp(&x(b)).then(a.cmp(&b))
-    });
-    ids
+        .filter(|&id| world.get(id).is_some_and(|o| o.kind != ObjectType::Area))
+        .collect()
 }
 
 /// `CCArea::SetCurrent(area, current)` (0x006880E0), the new area's with `true` and the old one's with `false`, for the part the script world holds: each object of the area is asked
@@ -2248,6 +2237,28 @@ mod tests {
         SET_PRIMARY_CONTROLLED, SET_TACTIC_ENTRY,
     };
     use Value::{Int as I, Object as O};
+
+    /// `CCArea::SetCurrent` (0x006880E0) walks the area's list (+0x694): by current x, as every `OnPositionChanged`
+    /// (0x00697AE0) re-sorts it with `ResortObjectByX` (0x0067F660), and of equal x the later joiner first, as
+    /// `AddToObjectLists` (0x00682450) inserts it by `FindObjectIndexByX` (0x006824AB); the area is not in its own list.
+    #[test]
+    fn set_current_0x006880e0_walks_the_area_list_in_its_order() {
+        use crate::math::Vec3;
+        /// Fixture: the x the first two joiners share.
+        const SHARED_X: f32 = 5.0;
+        /// Fixture: where the third joins, past the others.
+        const FAR_X: f32 = 9.0;
+        /// Fixture: where the third then moves, before the others and behind the hero (at 0).
+        const NEAR_X: f32 = 1.0;
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let first = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(SHARED_X, 0.0, 0.0));
+        let second = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(SHARED_X, 3.0, 0.0));
+        let moved = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(FAR_X, 0.0, 0.0));
+        assert_eq!(objects_of_area(&w, area), [hero, second, first, moved]);
+        w.get_mut(moved).unwrap().position = Vec3::new(NEAR_X, 0.0, 0.0);
+        assert_eq!(objects_of_area(&w, area), [hero, moved, second, first]);
+    }
 
     /// The visible byte (+0x1AC) `CCObject::SetVisible` writes (0x0069A985): an object in the scene has it, one loaded out of it
     /// (`Scene::gone`) has not. The floaties' "in the world" test (`CCObject::UpdatePlotMarker` 0x006979A0) reads it.
