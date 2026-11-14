@@ -155,6 +155,52 @@ impl crate::world::game::Data for AbilityRows {
     }
 }
 
+/// Fixture: [`AbilityRows`]' row 102, conditioned (Conditions 0x10) on the mode [`MODE_OF_102`].
+const MODE_CONDITIONED: i32 = 102;
+/// Fixture: row 102's Condition_Mode.
+const MODE_OF_102: i32 = 200;
+
+/// `use_conditions` of [`MODE_CONDITIONED`] with every condition asked, for a creature whose active modal list
+/// (`CCCreatureStats` +0xF8) holds `modal`, in that order.
+fn mode_condition(modal: &[i32]) -> (bool, Option<i32>) {
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    w.get_mut(c).unwrap().creature.modal = modal.to_vec();
+    use_conditions(&w, Some(&AbilityRows), &Default::default(), c, MODE_CONDITIONED, -1)
+}
+
+/// `HasActiveModalAbility` (0x0066DD60, called at 0x0071C5F2) answers true when `VectorContains` (0x008663A0) finds the
+/// id in the +0xF8 list: the mode condition passes, with no reason written.
+#[test]
+fn has_active_modal_ability_a_mode_switched_on_passes() {
+    assert_eq!(mode_condition(&[MODE_OF_102]), (true, None));
+}
+
+/// Not in the list, an empty one included (0x008663D0, begin == end): false, and the condition fails with the mode's
+/// reason (0x4BE85).
+#[test]
+fn has_active_modal_ability_a_mode_not_on_fails_with_the_mode_reason() {
+    assert_eq!(mode_condition(&[]), (false, Some(crate::REASON_MODE)));
+    assert_eq!(mode_condition(&[7, 9]), (false, Some(crate::REASON_MODE)));
+}
+
+/// The search walks every element (0x008663E4..0x008663E9): the mode found last of several, or among others, counts.
+#[test]
+fn has_active_modal_ability_finds_the_mode_anywhere_in_the_list() {
+    assert_eq!(mode_condition(&[7, 9, MODE_OF_102]), (true, None));
+    assert_eq!(mode_condition(&[7, MODE_OF_102, 9]), (true, None));
+}
+
+/// The whole dword is compared (`CMP dword ptr [ESI], ECX` at 0x008663E0): ids that share only the mode's low bits are
+/// other modes.
+#[test]
+fn has_active_modal_ability_compares_the_whole_id() {
+    assert_eq!(
+        mode_condition(&[MODE_OF_102 | 0x100, MODE_OF_102 | 0x1_0000, MODE_OF_102 - 256]),
+        (false, Some(crate::REASON_MODE))
+    );
+}
+
 /// Fixture: the ids of [`AbilityRows`]' abi_base rows, in table order.
 const ABILITY_ROW_IDS: [i32; 9] = [100, 101, 102, 110, 111, 112, 113, 114, 115];
 
