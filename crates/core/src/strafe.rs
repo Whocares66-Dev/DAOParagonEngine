@@ -89,12 +89,21 @@ pub fn within_approach_range(
     Some(target)
 }
 
+/// The controller's move target point (+0xC0..+0xC8), which `DirectionToTarget` (0x00A6377B..0x00A637A2) aims at where the
+/// move target's object is not found: zeroed by both its writers, `SetMoveTarget` (0x007A3400) and `ClearMoveTarget`
+/// (0x00742D30), so the world's origin.
+pub const MOVE_TARGET_POINT: Vec3 = Vec3::ZERO;
+
 /// Where a creature with a move target faces and strafes toward (`MovementController::DirectionToTarget` 0x00A63770 with the
-/// aim mode the drive and the move update give, 1): the target's strike point from `from` (`CCCreature::GetStrikePoint`
-/// 0x006A4EA0: the nearest usable melee ring's centre, else its position).
-pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Option<Vec3> {
-    f.world.get(target)?;
-    Some(crate::combat::melee_ring::striking_point(f, target, from))
+/// aim mode the drive and the move update give, 1, at 0x00A637A8): the target's strike point from `from` (its slot 29 at
+/// 0x00A637BC, `CCCreature::GetStrikePoint` 0x006A4EA0: the nearest usable melee ring's centre, else its position; a
+/// placeable's its own). Where the target's object is gone (the input's +0x38, `GetObjectById` of the move target at
+/// 0x006BB890, null: 0x00A637A6) the controller's own point, [`MOVE_TARGET_POINT`].
+pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
+    if f.world.get(target).is_none() {
+        return MOVE_TARGET_POINT;
+    }
+    crate::combat::melee_ring::striking_point(f, target, from)
 }
 
 /// The direction a creature with a move target turns toward (`MovementController::DirectionToTarget` 0x00A63770): the 3D delta
@@ -560,6 +569,92 @@ mod tests {
             within_approach_range(&f, hero, Vec3::new(-0.1, 1.0, 0.0), false, false),
             Some(foe)
         );
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-6
+    }
+
+    /// `DirectionToTarget` (0x00A63770) aims at the target's strike point (slot 29, 0x00A637BC): a creature's nearest usable
+    /// ring's centre, here 0.4 m before it toward the hero, not its position.
+    #[test]
+    fn the_direction_aims_at_the_rings_centre_0x00a637bc() {
+        let data = Spaces { offset: Some(0.4) };
+        let (mut w, _, foe) = fight(Vec3::new(4.0, 3.0, 0.0));
+        w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let from = Vec3::new(0.6, 0.0, 0.0);
+        let aim = aim_point(&f, foe, from);
+        assert!(near(aim, Vec3::new(3.6, 3.0, 0.0)), "{aim:?}");
+        let half = 0.5_f32.sqrt();
+        assert!(near(direction_to_target(from, aim), Vec3::new(half, half, 0.0)));
+    }
+
+    /// A creature with no usable ring (a disabled arc of a whole turn, 0x007CC2B0) is aimed at its position
+    /// (`GetStrikePoint` 0x006A4EA0), whatever its ring offset.
+    #[test]
+    fn a_target_with_no_usable_ring_is_aimed_at_its_position_0x006a4ea0() {
+        struct Closed;
+        impl crate::world::game::Data for Closed {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+                match column {
+                    "MeleeRingDisabledEnd" => Some(360.0),
+                    "MeleeRingOffset" => Some(0.4),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
+        w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Closed);
+        assert_eq!(aim_point(&f, foe, Vec3::ZERO), Vec3::new(4.0, 0.0, 0.0));
+    }
+
+    /// A move target whose object is gone (the input's +0x38 null, 0x00A637A6) is aimed at the controller's own point
+    /// ([`MOVE_TARGET_POINT`], +0xC0, zeroed by `SetMoveTarget`): the creature faces the world's origin.
+    #[test]
+    fn a_gone_move_target_aims_at_the_controllers_point_0x00a637a6() {
+        let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
+        let f = Functions::new(&mut w);
+        let from = Vec3::new(3.0, 4.0, 0.0);
+        let aim = aim_point(&f, foe + 1000, from);
+        assert_eq!(aim, MOVE_TARGET_POINT);
+        assert!(near(direction_to_target(from, aim), Vec3::new(-0.6, -0.8, 0.0)));
+    }
+
+    /// The direction is the 3-D difference normalised (0x00A637D9-0x00A637E2): a target above the creature tilts it.
+    #[test]
+    fn the_direction_is_the_unit_difference_in_three_axes_0x00a637d9() {
+        let (mut w, _, foe) = fight(Vec3::new(3.0, 0.0, 4.0));
+        let f = Functions::new(&mut w);
+        let d = direction_to_target(Vec3::ZERO, aim_point(&f, foe, Vec3::ZERO));
+        assert!(near(d, Vec3::new(0.6, 0.0, 0.8)), "{d:?}");
+        assert!((d.length() - 1.0).abs() < 1e-6);
+    }
+
+    /// The aim only reads: the target and the creature are where they were, and asking again answers the same.
+    #[test]
+    fn aiming_changes_neither_creature() {
+        let data = Spaces { offset: Some(0.4) };
+        let (mut w, hero, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
+        w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let first = aim_point(&f, foe, Vec3::ZERO);
+        assert_eq!(aim_point(&f, foe, Vec3::ZERO), first);
+        drop(f);
+        assert_eq!(w.get(foe).unwrap().position, Vec3::new(4.0, 0.0, 0.0));
+        assert_eq!(w.get(foe).unwrap().orientation, Vec3::new(-1.0, 0.0, 0.0));
+        assert_eq!(w.get(hero).unwrap().position, Vec3::ZERO);
+        assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(foe));
     }
 
     /// `Vector3::Normalized` of a vector under 1e-3 m long is (1, 0, 0) (0x006A8514): a point at the creature's own place faces

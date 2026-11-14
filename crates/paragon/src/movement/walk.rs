@@ -1239,9 +1239,12 @@ fn walk(
                     let first = walker.path.first().copied();
                     let fresh = walker.followed != first;
                     let from = at.translation.core();
-                    let target_direction = walker.move_target.and_then(|target| {
+                    let target_direction = walker.move_target.map(|target| {
                         let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
-                        paragon_core::strafe::aim_point(&f, target, from).map(|point| (point - from).normalized())
+                        paragon_core::strafe::direction_to_target(
+                            from,
+                            paragon_core::strafe::aim_point(&f, target, from),
+                        )
                     });
                     let follow = follow_path(FollowPathInput {
                         remaining: distance_to_end(&walker, at.translation),
@@ -1345,11 +1348,10 @@ fn walk(
         // The facing, by the fast turn in every state but idle: toward the way, toward the way it was going while it
         // stops, toward the facing asked while it turns. While a clip holds the creature, the turn is handed to its root
         // motion (used where the clip has no turn of its own).
-        let aim = walker.move_target.filter(|_| strafe.is_some()).and_then(|target| {
+        let aim = walker.move_target.filter(|_| strafe.is_some()).map(|target| {
             let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
             let from = at.translation.core();
-            paragon_core::strafe::aim_point(&f, target, from)
-                .map(|p| paragon_core::strafe::direction_to_target(from, p))
+            paragon_core::strafe::direction_to_target(from, paragon_core::strafe::aim_point(&f, target, from))
         });
         // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike point
         // from the creature), whichever way it steps; else the desired facing (+0x8C), which `FollowPath` set from the blended
