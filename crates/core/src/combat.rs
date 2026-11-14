@@ -719,6 +719,10 @@ impl Functions<'_> {
     /// with another, only the abilities `GuiAbilityRecords::Find` (0x0062C730) finds a record for
     /// ([`gui_ability_record_exists`]) whose GUIType (the record's +0x1B8) is `gui` (0x0071A371..0x0071A38C). Anything
     /// not a creature holds none: 0.
+    ///
+    /// Not ported: the read of the shared default element (`ECDynArray<unsigned_int>::s_default` 0x00C313C0, at
+    /// 0x0071A369 and 0x0071A411) for an index outside the vector. The walk's bound is the vector's own size
+    /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
     pub(crate) fn count_abilities(&self, o: u32, kind: i32, gui: i32) -> i32 {
         let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
             return 0;
