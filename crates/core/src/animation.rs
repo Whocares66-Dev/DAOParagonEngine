@@ -444,7 +444,7 @@ mod tests {
 #[cfg(test)]
 mod animation_tests {
     use crate::animation::play::{Animation, Played, RequestStep, Requests, play};
-    use crate::animation::{StepRows, animation_step_length, event_time_ms};
+    use crate::animation::{StepRows, animation_step_length, event_time_ms, get_deathblow_attack_animation_id};
     use crate::math::Vec3;
     use crate::staging::eyes_local;
     use crate::test_support::{creature, world};
@@ -568,6 +568,42 @@ mod animation_tests {
         // GetEventTimeMs 0x00A38780: the first event of the id, in whole milliseconds.
         assert_eq!(event_time_ms([(5, 0.1), (31, 1.2349), (31, 2.0)], 31), Some(1234));
         assert_eq!(event_time_ms([(5, 0.1)], 31), None);
+    }
+
+    /// 0x006A916B and 0x006A9173 to 0x006A9193: one weapon, with a shield (id 1) or without (id 0), is the deathblow attack row 0x150.
+    #[test]
+    fn get_deathblow_attack_animation_id_of_one_weapon_is_0x150() {
+        assert_eq!(get_deathblow_attack_animation_id(0), 0x150);
+        assert_eq!(get_deathblow_attack_animation_id(1), 0x150);
+    }
+
+    /// 0x006A917D: the two-handed record (id 2) is the row 0x151.
+    #[test]
+    fn get_deathblow_attack_animation_id_of_two_handed_is_0x151() {
+        assert_eq!(get_deathblow_attack_animation_id(2), 0x151);
+    }
+
+    /// 0x006A918C: the dual record (id 3) is the row 0x152.
+    #[test]
+    fn get_deathblow_attack_animation_id_of_dual_weapons_is_0x152() {
+        assert_eq!(get_deathblow_attack_animation_id(3), 0x152);
+    }
+
+    /// 0x006A915A: any other record leaves the row 0, none (-1) too; a creature made with no record adds the row 0 as its own
+    /// deathblow row to `AnimationStepLength` (0x006957EC), as it reads the creature's own record and not its killer's.
+    #[test]
+    fn get_deathblow_attack_animation_id_of_any_other_record_is_0() {
+        assert_eq!(get_deathblow_attack_animation_id(-1), 0);
+        assert_eq!(get_deathblow_attack_animation_id(4), 0);
+        let (mut w, area) = world();
+        let (victim, killer) = victim_and_killer(&mut w, area, 2, 3);
+        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.0), Some(0x151));
+        w.get_mut(victim)
+            .unwrap()
+            .state
+            .remove(crate::world::creature::WEAPON_RECORD);
+        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.0), Some(0));
+        assert_eq!(crate::killer_rows(&w, killer).map(|r| r.0), Some(0x152));
     }
 
     /// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
