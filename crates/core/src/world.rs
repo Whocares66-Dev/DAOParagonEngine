@@ -7619,6 +7619,47 @@ mod tests {
         assert_eq!(ids, [1, 0]);
     }
 
+    /// `PlotGroup::AssignIdIfUnset` (0x006EB5C0): a group whose Priority is set (not 0xFFFF, the `JNZ` at 0x006EB5D2) keeps it,
+    /// and `g_plotGroupLastId` does not move.
+    #[test]
+    fn assign_id_if_unset_0x006eb5c0_leaves_a_set_priority_and_the_counter_alone() {
+        /// Fixture: a Priority already given the group.
+        const GIVEN: u16 = 5;
+        /// Fixture: the last id given before.
+        const LAST: u16 = 9;
+        let mut journal = crate::Journal::default();
+        journal.add_plot_group(GROUP, GROUP_NAME).priority = GIVEN;
+        journal.plot_group_last_id = LAST;
+        journal.assign_id_if_unset(GROUP);
+        assert_eq!(journal.groups[0].priority, GIVEN);
+        assert_eq!(journal.plot_group_last_id, LAST);
+    }
+
+    /// `PlotGroup::AssignIdIfUnset` (0x006EB5C0): the id is a word (`ADD AX,0x1` at 0x006EB5DB), so after 0xFFFE the next is 0xFFFF,
+    /// the unset value itself: the group stays unset and the next call gives it 0.
+    #[test]
+    fn assign_id_if_unset_0x006eb5c0_counts_in_a_word_through_the_unset_value() {
+        let mut journal = crate::Journal::default();
+        journal.add_plot_group(GROUP, GROUP_NAME);
+        journal.plot_group_last_id = crate::PLOT_GROUP_UNSET - 1;
+        journal.assign_id_if_unset(GROUP);
+        assert_eq!(journal.groups[0].priority, crate::PLOT_GROUP_UNSET);
+        assert_eq!(journal.plot_group_last_id, crate::PLOT_GROUP_UNSET);
+        journal.assign_id_if_unset(GROUP);
+        assert_eq!(journal.groups[0].priority, 0);
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040) finds the entry's group ignoring case (`FindGroup` 0x006F13B0) before it calls
+    /// `PlotGroup::AssignIdIfUnset` (0x006EB5C0) at 0x006F5200, so a quest whose group is written in another case still numbers it.
+    #[test]
+    fn assign_id_if_unset_0x006eb5c0_reaches_the_group_filed_under_in_any_case() {
+        let mut w = crate::World::default();
+        w.journal.add_plot_group(GROUP, GROUP_NAME);
+        let mut f = crate::Functions::new(&mut w);
+        f.file_entry(grouped("a_quest", &GROUP.to_ascii_uppercase()));
+        assert_eq!(w.journal.groups[0].priority, 0);
+    }
+
     /// `PlotGroup::PlotGroup` (0x006EC420): a group is made open in both lists (0x006EC4A8, 0x006EC4BD), which a save then writes.
     #[test]
     fn plot_group_0x006ec420_starts_open_in_both_lists_and_unset() {
