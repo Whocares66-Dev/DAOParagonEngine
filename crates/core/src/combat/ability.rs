@@ -3872,6 +3872,90 @@ mod abilities_tests {
         }
     }
 
+    /// `CreatureAbilities::FindInstance` (0x0062AF90): an ability whose `GetAbilityType` (0x00719990) is 0, here one with no
+    /// abi_base row, has no instance (0x0062AFA5), though the creature holds it and has an item's instance of it.
+    #[test]
+    fn find_instance_0x0062af90_an_ability_of_no_type_has_none() {
+        use crate::{find_instance, get_ability_gui_info};
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.interface.quickbars.entry(c).or_default();
+        let data: Option<&dyn Data> = Some(&ByType);
+        let untyped = of_type(0);
+        w.get_mut(c).unwrap().abilities.add_ability(untyped);
+        give_item_instance(&mut w, c, untyped);
+        assert!(!find_instance(&w, data, c, untyped));
+        assert_eq!(get_ability_gui_info(&w, data, c, untyped, ""), None);
+        assert_eq!(get_ability_gui_info(&w, data, c, untyped, "ring"), None);
+    }
+
+    /// Two item instances of one item ability, two tags.
+    fn two_item_instances(w: &mut World, c: u32, ability: i32) {
+        w.party_state.item_abilities.insert(
+            c,
+            vec![
+                ItemInstance {
+                    ability,
+                    tag: "a".into(),
+                    item: 5,
+                },
+                ItemInstance {
+                    ability,
+                    tag: "b".into(),
+                    item: 6,
+                },
+            ],
+        );
+    }
+
+    /// `FindInstance` (0x0062AF90) over `FindInList` (0x0062A300): with no tag, the first instance of the item ability in
+    /// the item-ability list (0x0062A365 taken), given by its `SourceItem`.
+    #[test]
+    fn find_instance_0x0062af90_no_tag_finds_the_first_item_instance() {
+        use crate::combat::abilities::ITEM;
+        use crate::get_ability_gui_info;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.interface.quickbars.entry(c).or_default();
+        let data: Option<&dyn Data> = Some(&ByType);
+        two_item_instances(&mut w, c, of_type(ITEM));
+        assert_eq!(get_ability_gui_info(&w, data, c, of_type(ITEM), ""), Some(5));
+    }
+
+    /// `FindInstance` (0x0062AF90) with a tag: the instance whose tag equals it without case (`EqualsNoCase`, 0x0062A37B), not
+    /// the ability's first; a tag no instance has finds none.
+    #[test]
+    fn find_instance_0x0062af90_a_tag_finds_its_own_instance_without_case() {
+        use crate::combat::abilities::ITEM;
+        use crate::get_ability_gui_info;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.interface.quickbars.entry(c).or_default();
+        let data: Option<&dyn Data> = Some(&ByType);
+        two_item_instances(&mut w, c, of_type(ITEM));
+        assert_eq!(get_ability_gui_info(&w, data, c, of_type(ITEM), "B"), Some(6));
+        assert_eq!(get_ability_gui_info(&w, data, c, of_type(ITEM), "a"), Some(5));
+        assert_eq!(get_ability_gui_info(&w, data, c, of_type(ITEM), "c"), None);
+    }
+
+    /// A creature's own ability's instance has no item tag (+0xC8 empty): `FindInstance` (0x0062AF90) finds it with no tag, its
+    /// `SourceItem` none, and not with a tag (`EqualsNoCase` against the empty tag fails, 0x0062A382).
+    #[test]
+    fn find_instance_0x0062af90_a_creatures_own_ability_is_not_found_by_a_tag() {
+        use crate::combat::abilities::SPELL;
+        use crate::get_ability_gui_info;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        w.interface.quickbars.entry(c).or_default();
+        let data: Option<&dyn Data> = Some(&ByType);
+        w.get_mut(c).unwrap().abilities.add_ability(of_type(SPELL));
+        assert_eq!(
+            get_ability_gui_info(&w, data, c, of_type(SPELL), ""),
+            Some(OBJECT_INVALID)
+        );
+        assert_eq!(get_ability_gui_info(&w, data, c, of_type(SPELL), "ring"), None);
+    }
+
     /// `CCCreatureStats::RemoveAbility` 0x0071EF00 (script command 254, 0x00669BA2): the party's tracking is worked out again
     /// only for a held ability, and only for a creature in the party (`IsInParty`, tested at 0x0071EFF6): one outside it, or one
     /// that does not hold the ability, leaves the stored tracking as it is.
