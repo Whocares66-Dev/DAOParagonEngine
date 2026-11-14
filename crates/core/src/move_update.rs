@@ -880,9 +880,11 @@ mod search_tests {
         let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
         let held = g.centre(5, 2);
         let mut world = World::default();
-        let mut walker = MovementController::<()>::default();
-        walker.path = vec![a.extend(0.0), held, g.centre(5, 5)];
-        walker.next = 1;
+        let mut walker = MovementController::<()> {
+            path: vec![a.extend(0.0), held, g.centre(5, 5)],
+            next: 1,
+            ..Default::default()
+        };
         let mut approach = Approach::new(0.0, None);
         approach.begun = true;
         approach.goal = Some(b);
@@ -1044,9 +1046,14 @@ mod search_tests {
             matches!(step, Walk::Going(Some(_))),
             "the path comes on the second call: {step:?}"
         );
-        assert!(walker.path.len() > 2, "{:?}", walker.path);
+        // A first leg's path may be its two ends alone: the search's start and the leg's end.
+        assert!(walker.path.len() >= 2, "{:?}", walker.path);
         assert_eq!(walker.path[0].xy(), a, "the search's start first");
-        assert!(!walker.path[..2].iter().any(|p| *p == held), "the held pair is gone");
+        assert!(
+            !walker.path[..2].contains(&held),
+            "the held pair is gone: {:?}",
+            walker.path
+        );
         assert_eq!(walker.next, 1);
     }
 
