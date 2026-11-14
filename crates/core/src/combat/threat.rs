@@ -110,7 +110,143 @@ pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change
 
 #[cfg(test)]
 mod tests {
-    use super::update_threat;
+    use super::{THREAT_DECREASE_RATE, threat_update, update_threat};
+    use crate::ai_slice::SECONDS_PER_MS;
+    use crate::math::Vec3;
+    use crate::vm::functions::Functions;
+    use crate::world::properties::{BASE, Kind, MODIFIER, Row, Rows};
+    use crate::world::{ObjectType, World};
+
+    /// A world with a creature at the origin, in combat, its threat decrease rate's base `rate`, holding one enemy 90 m
+    /// away (no proximity) at stored threat 20: the creature, the enemy.
+    fn in_combat(w: &mut World, rate: f32) -> (u32, u32) {
+        let area = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let e = w.add(ObjectType::Creature, "e", "e", area, Vec3::new(90.0, 0.0, 0.0));
+        let o = w.get_mut(c).unwrap();
+        o.state.insert("combat_state", 1);
+        o.properties.insert((THREAT_DECREASE_RATE, BASE), rate);
+        o.creature.threat = vec![(e, 20.0, 0.0)];
+        (c, e)
+    }
+
+    fn update(w: &mut World, id: u32, ms: f32) {
+        threat_update(&mut Functions::new(w), id, ms);
+    }
+
+    /// 0x006AB626-0x006AB62F: a combat state of 0 jumps to the return; the table is not decayed, its proximity not
+    /// rewritten, nor is it sorted.
+    #[test]
+    fn update_threat_table_0x006ab620_leaves_the_table_of_a_creature_out_of_combat() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, -0.5);
+        let near = w.add(ObjectType::Creature, "n", "n", w.get(c).unwrap().area, Vec3::ZERO);
+        let table = vec![(e, 20.0, 7.0), (near, 1.0, 0.0)];
+        let o = w.get_mut(c).unwrap();
+        o.state.insert("combat_state", 0);
+        o.creature.threat = table.clone();
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, table);
+    }
+
+    /// 0x006AB62C is the only gate: a dead creature in combat has its table updated as a living one's.
+    #[test]
+    fn update_threat_table_0x006ab620_updates_a_dead_creature_in_combat() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, -0.5);
+        w.set_dead_for_test(c, true);
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
+    }
+
+    /// 0x006AB68F-0x006AB6C7: the milliseconds times the double 0.001, rounded to a float, times the rate, rounded to a
+    /// float, is what each stored threat is changed by.
+    #[test]
+    fn update_threat_table_0x006ab620_changes_threat_by_the_seconds_times_the_rate() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, -0.5);
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
+        // A rate and time whose product shows the two roundings: (16 * 0.001) as a float, times 3 as a float.
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((THREAT_DECREASE_RATE, BASE), 3.0);
+        update(&mut w, c, 16.0);
+        let by = (16.0 * SECONDS_PER_MS) as f32 * 3.0_f32;
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5 + by, 0.0)]);
+    }
+
+    /// The rate is the property's total (slot +0xC of the property, 0x006AB679), its modifier counted, not its base alone.
+    #[test]
+    fn update_threat_table_0x006ab620_takes_the_rates_total_with_its_modifier() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, -0.5);
+        w.get_mut(c)
+            .unwrap()
+            .properties
+            .insert((THREAT_DECREASE_RATE, MODIFIER), -1.5);
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 18.0, 0.0)]);
+    }
+
+    /// 0x006AB651-0x006AB66A -> FLDZ at 0x006AB680: a creature holding no property 40 has a rate of 0, so stored threat
+    /// stands, but UpdateAndSort still runs: proximity is rewritten and the table sorted.
+    #[test]
+    fn update_threat_table_0x006ab620_without_the_rate_property_still_updates_proximity_and_sorts() {
+        let mut w = World::default();
+        let (c, far) = in_combat(&mut w, -0.5);
+        // A table read that has rows but none for property 40.
+        let mut rows = Rows::new();
+        rows.insert(
+            1,
+            Row {
+                kind: Kind::Attribute,
+                min: 0.0,
+                max: 100.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        w.property_rows = Some(std::sync::Arc::new(rows));
+        let area = w.get(c).unwrap().area;
+        let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(30.0, 0.0, 0.0));
+        w.get_mut(c).unwrap().creature.threat = vec![(far, 20.0, 0.0), (near, 10.0, 0.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(
+            w.get(c).unwrap().creature.threat,
+            [(near, 10.0, 50.0), (far, 20.0, 0.0)]
+        );
+    }
+
+    /// [[this+0x2B8]+8] (0x006AB68C): the milliseconds are the creature's own timer's, not the frame's, once the pass has
+    /// given it its time.
+    #[test]
+    fn update_threat_table_0x006ab620_takes_the_creatures_own_milliseconds() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let (c, e) = in_combat(&mut w, -1.0);
+        let o = w.get_mut(c).unwrap();
+        o.active = true;
+        o.state.insert("ai_level", 1);
+        // The first update only sets the timer; the second is given the 500 ms since.
+        crate::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        crate::ai_slice::run_pass(&mut w, 500.0, false, &mut |_, _| {});
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
+    }
+
+    /// 0x006AB694-0x006AB69A: UpdateAndSort is given the creature's own position (+0x120), from which each enemy's
+    /// proximity is measured.
+    #[test]
+    fn update_threat_table_0x006ab620_measures_proximity_from_the_creatures_position() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, 0.0);
+        w.get_mut(c).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 20.0, 50.0)]);
+    }
 
     #[test]
     fn a_new_enemy_is_appended_with_its_id_and_change_and_no_proximity() {
