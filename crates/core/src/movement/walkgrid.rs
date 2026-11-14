@@ -6737,4 +6737,194 @@ pub(crate) mod tests {
         let g = cost_grid(&cells);
         assert_eq!(g.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 16.0);
     }
+
+    /// Writes a cell's whole byte: the kind in bits 0-3, the ring in 6-7.
+    fn set_byte(g: &mut WalkGrid, (r, c): (i32, i32), byte: u8) {
+        let i = (r * g.columns + c) as usize;
+        g.bytes[i] = byte;
+    }
+
+    /// The four straight neighbours of [`FROM_CELL`], in GetSuccessors' order: east, west, south, north.
+    fn straight_of_from() -> [(i32, i32); 4] {
+        let (r, c) = FROM_CELL;
+        [(r, c + 1), (r, c - 1), (r + 1, c), (r - 1, c)]
+    }
+
+    /// GetSuccessors (0x00A461A0): with the crowding filter off a straight neighbour is a successor exactly where `CanStep`
+    /// (0x00A455C0) passes: open level ground, not a wall, not a step over half a metre.
+    #[test]
+    fn get_successors_0x00a461a0_a_straight_neighbour_is_one_exactly_where_can_step_passes() {
+        let m = Mover::default();
+        for to in straight_of_from() {
+            let mut g = stepped_grid();
+            assert!(g.can_step(FROM_CELL, to));
+            assert!(g.step_ok(FROM_CELL, to, m, false));
+            set_byte(&mut g, to, KIND_WALL);
+            assert!(!g.can_step(FROM_CELL, to));
+            assert!(!g.step_ok(FROM_CELL, to, m, false), "a wall at {to:?}");
+            let mut g = stepped_grid();
+            set_height(&mut g, to, 9);
+            assert!(!g.can_step(FROM_CELL, to));
+            assert!(!g.step_ok(FROM_CELL, to, m, false), "a step up at {to:?}");
+        }
+    }
+
+    /// 0x00A461EE-0x00A46200 and its like for every neighbour: with the filter on, a neighbour whose ring counter is 1, 2 or
+    /// 3 is refused.
+    #[test]
+    fn get_successors_0x00a461a0_with_the_filter_on_a_crowded_neighbour_is_refused() {
+        let m = wide_mover(&stepped_grid());
+        for to in straight_of_from() {
+            for ring in 1..=3u8 {
+                let mut g = stepped_grid();
+                set_byte(&mut g, to, ring << 6);
+                assert!(g.can_step(FROM_CELL, to));
+                assert!(!g.step_ok(FROM_CELL, to, m, true), "ring {ring} at {to:?}");
+            }
+        }
+    }
+
+    /// 0x00A461F2: with the filter off the ring is not read; a crowded neighbour that passes `CanStep` is a successor.
+    #[test]
+    fn get_successors_0x00a461a0_with_the_filter_off_a_crowded_neighbour_is_accepted() {
+        let m = wide_mover(&stepped_grid());
+        for to in straight_of_from() {
+            for ring in 1..=3u8 {
+                let mut g = stepped_grid();
+                set_byte(&mut g, to, ring << 6);
+                assert!(g.step_ok(FROM_CELL, to, m, false), "ring {ring} at {to:?}");
+            }
+        }
+        // A narrow mover is never filtered (the byte +4 is the wide mover's).
+        let mut g = stepped_grid();
+        set_byte(&mut g, EAST_CELL, 1 << 6);
+        assert!(g.step_ok(FROM_CELL, EAST_CELL, Mover::default(), true));
+    }
+
+    /// 0x00A46343-0x00A46462: a diagonal needs both its straight neighbours accepted; a wall on one refuses the two
+    /// diagonals beside it and leaves the other two.
+    #[test]
+    fn get_successors_0x00a461a0_a_wall_beside_a_diagonal_refuses_it() {
+        let (r, c) = FROM_CELL;
+        let m = Mover::default();
+        let mut g = stepped_grid();
+        set_byte(&mut g, (r, c + 1), KIND_WALL);
+        assert!(g.can_step(FROM_CELL, (r + 1, c + 1)));
+        assert!(!g.step_ok(FROM_CELL, (r + 1, c + 1), m, false));
+        assert!(!g.step_ok(FROM_CELL, (r - 1, c + 1), m, false));
+        assert!(g.step_ok(FROM_CELL, (r + 1, c - 1), m, false));
+        assert!(g.step_ok(FROM_CELL, (r - 1, c - 1), m, false));
+        let mut g = stepped_grid();
+        set_byte(&mut g, (r - 1, c), KIND_WALL);
+        assert!(!g.step_ok(FROM_CELL, (r - 1, c - 1), m, false));
+        assert!(!g.step_ok(FROM_CELL, (r - 1, c + 1), m, false));
+        assert!(g.step_ok(FROM_CELL, (r + 1, c - 1), m, false));
+        assert!(g.step_ok(FROM_CELL, (r + 1, c + 1), m, false));
+    }
+
+    /// The flags +0x11, +0x13, +0x15 and +0x16 (0x00A4622F, 0x00A46288, 0x00A462E0, 0x00A4633E): a straight neighbour of
+    /// kind 7 is itself a successor but refuses the two diagonals beside it.
+    #[test]
+    fn get_successors_0x00a461a0_a_kind_seven_neighbour_is_taken_but_refuses_its_diagonals() {
+        let (r, c) = FROM_CELL;
+        let m = Mover::default();
+        for (side, beside, away) in [
+            (
+                (r, c + 1),
+                [(r - 1, c + 1), (r + 1, c + 1)],
+                [(r - 1, c - 1), (r + 1, c - 1)],
+            ),
+            (
+                (r, c - 1),
+                [(r - 1, c - 1), (r + 1, c - 1)],
+                [(r - 1, c + 1), (r + 1, c + 1)],
+            ),
+            (
+                (r + 1, c),
+                [(r + 1, c - 1), (r + 1, c + 1)],
+                [(r - 1, c - 1), (r - 1, c + 1)],
+            ),
+            (
+                (r - 1, c),
+                [(r - 1, c - 1), (r - 1, c + 1)],
+                [(r + 1, c - 1), (r + 1, c + 1)],
+            ),
+        ] {
+            let mut g = stepped_grid();
+            set_byte(&mut g, side, KIND_DOOR);
+            assert!(g.step_ok(FROM_CELL, side, m, false), "{side:?} is taken");
+            for d in beside {
+                assert!(g.can_step(FROM_CELL, d));
+                assert!(!g.step_ok(FROM_CELL, d, m, false), "{d:?} beside {side:?}");
+            }
+            for d in away {
+                assert!(g.step_ok(FROM_CELL, d, m, false), "{d:?} away from {side:?}");
+            }
+        }
+    }
+
+    /// With the filter on, a crowded straight neighbour is not accepted, so the diagonals beside it are refused though they
+    /// are not crowded; with the filter off they are taken.
+    #[test]
+    fn get_successors_0x00a461a0_a_crowded_neighbour_refuses_its_diagonals_under_the_filter() {
+        let (r, c) = FROM_CELL;
+        let m = wide_mover(&stepped_grid());
+        let mut g = stepped_grid();
+        set_byte(&mut g, (r + 1, c), 1 << 6);
+        assert!(!g.step_ok(FROM_CELL, (r + 1, c - 1), m, true));
+        assert!(!g.step_ok(FROM_CELL, (r + 1, c + 1), m, true));
+        assert!(g.step_ok(FROM_CELL, (r - 1, c - 1), m, true));
+        assert!(g.step_ok(FROM_CELL, (r + 1, c - 1), m, false));
+        assert!(g.step_ok(FROM_CELL, (r + 1, c + 1), m, false));
+    }
+
+    /// 0x00A46362-0x00A46380 and its like: a diagonal whose straight neighbours are both taken still needs `CanStep` onto
+    /// itself and, with the filter on, no ring of its own.
+    #[test]
+    fn get_successors_0x00a461a0_a_diagonal_passes_its_own_tests() {
+        let (r, c) = FROM_CELL;
+        let diagonal = (r + 1, c + 1);
+        let m = wide_mover(&stepped_grid());
+        let mut g = stepped_grid();
+        set_byte(&mut g, diagonal, KIND_WALL);
+        assert!(g.step_ok(FROM_CELL, (r + 1, c), m, true) && g.step_ok(FROM_CELL, (r, c + 1), m, true));
+        assert!(!g.step_ok(FROM_CELL, diagonal, m, false));
+        let mut g = stepped_grid();
+        set_height(&mut g, diagonal, 9);
+        assert!(!g.step_ok(FROM_CELL, diagonal, m, false));
+        for ring in 1..=3u8 {
+            let mut g = stepped_grid();
+            set_byte(&mut g, diagonal, ring << 6);
+            assert!(!g.step_ok(FROM_CELL, diagonal, m, true), "ring {ring}");
+            assert!(g.step_ok(FROM_CELL, diagonal, m, false), "ring {ring}, filter off");
+        }
+    }
+
+    /// The push_back order (0x00A4621C to 0x00A464B9): east, west, south, north. The fine search keeps the first pushed
+    /// node of the smallest heuristic, so where two dead-end neighbours tie for nearest a walled-off goal, the leg ends
+    /// on the one listed first.
+    #[test]
+    fn get_successors_0x00a461a0_lists_east_west_south_north() {
+        let (r, c) = FROM_CELL;
+        let (east, west, south, north) = ((r, c + 1), (r, c - 1), (r + 1, c), (r - 1, c));
+        // (the goal, the two open neighbours, the one listed first)
+        for (goal, open, first) in [
+            ((r - 1, c + 1), [east, north], east),
+            ((r - 1, c - 1), [west, north], west),
+            ((r + 1, c + 1), [east, south], east),
+            ((r + 1, c - 1), [west, south], west),
+        ] {
+            let mut g = stepped_grid();
+            for row in 0..STEP_SIDE {
+                for column in 0..STEP_SIDE {
+                    set_byte(&mut g, (row, column), KIND_WALL);
+                }
+            }
+            for cell in [FROM_CELL, open[0], open[1]] {
+                set_byte(&mut g, cell, 0);
+            }
+            let found = g.fine_search(FROM_CELL, goal, Mover::default(), true);
+            assert_eq!(found, Some((vec![FROM_CELL, first], false)), "goal {goal:?}");
+        }
+    }
 }
