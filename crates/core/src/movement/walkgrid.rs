@@ -4879,6 +4879,102 @@ pub(crate) mod tests {
         assert_eq!(points, kept, "the slice's points, as the search keeps them");
     }
 
+    /// Fixture: the strip's long walk (start (1, 1), goal (1, 61)), a search after `calls` RequestPath calls, and the
+    /// strip with its goal cell blocked, where a call that finds no search under way would repair the goal.
+    fn strip_search(calls: usize) -> (WalkGrid, Vec2, Vec2, Option<PathSearch>) {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * 8 - 3).xy());
+        let mut search = None;
+        let mut rng = Randoms::default();
+        for _ in 0..calls {
+            g.request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| false,
+                None,
+                None,
+                &mut rng,
+            );
+        }
+        let mut blocked = g.clone();
+        blocked.set_kind(1, 8 * 8 - 3, BLOCKED_KIND);
+        (blocked, a, b, search)
+    }
+
+    /// `MovementPath::HasPathSearch` (0x0073D6E0): with no path record (+0x14 null, 0x0073D6E6) no search is under way,
+    /// so RequestPath settles the ends afresh: a blocked goal is repaired.
+    #[test]
+    fn has_path_search_0x0073d6e0_no_record_is_no_search_under_way() {
+        let (blocked, a, b, search) = strip_search(0);
+        assert!(search.is_none());
+        assert!(blocked.ends_need_rays(&search, a, b, Mover::default()));
+    }
+
+    /// `MovementPath::HasPathSearch` (0x0073D6E0): the setup's active byte set (0x0073D6EB) is a search under way whatever
+    /// the super route holds: the ends are kept, a blocked goal not repaired.
+    #[test]
+    fn has_path_search_0x0073d6e0_the_active_byte_alone_is_a_search_under_way() {
+        let (blocked, a, b, mut search) = strip_search(2);
+        let s = search.as_mut().expect("the search");
+        assert!(
+            s.driver.active && !s.found(),
+            "the first level's plan sets the active byte"
+        );
+        s.driver.supers.clear();
+        assert!(!blocked.ends_need_rays(&search, a, b, Mover::default()));
+    }
+
+    /// `MovementPath::HasPathSearch` (0x0073D6E0): the active byte clear, a super route of any item (0x0073D6FC) is a
+    /// search under way: after the second level's A* alone, the ends are kept.
+    #[test]
+    fn has_path_search_0x0073d6e0_a_super_route_alone_is_a_search_under_way() {
+        let (blocked, a, b, search) = strip_search(1);
+        let s = search.as_ref().expect("the search");
+        assert!(
+            !s.driver.active && !s.driver.supers.is_empty(),
+            "the second level's route alone"
+        );
+        assert!(!blocked.ends_need_rays(&search, a, b, Mover::default()));
+    }
+
+    /// `MovementPath::HasPathSearch` (0x0073D6E0): the active byte clear and the super route empty (0x0073D6F2,
+    /// 0x0073D6FC) is no search under way, a record or not: the ends are settled afresh.
+    #[test]
+    fn has_path_search_0x0073d6e0_no_active_byte_and_no_super_route_is_no_search_under_way() {
+        let (blocked, a, b, mut search) = strip_search(1);
+        let s = search.as_mut().expect("the search");
+        assert!(!s.driver.active);
+        s.driver.supers.clear();
+        assert!(blocked.ends_need_rays(&search, a, b, Mover::default()));
+    }
+
+    /// RequestPath (0x0073EA80) keeps the ends of a search under way (0x0073D6E0 answering 1 skips the settling at
+    /// 0x0073EB91): a later call from elsewhere, toward elsewhere, walks the first call's ends.
+    #[test]
+    fn request_path_0x0073ea80_keeps_the_ends_of_a_search_under_way() {
+        let (_, _, _, mut search) = strip_search(1);
+        let first = search.as_ref().map(|s| (s.start, s.goal)).expect("the search");
+        let g = strip(8);
+        let (c, d) = (g.centre(2, 3).xy(), g.centre(2, 8 * 8 - 5).xy());
+        g.request(
+            &mut search,
+            c,
+            d,
+            Mover::default(),
+            Some(0),
+            &|_| false,
+            None,
+            None,
+            &mut Randoms::default(),
+        );
+        let s = search.as_ref().expect("the search");
+        assert_ne!(first, (c, d));
+        assert_eq!((s.start, s.goal), first);
+    }
+
     #[test]
     fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
         let (start, goal) = ((1, 1), (1, 8 * 8 - 3));
