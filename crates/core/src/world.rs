@@ -4400,6 +4400,126 @@ mod id_pool_tests {
 mod tests {
     use super::*;
 
+    /// `CCParty::CCParty` 0x0063A8A6: a new party runs (+0x4A8 = 1).
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_runs() {
+        let mut w = World::default();
+        w.party_state.run = false;
+        w.create_party();
+        assert!(w.party_state.run);
+    }
+
+    /// 0x0063A8AD: a new party's pack-full flag (+0x4A9) is clear.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_is_not_full() {
+        let mut w = World::default();
+        w.party_state.inventory_full = true;
+        w.create_party();
+        assert!(!w.party_state.inventory_full);
+    }
+
+    /// 0x0063A464-0x0063A4C9: AutoLevelDefault, QuickbarLocked and HoldPositions false, QuickbarExpandValue 0.0.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_settings_are_off() {
+        let mut w = World::default();
+        let p = &mut w.party_state;
+        p.auto_level_default = true;
+        p.quickbar_locked = true;
+        p.hold = true;
+        p.quickbar_expand = 5.0;
+        w.create_party();
+        let p = &w.party_state;
+        assert!(!p.auto_level_default);
+        assert!(!p.quickbar_locked);
+        assert!(!p.hold);
+        assert_eq!(p.quickbar_expand, 0.0);
+    }
+
+    /// 0x0063A902-0x0063A90A: a new party's leader (+0x1E8) is -1.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_has_no_leader() {
+        let mut w = World::default();
+        w.party_state.leader = w.hero();
+        w.create_party();
+        assert_eq!(w.party_state.leader, OBJECT_INVALID);
+    }
+
+    /// 0x0063A5F2-0x0063A717: a new party's selection, active list, pool and non-party followers are empty.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_lists_are_empty() {
+        let mut w = World::default();
+        let p = &mut w.party_state;
+        p.selection = vec![7];
+        p.joined = vec![7];
+        p.pooled = vec![7];
+        p.non_party = vec![8];
+        w.create_party();
+        let p = &w.party_state;
+        assert!(p.selection.is_empty());
+        assert!(p.joined.is_empty());
+        assert!(p.pooled.is_empty());
+        assert!(p.non_party.is_empty());
+    }
+
+    /// 0x0063A87E-0x0063A89E: a new party's first, last and dog names are empty.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_names_are_empty() {
+        let mut w = World::default();
+        let n = &mut w.party_state.names;
+        n.first = "A".into();
+        n.last = "B".into();
+        n.dog = "C".into();
+        w.create_party();
+        assert_eq!(w.party_state.names, crate::PartyNames::default());
+        assert!(w.party_state.names.first.is_empty() && w.party_state.names.dog.is_empty());
+    }
+
+    /// 0x0063A904: the party's group id (+0x1E4) is 0, which a creature joining the active party of a new party takes.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_group_is_0() {
+        assert_eq!(crate::party::PARTY_GROUP, 0);
+        let mut w = World::default();
+        w.create_party();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("group", 3);
+        crate::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        assert_eq!(crate::combat::perception::group(&w, c), 0);
+    }
+
+    /// 0x0063A877 and 0x0063A6CC: the follow's sides are not swapped (+0x450 = 1) and its flip clock (+0x228) is 0.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_follow_is_not_swapped() {
+        let mut w = World::default();
+        w.party_state.follow.swapped = true;
+        w.party_state.follow.since_flip = 3.0;
+        w.create_party();
+        assert!(!w.party_state.follow.swapped);
+        assert_eq!(w.party_state.follow.since_flip, 0.0);
+    }
+
+    /// 0x0063A995: a new party's Inventory is new: an empty purse, an empty backpack and no recipes.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_inventory_is_empty() {
+        let mut w = World::default();
+        let old = w.party();
+        w.set_money(old, 40);
+        w.recipes.push(9);
+        w.create_party();
+        let party = w.party();
+        assert_eq!(w.money(party), 0);
+        assert!(w.get(party).unwrap().inventory.is_empty());
+        assert!(w.recipes.is_empty());
+    }
+
+    /// 0x0063A841-0x0063A869: a new party's PartyStoredItem map (+0x434) is empty.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_party_has_no_stored_items() {
+        let mut w = World::default();
+        w.party_state.stored_items.insert(5, Default::default());
+        w.create_party();
+        assert!(w.party_state.stored_items.is_empty());
+    }
+
     /// `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with the world timer's frame delta only when it
     /// is above 0 (`FCOM` against 0, `TEST AH, 0x41` / `JNZ` at 0x0064A4D2-0x0064A4DB): the delta itself is handed on, and a
     /// delta of 0, a negative one or a NaN gives no update.

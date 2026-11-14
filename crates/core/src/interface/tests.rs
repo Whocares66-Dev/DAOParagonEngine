@@ -3006,6 +3006,79 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
     assert!(world.interface.target_request.is_none());
 }
 
+/// A party's max level as `CCParty::CCParty` (0x0063B76E-0x0063B801) works it out and GetMaxLevel answers it: the rows of the
+/// experience table (0xA4) are walked from index 0 while each XP cell is read and at most the properties table's (0x62)
+/// row 19 Max; the last index passed is the answer. `xp` gives each row's XP (none: the cell unread), `cap` the Max cell.
+fn max_level(xp: &'static [Option<i32>], cap: Option<f32>) -> Vec<Value> {
+    struct Tables {
+        xp: &'static [Option<i32>],
+        cap: Option<f32>,
+    }
+    impl crate::world::game::Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != 0xA4 || column != "XP" {
+                return None;
+            }
+            // Row ids are the indices plus 10, so an index is not taken for an id.
+            self.xp.get(usize::try_from(row - 10).ok()?).copied().flatten()
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == 0x62 && column == "Max" && row == 19)
+                .then_some(self.cap)
+                .flatten()
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == 0xA4).then_some(self.xp.len() as i32)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == 0xA4 && (0..self.xp.len() as i32).contains(&index)).then_some(index + 10)
+        }
+    }
+    let tables = Tables { xp, cap };
+    let mut world = World::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(&tables);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Action {
+                command: GET_MAX_LEVEL,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// 0x0063B7C3-0x0063B801: the last row index whose XP is at most the cap; the walk stops at the first row above it (`JG`
+/// at 0x0063B7F2) or whose cell is unread (`JZ` at 0x0063B7DD), so a later row under the cap is not reached.
+#[test]
+fn ccparty_0x0063a3c0_max_level_is_the_last_row_index_under_the_cap() {
+    assert_eq!(
+        max_level(&[Some(0), Some(100), Some(300), Some(400)], Some(300.0)),
+        [Value::Int(2)]
+    );
+    assert_eq!(
+        max_level(&[Some(0), Some(100), Some(500), Some(200)], Some(300.0)),
+        [Value::Int(1)]
+    );
+    assert_eq!(max_level(&[Some(0), None, Some(200)], Some(300.0)), [Value::Int(0)]);
+}
+
+/// The max level stays the constructor's 0 (+0xC4 at 0x0063A4D8) where the Max cell is unread (`JZ` at 0x0063B7AD) or the
+/// first row is already above the cap.
+#[test]
+fn ccparty_0x0063a3c0_max_level_is_0_without_a_cap_or_a_row_under_it() {
+    assert_eq!(max_level(&[Some(0), Some(100)], None), [Value::Int(0)]);
+    assert_eq!(max_level(&[Some(500), Some(600)], Some(300.0)), [Value::Int(0)]);
+}
+
 /// An achievement unlocks when its count reaches the threshold the table gives, once, and its count stops there
 /// (`ForScript_IncrementAchievementCountByID` 0x0047EB30); an id the table has no row for does nothing.
 #[test]

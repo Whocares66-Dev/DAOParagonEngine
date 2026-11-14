@@ -316,6 +316,8 @@ pub struct Tree {
     /// The world has no party (`CClientExoApp::GetParty` 0x005D57C0 null): `ExpandDesignerTag` (0x0051D620) then gives
     /// every tag back as it is (0x0051D667).
     pub partyless: bool,
+    /// The party object whose alerts [`Tree::alerts`] are (`World::party`), as [`Tree::set_party`] last saw it.
+    pub party: u32,
     /// The area's name, for the minimap.
     pub area: String,
     pub slots: Vec<Slot>,
@@ -413,6 +415,16 @@ pub enum HudCall {
 }
 
 impl Tree {
+    /// The world's party object as the tree reads it. A party other than the one the alerts belong to is a new one, made
+    /// by `CCParty::CCParty` (0x0063A3C0), whose alert container is built empty (`Notifications::Notifications`
+    /// 0x00629520, the CALL at 0x0063A81E on +0x330): no alert, no uber alert, no level-up mark and nothing notified.
+    pub fn set_party(&mut self, party: u32) {
+        if self.party != party {
+            self.party = party;
+            self.alerts = Default::default();
+        }
+    }
+
     /// A tactics row's `ItemName` (or `ItemIcon`) as the refresh last set it ([`Tree::tactic_items`]): blank but for a Use
     /// Item row with an item's resref.
     fn tactic_item(&self, e: &crate::Tactic, name: bool) -> String {
@@ -1669,6 +1681,24 @@ mod tests {
     #[test]
     fn the_version_string_is_the_build_number_after_a_v() {
         assert_eq!(Tree::default().get("Client.VersionString").as_deref(), Some("v13263"));
+    }
+
+    /// `CCParty::CCParty` 0x0063A3C0 builds a new party's alert container empty (`Notifications::Notifications` 0x00629520 at
+    /// 0x0063A81E): the old party's alerts, uber alerts and level-up marks are not the new one's. The same party keeps them.
+    #[test]
+    fn ccparty_0x0063a3c0_a_new_partys_alerts_are_empty() {
+        use super::super::panels::approval::AlertView;
+        let mut tree = Tree::default();
+        tree.set_party(5);
+        tree.alerts.list.push(AlertView::default());
+        tree.alerts.uber.push_back(AlertView::default());
+        tree.alerts.level_up.push(9);
+        tree.set_party(5);
+        assert_eq!(tree.alerts.list.len(), 1, "the same party keeps its alerts");
+        tree.set_party(6);
+        assert!(tree.alerts.list.is_empty());
+        assert!(tree.alerts.uber.is_empty());
+        assert!(tree.alerts.level_up.is_empty());
     }
 
     /// `CCParty::OnSelectionChanged` 0x00637220 ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A)

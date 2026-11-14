@@ -471,14 +471,22 @@ impl Functions<'_> {
             // GetMaxLevel (0x00662F00, inventory.md): the last row index of the experience table
             // (164) whose XP is at most properties.gda's (98) Max for experience (row 19), as the
             // party's constructor works it out; the interface's 25 with no tables at hand.
-            let level = self.data.and_then(|d| {
-                let cap = d.m2da_float(98, "Max", 19, "")?;
-                let rows = d.m2da_rows(164, "")?;
-                (0..rows).rev().find(|&i| {
-                    d.m2da_row_id(164, i, "")
-                        .and_then(|id| d.m2da_int(164, "XP", id, ""))
-                        .is_some_and(|xp| xp as f32 <= cap)
-                })
+            // As `CCParty::CCParty` (0x0063B76E-0x0063B801) stores it at +0xC4: 0 unless both tables are found and the
+            // Max cell read (0x0063B78D-0x0063B7AD); then the rows from index 0, each passed while its XP cell is read
+            // (0x0063B7DD) and at most the cap truncated (`_ftol2_sse`, `JG` at 0x0063B7F2), the last passed kept.
+            let level = self.data.map(|d| {
+                let (Some(cap), Some(rows)) = (d.m2da_float(98, "Max", 19, ""), d.m2da_rows(164, "")) else {
+                    return 0;
+                };
+                let cap = cap as i32;
+                let mut level = 0;
+                for i in 0..rows {
+                    match d.m2da_row_id(164, i, "").and_then(|id| d.m2da_int(164, "XP", id, "")) {
+                        Some(xp) if xp <= cap => level = i,
+                        _ => break,
+                    }
+                }
+                level
             });
             m.push(Value::Int(level.unwrap_or(self.world.interface.max_level)));
             return Ok(());

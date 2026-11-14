@@ -1044,6 +1044,7 @@ fn refresh_tree(
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
     tree.partyless = w.get(w.party()).is_none();
+    tree.set_party(w.party());
     if tree.names != w.party_state.names {
         tree.names.clone_from(&w.party_state.names);
     }
