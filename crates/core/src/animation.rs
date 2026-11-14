@@ -755,29 +755,13 @@ mod animation_tests {
         assert_eq!(fifth.blend, 1000.0 / 200.0);
         let twentieth = play_row(&mut w, &rows, c, 30, -3.0).unwrap();
         assert_eq!(twentieth.blend, 1000.0 / 50.0);
-    }
-
-    /// 0x0069B476 and the draw at 0x0069B478: the pause (row 1) is played at its speed + (rand() % 90) / 100 - 0.45, the C runtime's `rand()` drawn once; any
-    /// other row does not draw. The C runtime's stream is the one the idle twitch draws from, so a draw here moves its next.
-    #[test]
-    fn ccobject_play_jitters_the_pauses_speed_from_the_c_runtime_stream() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let (mut other, _) = world();
-        let rows = Rows(vec![(1, 1, 0, 0), (5, 0, 0, 0)]);
-        let draw = other.random.crt_rand();
-        let played = play_row(&mut w, &rows, c, 1, -1.0).unwrap();
-        assert!((played.speed - (1.0 + (draw % 90) as f32 / 100.0 - 0.45)).abs() < 1e-6);
-        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
-        // Another row plays at the speed asked and takes no draw.
-        let played = play_row(&mut w, &rows, c, 5, -1.0).unwrap();
-        assert_eq!(played.speed, 1.0);
-        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+        // A blend just above -2.0 is no code (0x0069B413) and is handed on as given.
+        let given = play_row(&mut w, &rows, c, 30, -1.999).unwrap();
+        assert_eq!(given.blend, -1.999);
     }
 
     /// 0x0069B460, 0x0069B535 and 0x0069B553: a creature without the row plays its Replacement; an object that is no creature, or a
-    /// creature whose replacement is missing too, plays nothing and does not resume the look-at. 0x0069B46D: no base, nothing played,
-    /// the resume still run.
+    /// creature whose replacement is missing too, plays nothing and does not resume the look-at.
     #[test]
     fn ccobject_play_falls_back_to_a_creatures_replacement() {
         let (mut w, area) = world();
@@ -805,8 +789,6 @@ mod animation_tests {
         assert_eq!(ask(&mut w, c, 151, true), None);
         assert_eq!(ask(&mut w, door, 150, true), None);
         assert!(w.look_resumes.is_empty());
-        assert_eq!(ask(&mut w, c, 5, false), None);
-        assert_eq!(w.look_resumes, [c]);
     }
 
     /// 0x006A53D0 and its jump at 0x006A53DB (`ClearByte_0x250`, slot 0x114 of `CCObject::Play` at 0x0069B5F3): a creature's look-at

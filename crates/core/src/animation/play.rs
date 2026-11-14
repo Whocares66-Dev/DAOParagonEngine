@@ -9,6 +9,12 @@ use crate::world::{ObjectType, World};
 /// The pause row, whose speed `Play` moves by `(rand() % 90) / 100 - 0.45` (0x0069B476).
 const PAUSE: i32 = 1;
 
+/// The draws a pause's speed move is taken from, `rand() % 90`: the 0x5A of `CCObject::Play` at 0x0069B47E.
+const PAUSE_SPEED_DRAWS: u32 = 90;
+
+/// What the pause's speed move is lowered by, so it spans -0.45 to 0.44: the double 0.45 at 0x00B0F120 (0x0069B493).
+const PAUSE_SPEED_OFFSET: f64 = 0.45;
+
 /// A row whose Type has bit 2 (`GdaTables::AnimTypeHasFlag(row, 2)`, the look rows lookcenter, lookup and the like).
 pub fn is_request_row(data: &dyn Data, row: i32) -> bool {
     // `AnimTypeHasFlag(row, 2)`: the mask is pushed in `CCObject::Play` 0x0069B3D0.
@@ -170,8 +176,10 @@ pub fn play(
         if animation.base {
             let mut speed = speed;
             if row == PAUSE {
-                // The draw at 0x0069B478; the modulus is the 0x5A of `CCObject::Play` 0x0069B3D0, then the double 0x00AED110 (100.0) and 0x00B0F120 (0.45).
-                speed += (world.random.crt_rand() % 90) as f32 / 100.0 - 0.45;
+                // The draw at 0x0069B478, over 100.0 (the double 0x00AED110) as a share: the move is made in doubles and
+                // stored as a float (0x0069B499) before the speed is added to it.
+                let share = f64::from(world.random.crt_rand() % PAUSE_SPEED_DRAWS) / 100.0;
+                speed += (share - PAUSE_SPEED_OFFSET) as f32;
             }
             played = Some(Played { row, speed, blend });
         }
@@ -193,6 +201,100 @@ pub fn play(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+
+    /// anim_base's columns a play reads, by row: Type and Replacement.
+    struct Rows(Vec<(i32, i32, i32)>);
+
+    impl Data for Rows {
+        fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            let r = self.0.iter().find(|r| r.0 == row)?;
+            match column {
+                "Type" => Some(r.1),
+                "Replacement" => Some(r.2),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A play of `row` at speed 1.0 on an object with a base that has the rows `has` answers, its step a second.
+    fn play_on(
+        w: &mut World,
+        rows: &Rows,
+        object: u32,
+        row: i32,
+        blend: f32,
+        has: &dyn Fn(i32) -> bool,
+    ) -> Option<Played> {
+        play(
+            w,
+            rows,
+            object,
+            row,
+            1.0,
+            blend,
+            &Animation {
+                base: true,
+                has,
+                step_ms: &|_| 1000,
+            },
+        )
+    }
+
+    /// 0x0069B478-0x0069B4A8: the pause row's speed is moved by `(rand() % 90) / 100.0 - 0.45` worked in doubles and stored
+    /// as a float (0x0069B499) before the speed is added, one draw of the C runtime's stream a play; another row draws none.
+    #[test]
+    fn ccobject_play_moves_the_pauses_speed_by_one_draw_in_doubles() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let (mut other, _) = world();
+        let rows = Rows(vec![(PAUSE, 1, 0), (5, 0, 0)]);
+        for _ in 0..200 {
+            let draw = other.random.crt_rand();
+            let moved = (f64::from(draw % PAUSE_SPEED_DRAWS) / 100.0 - PAUSE_SPEED_OFFSET) as f32;
+            let played = play_on(&mut w, &rows, c, PAUSE, -1.0, &|r| r < 100).unwrap();
+            assert_eq!(played.speed, 1.0 + moved);
+        }
+        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+        let played = play_on(&mut w, &rows, c, 5, -1.0, &|r| r < 100).unwrap();
+        assert_eq!(played.speed, 1.0);
+        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+    }
+
+    /// 0x0069B53B-0x0069B5B5: a creature lacking the row plays the Replacement of the row masked to 16 bits, at the speed given
+    /// and with no pause draw even where the replacement is the pause row; the look-at is resumed after it (0x0069B5F3).
+    #[test]
+    fn ccobject_play_plays_the_replacement_of_the_masked_row() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let (mut other, _) = world();
+        let rows = Rows(vec![(150, 0, 60), (151, 0, PAUSE), (0x1_0000 + 150, 0, 70)]);
+        let has = |r: i32| r < 100;
+        let played = play_on(&mut w, &rows, c, 0x1_0000 + 150, -1.0, &has).unwrap();
+        assert_eq!((played.row, played.speed), (60, 1.0));
+        assert_eq!(w.look_resumes, [c]);
+        let played = play_on(&mut w, &rows, c, 151, -1.0, &has).unwrap();
+        assert_eq!((played.row, played.speed), (PAUSE, 1.0));
+        assert_eq!(w.random.crt_rand(), other.random.crt_rand());
+    }
+
+    /// 0x0069B553: the replacement is taken once; where the creature lacks it too, nothing is played and the look-at is not
+    /// resumed, though the replacement has a replacement the creature has.
+    #[test]
+    fn ccobject_play_takes_the_replacement_once() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let rows = Rows(vec![(150, 0, 160), (160, 0, 60)]);
+        assert_eq!(play_on(&mut w, &rows, c, 150, -1.0, &|r| r < 100), None);
+        assert!(w.look_resumes.is_empty());
+    }
 
     /// `QueueAnimationRequest` (0x0069A6E0) pushes onto the end of the held queue (+0x178, 0x0069A734); the once-queue
     /// (+0x168) is left as it was.
