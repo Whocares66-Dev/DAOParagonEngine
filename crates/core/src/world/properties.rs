@@ -2598,6 +2598,74 @@ mod tests {
         assert!(w.is_dead(c));
     }
 
+    /// A world with properties.gda's rows() read, and a creature in it whose Health's total is 50 (CON 10, base 50).
+    fn is_dead_world() -> (World, u32) {
+        let mut w = World {
+            property_rows: Some(Arc::new(rows())),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        set(&rows(), o, 6, BASE, 10.0);
+        set(&rows(), o, crate::combat::HEALTH, BASE, 50.0);
+        (w, c)
+    }
+
+    /// `CCObject::ForScript_IsDead` (0x00695300): a creature's slot +0x120 is its health current as an int, truncated, and
+    /// dead is that int at or below 0 (SETLE at 0x0069530E): any current under 1 is dead.
+    #[test]
+    fn for_script_is_dead_0x00695300_of_a_creature_truncates_its_health() {
+        let (mut w, c) = is_dead_world();
+        for current in [0.0, 0.4, 0.99] {
+            set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, CURRENT, current);
+            assert!(w.is_dead(c), "current {current}");
+        }
+    }
+
+    /// `CCObject::ForScript_IsDead` (0x00695300): the test is the int at or below 0, so a health current of exactly 1 (or
+    /// more) is alive.
+    #[test]
+    fn for_script_is_dead_0x00695300_of_a_creature_at_one_health_is_alive() {
+        let (mut w, c) = is_dead_world();
+        for current in [1.0, 1.5, 50.0] {
+            set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, CURRENT, current);
+            assert!(!w.is_dead(c), "current {current}");
+        }
+    }
+
+    /// `CCObject::ForScript_IsDead` (0x00695300) on a placeable: its slot +0x120 is `CCPlaceable::GetHealth` (0x00750F50, the
+    /// health at +0x66C), so one with no health set (0) or a negative one is dead and one with health above 0 is not.
+    #[test]
+    fn for_script_is_dead_0x00695300_of_a_placeable_reads_its_health() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        assert!(w.is_dead(p));
+        for (health, dead) in [(1, false), (0, true), (-3, true), (20, false)] {
+            w.get_mut(p).unwrap().state.insert("health", health);
+            assert_eq!(w.is_dead(p), dead, "health {health}");
+        }
+    }
+
+    /// `CCObject::ForScript_IsDead` (0x00695300) on a waypoint: its slot +0x120 answers 1, so it is never dead.
+    #[test]
+    fn for_script_is_dead_0x00695300_of_a_waypoint_is_never_dead() {
+        let mut w = World::default();
+        let wp = w.add(ObjectType::Waypoint, "w", "w", 0, Vec3::ZERO);
+        assert!(!w.is_dead(wp));
+    }
+
+    /// `CCObject::ForScript_IsDead` (0x00695300) on any other object: the plain CCObject's slot +0x120 is
+    /// `Stub::ReturnMinusOne` (0x004E13D0), -1, so an item or a trigger reads dead.
+    #[test]
+    fn for_script_is_dead_0x00695300_of_an_object_with_no_health_is_dead() {
+        let mut w = World::default();
+        for kind in [ObjectType::Item, ObjectType::Trigger] {
+            let o = w.add(kind, "o", "o", 0, Vec3::ZERO);
+            assert_eq!(w.health_of(o), -1);
+            assert!(w.is_dead(o));
+        }
+    }
+
     /// `CreatureProperties::Load` (0x00795E30) restores a heroic element into the creature's second vector by its index
     /// (0x00795F85) and skips an index past it (0x00795F35); a save writes them back from there.
     #[test]
