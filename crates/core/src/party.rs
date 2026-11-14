@@ -757,7 +757,19 @@ fn objects_of_area(world: &World, area: u32) -> Vec<u32> {
 /// controlled creature leaves the area.
 pub(crate) fn set_current(world: &mut World, area: u32) {
     for o in objects_of_area(world, area) {
-        update_ai_level(world, o);
+        request_ai_level_update(world, o); // slot 0xA4
+    }
+}
+
+/// `CCObject::RequestAILevelUpdate` (0x00695170, slot 0xA4, its argument dropped): the object's own `UpdateAILevel`, slot
+/// 0x154 (`CALL EDX` at 0x00695178): a creature's `CCCreature::UpdateAILevel` 0x006A53E0 ([`update_ai_level`]), a
+/// placeable's `CCPlaceable::UpdateAILevel` 0x0074D840 ([`crate::world::objects::placeables::update_ai_level`]); any other
+/// class's slot is `Stub::NoOp` (0x005BDCF0), so nothing.
+pub(crate) fn request_ai_level_update(world: &mut World, o: u32) {
+    match world.get(o).map(|c| c.kind) {
+        Some(ObjectType::Creature) => update_ai_level(world, o),
+        Some(ObjectType::Placeable) => crate::world::objects::placeables::update_ai_level(world, o),
+        _ => {}
     }
 }
 
@@ -4180,6 +4192,84 @@ mod tests {
         w.get_mut(plate).unwrap().area = here;
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
+    }
+
+    /// `CCObject::RequestAILevelUpdate` (0x00695170) on a creature runs its slot 0x154 (`CALL EDX` at 0x00695178),
+    /// `CCCreature::UpdateAILevel` 0x006A53E0: a creature of the controlled creature's area, no band, takes level 1.
+    #[test]
+    fn request_ai_level_update_0x00695170_a_creature_takes_its_chosen_level() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("ai_level", 3);
+        request_ai_level_update(&mut w, c);
+        assert_eq!(ai_level(&w, c), 1);
+        assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
+    }
+
+    /// `CCObject::RequestAILevelUpdate` (0x00695170) on a placeable runs `CCPlaceable::UpdateAILevel` 0x0074D840: 1 in the
+    /// controlled creature's area, 0 in another, a script's lock (+0x2B4) kept.
+    #[test]
+    fn request_ai_level_update_0x00695170_a_placeable_takes_1_here_and_0_elsewhere() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("health", 1);
+        w.get_mut(p).unwrap().state.insert("ai_level", 0);
+        request_ai_level_update(&mut w, p);
+        assert_eq!(held_ai_level(&w, p), 1);
+        w.get_mut(p).unwrap().area = OTHER_AREA;
+        request_ai_level_update(&mut w, p);
+        assert_eq!(held_ai_level(&w, p), 0);
+        w.get_mut(p).unwrap().state.insert(AI_LOCK, 1);
+        w.get_mut(p).unwrap().area = here;
+        request_ai_level_update(&mut w, p);
+        assert_eq!(held_ai_level(&w, p), 0, "the lock holds");
+    }
+
+    /// `CCObject::RequestAILevelUpdate` (0x00695170) on any other object: its slot 0x154 is `Stub::NoOp` (0x005BDCF0),
+    /// so a trigger keeps its level and no list changes.
+    #[test]
+    fn request_ai_level_update_0x00695170_another_object_changes_nothing() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let t = w.add(ObjectType::Trigger, "t", "", here, Vec3::ZERO);
+        w.get_mut(t).unwrap().state.insert("ai_level", 2);
+        let before = all_lists(&w);
+        request_ai_level_update(&mut w, t);
+        assert_eq!(held_ai_level(&w, t), 2);
+        assert_eq!(all_lists(&w), before);
+    }
+
+    /// `CCArea::SetCurrent` (0x006880E0) asks each object of the area through slot 0xA4 (`RequestAILevelUpdate`
+    /// 0x00695170): the area's placeable has its level chosen again as well as its creature.
+    #[test]
+    fn set_current_0x006880e0_updates_the_areas_placeables_too() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("health", 1);
+        w.get_mut(p).unwrap().state.insert("ai_level", 0);
+        w.get_mut(c).unwrap().state.insert("ai_level", 3);
+        set_current(&mut w, here);
+        assert_eq!(held_ai_level(&w, p), 1);
+        assert_eq!(ai_level(&w, c), 1);
+    }
+
+    /// `CCObject::RequestAILevelUpdate` (0x00695170) reads nothing of its argument (`RET 0x4`), so `CCArea::SetCurrent`
+    /// (0x006880E0) does the same for the new area's `true` and the old one's `false`: asking an area again changes nothing.
+    #[test]
+    fn request_ai_level_update_0x00695170_the_flag_makes_no_difference() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("health", 1);
+        set_current(&mut w, here);
+        let once = (held_ai_level(&w, p), ai_level(&w, c), all_lists(&w));
+        set_current(&mut w, here);
+        assert_eq!((held_ai_level(&w, p), ai_level(&w, c), all_lists(&w)), once);
     }
 
     /// A script's pin (`SetAILevel`, 0x00659E40) holds the first level set until a -1: a second pin is ignored, a level
