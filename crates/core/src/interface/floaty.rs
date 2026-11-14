@@ -3134,6 +3134,26 @@ mod tests {
         (h, ids)
     }
 
+    /// `CCParty::Remove` (0x006377E0) destroys the removed member's offscreen-indicator floaty (`RemoveFloaty` 0x0069E4C0 at
+    /// 0x0063793D); the members left keep theirs.
+    #[test]
+    fn remove_0x006377e0_takes_the_members_arrow_away() {
+        let (mut h, ids) = host(2);
+        let (a, b) = (ids[0], ids[1]);
+        for o in [a, b] {
+            crate::party::set_follower_state(&mut h.w, o, crate::party::ACTIVE);
+        }
+        h.members = crate::party::members(&h.w);
+        let mut layer = FloatyLayer::default();
+        layer.markers(&h, false, None, &Choices::default());
+        assert!(layer.find(a, Kind::Offscreen).is_some());
+        crate::party::set_follower_state(&mut h.w, a, crate::party::AVAILABLE);
+        h.members = crate::party::members(&h.w);
+        layer.markers(&h, false, None, &Choices::default());
+        assert!(layer.find(a, Kind::Offscreen).is_none());
+        assert!(layer.find(b, Kind::Offscreen).is_some());
+    }
+
     /// `CCPlaceable::IsWithinCameraRange` (0x0074CA20)'s last test: outside a level of rooms true (0x0074CA48); in one,
     /// false with no party, else whether the placeable's room is one a member stands in (`IsObjectInMemberRoom` 0x00637460).
     #[test]

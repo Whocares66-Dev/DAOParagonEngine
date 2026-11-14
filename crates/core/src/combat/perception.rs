@@ -2501,6 +2501,19 @@ mod tests {
         assert_eq!(survival(&w).rank, 3);
     }
 
+    /// `CCParty::Remove` (0x006377E0) works the tracking out again once the member is out (0x00637990): the best rank
+    /// falls back to the members left.
+    #[test]
+    fn remove_0x006377e0_works_the_tracking_out_again_without_the_member() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
+        let m = member(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
+        refresh_survival(&mut w, Some(&Tables));
+        assert_eq!(survival(&w).rank, 3);
+        crate::party::set_follower_state(&mut w, m, crate::party::AVAILABLE);
+        assert_eq!(survival(&w).rank, 1);
+    }
+
     /// A dead member (slot 0x1D0, 0x00631FBE) adds neither its rank, its level nor its Sense Darkspawn.
     #[test]
     fn a_dead_member_adds_nothing() {

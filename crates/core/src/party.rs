@@ -2914,6 +2914,135 @@ mod tests {
         (w, hero, f)
     }
 
+    /// A world whose active party is the hero, `a` and `b` in that order, the two in the hero's area and alive; the
+    /// hero controlled.
+    fn hero_a_b() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
+        for o in [a, b] {
+            w.set_dead_for_test(o, false);
+            set_follower_state(&mut w, o, ACTIVE);
+        }
+        assert_eq!(members(&w), [hero, a, b]);
+        assert_eq!(controlled(&w), hero);
+        (w, hero, a, b)
+    }
+
+    /// `CCParty::Remove` 0x006377E0 on a creature not in the active list does nothing and answers true (`006377f8 JZ
+    /// 0x0063799f`, EAX = 1): SetFollowerState's AVAILABLE then puts it in the pool, with no level-up mark cleared and
+    /// the party and the selection as they were.
+    #[test]
+    fn remove_0x006377e0_a_non_member_goes_through_untouched() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        w.interface.level_up_notices.clear();
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert!(in_pool(&w, f));
+        assert_eq!(follower_state(&w, f), AVAILABLE);
+        assert_eq!(members(&w), [hero]);
+        assert_eq!(selection(&w), [hero]);
+        assert!(w.interface.level_up_notices.is_empty());
+    }
+
+    /// 0x00637805-0x0063781D: unforced, the active party's sole member is refused (`CMP EAX,0x1 / JA`, else `XOR EAX,EAX`)
+    /// before anything is touched: it stays the only member with its state, selected, filed as a member, its level-up
+    /// mark left.
+    #[test]
+    fn remove_0x006377e0_refuses_the_sole_member_before_touching_anything() {
+        let (mut w, _, f) = sole_follower();
+        assert_eq!(selection(&w), [f]);
+        w.interface.level_up_notices.clear();
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert_eq!(members(&w), [f]);
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        assert_eq!(selection(&w), [f]);
+        assert_eq!(w.get(f).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert!(w.interface.level_up_notices.is_empty());
+    }
+
+    /// `VectorRemoveValue` (0x00637828) takes the one id out of the active list; the others keep their order.
+    #[test]
+    fn remove_0x006377e0_takes_the_member_out_and_keeps_the_rest_in_order() {
+        let (mut w, hero, a, b) = hero_a_b();
+        set_follower_state(&mut w, a, UNAVAILABLE);
+        assert!(!in_party(&w, a));
+        assert_eq!(members(&w), [hero, b]);
+    }
+
+    /// `Notifications::SetLevelUp(id, 0)` (0x0063783A): the removed member's level-up mark is cleared, once.
+    #[test]
+    fn remove_0x006377e0_clears_the_members_level_up_mark() {
+        let (mut w, _, f) = hero_and_follower();
+        w.interface.level_up_notices.clear();
+        set_follower_state(&mut w, f, UNAVAILABLE);
+        assert_eq!(w.interface.level_up_notices, [(f, false)]);
+    }
+
+    /// 0x00637853-0x00637882: the controlled creature removed, `SetSelection` is given the active list's first after the
+    /// removal (`VectorAt(0)`), which takes control at level 4.
+    #[test]
+    fn remove_0x006377e0_the_controlled_one_leaving_selects_the_first_member() {
+        let (mut w, hero, a, _) = hero_a_b();
+        set_selection(&mut w, a, false);
+        assert_eq!(controlled(&w), a);
+        set_follower_state(&mut w, a, AVAILABLE);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(ai_level(&w, hero), AI_CONTROLLED);
+    }
+
+    /// The first is the active list's as it stands (+0x234), not the hero nor the leader by right: with `b` moved to the
+    /// head (`SetPartyLeader` 0x00636180), the controlled hero leaving gives the selection to `b`.
+    #[test]
+    fn remove_0x006377e0_the_new_selection_is_the_lists_head() {
+        let (mut w, hero, a, b) = hero_a_b();
+        set_leader(&mut w, b);
+        assert_eq!(members(&w), [b, hero, a]);
+        set_follower_state(&mut w, hero, UNAVAILABLE);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// 0x00637972-0x0063798C: a selected creature that is not the controlled one leaves the selection, control staying
+    /// where it was; a selection without it is left whole.
+    #[test]
+    fn remove_0x006377e0_a_selected_member_leaves_the_selection_control_kept() {
+        let (mut w, hero, a, _) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        set_follower_state(&mut w, a, AVAILABLE);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        set_follower_state(&mut w, a, AVAILABLE);
+        assert_eq!(selection(&w), [hero, b]);
+    }
+
+    /// 0x0063790F-0x0063791A: the removed creature's model gets no unavailable levels (`SetUnavailableLevels(0)`) and it is
+    /// filed under the class of those that left (+0x240 = 1).
+    #[test]
+    fn remove_0x006377e0_files_the_creature_as_left_with_no_unavailable_levels() {
+        let (mut w, _, f) = hero_and_follower();
+        w.get_mut(f).unwrap().unavailable_levels = 3;
+        set_follower_state(&mut w, f, SUSPENDED);
+        let c = w.get(f).unwrap();
+        assert_eq!(c.unavailable_levels, 0);
+        assert_eq!(c.lod_class, crate::world::LOD_CLASS_LEFT);
+    }
+
+    /// Slot +0x154 on the creature (0x006378FA) is `UpdateAILevel`: out of the active list, a living creature of the
+    /// controlled one's area drops from a member's 3 to the area's base of 1 (no band set).
+    #[test]
+    fn remove_0x006377e0_chooses_the_creatures_ai_level_again() {
+        let (mut w, _, a, _) = hero_a_b();
+        assert_eq!(ai_level(&w, a), AI_MEMBER);
+        set_follower_state(&mut w, a, AVAILABLE);
+        assert_eq!(ai_level(&w, a), 1);
+    }
+
     /// `CCParty::IsInParty` (0x00631830) is "the active list +0x234 holds the id": a creature given ACTIVE through
     /// SetFollowerState joins it (`CCParty::Add` 0x00637560), so it is in the party.
     #[test]
