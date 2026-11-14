@@ -165,6 +165,11 @@ class Verdicts(Records):
         self.assertEqual((rec["state"], len(prompts)), ("failed", 2))
         discard.assert_called_once()
 
+    def test_an_agents_subject_a_little_over_120_is_kept_not_replaced_by_the_summary(self):
+        line = "Chunk viewer registration ledgered as covered by ChunkOrigin::copy_focus; SetViewer's jump never fires"
+        s = drive.subject({"commit": line, "summary": "Cause: the ledger row said so."}, {"payload": "466"}, drive.kind("issue"))
+        self.assertEqual(s, line + " (#466)")
+
     def test_keep_records_at_once_and_asks_no_one(self):
         rec, _, _, discard, commit, record = self.work([answer("keep", "a vanilla bug kept for parity")])
         self.assertEqual((rec["verdict"], rec["question"]), ("keep", ""))

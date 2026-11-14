@@ -43,7 +43,9 @@ RUNNER_LOG = os.environ.get("DRIVE_RUNNER_LOG") or os.path.join(os.path.dirname(
 CHECK_RUNS = 3  # the batch's checks at most: principle 6, rerun until it compiles clean, three runs in all
 POLL = 120  # seconds between looks at origin/master while gated batches wait for their train
 MASTER_LOOKBACK = 2000  # origin/master's commits searched for a gated item's subject
-SUBJECT = 100  # characters of an agent's commit subject, at most
+# An agent's commit subject, at most: the skill asks for 120, and a line a little over is still the agent's own, far
+# better than the summary's first sentence cut short (#466's 102-character subject became "Cause: the 0x0076FDB8 ...").
+SUBJECT = 160
 # Git's bash by PATH: a bare "bash" makes Windows take its own System32 bash.exe (WSL) first, which cannot read C:/ paths
 # (the first issue run's batch checks all failed on it).
 BASH = shutil.which("bash") or "bash"
