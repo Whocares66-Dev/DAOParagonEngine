@@ -658,14 +658,38 @@ mod tests {
         assert_eq!(DEFAULT_PLAYER, "default_player");
     }
 
-    /// With a record, its field 3 made a `CResRef` and lowered (0x00A2A2B0, 0x00A2A090): lower case, at most 32 characters;
-    /// an empty one stays empty, not default_player.
+    /// With a record, its field 3 (0x0069D97C) made a `CResRef` and lowered (0x00A2A2B0, 0x00A2A090): lower case, at most
+    /// 32 characters (`SetFromWString` 0x00A2A220 copies no more).
     #[test]
     fn create_hero_0x0069d910_takes_the_records_template_lowered() {
         assert_eq!(hero_template(Some("My_Hero")), "my_hero");
         let long = "A".repeat(40);
-        assert_eq!(hero_template(Some(&long)), "a".repeat(32));
+        assert_eq!(hero_template(Some(&long)), "a".repeat(crate::world::pool::RESREF_LEN));
+    }
+
+    /// A record whose field 3 is empty gives an empty template (the resref's bytes all 0, 0x00A2A230): default_player,
+    /// made before the record is read (0x0069D95F), is written over, not kept.
+    #[test]
+    fn create_hero_0x0069d910_an_empty_record_template_stays_empty() {
         assert_eq!(hero_template(Some("")), "");
+        assert_ne!(hero_template(Some("")), DEFAULT_PLAYER);
+    }
+
+    /// A load that works (`LoadCreatureFromTemplate` answers 0, 0x0069DA25 taken) answers the creature the load was given
+    /// (0x0069DA3E), which stays the world's hero with what the load laid on it.
+    #[test]
+    fn create_hero_0x0069d910_answers_the_hero_whose_load_works() {
+        let mut w = World::default();
+        let mut given = None;
+        let made = create_hero(&mut w, |w, h| {
+            given = Some(h);
+            w.get_mut(h).unwrap().script = "laid".into();
+            true
+        });
+        assert_eq!(made, given);
+        let hero = made.unwrap();
+        assert_eq!(w.hero(), hero);
+        assert_eq!(w.get(hero).map(|c| c.script.as_str()), Some("laid"));
     }
 
     /// A new creature (0x0069D9E6), made the world's hero with CharType 1 (0x0069DA05) before its template is loaded
