@@ -828,7 +828,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A50F0,CSSubActionHandler::ApproachGoalMoved,changed,True,True,b5-1114-104351-26000,2.4,4.7
 0x007A51F0,CSSubActionHandler::TurnToward,changed,True,False,b4-1114-105008-26000,5.05,7.7
 0x007A5450,CSSubActionHandler::ChooseAwayGoal,changed,True,False,b4-1114-105008-26000,5.93,8.9
-0x007A59C0,CSSubActionHandler::ApproachTargetValid,changed,True,True,b4-1114-112142-26000,1.26,3.4
 0x007A6CA0,CSSubActionHandler::SetApproachGoal,changed,True,True,b5-1114-104351-26000,2.28,5.1
 0x007A9130,CSSubActionHandler::MoveUpdate,changed,True,False,b4-1114-112142-26000,7.63,13.1
 0x007ABEC0,PartyTacticEntry::Reset,changed,True,True,b3-1112-151136-22880,1.72,3.5

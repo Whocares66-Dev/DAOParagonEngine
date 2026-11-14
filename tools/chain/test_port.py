@@ -105,6 +105,68 @@ class Rules(unittest.TestCase):
         self.assertIs(settled[0]["0x1"], ra["0x1"])
         self.assertEqual(settled[0]["0x2"]["commits"], ["j2"])
 
+    def one_reading(self, x, changed):
+        """compare over an audited function read once: what it decided, and whether the comparator was asked."""
+        ended = threading.Event()
+        ended.set()
+        asked = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, ask=lambda *a, **k: asked.append(1) or ({}, 0, 0, 0, None), code_changed=lambda wt, r: changed):
+            st = {"path": os.path.join(d, "pair-1.json"), "one": ["0x1"], "slots": {"a1": {"results": {"0x1": x}}}, "why": {}}
+            port.compare(["0x1"], 1, "j", st, ended)
+        return st["why"]["0x1"], asked
+
+    def test_an_audited_function_that_changes_only_tests_is_read_once_and_not_judged(self):
+        x = {"commits": ["c1"], "failed": None, "answer": {"verdict": "changed", "summary": "tests"}}
+        w, asked = self.one_reading(x, changed=False)
+        self.assertFalse(w["differs"])
+        self.assertEqual(w["keep"], "A")
+        self.assertEqual(asked, [], "no comparison and no second reading")
+
+    def test_an_audited_function_whose_code_changes_goes_to_the_judge(self):
+        x = {"commits": ["c1"], "failed": None, "answer": {"verdict": "changed", "summary": "ported"}}
+        w, asked = self.one_reading(x, changed=True)
+        self.assertTrue(w["differs"])
+        self.assertIn("changed code", w["why"])
+        self.assertEqual(asked, [])
+
+    def test_an_audited_function_takes_one_agent_and_an_unported_one_two(self):
+        """B's slot reads only the batch's unported functions; a batch of audits takes no second slot."""
+        given = {}
+
+        def agent_batch(addrs, name, model, st):
+            given[name[0]] = list(addrs)
+            st["slots"].setdefault(name, {"head": "h"})
+            return ("w" + name[0], {}, {})
+
+        for audits, want_b in ((["0x1"], ["0x2"]), (["0x1", "0x2"], None)):
+            given.clear()
+            with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                    port, RECORDS=d, agent_batch=agent_batch, compare=lambda *a: None, audited=lambda addrs: audits,
+                    settle=lambda *a: None, onto_master=lambda *a: None, sh=lambda *a, **k: (0, ""), head=lambda wt: "h"):
+                port.run_batch(["0x1", "0x2"], 1, "m", "j", "base")
+            self.assertEqual(given["a"], ["0x1", "0x2"])
+            self.assertEqual(given.get("b"), want_b)
+
+    def test_an_unported_function_still_gets_two_readings_and_the_judge_on_difference(self):
+        answer = {"verdict": "changed", "summary": "ported", "contract": [], "left": []}
+        x = {"commits": ["c1"], "failed": None, "answer": answer}
+        y = {"commits": ["c2"], "failed": None, "answer": answer}
+        ended = threading.Event()
+        ended.set()
+        asked = []
+
+        def ask(*a, **k):
+            asked.append(1)
+            return {"equivalent": False, "keep": "neither", "differences": []}, 0.1, 1, 0.1, "s"
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(port, ask=ask, diff_of=lambda wt, r: "d"),                 mock.patch.object(port.pk, "packet", lambda addr, wt: ""):
+            st = {"path": os.path.join(d, "pair-1.json"), "one": [], "slots": {"a1": {"results": {"0x1": x}}, "b1": {"results": {"0x1": y}}},
+                  "why": {}}
+            port.compare(["0x1"], 1, "j", st, ended)
+        self.assertEqual(asked, [1])
+        self.assertTrue(st["why"]["0x1"]["differs"])
+
     def test_no_agent_is_given_a_build_command(self):
         """Principle 5: the script type-checks once at the item's end; an agent builds nothing while it writes."""
         self.assertFalse([t for t in port.TOOLS if "build.ps1" in t or "cargo" in t])

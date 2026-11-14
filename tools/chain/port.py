@@ -147,6 +147,42 @@ B: {ub}
 """
 
 
+JUDGE_ONE = """One agent audited this function (it is ported already, so it had one reading) and changed its code. Its
+change is below and in the worktree now. Review it against the function's own code, not the agent's word: go through the
+same stages yourself, with its work to draw on, and leave the worktree right: keep what the exe's code bears out, correct
+what it does not, and undo what is not the function's. Where it left something, you rule: port it, or leave it with the
+reason in the fn's doc and the item in `left`. Do not port a case the game cannot reach. A rule that needs no Bevy goes
+into core: the app holds only what needs Bevy.
+
+## The agent's change
+```diff
+{a}
+```
+
+## What it left
+{ua}
+
+## Why the script sent it to you
+{why}
+
+"""
+
+# The ledger's states of a function that has had a look: it is audited with one reading, and the judge reviews only a
+# change to its code (the user, 2026-11-14: in the last run 318 of 888 such functions ended with no code change, each
+# after two readings and a judge). A function not yet ported keeps two independent readings and the judge on difference.
+ONE_READING = ("ported", "cited")
+
+
+def audited(addrs):
+    """Those of `addrs` the ledger has as ported or cited: read once, one reading each."""
+    want = {int(a, 16) for a in addrs}
+    found = set()
+    for r in csv.DictReader(open(os.path.join(REPO, "dev", "exe_ledger.csv"), encoding="utf-8")):
+        if r["state"] in ONE_READING and r["gog"] and int(r["gog"], 16) in want:
+            found.add(int(r["gog"], 16))
+    return sorted(a for a in addrs if int(a, 16) in found)
+
+
 ENVIRONMENT = re.compile(r"failed to run custom build command|linking with `[^`]+` failed")
 
 
@@ -762,6 +798,7 @@ def compare(addrs, k, judge, st, until):
     The comparing agent only reads: it runs in A's worktree with its own environment."""
     wa, wb = SLOTS + "a%d" % k, SLOTS + "b%d" % k
     env = dict(os.environ)
+    one = set(st.get("one") or [])
     while not STOP:
         last = until.is_set()
         ra, rb = (st["slots"].get(n + str(k), {}).get("results", {}) for n in "ab")
@@ -769,11 +806,20 @@ def compare(addrs, k, judge, st, until):
             x, y = ra.get(addr), rb.get(addr)
             seen = st["why"].get(addr)
             failed = [bool(r and r["failed"]) for r in (x, y)]
-            if STOP or not ((x and y) or last) or (seen and seen["commits"] == [(r or {}).get("commits") for r in (x, y)]
-                                                    and seen.get("failed", [False, False]) == failed):
+            ready = x and (y or addr in one)
+            if STOP or not (ready or last) or (seen and seen["commits"] == [(r or {}).get("commits") for r in (x, y)]
+                                               and seen.get("failed", [False, False]) == failed):
                 continue
             w = {"commits": [list((r or {}).get("commits") or []) if r else None for r in (x, y)], "failed": failed}
-            if not x or not y or x["failed"] or y["failed"] or "cannot" in (x["answer"]["verdict"], y["answer"]["verdict"]):
+            if addr in one:  # one reading: the judge only where it failed, could not, or changed code
+                if not x or x["failed"] or x["answer"]["verdict"] == "cannot":
+                    w.update(differs=True, why="the one reading's work fails the check, or it answered cannot: %s" % (
+                        "%s %s" % (x["answer"]["verdict"], x["failed"] or x["answer"]["summary"]) if x else "nothing"))
+                elif code_changed(wa, x):
+                    w.update(differs=True, why="audited with one reading, and it changed code: the judge reviews the change")
+                else:
+                    w.update(differs=False, keep="A", why="audited with one reading; it changed tests only, or nothing")
+            elif not x or not y or x["failed"] or y["failed"] or "cannot" in (x["answer"]["verdict"], y["answer"]["verdict"]):
                 w.update(differs=True, why="an agent's work fails the check, or an agent answered cannot:\nA: %s\nB: %s" % tuple(
                     "%s %s" % (r["answer"]["verdict"], r["failed"] or r["answer"]["summary"]) if r else "nothing" for r in (x, y)))
             else:  # always asked, also where neither changed code: one agent's contract can hold what the other missed
@@ -810,8 +856,9 @@ def write_record(st, addr, wa, ra, rb, final):
     outcome = ("failed" if final["failed"] else "cannot" if final["answer"]["verdict"] == "cannot" else
                "changed" if final["commits"] or ra[addr]["commits"] else "same")
     agents = [r for r in (ra.get(addr), rb.get(addr), judged) if r]
-    rec = {"address": addr, "batch": st["batch"], "outcome": outcome, "code_changed": any(code_changed(wa, r) for r in (ra[addr], judged) if r),
-           "agreed": w.get("equivalent", not w["differs"]), "kept": w.get("keep", None if w["differs"] else "A"), "why": w["why"],
+    single = addr in (st.get("one") or [])
+    rec = {"address": addr, "batch": st["batch"], "outcome": outcome, "readings": 1 if single else 2, "code_changed": any(code_changed(wa, r) for r in (ra[addr], judged) if r),
+           "agreed": None if single else w.get("equivalent", not w["differs"]), "kept": w.get("keep", None if w["differs"] else "A"), "why": w["why"],
            "cost": round(sum(r["cost"] for r in agents) + (w.get("cost", 0) if not judged else 0), 2),  # the judge's session holds the comparison's
            "minutes": round(sum(r["minutes"] for r in agents), 1),
            "agents": [{x: r[x] for x in ("slot", "answer", "failed", "cost", "turns", "minutes", "sent_back", "commits")} for r in agents]}
@@ -830,14 +877,18 @@ def run_batch(addrs, k, model, judge, start):
     st = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {
         # The process id too: two runs begun in the same second took each other's branch.
         "batch": "b%d-%s-%d" % (k, time.strftime("%m%d-%H%M%S"), os.getpid()), "base": start, "functions": addrs, "slots": {}, "why": {}, "judged": {},
-        "judged_settled": False, "began": time.time()}
+        "judged_settled": False, "began": time.time(), "one": audited(addrs)}
     st["path"] = path
     save(st)
     ported = threading.Event()
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         comparing = pool.submit(compare, addrs, k, judge, st, ported)  # each function as soon as both agents have done it
         try:
-            a, b = [f.result() for f in [pool.submit(agent_batch, addrs, n + str(k), model, st) for n in "ab"]]
+            # B reads only the functions not yet ported; a batch of audits alone takes no second slot.
+            two = [x for x in addrs if x not in (st.get("one") or [])]
+            fa = pool.submit(agent_batch, addrs, "a" + str(k), model, st)
+            fb = pool.submit(agent_batch, two, "b" + str(k), model, st) if two else None
+            a, b = fa.result(), (fb.result() if fb else (None, None, {}))
         finally:
             # Also when an agent's thread raised: the comparison ends on this, and the pool waits for the comparison.
             # Without it two pairs hung for two hours, silent, on an exception in packet.py that was never printed.
@@ -852,9 +903,13 @@ def run_batch(addrs, k, model, judge, start):
         os.makedirs(folder, exist_ok=True)
         x, y = ra.get(addr), rb.get(addr)
         # The brief always: the comparison's session has the function's code, but was never told how to type-check.
-        intro = BRIEF.format(code=CODE) + JUDGE.format(
-            a=diff_of(wa, x)[:40000] if x else "", b=diff_of(wb, y)[:40000] if y else "", why=w["why"],
-            ua=(x["answer"]["left"] if x else "") or "nothing", ub=(y["answer"]["left"] if y else "") or "nothing")
+        if addr in (st.get("one") or []):
+            intro = BRIEF.format(code=CODE) + JUDGE_ONE.format(
+                a=diff_of(wa, x)[:40000] if x else "", why=w["why"], ua=(x["answer"]["left"] if x else "") or "nothing")
+        else:
+            intro = BRIEF.format(code=CODE) + JUDGE.format(
+                a=diff_of(wa, x)[:40000] if x else "", b=diff_of(wb, y)[:40000] if y else "", why=w["why"],
+                ua=(x["answer"]["left"] if x else "") or "nothing", ub=(y["answer"]["left"] if y else "") or "nothing")
         intro += ("" if w.get("session") else pk.packet(addr, wa)) + "\n"
         r = dict(stages(addr, wa, ea, judge, intro, folder, "a%d" % k, w.get("session")), address=addr, model=judge)
         if STOP:

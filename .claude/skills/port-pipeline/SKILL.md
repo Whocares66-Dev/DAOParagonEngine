@@ -1,6 +1,6 @@
 ---
 name: port-pipeline
-description: The port kind, porting and auditing the exe's functions, two agents and a judge per function. Use when porting or auditing exe functions or running port.py. The principles and the driver are the pipeline skill's.
+description: The port kind, porting and auditing the exe's functions: two agents and a judge for a function not yet ported, one agent for an audit (the judge only where it changes code). Use when porting or auditing exe functions or running port.py. The principles and the driver are the pipeline skill's.
 ---
 
 The principles every job keeps, and the driver that runs any kind, are the pipeline skill's (`.claude/skills/pipeline/SKILL.md`). This is the port kind.
@@ -10,9 +10,9 @@ The principles every job keeps, and the driver that runs any kind, are the pipel
 The exe's decompiled functions are the only spec. Each is ported, or compared with the Rust that stands for it and made to behave the same. One script does it, `tools/chain/port.py` (`--help` says where it keeps state, records and slots).
 
 1. **Identify.** `python tools/chain/port.py list [--subsystem Game,AI]` prints the functions with no record yet, most called first.
-2. **Assign.** `python tools/chain/port.py run <addr>...` gives each batch of five functions to two independent agents, Opus at medium effort by default. Each gets the function's whole decompile and disassembly and the Rust that cites it (`python tools/chain/packet.py <addr>` prints it). Two running batches never work in the same Rust file: a file's next batch waits for the one before and begins where it ended, so a run over few files has few batches at work.
+2. **Assign.** `python tools/chain/port.py run <addr>...` gives each batch of five functions to agents, Opus at medium effort by default: a function not yet ported to two independent agents; one the ledger has as ported or cited (an audit) to one agent alone. Each gets the function's whole decompile and disassembly and the Rust that cites it (`python tools/chain/packet.py <addr>` prints it). Two running batches never work in the same Rust file: a file's next batch waits for the one before and begins where it ended, so a run over few files has few batches at work.
 3. **Port, contract, tests.** Each agent ports the function, writes its contract (what its callers rely on, each item with its exe instruction) and turns each item into a test, in one session, type-checking only. The script runs the lint and the batch's new tests once and sends each failure back to its function.
-4. **Compare.** A stronger agent (Fable by default) compares each function when both agents have done it, settles differences from the exe's code, and redoes the function itself where neither outcome stands.
+4. **Compare.** A stronger agent (Fable by default) compares each unported function when both agents have done it, settles differences from the exe's code, and redoes the function itself where neither outcome stands. An audit's one reading goes to it only where it changed code (not only tests), failed or could not; it reviews that change against the function's code.
 5. **Train.** Before its one check, a batch is brought onto master as it then stands, its commits picked one by one: a pure append is kept whole, any other conflict goes to the session that wrote the commit, and one left unresolved fails its function. `python tools/chain/port.py train` queues the finished batches. `bash tools/chain/gate.sh train` builds the workspace, runs every test and pushes. `tools/chain/smoke.ps1` starts the game, on demand.
 
 A run that stops (a usage limit, the budget, a dead process) goes on from its saved state with the same command.
