@@ -43,6 +43,11 @@ const DISTANCE_2D_TOLERANCE: f64 = 1e-6_f32 as f64;
 /// (0x00A4BA70).
 const CORNER_LEAD: i64 = 5;
 
+/// The most points the window's start W.30 may lead the follower's next waypoint W.44 while the driver still slides the
+/// window rather than pass the corner: the immediate of `CMP ECX, 0x2; JG` at 0x00A4C58D in
+/// `Pathfinding::Pathfinder::CanCornerPass` (0x00A4C580).
+const WINDOW_LEAD: i64 = 2;
+
 /// `Pathfinding::Distance2D` (0x00A4BF00): the length from `a` to `b` in x and y. Legs equal within
 /// [`DISTANCE_2D_TOLERANCE`] give the diagonal `dx * sqrt(2)` (sqrt of the double 2.0 at 0x00AE7108, kept as a float);
 /// a leg within it of nothing gives the other leg; otherwise the square root of the sum of the squares.
@@ -341,8 +346,7 @@ impl Smoother {
         if !(done || n - self.base >= 2) {
             return true;
         }
-        // `CanCornerPass` 0x00A4C580: true where W.30 - W.44 > 2 (`CMP ECX, 0x2; JG`) or W.30 is at the last point.
-        if !far && !(self.tail - self.base > 2 || self.tail >= n - 1) {
+        if !far && !self.can_corner_pass() {
             // `CanCornerPass` (0x00A4C580) answers false (the tail is under 3 past the follower's waypoint and not at the last
             // point): SlideWindow (0x00A4CE40).
             let hi = (self.tail + 10).min(n - 1);
@@ -372,6 +376,13 @@ impl Smoother {
             return false;
         }
         !done
+    }
+
+    /// `Pathfinding::Pathfinder::CanCornerPass` (0x00A4C580): the window's start W.30 is more than [`WINDOW_LEAD`] points
+    /// past the follower's next waypoint W.44, or at or past the path's last point (the waypoint count, the vector at
+    /// the path's +0x70 over 12-byte points, less 1: -1 for an empty path, 0x00A4C596 to 0x00A4C5C0).
+    pub fn can_corner_pass(&self) -> bool {
+        self.tail - self.base > WINDOW_LEAD || self.tail >= self.len() - 1
     }
 
     /// 0x00A4BA70 (checked): the corner pass is settled when W.3C is more than 5 points past the follower's next
@@ -1212,6 +1223,77 @@ mod tests {
         let mut s = window(tail, settled);
         s.follow(base);
         s
+    }
+
+    /// 0x00A4C58D `CMP ECX, 0x2; JG`: W.30 more than WINDOW_LEAD past W.44 can pass, however long the path.
+    #[test]
+    fn can_corner_pass_answers_true_when_the_window_leads_the_follower_by_more_than_two() {
+        assert!(corner(WINDOW_LEAD + 1, 0, 0).can_corner_pass());
+        let mut s = small_mover();
+        s.points = (0..20).map(|i| Vec3::new(i as f32, 1.0, 0.0)).collect();
+        s.tail = 5;
+        s.follow(2);
+        assert!(s.can_corner_pass());
+    }
+
+    /// A lead of exactly WINDOW_LEAD falls through to the last-point test (0x00A4C590), which fails short of the end.
+    #[test]
+    fn can_corner_pass_answers_false_for_a_lead_of_exactly_two_short_of_the_last_point() {
+        assert!(!corner(WINDOW_LEAD, 0, 0).can_corner_pass());
+    }
+
+    /// 0x00A4C5BE `CMP ESI, EAX; JGE`: W.30 at or past count - 1 can pass; one short of it cannot.
+    #[test]
+    fn can_corner_pass_with_a_short_lead_answers_true_only_at_or_past_the_last_point() {
+        // Five points: the last is 4.
+        assert!(corner(4, 0, 3).can_corner_pass());
+        assert!(corner(6, 0, 5).can_corner_pass());
+        assert!(!corner(3, 0, 2).can_corner_pass());
+        assert!(!corner(3, 0, 1).can_corner_pass());
+    }
+
+    /// 0x00A4C5A2: an empty path counts 0 points, its last index -1.
+    #[test]
+    fn can_corner_pass_of_an_empty_path_answers_true_from_minus_one() {
+        let mut s = small_mover();
+        assert!(s.can_corner_pass());
+        s.tail = -1;
+        assert!(s.can_corner_pass());
+        s.tail = -2;
+        assert!(!s.can_corner_pass());
+    }
+
+    /// A window at or behind the follower is decided by the last-point test alone.
+    #[test]
+    fn can_corner_pass_with_the_window_behind_the_follower_takes_the_last_point_test() {
+        assert!(!corner(1, 0, 3).can_corner_pass());
+        assert!(!corner(2, 0, 2).can_corner_pass());
+        assert!(corner(4, 0, 6).can_corner_pass());
+    }
+
+    /// The driver (0x00A4E1B0) slides the window where CanCornerPass answers false, unless the far-goal byte skips it.
+    #[test]
+    fn the_driver_slides_the_window_where_can_corner_pass_answers_false_unless_far() {
+        let g = open(30);
+        let line = pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0), (4.0, 1.0), (5.0, 1.0)]);
+        let mut s = small_mover();
+        s.points = line.clone();
+        assert!(!s.can_corner_pass());
+        // SlideWindow collapses the straight line 0..=4 to its ends: the window's start is then the last point.
+        assert!(!s.step(&g, 0, false, false));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (5.0, 1.0)]));
+        assert_eq!(s.tail, 1);
+        // Far: no slide; an even slice of an unfinished path runs a leg.
+        let mut s = small_mover();
+        s.points = line.clone();
+        assert!(s.step(&g, 0, false, true));
+        assert_eq!((s.points.clone(), s.tail), (line.clone(), 0));
+        // CanCornerPass true: no slide either.
+        let mut s = small_mover();
+        s.points = line.clone();
+        s.tail = WINDOW_LEAD + 1;
+        assert!(s.step(&g, 0, false, false));
+        assert_eq!(s.points, line);
     }
 
     /// 0x00A4BA70: W.3C six points past W.44 (`CMP EDX, 5; JG` at 0x00A4BA7C) settles the corner pass, W.30 elsewhere.
