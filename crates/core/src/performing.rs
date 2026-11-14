@@ -2151,29 +2151,62 @@ mod tests {
         assert_eq!(m.waiting(), [0, 0, 0]);
     }
 
-    /// The draw on the move (`SetWeaponState` 0x007A4F90 with its overlay, row 108 `equip`) ending leaves the combat trees on,
-    /// whatever the weapons' bytes say; only the sheathe's 109 `unequip` (0x6D) ends them, and only out of combat (combat state
-    /// not 1, `IsInCombat` 0x006A2580) with the weapons sheathed (`FadeOutFinishedAnimation` 0x006AA8F0; #437).
+    /// `CCCreature::FadeOutFinishedAnimation` 0x006AA8F0: the sheathe's 109 (0x6D) finished out of combat with the weapons
+    /// sheathed turns the combat trees off (`SetCombatTrees(0)` at 0x006AA922).
     #[test]
-    fn fade_out_finished_animation_drops_the_combat_trees_only_for_a_finished_sheathe() {
-        const EQUIP_ROW: i32 = 108;
-        for drawn in [false, true] {
+    fn fade_out_finished_animation_ends_the_trees_for_a_sheathe_out_of_combat() {
+        assert!(finished_animation_ends_stance(UNEQUIP_ROW, 0, false));
+    }
+
+    /// 0x006AA902: any other row's end, the draw's 108 `equip` among them, leaves the trees, whatever the combat state and the
+    /// weapons say (#437).
+    #[test]
+    fn fade_out_finished_animation_keeps_the_trees_for_any_other_row() {
+        for row in [108, UNEQUIP_ROW - 1, UNEQUIP_ROW + 1, 0] {
             for state in [0, 1, 2] {
-                assert!(
-                    !finished_animation_ends_stance(EQUIP_ROW, state, drawn),
-                    "a finished draw keeps the trees (state {state}, drawn {drawn})"
-                );
+                for drawn in [false, true] {
+                    assert!(
+                        !finished_animation_ends_stance(row, state, drawn),
+                        "row {row}, state {state}, drawn {drawn}"
+                    );
+                }
             }
         }
-        assert!(finished_animation_ends_stance(UNEQUIP_ROW, 0, false));
-        assert!(
-            !finished_animation_ends_stance(UNEQUIP_ROW, 1, false),
-            "in combat the trees stay"
-        );
-        assert!(
-            !finished_animation_ends_stance(UNEQUIP_ROW, 0, true),
-            "weapons still out, the trees stay"
-        );
+    }
+
+    /// `IsInCombat` 0x006A2580: in combat is the combat state exactly 1 (`SETZ` at 0x006A258B); there the trees stay, and any
+    /// other state is out of combat.
+    #[test]
+    fn fade_out_finished_animation_keeps_the_trees_in_combat_state_1_only() {
+        assert!(!finished_animation_ends_stance(UNEQUIP_ROW, 1, false));
+        for state in [0, 2, -1] {
+            assert!(
+                finished_animation_ends_stance(UNEQUIP_ROW, state, false),
+                "state {state}"
+            );
+        }
+    }
+
+    /// 0x006AA91C: with the weapons still drawn (`WeaponsDrawn` 0x007C34C0), the sheathe's end leaves the trees.
+    #[test]
+    fn fade_out_finished_animation_keeps_the_trees_with_the_weapons_drawn() {
+        assert!(!finished_animation_ends_stance(UNEQUIP_ROW, 0, true));
+    }
+
+    /// The weapons' test is `WeaponsDrawn` 0x007C34C0 by the weapon-set record: a weapon and shield (record 1) with only the
+    /// main hand drawn is not drawn, so the sheathe's end turns the trees off; a single weapon (record 0) with its main hand drawn
+    /// keeps them.
+    #[test]
+    fn fade_out_finished_animation_reads_the_weapons_by_the_record() {
+        let mut w = World::default();
+        let module = w.module();
+        let c = w.add(crate::world::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        crate::set_weapons_drawn(o, true, crate::DrawnHand::Main);
+        o.state.insert(crate::WEAPON_RECORD, 1);
+        assert!(finished_animation_ends_stance(UNEQUIP_ROW, 0, crate::weapons_drawn(o)));
+        o.state.insert(crate::WEAPON_RECORD, 0);
+        assert!(!finished_animation_ends_stance(UNEQUIP_ROW, 0, crate::weapons_drawn(o)));
     }
 
     /// `SetCombatTrees` replays the animation playing only where the name of the tree its clip is found in changed, compared

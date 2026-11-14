@@ -2681,6 +2681,47 @@ mod figure_tests {
         paragon_core::set_weapons_drawn(w.get_mut(id).unwrap(), drawn, paragon_core::DrawnHand::Both);
     }
 
+    /// `CCCreature::FadeOutFinishedAnimation` 0x006AA8F0 ends with `CCObject::FadeOutFinishedAnimation` (0x00694E90, called at
+    /// 0x006AA92A) for every row: the equip overlay that has run out is stopped and its layer let go, whether or not its end
+    /// took the combat trees off (the draw's 108, the sheathe's 109 in combat and out).
+    #[test]
+    fn fade_out_finished_animation_stops_every_finished_overlay() {
+        use paragon_core::performing::UNEQUIP_ROW;
+        for (row, combat, trees_off) in [(108, 0, false), (UNEQUIP_ROW, 1, false), (UNEQUIP_ROW, 0, true)] {
+            let mut app = App::new();
+            app.init_resource::<ScriptWorld>()
+                .add_systems(Update, additive_animations);
+            let (entity, id) = creature(&mut app);
+            set(&mut app, id, "combat_state", combat);
+            hands(&mut app, id, false);
+            let node = AnimationNodeIndex::new(2);
+            {
+                let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
+                performer.clips.insert(row, (node, 1.0));
+                performer.upper = Some((node, 0.0, 1.0));
+                performer.stance_wanted = true;
+            }
+            app.world_mut().get_mut::<AnimationPlayer>(entity).unwrap().play(node);
+            // Past the clip's end.
+            app.world_mut().resource_mut::<ScriptWorld>().0.now = 2.0;
+            app.update();
+            let performer = app.world().get::<Performer>(entity).unwrap();
+            assert!(
+                performer.upper.is_none(),
+                "row {row}, combat {combat}: the layer is let go"
+            );
+            assert!(
+                app.world()
+                    .get::<AnimationPlayer>(entity)
+                    .unwrap()
+                    .animation(node)
+                    .is_none(),
+                "row {row}, combat {combat}: the clip is stopped"
+            );
+            assert_eq!(performer.stance_wanted, !trees_off, "row {row}, combat {combat}");
+        }
+    }
+
     fn holder_parent(app: &App, drawn: &Drawn) -> Entity {
         app.world().get::<ChildOf>(drawn.holders[0]).unwrap().parent()
     }
