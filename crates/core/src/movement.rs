@@ -838,39 +838,53 @@ pub const INTERACTION_COUNT: &str = "interaction_count";
 /// reads the state as it stands ([`controller_included`]).
 pub const CONTROLLER_INCLUDED: &str = "controller_included";
 
-/// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte (the byte argument
-/// `SetControllerInteractionCount` passes, 0x0069EB6E) is not 0 and the visible byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE;
-/// stored as the controller's flag.
-pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u32) {
+/// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the byte argument is not 0 (0x0069EB6E) and the visible
+/// byte (+0x1AC, 0x0069EB77) is set, else EXCLUDE; stored as the controller's flag. The argument is the caller's:
+/// `SetControllerInteractionCount` passes the count's low byte, `RefreshControllerInteraction` and
+/// `AdjustControllerInteractionCount` whether the count is above 0.
+pub fn apply_controller_interaction(world: &mut crate::world::World, creature: u32, argument: u8) {
     if let Some(o) = world
         .get_mut(creature)
         .filter(|o| o.kind == crate::world::ObjectType::Creature)
     {
-        let include = controller_included_now(o);
+        let include = argument != 0 && o.scene.shown();
         o.state.insert(CONTROLLER_INCLUDED, i32::from(include));
     }
 }
 
-/// `CCCreature::SetControllerInteractionCount` (0x0069EBB0): the count written (+0x778) and the flag applied.
+/// `CCCreature::SetControllerInteractionCount` (0x0069EBB0): the count's low byte written (+0x778, `MOVZX EDX, AL` at 0x0069EBB4)
+/// and passed on to [`apply_controller_interaction`].
 pub fn set_controller_interaction_count(world: &mut crate::world::World, creature: u32, count: i32) {
+    let low = count as u8;
     if let Some(o) = world.get_mut(creature) {
-        o.state.insert(INTERACTION_COUNT, count);
+        o.state.insert(INTERACTION_COUNT, i32::from(low));
     }
-    apply_controller_interaction(world, creature);
+    apply_controller_interaction(world, creature, low);
+}
+
+/// `CCCreature::RefreshControllerInteraction` (0x0069EBD0): [`apply_controller_interaction`] with whether the count is above 0
+/// (`SETG` at 0x0069EBD7).
+pub fn refresh_controller_interaction(world: &mut crate::world::World, creature: u32) {
+    let Some(o) = world.get(creature) else { return };
+    let above = interaction_count(o) > 0;
+    apply_controller_interaction(world, creature, u8::from(above));
 }
 
 /// The interaction count's value before any is written: the constructor's 1 (0x006BA3A4).
 pub const INITIAL_INTERACTION_COUNT: i32 = 1;
 
-/// What `ApplyControllerInteraction` (0x0069EB60) would apply now: the count's low byte not 0 (0x0069EB6E) and the creature shown
-/// (+0x1AC, 0x0069EB77).
-fn controller_included_now(o: &crate::world::Object) -> bool {
-    let count = o
-        .state
+/// The creature's interaction count (+0x778), the constructor's [`INITIAL_INTERACTION_COUNT`] before any is written.
+pub fn interaction_count(o: &crate::world::Object) -> i32 {
+    o.state
         .get(INTERACTION_COUNT)
         .copied()
-        .unwrap_or(INITIAL_INTERACTION_COUNT);
-    count as u8 != 0 && o.scene.shown()
+        .unwrap_or(INITIAL_INTERACTION_COUNT)
+}
+
+/// What the controller's creation applies (`RefreshControllerInteraction` 0x0069EBD0 at 0x006B21A4): the count above 0 and the
+/// creature shown (+0x1AC, 0x0069EB77).
+fn controller_included_now(o: &crate::world::Object) -> bool {
+    interaction_count(o) > 0 && o.scene.shown()
 }
 
 /// The controller's flag as last applied ([`CONTROLLER_INCLUDED`]), or, before any call, what the controller's creation applies
@@ -2475,7 +2489,10 @@ mod tests {
 mod controller_tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, disable_controller_collision, obstacles};
+    use crate::movement::{
+        INTERACTION_COUNT, MANUAL_PLACEMENT, apply_controller_interaction, disable_controller_collision, obstacles,
+        refresh_controller_interaction, set_controller_interaction_count,
+    };
     use crate::test_support::{creature, world};
     use crate::{Functions, ObjectType};
     use std::collections::HashMap;
@@ -2538,7 +2555,6 @@ mod controller_tests {
     /// applied when the count is set and when `SetVisible` refreshes it (0x006AA8DD); each sweep reads the flag so applied.
     #[test]
     fn apply_controller_interaction_0x0069eb60_takes_the_counts_low_byte_and_the_shown_byte_when_applied() {
-        use crate::movement::set_controller_interaction_count;
         /// Fixture: a count whose low byte is 0.
         const LOW_BYTE_ZERO: i32 = 0x100;
         /// Fixture: a count below 0, whose low byte is 0xFF.
@@ -2563,6 +2579,111 @@ mod controller_tests {
         assert!(!meets_other(&mut w));
         crate::set_visible(&mut w, other, true, 0.0, 0.0);
         assert!(meets_other(&mut w));
+    }
+
+    /// A shown creature (with its controller flag as applied, as each test below reads it).
+    fn shown_creature() -> (crate::World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert!(w.get(c).unwrap().scene.shown());
+        (w, c)
+    }
+
+    fn included(w: &crate::World, c: u32) -> bool {
+        crate::movement::controller_included(w.get(c).unwrap())
+    }
+
+    /// 0x0069EB70/0x0069EB84: a non-zero argument and the visible byte set call slot +0x2c with 0, INCLUDE.
+    #[test]
+    fn apply_controller_interaction_0x0069eb60_includes_a_shown_creature_given_a_non_zero_byte() {
+        let (mut w, c) = shown_creature();
+        apply_controller_interaction(&mut w, c, 0);
+        apply_controller_interaction(&mut w, c, 1);
+        assert!(included(&w, c));
+        apply_controller_interaction(&mut w, c, 0);
+        apply_controller_interaction(&mut w, c, 0xFF);
+        assert!(included(&w, c));
+    }
+
+    /// The JZ at 0x0069EB6E: a zero argument goes to the call with 1 (0x0069EB99), EXCLUDE, the creature shown or not.
+    #[test]
+    fn apply_controller_interaction_0x0069eb60_excludes_on_a_zero_byte_though_shown() {
+        let (mut w, c) = shown_creature();
+        apply_controller_interaction(&mut w, c, 1);
+        apply_controller_interaction(&mut w, c, 0);
+        assert!(!included(&w, c));
+    }
+
+    /// The JZ at 0x0069EB77: the visible byte (+0x1AC) clear goes to the call with 1, EXCLUDE, whatever the argument.
+    #[test]
+    fn apply_controller_interaction_0x0069eb60_excludes_a_hidden_creature_whatever_the_byte() {
+        let (mut w, c) = shown_creature();
+        crate::party::set_visibility_target(&mut w, c, false);
+        apply_controller_interaction(&mut w, c, 1);
+        assert!(!included(&w, c));
+    }
+
+    /// `SetControllerInteractionCount` (0x0069EBB0) stores and passes the count's low byte (`MOVZX` at 0x0069EBB4), and the
+    /// test at 0x0069EB69 reads that byte alone: a count of 256 is 0, EXCLUDE; -1 is 255, INCLUDE.
+    #[test]
+    fn set_controller_interaction_count_0x0069ebb0_applies_and_keeps_only_the_counts_low_byte() {
+        let (mut w, c) = shown_creature();
+        set_controller_interaction_count(&mut w, c, 256);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert!(!included(&w, c));
+        set_controller_interaction_count(&mut w, c, -1);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 255);
+        assert!(included(&w, c));
+    }
+
+    /// The flag is written only when the function runs: a later hide leaves it INCLUDE until the next call.
+    #[test]
+    fn apply_controller_interaction_0x0069eb60_flag_stays_until_the_next_call() {
+        let (mut w, c) = shown_creature();
+        apply_controller_interaction(&mut w, c, 1);
+        crate::party::set_visibility_target(&mut w, c, false);
+        assert!(included(&w, c));
+        apply_controller_interaction(&mut w, c, 1);
+        assert!(!included(&w, c));
+    }
+
+    /// `RefreshControllerInteraction` (0x0069EBD0) passes whether the whole count is above 0 (`SETG` at 0x0069EBD7), not its low
+    /// byte: a count of -1 (written whole by `AdjustControllerInteractionCount`, 0x006A0E4D) is EXCLUDE.
+    #[test]
+    fn refresh_controller_interaction_0x0069ebd0_passes_the_count_above_zero() {
+        let (mut w, c) = shown_creature();
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -1);
+        apply_controller_interaction(&mut w, c, 1);
+        refresh_controller_interaction(&mut w, c);
+        assert!(!included(&w, c));
+        w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 2);
+        refresh_controller_interaction(&mut w, c);
+        assert!(included(&w, c));
+    }
+
+    /// `AdjustControllerInteractionCount` (0x006A0E30) writes the count whole and applies whether it is above 0, only where that
+    /// changed (the JZ at 0x006A0E5D): 1 to 0 applies EXCLUDE; 0 to -1 applies nothing; back up to 1 applies INCLUDE; 1 to 2
+    /// applies nothing.
+    #[test]
+    fn adjust_controller_interaction_count_0x006a0e30_applies_only_when_the_count_crosses_zero() {
+        use crate::combat::deathblow::adjust_controller_interaction_count;
+        let (mut w, c) = shown_creature();
+        adjust_controller_interaction_count(&mut w, c, false);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert!(!included(&w, c));
+        // A flag forced to INCLUDE shows whether the next adjust applies.
+        apply_controller_interaction(&mut w, c, 1);
+        adjust_controller_interaction_count(&mut w, c, false);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], -1);
+        assert!(included(&w, c), "0 to -1 does not cross: nothing applied");
+        apply_controller_interaction(&mut w, c, 0);
+        adjust_controller_interaction_count(&mut w, c, true);
+        adjust_controller_interaction_count(&mut w, c, true);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
+        assert!(included(&w, c));
+        apply_controller_interaction(&mut w, c, 0);
+        adjust_controller_interaction_count(&mut w, c, true);
+        assert!(!included(&w, c), "1 to 2 does not cross: nothing applied");
     }
 
     /// apr_base rows for the decay behaviour of an appearance: 2 for appearance 2, else 0.

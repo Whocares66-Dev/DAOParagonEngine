@@ -43,19 +43,17 @@ pub const FLAG_FOLLOWED: usize = 1;
 /// The reach of the end's safe place (the float at 0x00AE7308).
 pub const END_SAFE_REACH: f32 = 5.0;
 
-/// `CCCreature::AdjustControllerInteractionCount` (0x006A0E30): the count (absent is 1, 0x006BA3A4) up or down by one.
+/// `CCCreature::AdjustControllerInteractionCount` (0x006A0E30): the count (absent is 1, 0x006BA3A4) up or down by one, written
+/// whole (0x006A0E4D); the flag applied with whether the new count is above 0 (`SETG` at 0x006A0E53), and only where that
+/// differs from the old count's (the JZ at 0x006A0E5D).
 pub fn adjust_controller_interaction_count(world: &mut World, object: u32, up: bool) {
-    let Some(count) = world.get(object).map(|o| {
-        o.state
-            .get(INTERACTION_COUNT)
-            .copied()
-            .unwrap_or(crate::movement::INITIAL_INTERACTION_COUNT)
-    }) else {
-        return;
-    };
-    // The count's new value applied as SetControllerInteractionCount applies it (0x006A0E30 ends in ApplyControllerInteraction
-    // 0x0069EB60).
-    crate::movement::set_controller_interaction_count(world, object, count + if up { 1 } else { -1 });
+    let Some(o) = world.get_mut(object) else { return };
+    let count = crate::movement::interaction_count(o);
+    let new = count + if up { 1 } else { -1 };
+    o.state.insert(INTERACTION_COUNT, new);
+    if (count > 0) != (new > 0) {
+        crate::movement::apply_controller_interaction(world, object, u8::from(new > 0));
+    }
 }
 
 impl World {
