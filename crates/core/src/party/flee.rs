@@ -42,7 +42,7 @@ pub fn fan_step(space: f32, away: f32) -> i32 {
 /// `CSSubActionHandler::ChooseAwayGoal` (0x007A5450): the point to flee to, or None. `random(n)` is the function's own
 /// stream (`ChooseAwayGoal::s_randomSeed`, [`crate::random::Randoms::away_goal_below`]); `free(point, strict)` is the walk
 /// grid's `IsFree` for the mover (strict: with the crowd flag); `direct(goal)` is the straight-walk test
-/// from where the mover stands.
+/// from where the mover stands (`MovementPath::Direct(0, 1)` 0x00A626F0: creature stamps minded, the placeable counter not).
 ///
 /// Left: the compare at 0x007A54B7 takes an unordered squared offset to the spin too (`TEST AH, 0x41`); a place that is
 /// not a number is none the game gives a creature, so only the ordered compare is here.

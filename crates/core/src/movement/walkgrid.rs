@@ -4068,6 +4068,114 @@ pub(crate) mod tests {
         assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, true));
     }
 
+    /// Fixture: a narrow mover of class 0 (its size one cell, not over it).
+    fn narrow0() -> Mover {
+        Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        }
+    }
+
+    /// `MovementPath::Direct` (0x00A626F0): CanWalkStraight (0x00A46710) of the path's start and goal answers an open line
+    /// true and a line over a wall false, whatever the flags.
+    #[test]
+    fn direct_0x00a626f0_answers_the_straight_walk_of_start_and_goal() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        let flags = [(false, false), (false, true), (true, false), (true, true)];
+        for (flag_a, ignore) in flags {
+            assert!(g.direct_flagged(a, b, narrow0(), flag_a, ignore), "{flag_a} {ignore}");
+        }
+        g.set_kind(5, 4, 7);
+        for (flag_a, ignore) in flags {
+            assert!(!g.direct_flagged(a, b, narrow0(), flag_a, ignore), "{flag_a} {ignore}");
+        }
+    }
+
+    /// `MovementPath::Direct` (0x00A626FE-0x00A6270B): the test is for the path's own mover's size. A mover wider than a
+    /// cell is refused by any blocked cell of the 3 by 3 about a sample; a narrow one in a pocket (walls on both sides) passes.
+    #[test]
+    fn direct_0x00a626f0_tests_the_line_for_the_movers_own_size() {
+        let mut g = make(vec![0u8; 100], 10);
+        let spot = g.centre(5, 5).xy();
+        let near = spot + Vec2::new(0.1, 0.0);
+        g.set_kind(4, 4, 7);
+        g.set_kind(5, 6, 7);
+        g.set_kind(6, 4, 7);
+        let wide = Mover {
+            size: 0.8,
+            class: 0,
+            budget: None,
+        };
+        assert!(g.direct_flagged(spot, near, narrow0(), false, true));
+        assert!(!g.direct_flagged(spot, near, wide, false, true));
+    }
+
+    /// `MovementPath::Direct`'s first flag (param_2, CanWalkStraight's flagA, 0x00A4BD78 and 0x00A4BD91): set, a creature
+    /// stamp (kind 6 for class 0, kind 5 for any other) does not block; clear, it does.
+    #[test]
+    fn direct_0x00a626f0_first_flag_lets_creature_stamps_pass() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        let class1 = Mover { class: 1, ..narrow0() };
+        for (kind, mover) in [(6, narrow0()), (5, class1)] {
+            g.set_kind(5, 4, kind);
+            assert!(!g.direct_flagged(a, b, mover, false, false), "kind {kind}");
+            assert!(g.direct_flagged(a, b, mover, true, false), "kind {kind}");
+        }
+    }
+
+    /// `MovementPath::Direct`'s second flag (param_3, CanWalkStraight's ignoreCounter, 0x00A4BD2C): set, a sample's
+    /// placeable counter is not asked; clear, a non-zero counter blocks the line.
+    #[test]
+    fn direct_0x00a626f0_second_flag_leaves_the_placeable_counter_unasked() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        g.add_counter(5, 4);
+        assert!(!g.direct_flagged(a, b, narrow0(), false, false));
+        assert!(g.direct_flagged(a, b, narrow0(), false, true));
+    }
+
+    /// ChooseAwayGoal's call (`Direct(0, 1)`, PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): a placeable's counter on the
+    /// line does not refuse the away goal, another creature's stamp does.
+    #[test]
+    fn direct_0x00a626f0_as_choose_away_goal_asks_it_minds_stamps_not_the_counter() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        g.add_counter(5, 4);
+        assert!(g.direct_flagged(a, b, narrow0(), false, true));
+        g.remove_counter(5, 4);
+        g.set_kind(5, 4, 6);
+        assert!(!g.direct_flagged(a, b, narrow0(), false, true));
+    }
+
+    /// RequestPath's call (`Direct(0, 0)`, 0x0073ED8C-0x0073ED92, [`WalkGrid::direct`]): a creature stamp and the placeable
+    /// counter both block the straight walk of the ends.
+    #[test]
+    fn direct_0x00a626f0_as_request_path_asks_it_minds_stamps_and_the_counter() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        g.add_counter(5, 4);
+        assert!(!g.direct(a, b, narrow0()));
+        g.remove_counter(5, 4);
+        g.set_kind(5, 4, 6);
+        assert!(!g.direct(a, b, narrow0()));
+        g.set_kind(5, 4, 0);
+        assert!(g.direct(a, b, narrow0()));
+    }
+
+    /// SlotLocation's call (`Direct(1, 1)` at 0x00760766): neither a creature stamp nor the placeable counter blocks the
+    /// line from the formation spot to the controlled creature.
+    #[test]
+    fn direct_0x00a626f0_as_slot_location_asks_it_minds_neither_stamps_nor_the_counter() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        g.add_counter(5, 4);
+        g.set_kind(5, 5, 6);
+        assert!(g.direct_flagged(a, b, narrow0(), true, true));
+    }
+
     /// Fixture: the counter of a cell two traps counted.
     const BOTH_COUNTED: u8 = 2;
     /// Fixture: a trap placeable's id.

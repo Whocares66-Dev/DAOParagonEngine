@@ -1540,7 +1540,9 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
                 &mut |n| world.random.away_goal_below(n.max(0) as u32) as i32,
                 // IsFree's radius, half the size (`MovementPath::IsFree` 0x00A62A90).
                 &|p, strict| grid.is_free_with(p, space * 0.5, false, strict),
-                &|p| grid.direct(here.xy(), p, mover),
+                // `MovementPath::Direct(0, 1)` (0x00A626F0; PUSH 1, PUSH 0 at 0x007A5788 and 0x007A58D4): the creature stamps
+                // minded, the placeable counter not.
+                &|p| grid.direct_flagged(here.xy(), p, mover, false, true),
                 // GroundHeight (0x00685430 at 0x007A595D), before the stamp is put back.
                 &|p| grid.ground(p),
             )
