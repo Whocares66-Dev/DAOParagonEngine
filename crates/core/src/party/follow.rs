@@ -162,8 +162,9 @@ pub fn forward(facing: f32) -> Vec2 {
 /// A follower's slot behind `leader` as the exe counts it (0x00631D90, checked by lib-agent-2):
 /// with i its index in the active party, i - 1, the one at index 0 taking the leader's (L - 1, L
 /// -1 for a leader outside it); one not in the party count - 1 + j, j its index among the
-/// non-party followers; -1 in neither (0x00631DE4 `JL` on the +0x260 vector's index, then `OR EAX, -1`). Negative is past
-/// the table, as the exe's unsigned compare takes it.
+/// non-party followers' list (+0x260) as it stands, every id in it counted, a party member's or one naming no creature
+/// too (`VectorIndexOf` 0x0063C4B0 at 0x00631DDD); -1 in neither (0x00631DE4 `JL` on that index, then `OR EAX, -1`).
+/// Negative is past the table, as the exe's unsigned compare takes it.
 pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     let party = members_in_order(world);
     let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
@@ -171,7 +172,7 @@ pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     match index(&party, follower) {
         0 => index(&party, leader) - 1,
         i if i > 0 => i - 1,
-        _ => match index(&non_party(world), follower) {
+        _ => match index(&world.party_state.non_party, follower) {
             j if j < 0 => -1,
             j => party.len() as i32 - 1 + j,
         },
@@ -1741,6 +1742,62 @@ mod tests {
             assert_eq!(w.party_state.follow.timer, 0.3);
             assert_eq!(w.party_state.follow.since_flip, since);
         }
+    }
+
+    #[test]
+    fn get_follower_slot_0x00631d90_gives_a_later_member_its_index_less_one() {
+        // The party [hero, f0, f1]: f0 and f1 at index 1 and 2, whoever leads.
+        let (w, f) = party(2, Vec3::ZERO);
+        let hero = w.hero();
+        for leader in [hero, f[0], f[1]] {
+            assert_eq!(slot_raw(&w, f[0], leader), 0);
+            assert_eq!(slot_raw(&w, f[1], leader), 1);
+        }
+    }
+
+    #[test]
+    fn get_follower_slot_0x00631d90_gives_the_head_the_leaders_index_less_one() {
+        let (w, f) = party(2, Vec3::ZERO);
+        let hero = w.hero();
+        assert_eq!(slot_raw(&w, hero, f[0]), 0);
+        assert_eq!(slot_raw(&w, hero, f[1]), 1);
+        assert_eq!(slot_raw(&w, hero, hero), -1);
+    }
+
+    #[test]
+    fn get_follower_slot_0x00631d90_gives_the_head_minus_two_for_a_leader_outside_the_party() {
+        // IndexOfActiveMember (0x00631850) of a leader not in +0x234 is -1; 0x00631DB3 takes one off it.
+        let (mut w, _) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
+        assert_eq!(slot_raw(&w, hero, stranger), -2);
+        assert_eq!(slot_of(&w, hero, stranger), None);
+    }
+
+    #[test]
+    fn get_follower_slot_0x00631d90_counts_every_id_before_a_non_party_follower() {
+        // The party [hero, f0] (size 2); the list at +0x260 [chest, MISSING, f0, dog]: the dog at index 3 has 2 - 1 + 3.
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
+        w.party_state.non_party.extend([chest, MISSING, f[0], dog]);
+        assert_eq!(slot_raw(&w, dog, hero), 4);
+        assert_eq!(slot_of(&w, dog, hero), Some(4));
+        // A party member in the list is counted by its party index first.
+        assert_eq!(slot_raw(&w, f[0], hero), 0);
+    }
+
+    #[test]
+    fn get_follower_slot_0x00631d90_gives_minus_one_in_neither_list() {
+        let (mut w, _) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
+        assert_eq!(slot_raw(&w, stranger, hero), -1);
+        assert_eq!(slot_of(&w, stranger, hero), None);
     }
 
     /// Scripts that have none: each event asked of one is logged as "no script {name} for event {kind} of {object}".
