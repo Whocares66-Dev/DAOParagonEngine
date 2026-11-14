@@ -1814,6 +1814,48 @@ mod tests {
         assert_eq!(world.next_due_to().unwrap().1.event.ints, [ARCANE_BOLT, 3, 0, 0]);
     }
 
+    /// A record with no field at its reset value.
+    fn full_record(target: u32, item: u32) -> CastRecord {
+        CastRecord {
+            ability: ARCANE_BOLT,
+            target,
+            resistance: 2,
+            hits: 4,
+            point: Vec3::new(1.0, 2.0, 3.0),
+            item,
+            projectile_target: 7,
+        }
+    }
+
+    /// The record's assignment (0x0069EBF0) copies every field, +0 to +0x40: the projectile's record is the caster's
+    /// whole record as it was at the load (0x006B729A).
+    #[test]
+    fn the_load_hands_on_every_field_of_the_record() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let item = world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+        let record = full_record(target, item);
+        world.get_mut(caster).unwrap().creature.cast = record;
+        assert_eq!(launch_record(&mut world, caster), record);
+    }
+
+    /// The assignment only reads its source; the load's reset (0x00695420) then leaves the caster's record as constructed.
+    #[test]
+    fn after_the_load_the_casters_record_is_the_reset() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        world.get_mut(caster).unwrap().creature.cast = full_record(target, OBJECT_INVALID);
+        launch_record(&mut world, caster);
+        assert_eq!(world.get(caster).unwrap().creature.cast, CastRecord::RESET);
+        // A second load hands on the reset record, not the first's.
+        assert_eq!(launch_record(&mut world, caster), CastRecord::RESET);
+    }
+
+    /// No live caster, no record to copy: the load hands on a record as constructed.
+    #[test]
+    fn a_load_without_a_caster_hands_on_the_reset_record() {
+        let mut world = World::default();
+        assert_eq!(launch_record(&mut world, OBJECT_INVALID), CastRecord::RESET);
+    }
+
     #[test]
     fn impact_queued_to_the_caster_on_ability_core() {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
