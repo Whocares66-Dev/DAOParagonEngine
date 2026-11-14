@@ -1817,11 +1817,17 @@ mod respects_hold_position_tests {
         assert!(!move_blocked_by_hold_position(&w, Some(&Rows), c));
     }
 
-    /// 0x00742108 and 0x00A2CD2C: no commands.gda, or no row for the type, answers false.
+    /// 0x00742108 and 0x00A2CD2C: with no commands.gda the zeroed answer stands, false, for a type whose row would hold it.
     #[test]
-    fn respects_hold_position_0x007420f0_is_false_without_a_table_or_row() {
+    fn respects_hold_position_0x007420f0_is_false_without_a_table() {
         let (w, c) = held_party_member(MOVE_TO_LOCATION);
+        assert!(move_blocked_by_hold_position(&w, Some(&Rows), c));
         assert!(!move_blocked_by_hold_position(&w, None, c));
+    }
+
+    /// 0x00742108 and 0x00742112: a type commands.gda has no row for leaves the zeroed answer, false.
+    #[test]
+    fn respects_hold_position_0x007420f0_is_false_without_a_row() {
         let (w, c) = held_party_member(NO_ROW);
         assert!(!move_blocked_by_hold_position(&w, Some(&Rows), c));
     }
