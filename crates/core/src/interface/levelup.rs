@@ -295,6 +295,11 @@ mod tests {
             (table == ABI_BASE).then(|| [500, 501, 600, 700, 800, 900, 999][index as usize])
         }
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            // guitypes' row for GUIType 1, so each row has a record (`GuiAbilityRecords::Find` 0x0062C730) and
+            // `AbilityChains::Build` (0x0062E050) lists it.
+            if table == 111 && column == "CombatTraining" && row == 1 {
+                return Some(0);
+            }
             if table != ABI_BASE {
                 return None;
             }

@@ -882,36 +882,6 @@ const GUI_TYPES_TABLE: i32 = 0x6F;
 /// on the record's +0x1B8 at 0x0062DC64).
 const GUI_TYPE_HIDDEN: i32 = 12;
 
-/// `AbilityChains::Build` (0x0062E050): the records of its three trees, each ability's id with its AbilityType, the tree
-/// it is in. It reads abi_base (table 1) row by row in the table's order (0x0062E120..0x0062E1D6), each row's ID (hash
-/// 0x66FBC936), GUIType (0xDE32796D) and UseType (0xACEFC4C2) cells (0x0062E13A, 0x0062E152, 0x0062E16A), and stops at the
-/// first row where one of them does not read (`XOR BL, BL` at 0x0062E1B4, tested at 0x0062E120), the rows after it in no
-/// tree. A row read goes into a tree when its ID is above 0 (0x0062E178), its UseType is not 0 (0x0062E17F), it has a GUI
-/// record (`GuiAbilityRecords::Find` 0x0062C730 at 0x0062E182, [`gui_ability_record_exists`]) and that record's AbilityType
-/// (+0x68) is 1, 2 or 3 (0x0062E19A..0x0062E1A7). Each tree is then walked from its root with depth 1 (0x0062E1DC..0x0062E20A,
-/// [`ability_depth`]).
-///
-/// Left: the exe builds once (the flag 0x00C340D8, set at 0x0062E213) and keeps the depths in the records; the tables do
-/// not change while the game runs, so the trees are read again where a depth is asked for.
-fn build(d: &dyn crate::world::game::Data) -> HashMap<i32, i32> {
-    let mut trees = HashMap::new();
-    for index in 0..d.m2da_rows(1, "").unwrap_or(0) {
-        let Some(id) = d.m2da_row_id(1, index, "") else {
-            break;
-        };
-        let (Some(_), Some(use_type)) = (d.m2da_int(1, "GUIType", id, ""), d.m2da_int(1, "UseType", id, "")) else {
-            break;
-        };
-        if id <= 0 || use_type == 0 || !gui_ability_record_exists(d, id) {
-            continue;
-        }
-        if let Some(kind) = d.m2da_int(1, "AbilityType", id, "").filter(|k| (1..=3).contains(k)) {
-            trees.insert(id, kind);
-        }
-    }
-    trees
-}
-
 /// The ability tree's depth of an ability, the record's +0x1F8 as `AbilityChains::AddNodeRecursive` (0x0062DB40) writes it
 /// once `AbilityChains::Build` (0x0062E050) has called it on each type's root with depth 1 and that type's records. A node
 /// takes as children (`CreateNode` 0x0062DAB0) the records left in the list whose PrereqAbility (+0x168) is its record's id
@@ -921,11 +891,12 @@ fn build(d: &dyn crate::world::game::Data) -> HashMap<i32, i32> {
 /// record's depth is its PrereqAbility's plus one unless that parent is a GUIType 12 row.
 ///
 /// A record the walk never reaches keeps the 0 `Ability::Ability` (0x0075AD40) gives +0x1F8 (`XOR EBX, EBX` at 0x0075AD76,
-/// stored at 0x0075AF9B): one not in a tree ([`build`]), or whose line of prerequisites leaves its type's tree (a
-/// PrereqAbility not in it, or of another AbilityType) or comes back on itself before reaching a PrereqAbility of 0.
+/// stored at 0x0075AF9B): one not in a tree ([`crate::interface::chains::build`]), or whose line of prerequisites leaves
+/// its type's tree (a PrereqAbility not in it, or of another AbilityType) or comes back on itself before reaching a
+/// PrereqAbility of 0.
 fn ability_depth(d: &dyn crate::world::game::Data, ability: i32) -> i32 {
-    let trees = build(d);
-    let Some(&kind) = trees.get(&ability) else {
+    let trees = crate::interface::chains::build(d);
+    let Some(tree) = trees.iter().find(|t| t.contains(&ability)) else {
         return 0;
     };
     let mut depth = 1;
@@ -936,7 +907,7 @@ fn ability_depth(d: &dyn crate::world::game::Data, ability: i32) -> i32 {
         if parent == 0 {
             return depth;
         }
-        if trees.get(&parent) != Some(&kind) || line.contains(&parent) {
+        if !tree.contains(&parent) || line.contains(&parent) {
             return 0;
         }
         if d.m2da_int(1, "GUIType", parent, "").unwrap_or(0) != GUI_TYPE_HIDDEN {

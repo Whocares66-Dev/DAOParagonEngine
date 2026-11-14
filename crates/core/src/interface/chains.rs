@@ -43,6 +43,41 @@ struct Row {
     show: i32,
 }
 
+/// `AbilityChains::Build` (0x0062E050): the records it lists for its three trees, as abilities' ids in abi_base's order:
+/// talents (AbilityType 1), spells (2), skills (3). It reads abi_base (table 1) row by row in the table's order
+/// (0x0062E120..0x0062E1D6), each row's ID (hash 0x66FBC936), GUIType (0xDE32796D) and UseType (0xACEFC4C2) cells
+/// (0x0062E13A, 0x0062E152, 0x0062E16A), and stops at the first row where one of them does not read (`XOR BL, BL` at
+/// 0x0062E1B4, tested at 0x0062E120), the rows after it in no list. A row read is listed when its ID is above 0
+/// (0x0062E178), its UseType is not 0 (0x0062E17F) and it has a GUI record (`GuiAbilityRecords::Find` 0x0062C730 at
+/// 0x0062E182, [`crate::combat::gui_ability_record_exists`]); the record's AbilityType (+0x68) picks the list, any other
+/// than 1, 2 or 3 none (0x0062E19A..0x0062E1A7), and the row goes to its back (0x0062E1CC). Each list is then given to
+/// `AddNodeRecursive` (0x0062DB40) from its tree's root with depth 1 (0x0062E1DC..0x0062E20A): the depths are
+/// `combat.rs`'s `ability_depth`, the walk of the tree [`ability_chains`].
+///
+/// Left: the exe builds once (the flag 0x00C340D8, tested at 0x0062E077 and set at 0x0062E213) and keeps the trees in
+/// three static roots and the depths in the records; the tables do not change while the game runs, so the lists are read
+/// again where they are asked for. A record's depth before the first `AbilityChains::Find` (0x0062E9C0), the
+/// constructor's 0, is not modelled.
+pub(crate) fn build(d: &dyn crate::world::game::Data) -> [Vec<i32>; 3] {
+    let mut lists: [Vec<i32>; 3] = Default::default();
+    for index in 0..d.m2da_rows(ABI_BASE, "").unwrap_or(0) {
+        let Some(id) = d.m2da_row_id(ABI_BASE, index, "") else {
+            break;
+        };
+        let cell = |column: &str| d.m2da_int(ABI_BASE, column, id, "");
+        let (Some(_), Some(use_type)) = (cell("GUIType"), cell("UseType")) else {
+            break;
+        };
+        if id <= 0 || use_type == 0 || !crate::combat::gui_ability_record_exists(d, id) {
+            continue;
+        }
+        if let Some(kind) = cell("AbilityType").filter(|k| (1..=3).contains(k)) {
+            lists[kind as usize - 1].push(id);
+        }
+    }
+    lists
+}
+
 /// `HandleMessage_FindAbilityChainsMessage` of `GameModeGUI` (0x00718090) and `GameModeCharGen` (0x00719450): the message's list, or
 /// none when the id is not a creature (`GetCreatureById` 0x005D58C0, called at 0x007180A0 and 0x0071945F, answers null for an id with no object or an object whose type
 /// is not 6; the handlers return false at 0x007180A9 and 0x00719466 before `FindAbilityChains`), in which case the lists
@@ -126,11 +161,16 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         return Vec::new();
     }
     let Some(d) = f.data else { return Vec::new() };
-    let count = d.m2da_rows(ABI_BASE, "").unwrap_or(0);
     let int = |c: &str, id: i32| d.m2da_int(ABI_BASE, c, id, "").unwrap_or(0);
-    let rows: Vec<Row> = (0..count)
-        .filter_map(|i| d.m2da_row_id(ABI_BASE, i, ""))
-        .filter(|&id| id > 0 && int("UseType", id) != 0 && int("AbilityType", id) == kind)
+    // The tree of the type (`AbilityChains::Find` 0x0062E9C0 picks the root after `Build`, 0x0062E9D1..0x0062EA08).
+    let [talents, spells, skills] = build(d);
+    let listed = match kind {
+        1 => talents,
+        2 => spells,
+        _ => skills,
+    };
+    let rows: Vec<Row> = listed
+        .into_iter()
         .map(|id| Row {
             id,
             gui_type: int("GUIType", id),
@@ -249,6 +289,218 @@ mod tests {
     use super::*;
     use crate::math::Vec3;
     use crate::world::{ObjectType, World};
+
+    /// Fixture: an abi_base read in the order given, for `AbilityChains::Build` (0x0062E050). A row is (ID, AbilityType,
+    /// UseType, GUIType, PrereqAbility); a `None` cell is one that does not read. guitypes has a row for [`TRAINED`], with
+    /// CombatTraining, and none for [`NO_RECORD`], so a row of that GUIType has no record (`GuiAbilityRecords::Find`
+    /// 0x0062C730).
+    struct Abi(&'static [(i32, i32, Option<i32>, Option<i32>, i32)]);
+
+    /// Fixture: a GUIType with a guitypes row.
+    const TRAINED: i32 = 20;
+    /// Fixture: a GUIType with no guitypes row.
+    const NO_RECORD: i32 = 7;
+    /// Fixture: the types of the three trees.
+    const TALENTS: i32 = 1;
+    const SPELLS: i32 = 2;
+    const SKILLS: i32 = 3;
+    /// Fixture: the level-up screen's mode, a bit of every row's ShowInCharGen here.
+    const LEVEL_UP: i32 = 2;
+
+    impl crate::world::game::Data for Abi {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table == GUI_TYPES {
+                return (row == TRAINED).then_some(i32::from(column == "CombatTraining"));
+            }
+            if table != ABI_BASE {
+                return None;
+            }
+            let &(_, kind, use_type, gui, prereq) = self.0.iter().find(|r| r.0 == row)?;
+            match column {
+                "AbilityType" => Some(kind),
+                "UseType" => use_type,
+                "GUIType" => gui,
+                "PrereqAbility" => Some(prereq),
+                "ShowInCharGen" => Some(7),
+                _ => Some(0),
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == ABI_BASE).then_some(self.0.len() as i32)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == ABI_BASE)
+                .then(|| self.0.get(usize::try_from(index).ok()?).map(|r| r.0))
+                .flatten()
+        }
+    }
+
+    /// The ids of a type's tree as the screen lists them (`AbilityChains::Find` 0x0062E9C0 walks the tree `Build` made),
+    /// for a creature every row is shown to.
+    fn tree(d: &Abi, kind: i32) -> Vec<i32> {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(d);
+        ability_chains(&mut f, hero, kind, LEVEL_UP)
+            .into_iter()
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// The combat-training rank a talent needs, its tree depth (+0x1F8) as IsAbilityAvailable tests it (0x0071C055), for a
+    /// creature with every prerequisite.
+    fn rank_needed(d: &Abi, ability: i32) -> Option<i32> {
+        (0..=4).find(|&rank| {
+            let has = |id: i32| match id {
+                100_100..=100_103 => id - 100_099 == rank,
+                _ => true,
+            };
+            crate::combat::ability_open(d, 100.0, has, |_| 0.0, ability)
+        })
+    }
+
+    /// 0x0062E170..0x0062E1CC: a row with an ID above 0, a UseType not 0 and a record goes in the list its AbilityType
+    /// picks, 1 the talents', 2 the spells', 3 the skills'.
+    #[test]
+    fn build_0x0062e050_lists_a_row_by_its_ability_type() {
+        let d = Abi(&[
+            (5, 1, Some(1), Some(TRAINED), 0),
+            (20, 2, Some(1), Some(TRAINED), 0),
+            (30, 3, Some(1), Some(TRAINED), 0),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5]);
+        assert_eq!(tree(&d, SPELLS), [20]);
+        assert_eq!(tree(&d, SKILLS), [30]);
+    }
+
+    /// `JLE` at 0x0062E178: an ID of 0 or below is in no list.
+    #[test]
+    fn build_0x0062e050_lists_no_id_below_one() {
+        let d = Abi(&[
+            (0, 1, Some(1), Some(TRAINED), 0),
+            (-3, 1, Some(1), Some(TRAINED), 0),
+            (5, 1, Some(1), Some(TRAINED), 0),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5]);
+    }
+
+    /// 0x0062E17A..0x0062E17F: a UseType of 0 is in no list, and the row under it is not reached.
+    #[test]
+    fn build_0x0062e050_lists_no_use_type_zero() {
+        let d = Abi(&[
+            (8, 1, Some(0), Some(TRAINED), 0),
+            (9, 1, Some(1), Some(TRAINED), 8),
+            (5, 1, Some(1), Some(TRAINED), 0),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5]);
+    }
+
+    /// 0x0062E182..0x0062E190: a row `Find` has no record for is in no list: the screen does not show it or the row under
+    /// it, and that row keeps the depth 0.
+    #[test]
+    fn build_0x0062e050_lists_no_row_without_a_record() {
+        let d = Abi(&[
+            (8, 1, Some(1), Some(NO_RECORD), 0),
+            (9, 1, Some(1), Some(TRAINED), 8),
+            (5, 1, Some(1), Some(TRAINED), 0),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5]);
+        assert_eq!(rank_needed(&d, 9), Some(0));
+    }
+
+    /// `JNZ` at 0x0062E1A7: an AbilityType other than 1, 2 or 3 is in no list.
+    #[test]
+    fn build_0x0062e050_lists_no_other_ability_type() {
+        let d = Abi(&[
+            (40, 4, Some(1), Some(TRAINED), 0),
+            (41, 0, Some(1), Some(TRAINED), 0),
+            (5, 1, Some(1), Some(TRAINED), 0),
+        ]);
+        for kind in [TALENTS, SPELLS, SKILLS] {
+            let listed = tree(&d, kind);
+            assert!(!listed.contains(&40) && !listed.contains(&41), "type {kind}");
+        }
+        assert_eq!(tree(&d, TALENTS), [5]);
+    }
+
+    /// 0x0062E120..0x0062E1D6 and the push to the back at 0x0062E1CC: a list keeps the table's order, not the ids', so
+    /// the roots come as the table has them.
+    #[test]
+    fn build_0x0062e050_keeps_the_tables_order() {
+        let d = Abi(&[
+            (5, 1, Some(1), Some(TRAINED), 0),
+            (3, 1, Some(1), Some(TRAINED), 0),
+            (9, 1, Some(1), Some(TRAINED), 0),
+            (2, 1, Some(1), Some(TRAINED), 0),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5, 3, 9, 2]);
+    }
+
+    /// 0x0062E13E, 0x0062E156, 0x0062E16E to `XOR BL, BL` at 0x0062E1B4, the loop left at 0x0062E120: the scan stops at
+    /// the first row whose UseType or GUIType does not read. The rows before it are listed; it and the rows after it are
+    /// not, though they qualify.
+    #[test]
+    fn build_0x0062e050_stops_at_the_first_row_that_does_not_read() {
+        let d = Abi(&[
+            (5, 1, Some(1), Some(TRAINED), 0),
+            (6, 1, None, Some(TRAINED), 0),
+            (7, 1, Some(1), Some(TRAINED), 0),
+            (8, 1, Some(1), Some(TRAINED), 5),
+            (20, 2, Some(1), Some(TRAINED), 0),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5]);
+        assert_eq!(tree(&d, SPELLS), [0i32; 0]);
+        assert_eq!(rank_needed(&d, 8), Some(0), "a row after the stop has no depth");
+        let d = Abi(&[
+            (5, 1, Some(1), Some(TRAINED), 0),
+            (6, 1, Some(1), None, 0),
+            (7, 1, Some(1), Some(TRAINED), 0),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5], "an unread GUIType");
+    }
+
+    /// `MOV BL, 0x1` at 0x0062E176: a row the tests leave out does not stop the scan, the rows after it are listed.
+    #[test]
+    fn build_0x0062e050_reads_on_past_a_row_it_leaves_out() {
+        let d = Abi(&[
+            (4, 1, Some(0), Some(TRAINED), 0),
+            (-3, 1, Some(1), Some(TRAINED), 0),
+            (9, 1, Some(1), Some(NO_RECORD), 0),
+            (8, 4, Some(1), Some(TRAINED), 0),
+            (5, 1, Some(1), Some(TRAINED), 0),
+            (6, 1, Some(1), Some(TRAINED), 5),
+        ]);
+        assert_eq!(tree(&d, TALENTS), [5, 6]);
+    }
+
+    /// `PUSH 0x1` at 0x0062E1DC, 0x0062E1ED, 0x0062E1FE, each list to its own root (0x0062E1E3, 0x0062E1F4, 0x0062E205):
+    /// a listed row with no PrereqAbility has depth 1 and the row under it 2; a talent under a spell or a skill is not
+    /// reached, so the screen does not list it and it keeps the depth 0.
+    #[test]
+    fn build_0x0062e050_starts_each_tree_at_depth_one_from_its_own_root() {
+        let d = Abi(&[
+            (5, 1, Some(1), Some(TRAINED), 0),
+            (6, 1, Some(1), Some(TRAINED), 5),
+            (20, 2, Some(1), Some(TRAINED), 0),
+            (21, 1, Some(1), Some(TRAINED), 20),
+            (30, 3, Some(1), Some(TRAINED), 0),
+            (31, 1, Some(1), Some(TRAINED), 30),
+        ]);
+        assert_eq!(rank_needed(&d, 5), Some(1));
+        assert_eq!(rank_needed(&d, 6), Some(2));
+        assert_eq!(rank_needed(&d, 21), Some(0));
+        assert_eq!(rank_needed(&d, 31), Some(0));
+        assert_eq!(tree(&d, TALENTS), [5, 6]);
+        assert_eq!(tree(&d, SPELLS), [20]);
+        assert_eq!(tree(&d, SKILLS), [30]);
+    }
 
     /// A world with a creature whose skills' list (+0x70C) and other list (+0x728) hold the headers given.
     fn creature(skills: &[i16], talents: &[i16]) -> (World, u32) {
