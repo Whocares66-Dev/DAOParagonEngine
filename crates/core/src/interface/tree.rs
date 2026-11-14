@@ -1225,7 +1225,7 @@ impl Tree {
         key(action)
     }
 
-    /// A path below `Journal`: the quests, the groups, the codex.
+    /// A path below `Journal`: the quests, the groups, the codex, the conversation history.
     fn journal_path(&self, rest: &[&str]) -> Option<String> {
         let j = &self.journal;
         let list = |name: &str| match name {
@@ -1290,8 +1290,32 @@ impl Tree {
                     _ => None,
                 }
             }
-            // The conversation history: none kept yet.
-            ["Conversations"] => Some(String::new()),
+            // The conversation history (the journal's `Conversations`, +0x188, newest first; DAOLib dev/PLOTS.md, "The
+            // conversation history"): the list's notice is its contents' digest. Each line's `Speaker` and `Line` are unsigned
+            // int attributes holding string ids and `Player` a bool (`ConversationLine::ConversationLine` 0x006ECFE0), which the
+            // movie reads as they are and turns into text itself.
+            ["Conversations"] => Some(
+                j.conversations
+                    .iter()
+                    .map(|r| {
+                        r.iter()
+                            .map(|[s, l, p]| format!("{s}:{l}:{p}"))
+                            .collect::<Vec<_>>()
+                            .join(";")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            ["Conversations", n, "ConversationLines", m, field] => {
+                let record = j.conversations.get(n.parse::<usize>().ok()?)?;
+                let [speaker, line, player] = *record.get(m.parse::<usize>().ok()?)?;
+                match *field {
+                    "Speaker" => Some(speaker.to_string()),
+                    "Line" => Some(line.to_string()),
+                    "Player" => Some(u8::from(player != 0).to_string()),
+                    _ => None,
+                }
+            }
             // The area map's plot givers and destinations (the list's notice is its digest; each member's path is read by the
             // movie as `SharedMap` reads it: a destination's name and place through its `Object`).
             ["PlotGivers"] => Some(self.mapview.digest(self.mapview.givers.iter())),
@@ -1370,6 +1394,12 @@ impl Tree {
                     .zip(m.parse::<usize>().ok())
                     .and_then(|(g, m)| g.entries.get(m))
                     .map_or(0, |e| e.descriptions.len()),
+                ["Conversations"] => j.conversations.len(),
+                ["Conversations", n, "ConversationLines"] => n
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| j.conversations.get(n))
+                    .map_or(0, Vec::len),
                 _ => 0,
             };
         }
@@ -1656,6 +1686,52 @@ mod tests {
             Some(FIXTURE_CREDIT_TITLE)
         );
         assert_eq!(tree.get("GameModePregame.CreditEntryNames.1"), None);
+    }
+
+    /// The journal's conversation history page (ConversationEntry.as) counts `Journal.Conversations` and each record's
+    /// `ConversationLines` (GetNumMembers) and reads each line's `Speaker`, `Line` and `Player`: the records the journal keeps,
+    /// newest first (`Journal::BeginConversationRecord` 0x006F4A40), each line's two string ids as the unsigned ints they are
+    /// and the player's flag as a bool (`ConversationLine::ConversationLine` 0x006ECFE0). A record or line past the list reads
+    /// nothing.
+    #[test]
+    fn the_journals_conversation_history_is_what_the_journal_keeps() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(100_912, 12_194);
+        journal.begin_conversation();
+        journal.add_conversation_line(100_913, 12_200);
+        journal.add_player_line(12_233);
+        let mut tree = Tree::default();
+        assert_eq!(tree.count("Journal.Conversations"), 0);
+        tree.journal.conversations = journal.conversations;
+        assert_eq!(tree.count("Journal.Conversations"), 2);
+        assert_eq!(tree.count("Journal.Conversations.0.ConversationLines"), 2);
+        assert_eq!(tree.count("Journal.Conversations.1.ConversationLines"), 1);
+        assert_eq!(tree.count("Journal.Conversations.2.ConversationLines"), 0);
+        let line = |n: usize, m: usize, field: &str| {
+            tree.get(&format!("Journal.Conversations.{n}.ConversationLines.{m}.{field}"))
+        };
+        // The newest conversation first: its NPC line, then the reply taken.
+        assert_eq!(line(0, 0, "Speaker").as_deref(), Some("100913"));
+        assert_eq!(line(0, 0, "Line").as_deref(), Some("12200"));
+        assert_eq!(line(0, 0, "Player").as_deref(), Some("0"));
+        assert_eq!(line(0, 1, "Speaker").as_deref(), Some("0"));
+        assert_eq!(line(0, 1, "Line").as_deref(), Some("12233"));
+        assert_eq!(line(0, 1, "Player").as_deref(), Some("1"));
+        assert_eq!(line(1, 0, "Line").as_deref(), Some("12194"));
+        assert_eq!(line(1, 1, "Line"), None);
+        assert_eq!(line(2, 0, "Line"), None);
+        assert_eq!(line(0, 0, "NoSuchMember"), None);
+    }
+
+    /// The list's notice changes when a line is added, so the page rebuilds with it.
+    #[test]
+    fn the_conversation_historys_notice_changes_with_a_line() {
+        let mut tree = Tree::default();
+        tree.journal.conversations = vec![vec![[1, 2, 0]]];
+        let before = tree.get("Journal.Conversations");
+        tree.journal.conversations[0].push([0, 3, 1]);
+        assert_ne!(tree.get("Journal.Conversations"), before);
     }
 
     /// The manager's `Scaleform` token object has `Platform` (L"PC", 0x00517BB3) and no `IsMac`: `GuiExternal::GetValue`

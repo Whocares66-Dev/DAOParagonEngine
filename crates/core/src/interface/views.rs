@@ -341,6 +341,9 @@ pub struct JournalView {
     pub codex: Vec<CodexGroupView>,
     /// The quest `SetActiveQuest` marked.
     pub active: String,
+    /// The conversation history (`Journal.Conversations`), the journal's records as it keeps them (`World`'s
+    /// `journal.conversations`, newest first): each line its speaker's name id, its text's id and whether it is the player's.
+    pub conversations: Vec<Vec<[u32; 3]>>,
 }
 
 impl QuestView {

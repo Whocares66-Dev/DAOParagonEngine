@@ -8541,7 +8541,7 @@ gog,decision,note
 0x006ecf10,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor'`adjustor{8}')
 0x006ecf20,not-needed,C++ destructor: Rust drops the value. (ChanterEntry::~ChanterEntry)
 0x006ecfc0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ChanterEntry::`scalar deleting destructor')
-0x006ecfe0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x006ecfe0,replaced,a line is core's [speaker; line; player] triple in Journal::conversations; its three named attributes (Speaker and Line unsigned ints; Player a bool) are the tree's Journal.Conversations.<n>.ConversationLines.<m> paths (core interface/tree.rs)
 0x006ed1a0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006ed1c0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006ed380,not-needed,Journal::RegisterHandler_AcceptChantersQuestMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.

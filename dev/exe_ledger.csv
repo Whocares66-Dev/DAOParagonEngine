@@ -1929,7 +1929,7 @@ Conversation,0x006eb600,15494,ConversationLine::~ConversationLine,not-needed,,ye
 Conversation,0x006eb690,15495,ConversationLine::`scalar deleting destructor'`adjustor{28}',not-needed,,yes,destructor or compiler thunk: Rust Drop and ownership replace it
 Conversation,0x006eb6a0,15496,ConversationLine::`scalar deleting destructor'`adjustor{32}',not-needed,,yes,destructor or compiler thunk: Rust Drop and ownership replace it
 Conversation,0x006eb6b0,15497,ConversationLine::`scalar deleting destructor'`adjustor{8}',not-needed,,yes,destructor or compiler thunk: Rust Drop and ownership replace it
-Conversation,0x006ecfe0,15539,ConversationLine::ConversationLine,not-needed,,yes,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+Conversation,0x006ecfe0,15539,ConversationLine::ConversationLine,replaced,crates/core/src/interface/tree.rs,yes,a line is core's [speaker; line; player] triple in Journal::conversations; its three named attributes (Speaker and Line unsigned ints; Player a bool) are the tree's Journal.Conversations.<n>.ConversationLines.<m> paths (core interface/tree.rs)
 Conversation,0x006ed1a0,15540,ConversationLine::`scalar deleting destructor',not-needed,,yes,destructor or compiler thunk: Rust Drop and ownership replace it
 Conversation,0x006ed1c0,15541,ConversationLine::ConversationLine,not-needed,,yes,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 Conversation,0x006f3530,15720,ConversationRecord::ConversationRecord,not-needed,,yes,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader

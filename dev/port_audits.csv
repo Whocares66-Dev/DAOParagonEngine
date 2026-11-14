@@ -551,12 +551,17 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069EAC0,CCCreature::SetLookAtOffset,changed,True,True,b3-1114-100225-26000,0.67,1.4
 0x0069EAF0,CCCreature::UpdateLookAt,changed,True,True,b3-1114-100225-26000,0.6,1.5
 0x0069EE60,CCCreature::MarkPlacementDirty,changed,False,True,b4-1114-101609-26000,0.59,1.6
+0x0069F150,CCCreature::UpdateApproachTimeout,changed,True,True,b5-1114-102643-26000,0.49,1.5
 0x0069F870,CreaturePool::CreaturePool(const std::wstring&),changed,True,True,b6-1112-232439-10424,0.68,5.0
 0x0069FCC0,CreaturePoolRef::Ensure,changed,False,True,b2-1112-231527-10424,0.53,2.2
 0x006A00B0,CCCreature::OnCommandStarted,changed,False,True,b3-1114-101557-26000,0.5,1.3
 0x006A0190,CCCreature::OnOrientationChanged,changed,False,True,b4-1114-101609-26000,0.77,1.8
+0x006A1090,FindEquipmentPartNode,changed,False,True,b6-1114-091713-38240,1.05,6.4
 0x006A2150,CCCreature::ResetRootMotion,changed,False,True,b3-1114-101557-26000,0.98,2.0
+0x006A2580,CCCreature::IsInCombat,changed,False,True,b5-1114-102643-26000,0.57,1.4
+0x006A2D10,CCCreature::TickApproachTimer,changed,True,False,b5-1114-102643-26000,0.62,1.7
 0x006A3CD0,CCCreature::ClearRootMotionFlags,changed,True,False,b2-1114-091713-38240,2.83,5.3
+0x006A3D00,CCCreature::InMeleeReach,changed,True,True,b5-1114-102643-26000,1.73,4.3
 0x006A53D0,CCCreature::ClearByte_0x250,changed,False,True,b5-1114-091713-38240,0.84,3.0
 0x006A6D90,CCCreature::SetBodyOverlayWeightSlot0,changed,False,True,b5-1114-101342-26000,1.35,3.0
 0x006A6F60,CCCreature::SetBodyOverlayWeightSlot1,changed,False,True,b5-1114-101342-26000,0.64,1.6
@@ -567,12 +572,15 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006AA7E0,CCCreature::Play,changed,True,False,b3-1114-101557-26000,5.3,10.0
 0x006B0980,CCCreature::HandleMessage_ShowAbilityHeaderMessage,changed,True,False,b1-1112-143457-41864,4.08,12.5
 0x006B2220,CCCreature::SyncPositionFromController,changed,True,True,b3-1113-025814-28440,4.85,12.2
+0x006B7400,CCCreature::CopyNeckTintToBody,changed,True,False,b6-1114-091713-38240,6.44,9.6
 0x006B75B0,CCCreature::HandleMessage_HideAbilityHeaderMessage,changed,True,True,b2-1112-182430-48028,1.08,3.2
 0x006B9170,CCCreature::SEffectsHolder_OnSyncEffectApplied,changed,True,False,b5-1114-091713-38240,6.65,9.0
 0x006B9ED0,CCCreature::CCCreature,changed,True,True,b3-1114-100225-26000,2.17,2.9
 0x006BB890,CCCreature::UpdateMovement,changed,True,True,b4-1114-091713-38240,2.78,6.4
 0x006BC050,CCCreature::HandleMessage_UnequipItemMessage,changed,True,True,b2-1112-221055-10424,6.25,6.6
+0x006BCC30,CCCreature::LoadEquipItemList,changed,True,False,b6-1114-091713-38240,7.35,9.3
 0x006BF8A0,CCCreature::GetKillerDeathAnimation,changed,False,True,b5-1114-101342-26000,1.15,2.8
+0x006BFCD0,CAppearance::SetupHeadParts,changed,True,False,b6-1114-091713-38240,9.55,16.6
 0x006C04C0,CCCreature::OnModelLoaded,changed,True,False,b3-1112-180823-48028,10.57,20.3
 0x006C2390,CameraRig::StartShake,changed,False,True,b1-1112-195647-49168,4.8,5.0
 0x006C23F0,CameraRigBehaviour::CameraRigBehaviour,changed,True,True,b3-1112-175739-48028,1.03,4.0
@@ -704,6 +712,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007421D0,Stub::ReturnTrue_8,changed,True,True,b3-1112-190931-48028,1.07,3.6
 0x00745DF0,CClientExoApp::AcquireTimeScale,changed,False,True,b2-1112-225503-10424,0.44,1.6
 0x00746DC0,Commands::MoveToPointsEnd,same,False,True,b3-1112-190931-48028,0.93,2.1
+0x00747CF0,CAppearance::GetSlotBaseItem,changed,False,True,b6-1114-091713-38240,1.27,2.2
 0x00749AE0,TintFile::LoadMaterialTypeTint,changed,True,True,b6-1113-031341-28440,1.35,5.8
 0x00749B10,TintFile::LoadTintOverride,changed,True,True,b6-1113-031341-28440,0.78,2.8
 0x0074BBC0,Geometry::SegmentIntersection2D,changed,True,False,b1-1113-030040-28440,4.18,13.0
@@ -757,6 +766,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079E3E0,VfxManager::StopEffect,changed,True,True,b6-1113-103024-30288,1.87,5.7
 0x0079ECA0,VfxManager::ApplyRemoteMaterial,changed,False,True,b1-1113-094829-17176,1.13,5.5
 0x007A1410,EffectsManager::RemoveDeathEffectHandler,changed,True,True,b3-1112-193415-21452,3.17,6.0
+0x007A2210,CSSubActionHandler::ApproachTimedOut,changed,True,True,b5-1114-102643-26000,0.95,2.4
 0x007A2B60,CSSubActionHandler::Fly,changed,True,False,b3-1112-180823-48028,6.34,13.2
 0x007A3440,CSSubActionHandler::AttackPendingTurn,changed,True,False,b4-1112-184847-48028,8.86,11.2
 0x007ABEC0,PartyTacticEntry::Reset,changed,True,True,b3-1112-151136-22880,1.72,3.5

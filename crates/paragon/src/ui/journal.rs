@@ -9,7 +9,8 @@
 //! A quest's attributes are the entry's own (`JournalEntry` 0x006EBD60: ResRef, Name, Description, ParentPlot, AreaTag,
 //! Completed, PlotGroup, Updated, OfferId), set by `Journal::UpdateEntry` (0x006F5040); no part of the text is cut into an
 //! objective. A finished plot takes with it what `Journal::CompletePlot` (0x006F5380) and `CompletePlotGroup` (0x006F5DA0) move
-//! (paragon-core's world/plots.rs).
+//! (paragon-core's world/plots.rs). The conversation history (`Journal.Conversations`) is the journal's records as core keeps
+//! them (`Journal::BeginConversationRecord` 0x006F4A40 and the two line adders), their string ids given to the movie as they are.
 //!
 //! The scene (`GUIJournal`, scene 9, one object for the whole game, built with the GUI system, 0x007083F0) keeps what the movie
 //! selected and what a notice points at ([`Scene`]): its show fills the groups (0x00708280), its close clears the three notices
@@ -174,6 +175,7 @@ fn view_of(
         groups,
         codex,
         active: j.marked.clone(),
+        conversations: j.conversations.clone(),
     }
 }
 
