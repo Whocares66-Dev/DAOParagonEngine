@@ -923,8 +923,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0075E850,PlotManager::FindPlot,changed,True,False,b4-1112-231042-10424,4.02,10.5
 0x00760460,PartyFollow::SetCatchUp,changed,True,False,b3-1112-220545-10424,2.87,8.4
 0x00760520,PartyFollow::GetSlotLength,changed,True,True,b3-1112-220545-10424,0.82,3.1
+0x007605B0,PartyFollow::SlotLocation,changed,True,,b8-1114-142044-32464,5.91,10.3
 0x00760940,PartyFollow::LeaderPerceives,changed,True,True,b3-1112-220545-10424,0.93,3.2
+0x00760980,PartyFollow::ShouldMove,changed,False,,b8-1114-142044-32464,1.23,3.0
 0x00760C60,PartyFollow::ResetCatchUp,changed,True,True,b3-1112-220545-10424,1.52,4.6
+0x00760DC0,PartyFollow::Update,changed,True,,b8-1114-142044-32464,5.88,10.3
 0x00762100,ScriptBackend::ForScript_RemoveItem,changed,True,True,b2-1112-143457-41864,2.32,6.9
 0x00763CD0,PlayerSteering::UpdateDirection,changed,True,False,b2-1112-192329-21452,4.34,12.8
 0x007645D0,StatsFloaty::IsKind,changed,True,True,b5-1113-115431-18144,0.49,2.9
@@ -1182,6 +1185,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A35E80,EC::WorldTimer::SetDateTime,changed,True,False,b3-1113-003510-46964,2.33,6.0
 0x00A35FD0,EC::WorldTimer::Save,changed,False,True,b3-1113-003510-46964,0.95,3.5
 0x00A370C0,CResGFF::ReadFieldFLOAT,changed,True,False,b3-1113-023713-28440,2.14,4.4
+0x00A38A40,PartyFollow::SlotOffsetLocation,changed,True,,b8-1114-142044-32464,1.57,3.1
 0x00A3A2E0,CombatAnimTable::UnpackKey,changed,False,False,b4-1112-224646-10424,1.51,3.5
 0x00A3A340,CombatAnimTable::PackKey,changed,True,False,b4-1112-224646-10424,1.32,5.2
 0x00A3A3B0,CombatAnimTable::PackBitList,changed,False,True,b3-1114-091713-38240,1.04,4.8

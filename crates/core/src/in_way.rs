@@ -1694,6 +1694,10 @@ mod tests {
             hero_and_member(&mut world, Vec3::new(50.0, 50.0, 0.0));
             let walker = member(&mut world, Vec3::ZERO);
             let one = member(&mut world, Vec3::new(0.05, 0.35, 0.0));
+            // The area's tree is the controlled creature's area's (0x00686C31): the hero stands in the walker's, far off.
+            let (hero, area) = (world.hero(), world.get(walker).unwrap().area);
+            let o = world.get_mut(hero).unwrap();
+            (o.area, o.position) = (area, Vec3::new(50.0, 50.0, 0.0));
             if stranger_too {
                 creature(&mut world, Vec3::new(-0.05, 0.3, 0.0));
             }
