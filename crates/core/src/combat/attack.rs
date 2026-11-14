@@ -3797,6 +3797,92 @@ mod tests {
         world.get(o).unwrap().locals.ints.contains_key("kind")
     }
 
+    /// GetEventTarget(GetCurrentEvent()) stored on OBJECT_SELF as the local object "target" (126, SetLocalObject 73).
+    fn record_target() -> Vec<Op> {
+        vec![
+            Op::Action {
+                command: crate::vm::commands::GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: crate::vm::commands::GET_EVENT_TARGET,
+                args: 1,
+            },
+            Op::Const(Value::String("target".into())),
+            Op::SelfObject,
+            Op::Action {
+                command: crate::vm::commands::SET_LOCAL_OBJECT,
+                args: 3,
+            },
+        ]
+    }
+
+    /// The swing's COMMAND_PENDING (`SignalAttackPending` 0x006A4000, from `Swing` 0x007A8949) of an attacker whose script
+    /// records the event, 2 m from its creature target; the attacker's locals after.
+    fn signalled() -> (Recorded, u32, u32) {
+        let (mut world, mut scripts, attacker, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), record_target());
+        let _ = pending(&mut world, &mut scripts, attacker, target);
+        let locals = world.get(attacker).unwrap().locals.clone();
+        (Recorded { locals }, attacker, target)
+    }
+
+    /// The attacker's locals as its script left them.
+    struct Recorded {
+        locals: crate::world::Locals,
+    }
+
+    /// 0x006A4063 `MOV [EAX + 0x20], 0x23`: the event is COMMAND_PENDING (35).
+    #[test]
+    fn signal_attack_pending_0x006a4000_raises_command_pending() {
+        let (o, _, _) = signalled();
+        assert_eq!(o.locals.ints.get("kind"), Some(&COMMAND_PENDING));
+    }
+
+    /// 0x006A40AD `CALL RunEventScript` (0x00698960): the event runs on the attacker's script inside the call, so what it
+    /// writes is there as the call returns, and nothing is left queued for the dispatcher.
+    #[test]
+    fn signal_attack_pending_0x006a4000_runs_at_once_on_the_attackers_script() {
+        let (mut world, mut scripts, attacker, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), Vec::new());
+        let _ = pending(&mut world, &mut scripts, attacker, target);
+        assert!(pending_ran(&world, attacker), "run inside the call");
+        assert!(!pending_ran(&world, target), "the target's script is not the one run");
+        let queued: Vec<i32> = world.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
+        assert!(!queued.contains(&COMMAND_PENDING), "{queued:?}");
+    }
+
+    /// 0x006A405A `MOV [EAX + 0x24], ESI` (ESI the attacker's id, 0x006A402A): the event's creator is the attacker.
+    #[test]
+    fn signal_attack_pending_0x006a4000_creator_is_the_attacker() {
+        let (o, attacker, _) = signalled();
+        assert_eq!(o.locals.objects.get("creator"), Some(&attacker));
+    }
+
+    /// The event's target is left OBJECT_INVALID by its constructor (0x0069BB06), and `DeliverEventScript` (0x006985F0) gives
+    /// an invalid target the object it runs on: the attacker, not the attacked.
+    #[test]
+    fn signal_attack_pending_0x006a4000_target_is_the_attacker() {
+        let (o, attacker, target) = signalled();
+        assert_eq!(o.locals.objects.get("target"), Some(&attacker));
+        assert_ne!(o.locals.objects.get("target"), Some(&target));
+    }
+
+    /// 0x006A4078 `SetInteger(0, 1)` and 0x006A4085 `SetInteger(1, 1)`: ints 0 and 1 are both 1.
+    #[test]
+    fn signal_attack_pending_0x006a4000_ints_are_one_and_one() {
+        let (o, _, _) = signalled();
+        assert_eq!(o.locals.ints.get("i0"), Some(&1));
+        assert_eq!(o.locals.ints.get("i1"), Some(&1));
+    }
+
+    /// 0x006A4091 `SetObject(0, attacker)` and 0x006A40A1 `SetObject(1, param_2)`: object 0 is the attacker, object 1 the
+    /// target passed in.
+    #[test]
+    fn signal_attack_pending_0x006a4000_objects_are_attacker_then_target() {
+        let (o, attacker, target) = signalled();
+        assert_eq!(o.locals.objects.get("o0"), Some(&attacker));
+        assert_eq!(o.locals.objects.get("o1"), Some(&target));
+    }
+
     fn close(turned: PendingTurn, clip: i32, facing: f32) {
         assert_eq!(turned.clip, clip, "{turned:?}");
         assert!((turned.facing - facing).abs() < 1e-3, "{turned:?}, wanted {facing}");
