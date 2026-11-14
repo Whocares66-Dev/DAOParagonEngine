@@ -39,23 +39,26 @@ try { (Get-Process -Id $PID).PriorityClass = $priority } catch { Write-Warning "
 if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $env:CMAKE_BUILD_PARALLEL_LEVEL = '4' }
 
-# Faster builds. Scripted builds (gates, helpers) run without incremental compilation, which sccache cannot cache and which
-# fills the target directory; sccache caches every dependency's compile across all the target directories (one per helper:
-# C:\project\core-target-<name> or build-<name>), so a dependency is compiled once per machine. PARAGON_NO_SCCACHE=1 turns it off.
-if (-not $env:CARGO_INCREMENTAL) { $env:CARGO_INCREMENTAL = '0' }
+# Faster builds: sccache and incremental compilation together (#503). sccache caches every dependency's compile across all
+# the target directories (one per helper: C:\project\core-target-<name> or build-<name>), so a dependency is compiled once
+# per machine; cargo compiles only the workspace's own crates incrementally (the dev profile's default; a dependency never
+# is), so an edit rebuilds only what it changed: one edit in paragon-core, then `build -p paragon`, took 223 to 340 s
+# without and 30 to 48 s with, on a warm target directory. sccache passes the incremental compiles through uncached, but
+# refuses every compile while CARGO_INCREMENTAL=1 is set ("incremental compilation is prohibited", sccache 0.19), so with
+# sccache on that variable is dropped: the profile's default is the same. CARGO_INCREMENTAL=0 turns incremental off (the
+# gate's builds). PARAGON_NO_SCCACHE=1 turns sccache off.
 if (-not $env:PARAGON_NO_SCCACHE -and -not $env:RUSTC_WRAPPER -and (Get-Command sccache -ErrorAction SilentlyContinue)) {
     $env:RUSTC_WRAPPER = 'sccache'
     if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = 'C:\project\sccache' }
     if (-not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = '60G' }
 }
+if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_INCREMENTAL -eq '1') { Remove-Item Env:CARGO_INCREMENTAL }
 # sccache hashes every CARGO_* variable rustc inherits, so a CARGO_TARGET_DIR (each helper has its own) makes every crate a
-# miss in another helper's directory: with sccache on, the directory goes to cargo as --target-dir instead, and
-# build.ps1 and check.ps1 pass $TargetDirArgs after the subcommand.
+# miss in another helper's directory: with sccache on, the directory goes to cargo as --target-dir instead, which
+# build.ps1 passes after the subcommand while it hides the variable from that one cargo. The session keeps the variable:
+# removing it here sent a session's second build to the worktree's own target directory, cold (#502).
 $TargetDirArgs = @()
-if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_TARGET_DIR) {
-    $TargetDirArgs = @('--target-dir', $env:CARGO_TARGET_DIR)
-    Remove-Item Env:CARGO_TARGET_DIR
-}
+if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_TARGET_DIR) { $TargetDirArgs = @('--target-dir', $env:CARGO_TARGET_DIR) }
 
 # Children die with this shell. Killing a build's pwsh (TaskStop, taskkill without /T, an agent ending) used to leave its
 # cargo, rustc, cl and link running. This process joins a Job Object with KILL_ON_JOB_CLOSE: everything it starts inherits

@@ -26,7 +26,9 @@ pin_pushed() {  # the pin is on DAOLib's pushed master, so nobody pins a commit 
 }
 fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin; }
 # Every cargo call goes through tools/build.ps1: the one place that sets a build's environment, priority and job limit.
-build() { pwsh -NoProfile -File tools/build.ps1 "$@"; }
+# The gate's builds are not incremental (a helper's are, #503): each is one build of a batch, all of it through sccache,
+# and no incremental cache, which a killed build leaves corrupt, can decide what is checked and pushed.
+build() { CARGO_INCREMENTAL=0 pwsh -NoProfile -File tools/build.ps1 "$@"; }
 fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 # What failed, from a build's or a test run's log on stdin: each error with where it is, each failed test and where it

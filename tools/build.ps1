@@ -20,12 +20,18 @@ $ParagonNoNative = $CargoArgs[0] -eq 'fmt' -or ($packages.Count -gt 0 -and '--wo
 . (Join-Path $PSScriptRoot 'env.ps1')
 
 Push-Location (Split-Path $PSScriptRoot -Parent)
+$targetDir = $env:CARGO_TARGET_DIR
 try {
-    # --target-dir after the subcommand (env.ps1 says why); cargo fmt has no target.
-    if ($TargetDirArgs.Count -and $CargoArgs[0] -ne 'fmt') { & cargo $CargoArgs[0] @TargetDirArgs @($CargoArgs | Select-Object -Skip 1) }
+    # --target-dir after the subcommand, and CARGO_TARGET_DIR hidden from this cargo only (env.ps1 says why); cargo fmt
+    # has no target.
+    if ($TargetDirArgs.Count -and $CargoArgs[0] -ne 'fmt') {
+        Remove-Item Env:CARGO_TARGET_DIR
+        & cargo $CargoArgs[0] @TargetDirArgs @($CargoArgs | Select-Object -Skip 1)
+    }
     else { & cargo @CargoArgs }
     exit $LASTEXITCODE
 }
 finally {
+    if ($targetDir) { $env:CARGO_TARGET_DIR = $targetDir }
     Pop-Location
 }
