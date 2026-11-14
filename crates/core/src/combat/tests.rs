@@ -224,6 +224,31 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
     assert_eq!(left, [2, 3]);
 }
 
+/// `SEffectsHolder::RemoveDeathEffects` (0x007A0D30) matches with `DurationTypeIs` (0x00695400) asked 6: the death-duration
+/// effects go, those of every other duration type stay, in their order.
+#[test]
+fn remove_death_effects_takes_only_the_death_duration() {
+    use crate::effects::{DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData};
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    let lasting = |id: i32, duration_type: i32| EffectData {
+        id,
+        kind: 1,
+        duration_type,
+        ..Default::default()
+    };
+    w.get_mut(c).unwrap().effects = vec![
+        lasting(1, DURATION_DEATH),
+        lasting(2, DURATION_TEMPORARY),
+        lasting(3, DURATION_INNATE),
+        lasting(4, DURATION_DEATH),
+        lasting(5, 3),
+    ];
+    Functions::new(&mut w).remove_death_effects(c);
+    let left: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+    assert_eq!(left, [2, 3, 5]);
+}
+
 /// Fixture: the ids of [`AbilityRows`]' abi_base rows, in table order.
 const ABILITY_ROW_IDS: [i32; 9] = [100, 101, 102, 110, 111, 112, 113, 114, 115];
 

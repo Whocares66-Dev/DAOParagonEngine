@@ -385,6 +385,50 @@ mod tests {
         assert!(!filter.matches_all(&effect(1, TYPE_ALPHA, false, 1.0)));
     }
 
+    /// Fixture: an effect of duration type `duration`.
+    fn lasting(duration: i32) -> EffectData {
+        EffectData {
+            id: 1,
+            duration_type: duration,
+            ..Default::default()
+        }
+    }
+
+    /// `EffectMatcher::DurationTypeIs` (0x00695400): `CMP EDX, [ESP + 0x8]` / `SETZ AL` on +0x28 (0x00695409..0x0069540D)
+    /// accepts an effect of the duration type asked.
+    #[test]
+    fn duration_type_is_accepts_the_type_asked() {
+        let filter = EffectFilter::default().require(Test::DurationType(super::super::DURATION_INNATE));
+        assert!(filter.matches_all(&lasting(super::super::DURATION_INNATE)));
+    }
+
+    /// Any other duration type is refused.
+    #[test]
+    fn duration_type_is_refuses_every_other_type() {
+        use super::super::{DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT};
+        let filter = EffectFilter::default().require(Test::DurationType(DURATION_INNATE));
+        for other in [DURATION_INSTANT, DURATION_TEMPORARY, 3, DURATION_DEATH, 0, -1] {
+            assert!(!filter.matches_all(&lasting(other)), "duration type {other}");
+        }
+    }
+
+    /// Excluded (expected byte 1), the matcher rejects the types asked and lets the rest through, as the shapechange
+    /// search leaves out 1, 5 and 6.
+    #[test]
+    fn duration_type_is_excluded_lets_the_others_through() {
+        use super::super::{DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT};
+        let filter = EffectFilter::default()
+            .exclude(Test::DurationType(DURATION_INSTANT))
+            .exclude(Test::DurationType(DURATION_INNATE))
+            .exclude(Test::DurationType(DURATION_DEATH));
+        for left_out in [DURATION_INSTANT, DURATION_INNATE, DURATION_DEATH] {
+            assert!(!filter.matches_all(&lasting(left_out)), "duration type {left_out}");
+        }
+        for kept in [DURATION_TEMPORARY, 3] {
+            assert!(filter.matches_all(&lasting(kept)), "duration type {kept}");
+        }
+    }
+
     /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
     /// valid one does.
     #[test]
