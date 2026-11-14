@@ -82,6 +82,14 @@ def body(r):
     return "**Needs a decision:** %s\n\n%s\n" % (r["question"], r["summary"])
 
 
+VERIFY = "To verify in play:"  # a fixed issue whose summary says this stays open for the keeper to verify
+
+
+def closes(r):
+    """Whether an outcome closes its issue: a close, or a fix with nothing left to verify in play."""
+    return r["verdict"] == "close" or (r["verdict"] == "fixed" and VERIFY not in r["summary"])
+
+
 def record(n, result):
     r = json.load(open(result, encoding="utf-8"))
     path = os.path.join(os.path.dirname(os.path.abspath(result)), "comment.md")
@@ -94,7 +102,7 @@ def record(n, result):
     if rc:
         sys.exit("gh issue comment %s: %s" % (n, out.strip()))
     print(out.strip())
-    if r["verdict"] in ("fixed", "close"):
+    if closes(r):
         rc, closed = sh("gh", "issue", "close", str(n))
         if rc:
             sys.exit("gh issue close %s: %s" % (n, closed.strip()))
