@@ -554,17 +554,6 @@ pub fn mode_trees(world: &crate::World, data: &dyn Data, creature: u32) -> Vec<S
 
 #[cfg(test)]
 mod tests {
-    /// `CAppearance::IsCombatHumanoid` 0x0069F030 searches the combat model's name with its case.
-    #[test]
-    fn is_combat_humanoid_0x0069f030_is_case_sensitive() {
-        let tree = |name: &str| AppearanceTrees {
-            combat_model: name.into(),
-            ..AppearanceTrees::default()
-        };
-        assert!(tree("x_combat_humanoid_y").is_combat_humanoid());
-        assert!(!tree("COMBAT_HUMANOID").is_combat_humanoid());
-    }
-
     use super::*;
 
     fn set(names: &[&str]) -> TreeSet {
@@ -949,6 +938,54 @@ mod weapon_tree_tests {
 
     fn none(_: &str) -> bool {
         false
+    }
+
+    /// Whether an appearance row whose apr_base CombatModelTree is `name`, read as `CAppearance::IsCombatHumanoid` 0x0069F030 reads it.
+    fn humanoid_with(name: &str) -> bool {
+        let mut d = Cells::default();
+        d.put(TABLE_APPEARANCE, 7, "CombatModelTree", name);
+        AppearanceTrees::of(&d, 7).is_combat_humanoid()
+    }
+
+    /// 0x0069F0BC: "combat_humanoid" found anywhere in the name makes a combat humanoid.
+    #[test]
+    fn is_combat_humanoid_0x0069f030_finds_the_name_anywhere() {
+        assert!(humanoid_with("combat_humanoid"));
+        assert!(humanoid_with("combat_humanoid.anb"));
+        assert!(humanoid_with("x_combat_humanoid_y"));
+    }
+
+    /// `wstring::find` (0x004C0F70) matches case-sensitively.
+    #[test]
+    fn is_combat_humanoid_0x0069f030_is_case_sensitive() {
+        assert!(!humanoid_with("COMBAT_HUMANOID"));
+        assert!(!humanoid_with("Combat_Humanoid.anb"));
+    }
+
+    /// 0x0069F063: without the name the answer stays 0.
+    #[test]
+    fn is_combat_humanoid_0x0069f030_other_names_are_not() {
+        assert!(!humanoid_with("c_wolf_combat.anb"));
+        assert!(!humanoid_with("combat_humanoi"));
+    }
+
+    /// 0x0069F088/0x0069F08E: only table 2's CombatModelTree at the asked row is read.
+    #[test]
+    fn is_combat_humanoid_0x0069f030_reads_combat_model_tree_of_the_row() {
+        let mut d = Cells::default();
+        d.put(TABLE_APPEARANCE, 7, "ModelTree", "combat_humanoid.anb");
+        d.put(TABLE_APPEARANCE, 7, "CombatMoveTree", "combat_humanoid.anb");
+        d.put(TABLE_APPEARANCE, 8, "CombatModelTree", "combat_humanoid.anb");
+        d.put(6, 7, "CombatModelTree", "combat_humanoid.anb");
+        assert!(!AppearanceTrees::of(&d, 7).is_combat_humanoid());
+        assert!(AppearanceTrees::of(&d, 8).is_combat_humanoid());
+    }
+
+    /// 0x0069F07D/0x0069F097: no rules or no cell answers false, as does an empty name.
+    #[test]
+    fn is_combat_humanoid_0x0069f030_unread_or_empty_is_not() {
+        assert!(!AppearanceTrees::of(&Cells::default(), 7).is_combat_humanoid());
+        assert!(!humanoid_with(""));
     }
 
     /// The names of a list, in order.
