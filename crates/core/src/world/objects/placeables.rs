@@ -397,9 +397,15 @@ pub(crate) fn turn_rate(data: Option<&dyn crate::world::game::Data>, appearance:
         .unwrap_or(0.0)
 }
 
-/// Part of `CCPlaceable::UpdateTurn`: `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning, the angle left to the target, wrapped to
-/// -180..180, at or under 1e-6 or with no turn rate ends the turn on the target itself; else the placeable turns by the rate times
-/// `dt`, no further than that angle left, the nearer way. The facing is set (`SetOrientation`) on every update that is turning.
+/// The angle left under which a placeable's turn is over (the float at 0x00B1BC9C, 1e-6, compared at 0x0074CED8).
+const TURN_DONE: f32 = 1e-6;
+
+/// `CCPlaceable::UpdateTurn` (0x0074CE50, run from its update): while turning (+0x6E0), the angle left to the target (+0x6DC)
+/// is wrapped into -180..180 with both ends kept (`Angle::Wrap` 0x004EDD70, so a half turn left of exactly 180 turns the positive
+/// way). At or under 1e-6, or not a number (0x0074CEE3 taken on unordered), or with a turn rate (+0x63C) that is not above 0
+/// (0x0074CEF0, unordered too), the turn ends on the target itself; else the placeable turns by the rate times `dt`, no further
+/// than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The facing is set (`SetOrientation`) on every update that
+/// is turning.
 pub fn placeable_update_turn(
     world: &mut crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
@@ -414,9 +420,12 @@ pub fn placeable_update_turn(
     }
     let target = f32::from_bits(p.state.get(TURN_TARGET).copied().unwrap_or(0) as u32);
     let rate = turn_rate(data, p.appearance);
-    // Angle::Wrap(x, -180, 180) (`Angle::Wrap` 0x004EDD70 from `CCPlaceable::UpdateTurn` 0x0074CE50): into [-180, 180).
-    let left = (target - p.facing() + 180.0).rem_euclid(360.0) - 180.0;
-    let at = if left.abs() <= 1e-6 || rate <= 0.0 {
+    // `Angle::Wrap(target - facing, -180, 180)` (CALL 0x004EDD70 at 0x0074CEAE): into [-180, 180], both ends kept.
+    use crate::math::angle::{HALF_TURN, wrap_degrees};
+    let left = wrap_degrees(target - p.facing(), -HALF_TURN, HALF_TURN);
+    // 0x0074CEDE `TEST AH, 0x41` and 0x0074CEED `TEST AH, 0x5; JP`: an unordered compare ends the turn as well.
+    let done = left.is_nan() || left.abs() <= TURN_DONE || rate.is_nan() || rate <= 0.0;
+    let at = if done {
         p.state.insert(TURNING, 0);
         target
     } else {
@@ -837,34 +846,98 @@ mod rules {
         }
     }
 
-    /// A placeable turns toward its target at its rate, the short way round, and never past it (0x0074CE50).
-    #[test]
-    fn a_turning_placeable_takes_the_short_way_and_stops_on_its_target() {
+    /// A placeable facing `from`, told to turn to `to`.
+    fn turning(from: f32, to: f32) -> (World, u32) {
         let mut w = World::default();
         let p = placeable(&mut w);
-        w.get_mut(p).unwrap().set_facing(350.0);
-        let data = TurnRate(90.0);
-        placeable_set_facing_angle(&mut w, p, 20.0);
-        placeable_update_turn(&mut w, Some(&data), p, 0.1);
-        assert!(
-            (w.get(p).unwrap().facing() + 1.0).abs() < 1e-3,
-            "9 degrees the near way, across north"
-        );
-        for _ in 0..10 {
-            placeable_update_turn(&mut w, Some(&data), p, 0.1);
-        }
-        assert!((w.get(p).unwrap().facing() - 20.0).abs() < 1e-3);
-        assert_eq!(w.get(p).unwrap().state[TURNING], 0);
+        w.get_mut(p).unwrap().set_facing(from);
+        placeable_set_facing_angle(&mut w, p, to);
+        (w, p)
     }
 
-    /// With no turn rate the placeable takes its angle at once (the rate is 0 from the constructor).
+    fn still_turning(w: &World, p: u32) -> bool {
+        w.get(p).unwrap().state.get(TURNING).copied().unwrap_or(0) != 0
+    }
+
+    /// `UpdateTurn` (0x0074CE50): a placeable not turning (+0x6E0 clear, `JZ` 0x0074CE64) keeps its facing.
     #[test]
-    fn a_placeable_with_no_turn_rate_takes_its_angle_at_once() {
+    fn update_turn_0x0074ce50_a_placeable_not_turning_is_left_alone() {
         let mut w = World::default();
         let p = placeable(&mut w);
-        placeable_set_facing_angle(&mut w, p, 135.0);
+        w.get_mut(p).unwrap().set_facing(30.0);
+        let before = w.get(p).unwrap().facing();
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert_eq!(w.get(p).unwrap().facing(), before);
+    }
+
+    /// `UpdateTurn` (0x0074CE50): the placeable turns by its rate times `dt` toward the target, the nearer way (the difference
+    /// wrapped by `Angle::Wrap` 0x004EDD70): from 350 to 20 it goes across north.
+    #[test]
+    fn update_turn_0x0074ce50_turns_at_its_rate_the_nearer_way() {
+        let (mut w, p) = turning(10.0, 50.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert!((w.get(p).unwrap().facing() - 19.0).abs() < 1e-3);
+        let (mut w, p) = turning(350.0, 20.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert!(
+            (w.get(p).unwrap().facing() + 1.0).abs() < 1e-3,
+            "9 degrees across north"
+        );
+        assert!(still_turning(&w, p));
+    }
+
+    /// `UpdateTurn` (0x0074CE50, 0x0074CEFB): a step of rate times `dt` larger than the angle left takes only the angle left, so
+    /// the placeable lands on the target and is still turning until an update finds nothing left.
+    #[test]
+    fn update_turn_0x0074ce50_never_turns_past_the_target() {
+        let (mut w, p) = turning(0.0, 5.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 1.0);
+        assert!((w.get(p).unwrap().facing() - 5.0).abs() < 1e-3);
+        assert!(still_turning(&w, p));
+    }
+
+    /// `UpdateTurn` (0x0074CE50): an angle left at or under 1e-6 (0x00B1BC9C, 0x0074CEDE) ends the turn (0x0074CF37) on the
+    /// target itself.
+    #[test]
+    fn update_turn_0x0074ce50_nothing_left_ends_the_turn_on_the_target() {
+        let (mut w, p) = turning(0.0, 0.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert!(!still_turning(&w, p));
+        assert_eq!(w.get(p).unwrap().facing(), 0.0);
+    }
+
+    /// `UpdateTurn` (0x0074CE50, 0x0074CEF0): a turn rate of 0 or less ends the turn at once on the target, however far it is.
+    #[test]
+    fn update_turn_0x0074ce50_no_turn_rate_takes_the_target_at_once() {
+        let (mut w, p) = turning(0.0, 135.0);
         placeable_update_turn(&mut w, None, p, 0.016);
         assert!((w.get(p).unwrap().facing() - 135.0).abs() < 1e-3);
+        assert!(!still_turning(&w, p));
+        let (mut w, p) = turning(0.0, -60.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(-5.0)), p, 0.016);
+        assert!((w.get(p).unwrap().facing() + 60.0).abs() < 1e-3);
+        assert!(!still_turning(&w, p));
+    }
+
+    /// `UpdateTurn` (0x0074CE50): `Angle::Wrap` (0x004EDD70) keeps both ends, so a half turn left of 180 turns the positive way and
+    /// one of -180 the negative way (the sign test at 0x0074CF14).
+    #[test]
+    fn update_turn_0x0074ce50_a_half_turn_turns_the_way_of_its_sign() {
+        let (mut w, p) = turning(0.0, 180.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert!((w.get(p).unwrap().facing() - 9.0).abs() < 1e-3);
+        let (mut w, p) = turning(0.0, -180.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert!((w.get(p).unwrap().facing() + 9.0).abs() < 1e-3);
+    }
+
+    /// `UpdateTurn` (0x0074CE50): an angle left that is not a number (a target that is not one) ends the turn, the unordered
+    /// compare at 0x0074CEDE taking the end branch.
+    #[test]
+    fn update_turn_0x0074ce50_an_angle_that_is_not_a_number_ends_the_turn() {
+        let (mut w, p) = turning(0.0, f32::NAN);
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert!(!still_turning(&w, p));
     }
 
     /// A creature jumped to a placeable lands at the use point nearest it, facing the placeable; with no points, at the placeable
