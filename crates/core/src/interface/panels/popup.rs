@@ -3,6 +3,7 @@
 
 use crate::GameMode;
 use crate::interface::load_slot::GUI_DIALOG_RESULT;
+use crate::interface::tree::Tree;
 
 /// What the gate leaves of the boxes asked for: while one is up nothing, else the first, the one waiting (0x00606BD0). How many
 /// it dropped.
@@ -168,6 +169,20 @@ pub fn gui_dialog_result(message: &str) -> Option<i64> {
 /// prompts' (`SUB EAX, 1` thrice from 0x005DAAC1; any other answer goes straight to 0x005DAD29): 1 enables the add-ins
 /// listed and loads the save, 2 asks again with the add-ins box (TLK 0x62A52), 3 loads it as it is.
 pub const ADD_IN_ANSWERS: std::ops::RangeInclusive<i64> = 1..=3;
+
+/// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30): the box is closed first, whatever the answer
+/// (`DialogBoxClosedMessage` sent to the GUI system at 0x005DAA9F). The answers 1 to 3 ([`ADD_IN_ANSWERS`]) are the add-in
+/// prompts' (enable the listed add-ins and load the save, ask again with the add-ins box, load it as it is): those boxes are
+/// `LoadModule`'s unauthorized add-in box (TLK 0x6311E) and this handler's own, which Paragon does not raise, its add-ins
+/// being the app's PARAGON_ADDINS (the ledger's note on 0x005DAA30), so the answer says whether it was one of theirs, for the
+/// host to log. Any other answer, the missing module box's 0 among them, then reaches 0x005DAD29: in the pregame (mode 8) the
+/// start menu (scene 0x12) is shown where it is not. That step is not taken here: Paragon's popup layer shows a box only in a
+/// game (the app's ui/popup.rs `show`, the front end 2), never over the start menu, so the box this closes was never up in
+/// the pregame.
+pub fn handle_message_gui_dialog_result_message(tree: &mut Tree, answer: i64) -> bool {
+    tree.handle_message_dialog_box_closed_message();
+    ADD_IN_ANSWERS.contains(&answer)
+}
 
 /// The message's first number (the box's row): read at +0x4 (`MOV ECX, [EDI + 0x4]` at 0x00709957).
 const FIRST_FIELD: usize = 0x4;
@@ -581,5 +596,17 @@ mod tests {
         );
         let plain = crate::failed_popup();
         assert_eq!(plain.text("100% %ls"), "100% %ls");
+    }
+
+    /// 0x005DAA9F: the app's dialog result closes the box before anything else, the missing module box's bare answer (0)
+    /// and an add-in prompt's alike; only the add-in prompt's is one of theirs.
+    #[test]
+    fn the_apps_dialog_result_closes_the_box() {
+        for (answer, add_in) in [(0, false), (3, true)] {
+            let mut t = Tree::default();
+            (t.popup, t.popup_gui) = (true, true);
+            assert_eq!(handle_message_gui_dialog_result_message(&mut t, answer), add_in);
+            assert!(!t.popup && !t.popup_gui, "answer {answer}");
+        }
     }
 }

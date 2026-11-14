@@ -218,30 +218,6 @@ pub(super) fn stance(
     }
 }
 
-/// Whether an object's room lets its model be drawn:
-/// - A creature by its shown-in-room flag as `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) reads it, through the creature's
-///   `GetShownInRoom` (vtable +0x138, CALL at 0x0069A7CF, `paragon_core::shown_in_room`: the room's darkness below 0.7, and
-///   a stealthed creature outside the party not shown). The function sets (slot +0x9C, 0x0069A8B5) or clears (slot +0xA0,
-///   0x0069A8E5) flag 1 on every graphics object the creature lists (`CCCreature::AppendModelObjects` 0x006B7330, vtable
-///   +0x1BC, CALL at 0x0069A7F5: its model and its two wielded weapons) and on each of its effects' (render/vfx/emitter.rs).
-///   With the flag cleared the object's nodes leave the visibility query (DAOLib dev/COLLISION.md, "Show"), so the creature
-///   is not drawn in a room seen before or never seen. Its scripts and AI run on.
-/// - Any other object by its room (world/rooms.rs): not drawn in a room the party has never seen.
-pub(crate) fn shown_in_its_room(
-    world: &paragon_core::World,
-    rooms: &paragon_core::room_rules::RoomVisibility,
-    object: u32,
-) -> bool {
-    if world
-        .get(object)
-        .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature)
-    {
-        paragon_core::shown_in_room(world, object)
-    } else {
-        !rooms.hidden.contains(&object)
-    }
-}
-
 /// What the scripts made active (SetObjectActive) is drawn, the inactive hidden; what they
 /// destroyed (DestroyObject) hidden too (sf-creatures: the entity is kept, only not drawn).
 pub(crate) fn show_active(
@@ -260,7 +236,7 @@ pub(crate) fn show_active(
         // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
         // once its fade is over: `paragon_core::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
         let wanted = if paragon_core::drawn(&world.0, object.0)
-            && shown_in_its_room(&world.0, &rooms, object.0)
+            && paragon_core::shown_in_its_room(&world.0, &rooms, object.0)
             && !cut_hidden
             && !shot_hidden
         {
@@ -910,77 +886,5 @@ pub(crate) fn live_of(
             return paragon_core::executing_effect_subactions(&script?.0, object); // 0x00743C70, the save's write of the sub-action
         }
         held.get(&object)?.saved_subactions(command, now)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) shows a creature's models by `GetShownInRoom` (vtable +0x138), which the
-    /// client update makes from its room's darkness (`RefreshIsInParty` 0x006BD4D0, below 0.7): a creature in a room seen before
-    /// (0.7) is not drawn, as one never seen (1.0) is not; one in view is. Any other object goes by its room's seen state alone.
-    #[test]
-    fn a_creature_in_a_room_seen_before_is_not_drawn_and_a_placeable_is() {
-        use paragon_core::room_rules::{DARK_HIDDEN, DARK_SEEN_BEFORE, RoomVisibility};
-        let mut world = paragon_core::World::default();
-        let area = world.module();
-        let creature = world.add(
-            paragon_core::ObjectType::Creature,
-            "c",
-            "c",
-            area,
-            paragon_core::math::Vec3::ZERO,
-        );
-        let placeable = world.add(
-            paragon_core::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            paragon_core::math::Vec3::ZERO,
-        );
-        let rooms = RoomVisibility::default();
-        for (darkness, drawn) in [
-            (Some(0.0), true),
-            (Some(DARK_SEEN_BEFORE), false),
-            (Some(DARK_HIDDEN), false),
-        ] {
-            paragon_core::refresh_shown_in_room(&mut world, creature, darkness);
-            assert_eq!(
-                shown_in_its_room(&world, &rooms, creature),
-                drawn,
-                "darkness {darkness:?}"
-            );
-            assert!(
-                shown_in_its_room(&world, &rooms, placeable),
-                "a placeable in a room seen is drawn"
-            );
-        }
-        let mut never_seen = RoomVisibility::default();
-        never_seen.hidden.insert(placeable);
-        assert!(!shown_in_its_room(&world, &never_seen, placeable));
-    }
-
-    /// `CCCreature::GetShownInRoom` (0x006A0E70), which `ApplyShownInRoomFlag` asks: a stealthed creature outside the party is not
-    /// drawn in a room in view; a stealthed party member is.
-    #[test]
-    fn a_stealthed_creature_outside_the_party_is_not_drawn() {
-        let mut world = paragon_core::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
-        let other = world.add(
-            paragon_core::ObjectType::Creature,
-            "o",
-            "o",
-            area,
-            paragon_core::math::Vec3::ZERO,
-        );
-        let rooms = paragon_core::room_rules::RoomVisibility::default();
-        for c in [hero, other] {
-            world.get_mut(c).unwrap().state.insert("stealth", 1);
-            paragon_core::refresh_shown_in_room(&mut world, c, Some(0.0));
-        }
-        assert!(shown_in_its_room(&world, &rooms, hero));
-        assert!(!shown_in_its_room(&world, &rooms, other));
     }
 }

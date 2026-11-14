@@ -1332,6 +1332,39 @@ pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
     })
 }
 
+/// Whether an object's room lets its model be drawn:
+/// - A creature by its shown-in-room flag as `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) reads it, through the creature's
+///   `GetShownInRoom` (vtable +0x138, CALL at 0x0069A7CF, [`shown_in_room`]: the room's darkness below 0.7, and a stealthed
+///   creature outside the party not shown). The function sets (slot +0x9C, 0x0069A8B5) or clears (slot +0xA0, 0x0069A8E5)
+///   flag 1 on every graphics object the creature lists (`CCCreature::AppendModelObjects` 0x006B7330, vtable +0x1BC, CALL at
+///   0x0069A7F5: its model and its two wielded weapons) and on each of its effects' ([`holder_emits`]). With the flag cleared
+///   the object's nodes leave the visibility query (DAOLib dev/COLLISION.md, "Show"), so the creature is not drawn in a room
+///   seen before or never seen. Its scripts and AI run on.
+/// - Any other object by its room (`rooms.hidden`, the app's world/rooms.rs): not drawn in a room the party has never seen.
+pub fn shown_in_its_room(world: &crate::world::World, rooms: &crate::room_rules::RoomVisibility, object: u32) -> bool {
+    if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
+        shown_in_room(world, object)
+    } else {
+        !rooms.hidden.contains(&object)
+    }
+}
+
+/// The emit bit of the effects on `holder`, tested before the spawn count (0x005530DC; DAOLib EFFECTS.md, "The emit bit"): what
+/// `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) puts on each effect of the object (`VfxManager::CollectEffectsOfObject`
+/// 0x0079E4C0, CALL at 0x0069A81C), set (slot +0x9C) or cleared (slot +0xA0) by its `GetShownInRoom` (vtable +0x138, CALL at
+/// 0x0069A7CF). For a creature that is [`shown_in_room`]: the client update makes it from the room's darkness
+/// (`RefreshIsInParty` 0x006BD4D0, below 0.7), so a creature's effects stop their births in a room seen before or never seen,
+/// and a stealthed creature's outside the party; a cut sets it on its own (`SuspendForCutscene` 0x0067C980: off for the party,
+/// on for the rest, then on for each object the cut binds; `ResumeAfterCutscene` 0x0067CAD0 on for all). What is alive goes
+/// on ageing. Not ported: any other object's flag, which the world does not keep (a placeable's is its rooms' state,
+/// `CCPlaceable::UpdateRoomVisibility` 0x0074D8C0 through slot +0x134, 0x0074BDC0), so the effects of one emit always.
+pub fn holder_emits(world: &crate::world::World, holder: Option<u32>) -> bool {
+    match holder.and_then(|h| world.get(h).map(|o| (h, o.kind))) {
+        Some((h, ObjectType::Creature)) => shown_in_room(world, h),
+        _ => true,
+    }
+}
+
 /// `CCCreature::SetShownInRoom` (0x006A0EA0, vtable +0x134): the flag (+0x23C) is written when it changes
 /// (`CCObject::SetShownInRoom` 0x0069B640, which applies it to the effect visuals' emit bit, `ApplyShownInRoomFlag` 0x0069A7A0),
 /// and a creature turned on stores the throttle's wake-up value (+0xD00, 0x00AE2E00 = -1.0). Answers whether it was turned on, for
@@ -2658,5 +2691,88 @@ mod creature_tests {
         crate::refresh_hand_item_stealth(&mut w, hero);
         assert_eq!(w.get(item).unwrap().effects.len(), 1);
         assert!(!w.get(hero).unwrap().creature.timers.stealth_dirty);
+    }
+}
+
+#[cfg(test)]
+mod shown_in_its_room_tests {
+    use super::*;
+    use crate::room_rules::{DARK_HIDDEN, DARK_SEEN_BEFORE, RoomVisibility};
+    use crate::world::World;
+
+    /// A world with a creature and a placeable in its module.
+    fn creature_and_placeable() -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.module();
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        (world, creature, placeable)
+    }
+
+    /// `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) shows a creature's models by `GetShownInRoom` (vtable +0x138), which the
+    /// client update makes from its room's darkness (`RefreshIsInParty` 0x006BD4D0, below 0.7): a creature in a room seen before
+    /// (0.7) is not drawn, as one never seen (1.0) is not; one in view is. Any other object goes by its room's seen state alone.
+    #[test]
+    fn a_creature_in_a_room_seen_before_is_not_drawn_and_a_placeable_is() {
+        let (mut world, creature, placeable) = creature_and_placeable();
+        let rooms = RoomVisibility::default();
+        for (darkness, drawn) in [
+            (Some(0.0), true),
+            (Some(DARK_SEEN_BEFORE), false),
+            (Some(DARK_HIDDEN), false),
+        ] {
+            refresh_shown_in_room(&mut world, creature, darkness);
+            assert_eq!(
+                shown_in_its_room(&world, &rooms, creature),
+                drawn,
+                "darkness {darkness:?}"
+            );
+            assert!(
+                shown_in_its_room(&world, &rooms, placeable),
+                "a placeable in a room seen is drawn"
+            );
+        }
+        let mut never_seen = RoomVisibility::default();
+        never_seen.hidden.insert(placeable);
+        assert!(!shown_in_its_room(&world, &never_seen, placeable));
+    }
+
+    /// `CCCreature::GetShownInRoom` (0x006A0E70), which `ApplyShownInRoomFlag` asks: a stealthed creature outside the party is not
+    /// drawn in a room in view; a stealthed party member is.
+    #[test]
+    fn a_stealthed_creature_outside_the_party_is_not_drawn() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let rooms = RoomVisibility::default();
+        for c in [hero, other] {
+            world.get_mut(c).unwrap().state.insert("stealth", 1);
+            refresh_shown_in_room(&mut world, c, Some(0.0));
+        }
+        assert!(shown_in_its_room(&world, &rooms, hero));
+        assert!(!shown_in_its_room(&world, &rooms, other));
+    }
+
+    /// `ApplyShownInRoomFlag` (0x0069A7A0) gives a creature's effects its `GetShownInRoom`: made from its room's darkness by the
+    /// client update (`RefreshIsInParty` 0x006BD4D0, below 0.7), so they stop their births in a room seen before (0.7) or never
+    /// seen (1.0) and go on in one in view or fading in. An effect with no creature for its holder emits.
+    #[test]
+    fn a_creatures_effects_stop_their_births_at_its_rooms_darkness_of_point_seven() {
+        /// Fixture: a room fading in, halfway.
+        const FADING_IN: f32 = 0.5;
+        let (mut world, creature, placeable) = creature_and_placeable();
+        for (darkness, emits) in [
+            (Some(0.0), true),
+            (Some(FADING_IN), true),
+            (Some(DARK_SEEN_BEFORE), false),
+            (Some(DARK_HIDDEN), false),
+            (None, false),
+        ] {
+            refresh_shown_in_room(&mut world, creature, darkness);
+            assert_eq!(holder_emits(&world, Some(creature)), emits, "darkness {darkness:?}");
+        }
+        assert!(holder_emits(&world, Some(placeable)));
+        assert!(holder_emits(&world, None));
     }
 }

@@ -632,7 +632,7 @@ fn own_sounds_of(
                 .filter(|o| o.kind == ObjectType::Sound);
             if let Some(o) = object {
                 saved.id = o.id;
-                saved.active = o.state.get(paragon_core::SOUND_ACTIVE).is_none_or(|&a| a != 0);
+                saved.active = o.sound_active();
             }
             saved
         })

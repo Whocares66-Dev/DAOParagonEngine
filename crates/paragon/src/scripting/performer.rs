@@ -85,7 +85,7 @@ pub struct Performer {
     /// began and its length (`additive_animations`).
     flinch: Option<(AnimationNodeIndex, f32, f32)>,
     /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or override by
-    /// their own flags (`anim::Sampling`, 0x008149D0): an additive clip is played with its weight on the additive layer, an
+    /// their own flags (core's `Sampling`, 0x008149D0): an additive clip is played with its weight on the additive layer, an
     /// override clip at its share of the pose on the override layer, and any other as a ratio of the normal tree's.
     pub layers: Option<crate::creature::anim::Layers>,
     pub kinds: crate::creature::anim::ClipKinds,
@@ -478,7 +478,7 @@ pub(super) fn additive_animations(
                             .map(|e| e.0)
                     });
                 let weight = paragon_core::performing::layer_weight_fading(t, slot != 0, blend_start);
-                if performer.kinds.of(node) == crate::creature::anim::Sampling::Additive {
+                if performer.kinds.of(node) == paragon_core::animation::clip_set::Sampling::Additive {
                     // An additive clip (the mabari's `dmg_v1`) goes on at its weight, not in the base's ratio.
                     if let Some(active) = player.animation_mut(node) {
                         active.set_weight(weight.max(f32::MIN_POSITIVE));
@@ -2296,7 +2296,7 @@ pub(crate) fn load_row(
     let mut animations = graphs.get_mut(&graph.0)?;
     let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
     crate::audio::creature_sound::add_events(install, &file, &mut made);
-    let sampling = crate::creature::anim::Sampling::of(&clip);
+    let sampling = paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override);
     let parent = performer.layers.map_or(animations.root, |l| l.parent(sampling));
     let handle = clip_assets.add(made, &file);
     let node = animations.add_clip(handle, 1.0, parent);

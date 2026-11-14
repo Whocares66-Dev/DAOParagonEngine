@@ -22,9 +22,9 @@
 //! - **Creatures** are drawn, and their effects emit, by their shown-in-room flag (+0x23C): the creature's update makes it
 //!   on while its room's darkness is below 0.7 (`RefreshIsInParty` 0x006BD4D0, `paragon_core::refresh_shown_in_room`), and
 //!   `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) gives it, through `GetShownInRoom` (vtable +0x138), to the creature's
-//!   model, its wielded weapons and its effects (scripting/commands.rs `shown_in_its_room`, render/vfx/emitter.rs
-//!   `holder_emits`). So a creature in a room seen before is not drawn, as one in a room never seen is not. Their scripts
-//!   and AI run on.
+//!   model, its wielded weapons and its effects (`paragon_core::shown_in_its_room`, drawn by scripting/commands.rs
+//!   `show_active`; `paragon_core::holder_emits`, render/vfx/emitter.rs). So a creature in a room seen before is not
+//!   drawn, as one in a room never seen is not. Their scripts and AI run on.
 //! - **Other objects** (placeables) in a never-seen room are not drawn (the observed result; their own flag, a placeable's
 //!   `UpdateRoomVisibility` 0x0074D8C0, is not ported).
 //! - **A cut suspends the area** (CCArea::SuspendForCutscene 0x0067C980, from the cut player's step to state 2,
@@ -241,7 +241,7 @@ pub(crate) fn update_rooms(
     }
     vis.advance_fades(time.delta_secs());
     // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature is not among them: it is drawn by
-    // its shown-in-room flag, which its update makes from its room's darkness (scripting/commands.rs, `shown_in_its_room`).
+    // its shown-in-room flag, which its update makes from its room's darkness (`paragon_core::shown_in_its_room`).
     let mut hidden = std::collections::HashSet::new();
     for object in &objects {
         let Some(o) = script

@@ -97,12 +97,10 @@ impl Object {
         self.started = state.playing;
     }
 
-    /// Its object in the script world, while it is a sound object of the area it was linked in: a world made again by a
-    /// load holds other objects, which are left alone.
+    /// Its object in the script world, while it is a sound object of the area it was linked in (core's
+    /// `World::sound_object_mut`).
     fn world_object<'w>(&self, world: &'w mut paragon_core::World, area: u32) -> Option<&'w mut paragon_core::Object> {
-        world
-            .get_mut(self.object?)
-            .filter(|w| w.kind == paragon_core::ObjectType::Sound && w.area == area)
+        world.sound_object_mut(self.object?, area)
     }
 
     /// A sounds region's object's tick (`CCSoundObjectPannable::AIUpdate` 0x007C2EE0, core's `Pannable::ai_update`): moves
@@ -263,11 +261,8 @@ impl Ambience {
         let Some(area) = self.linked else { return };
         for o in &mut self.objects {
             let Some(w) = o.world_object(world, area) else { continue };
-            // Active is taken as 1 where none is given (core's `SOUND_ACTIVE`), as the constructor's (0x007C1F10).
-            let active = w.state.get(paragon_core::SOUND_ACTIVE).is_none_or(|&a| a != 0);
-            let playing = w.state.get(paragon_core::SOUND_PLAYING).is_some_and(|&p| p != 0);
-            o.sound.active = active;
-            o.started = playing;
+            o.sound.active = w.sound_active();
+            o.started = w.sound_playing();
         }
     }
 
@@ -277,8 +272,7 @@ impl Ambience {
         let Some(area) = self.linked else { return };
         for o in &self.objects {
             if let Some(w) = o.world_object(world, area) {
-                w.state.insert(paragon_core::SOUND_ACTIVE, o.sound.active.into());
-                w.state.insert(paragon_core::SOUND_PLAYING, o.started.into());
+                w.set_sound_flags(o.sound.active, o.started);
             }
         }
     }

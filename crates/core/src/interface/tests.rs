@@ -1764,6 +1764,29 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     );
 }
 
+/// A sound object's flags as the audio host and a save read them: Active 1 and playing clear where none is given, as the
+/// constructor (0x007C1F10) leaves them; the host reaches a sound object of the area it follows only, not an object of
+/// another area or kind under the id.
+#[test]
+fn a_sound_objects_flags_and_its_object_of_the_area() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
+    let other_area = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
+    let bare = world.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
+    let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let o = world.get(bare).unwrap();
+    assert!(
+        o.sound_active() && !o.sound_playing(),
+        "none given: Active, not playing"
+    );
+    world.get_mut(bare).unwrap().set_sound_flags(false, true);
+    let o = world.get(bare).unwrap();
+    assert!(!o.sound_active() && o.sound_playing());
+    assert!(world.sound_object_mut(bare, area).is_some());
+    assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
+    assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");
+}
+
 #[test]
 fn plot_givers_names_stores_and_the_party_picker() {
     let mut world = World::default();

@@ -205,7 +205,7 @@ pub use effects::holder::{
     SUMMON_LINK, has_effect_of_type, is_summoned_creature, saved_effects, summon_effect_object, summon_redirect,
 };
 pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};
-pub use effects::projectiles::{Projectile, fly_projectiles};
+pub use effects::projectiles::{Projectile, drawn_projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT as ENGINE_EFFECT,
     EffectData, EngineArguments, FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS,
@@ -362,8 +362,8 @@ pub use world::creature::{
 };
 pub use world::creature::{
     appearance_has_turn_attacks, area_by_x, can_bleed, creature_should_show_interactive_effect, get_minimap_flags,
-    has_paralyze_effect, has_poison_effect, refresh_shown_in_room, resume_after_cutscene, set_class_rank,
-    set_is_statue, set_shown_in_room, shown_in_room, suspend_for_cutscene, within_camera_range,
+    has_paralyze_effect, has_poison_effect, holder_emits, refresh_shown_in_room, resume_after_cutscene, set_class_rank,
+    set_is_statue, set_shown_in_room, shown_in_its_room, shown_in_room, suspend_for_cutscene, within_camera_range,
 };
 pub use world::destroy;
 pub use world::doors;

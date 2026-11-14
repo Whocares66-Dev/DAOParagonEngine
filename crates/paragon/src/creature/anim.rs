@@ -17,52 +17,7 @@ use bevy::animation::{AnimationTargetId, animated_field};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Clip;
-
-/// Which of the sampler's three lists a clip's entry goes to, by the clip's own flags (`ModelAnimationTree::CollectActiveClips`
-/// 0x008149D0, the lists `GraphicsStructures::Object` slot 49 0x0054D4B0 clears: normal +0x208, override +0x218, additive
-/// +0x228). The flags are the clip's, not its row's (`AnimationManager::IsAdditive` 0x0080FEC0 and `IsOverride` 0x0080FFA0
-/// read the same bytes).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Sampling {
-    /// Neither flag: the normal tree, its weights a ratio (divided by their sum, 0x0054D6C1..0x0054D70E).
-    #[default]
-    Normal,
-    /// AnimationIsOverride (4012, ModelAnimation +0x2C, tested at 0x00814B84): the override list.
-    Override,
-    /// AnimationIsAdditive (4011, ModelAnimation +0x2D, tested first, at 0x00814B00): the additive list, whatever +0x2C says.
-    Additive,
-}
-
-impl Sampling {
-    /// The list a clip's entry goes to (0x008149D0: +0x2D tested before +0x2C).
-    pub fn of(clip: &Clip) -> Self {
-        if clip.additive {
-            Self::Additive
-        } else if clip.is_override {
-            Self::Override
-        } else {
-            Self::Normal
-        }
-    }
-
-    /// The weight Bevy plays a clip of this list at for the exe's entry weight `weight` (the entry's +0xC, its tween's weight
-    /// unscaled, 0x008149D0). The override layer ([`Layers`]) blends its clips after the normal layer, which comes in at
-    /// [`NORMAL_LAYER_WEIGHT`]: Bevy's running mean gives an override clip of weight `w'` the share `w' / (1 + w')`, so the
-    /// exe's `slerp(normal, override, w)` (the sampler 0x00545020, its step 0x00811130) wants `w' = w / (1 - w)`, and a
-    /// weight of 1 or more the override alone (`paragon_core::animation::clip_set::override_weight`). The other lists take
-    /// the weight as it is.
-    pub fn bevy_weight(self, weight: f32) -> f32 {
-        match self {
-            Self::Override => paragon_core::animation::clip_set::override_weight(weight, NORMAL_LAYER_WEIGHT),
-            Self::Normal | Self::Additive => weight,
-        }
-    }
-}
-
-/// The weight the normal layer's blend comes into the override layer at: the exe's normal tree is a ratio of its weights
-/// (divided by their sum, `GraphicsStructures::Object` slot 49 at 0x0054D6C1..0x0054D70E), so it is the whole, 1, whatever
-/// its clips' weights.
-pub const NORMAL_LAYER_WEIGHT: f32 = 1.0;
+use paragon_core::animation::clip_set::{NORMAL_LAYER_WEIGHT, Sampling};
 
 /// The three layers of a creature's animation graph, the sampler's three lists (`GraphicsStructures::Object` slot 51
 /// 0x00549E30, its rotation 0x00545020, vec3 0x00544E20 and float 0x00544F30; DAOLib dev/ANIMATION.md "Additive and override
@@ -73,7 +28,7 @@ pub const NORMAL_LAYER_WEIGHT: f32 = 1.0;
 ///   is a running weighted mean of its entries, `W' = W + w`, `acc = slerp(acc, q, w / W')` (0x00811130), as Bevy's blend is,
 ///   and its result `Qo` of total weight `Wo` replaces the normal blend `Qn` by `Wo` (`slerp(Qn, Qo, Wo)`, `Qo` alone at 1 or
 ///   more). Bevy blends a node's children in the order of their indices, and `base` is made before any clip, so it comes
-///   first; each override clip is played at [`Sampling::bevy_weight`] of its weight. An override clip replaces only the bones
+///   first; each override clip is played at [`Sampling::layer_weight`] of its weight. An override clip replaces only the bones
 ///   it keys (the equip overlays the arm chain, `mh_o.arms` the shoulders): a bone it does not key is the normal blend's.
 /// - `add`, an additive blend of `over` and then the additive clips: the sampler puts each key on as
 ///   slerp(identity, key, weight) x pose (0x00544620). A clip with the flag holds deltas near the identity, not a pose:
@@ -147,9 +102,9 @@ impl ClipKinds {
         }
     }
 
-    /// The weight Bevy plays a node at for the exe's entry weight (its list's [`Sampling::bevy_weight`]).
-    pub fn bevy_weight(&self, node: AnimationNodeIndex, weight: f32) -> f32 {
-        self.of(node).bevy_weight(weight)
+    /// The weight Bevy plays a node at for the exe's entry weight (its list's [`Sampling::layer_weight`]).
+    pub fn layer_weight(&self, node: AnimationNodeIndex, weight: f32) -> f32 {
+        self.of(node).layer_weight(weight)
     }
 }
 
@@ -347,46 +302,6 @@ mod tests {
         );
     }
 
-    /// The override clip's weight against the normal layer's: Bevy's blend gives a clip played at `w'` after a layer at
-    /// [`NORMAL_LAYER_WEIGHT`] the share `w' / (NORMAL_LAYER_WEIGHT + w')` (its running mean), which is the exe's override
-    /// weight `w` itself (`slerp(Qn, Qo, Wo)`, the sampler 0x00545020), and all but the whole at a weight of 1 (`Qo` alone).
-    /// The other lists play the weight as it is.
-    #[test]
-    fn an_override_clips_share_of_the_pose_is_its_weight() {
-        let share = |w: f32| {
-            let played = Sampling::Override.bevy_weight(w);
-            played / (NORMAL_LAYER_WEIGHT + played)
-        };
-        for w in [0.0, 0.25, 0.5, 0.9] {
-            assert!((share(w) - w).abs() < 1e-5, "{w}: {}", share(w));
-        }
-        assert!(
-            share(1.0) > 0.999 && share(2.0) > 0.999,
-            "at 1 or more the override alone"
-        );
-        assert_eq!(Sampling::Normal.bevy_weight(0.25), 0.25);
-        assert_eq!(Sampling::Additive.bevy_weight(0.25), 0.25);
-    }
-
-    fn flagged(additive: bool, is_override: bool) -> Clip {
-        Clip {
-            length: 1.0,
-            additive,
-            is_override,
-            channels: Vec::new(),
-        }
-    }
-
-    /// `CollectActiveClips` (0x008149D0) tests the additive flag (+0x2D, at 0x00814B00) before the override flag (+0x2C, at
-    /// 0x00814B84): a clip with both is the additive list's; one with neither the normal tree's.
-    #[test]
-    fn collect_active_clips_0x008149d0_tests_additive_before_override() {
-        assert_eq!(Sampling::of(&flagged(false, false)), Sampling::Normal);
-        assert_eq!(Sampling::of(&flagged(false, true)), Sampling::Override);
-        assert_eq!(Sampling::of(&flagged(true, false)), Sampling::Additive);
-        assert_eq!(Sampling::of(&flagged(true, true)), Sampling::Additive);
-    }
-
     /// The install's override clips are read as such (AnimationIsOverride 4012): the humanoid body overlay `mh_o.arms`, the
     /// overlay flinch `mh_o.rct_odmg_v1` and the sword's combat-enter overlay `mh_c.sw_o_ent`; the eyelids' clip is additive
     /// (DAOLib dev/ANIMATION.md, the mh_o.* table).
@@ -397,10 +312,14 @@ mod tests {
         };
         for name in ["mh_o.arms.ani", "mh_o.rct_odmg_v1.ani", "mh_c.sw_o_ent.ani"] {
             let clip = read_clip(&install, name).expect("clip");
-            assert_eq!(Sampling::of(&clip), Sampling::Override, "{name}");
+            assert_eq!(
+                Sampling::of(clip.additive, clip.is_override),
+                Sampling::Override,
+                "{name}"
+            );
         }
         let eyelids = read_clip(&install, "mh_o.eyelids.ani").expect("clip");
-        assert_eq!(Sampling::of(&eyelids), Sampling::Additive);
+        assert_eq!(Sampling::of(eyelids.additive, eyelids.is_override), Sampling::Additive);
     }
 
     /// A creature whose trees have no pause clip still has its graph: every other clip has its node under its layer, and

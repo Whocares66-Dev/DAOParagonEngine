@@ -3694,7 +3694,7 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     // Default row (0x00739D20, getters 0x007FE900 to 0x007FE9C0).
     let pose = crate::ui::portrait::paper_default(install);
     for s in &mut tree.appearance.sliders {
-        if let Some(v) = crate::ui::portrait::slider_value(&pose, s.id) {
+        if let Some(v) = pose.slider_value(s.id) {
             s.value = v;
             s.stored = v;
         }

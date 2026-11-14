@@ -383,9 +383,9 @@ fn tell_tree(
     // (SetPortraitBackground 0x007FF450, read back by 0x007FE9A0).
     let own = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
     let moved = paragon_core::portrait::paper_moves(&tree);
-    let mut pose = crate::ui::portrait::Pose::DEFAULT;
+    let mut pose = paragon_core::portrait::Pose::DEFAULT;
     pose.tint = own;
-    crate::ui::portrait::apply_moves(&mut pose, &moved);
+    pose.apply_moves(&moved);
     tree.paperdoll.tint = pose.tint;
 }
 

@@ -136,6 +136,24 @@ pub struct Projectile {
     pub marked_for_removal: bool,
 }
 
+impl Projectile {
+    /// Flying (+0x448 is 2, the one state `CProjectile::Update` 0x007E9630 flies): launched, not landed and not marked for
+    /// removal.
+    pub fn in_flight(&self) -> bool {
+        self.launched && !self.landed && !self.marked_for_removal
+    }
+}
+
+/// The projectile of `o` whose model is drawn while the area `shown` is: one in flight ([`Projectile::in_flight`]: its model
+/// is the one `LoadModel` 0x007E7390 loads and the launch 0x007E80E0 plays), in no area (a script's, which the projectile
+/// manager's add 0x00679EA0 puts in none) or in the area shown (a placeable's, in its own). None for any other object.
+pub fn drawn_projectile(o: &crate::world::Object, shown: Option<u32>) -> Option<&Projectile> {
+    let shown = shown.unwrap_or(OBJECT_INVALID);
+    o.projectile
+        .as_ref()
+        .filter(|p| p.in_flight() && (o.area == OBJECT_INVALID || o.area == shown))
+}
+
 /// Every projectile a script fired flown to the game time now (`CProjectile::UpdateFlying`, 0x007E9170): its destination
 /// re-read, its step swept by the host's `ray(from, to, mask)` (the level's, 0x007E8C10; a script projectile has no caster,
 /// so no space of one to skip: `CProjectile::New` 0x00679670 takes none, the constructor stores -1 at +0x4BC, 0x007E8574, and

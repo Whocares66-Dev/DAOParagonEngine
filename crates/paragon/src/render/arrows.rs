@@ -361,16 +361,15 @@ fn draw_fired(
     );
 }
 
-/// One frame of the script world's projectiles drawn, `model` and `landed` reading prj_base. Each `CProjectile` that is
-/// flying (+0x448 2: launched, not landed, not marked for removal) gets its model, as `LoadModel` (0x007E7390) loads row
-/// +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch (0x007E80E0) plays its anim 501 (the
+/// One frame of the script world's projectiles drawn, `model` and `landed` reading prj_base. Each `CProjectile` drawn in the
+/// area shown (core's `drawn_projectile`: flying, in no area or the one shown) gets its model, as `LoadModel` (0x007E7390)
+/// loads row +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch (0x007E80E0) plays its anim 501 (the
 /// ModelEffect), under the level's root at its object's place (+0x4D0, the source, for a script's: `AttachToHoldNode`
-/// 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). A script's is in no area and a
-/// placeable's in its own; one of another area than the one shown is not drawn. Each frame the drawn model follows its object,
-/// turned as the flight turns it ([`paragon_core::Flying::rotation`]). Its crust effect (+0x4AC, not 0) is placed on it,
-/// a visual effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at 0x007E706E): asked
-/// the frame after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or gone (the impact
-/// destroys it, `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
+/// 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). Each frame the drawn model
+/// follows its object, turned as the flight turns it ([`paragon_core::Flying::rotation`]). Its crust effect (+0x4AC, not 0)
+/// is placed on it, a visual effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at
+/// 0x007E706E): asked the frame after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or
+/// gone (the impact destroys it, `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
 fn fired_frame(
     commands: &mut Commands,
     world: &paragon_core::World,
@@ -410,19 +409,14 @@ fn fired_frame(
             }
         }
     }
-    let area = shown.unwrap_or(paragon_core::OBJECT_INVALID);
     for id in world.ids() {
         if seen.contains(&id) {
             continue;
         }
         let Some(o) = world.get(id) else { continue };
-        let Some(p) = o.projectile.as_ref() else { continue };
-        if !p.launched || p.landed || p.marked_for_removal {
+        let Some(p) = paragon_core::drawn_projectile(o, shown) else {
             continue;
-        }
-        if o.area != paragon_core::OBJECT_INVALID && o.area != area {
-            continue;
-        }
+        };
         let Some(model) = model(p.kind) else { continue };
         let at = o.position.glam();
         let turn = p.flying.rotation().map_or(Quat::IDENTITY, ToGlam::glam);

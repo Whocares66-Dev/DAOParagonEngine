@@ -101,6 +101,34 @@ pub const SOUND_PLAYING: &str = "sound_playing";
 pub const MUSIC_VOLUME_TRIGGER: &str = "music_volume_trigger";
 pub const MUSIC_VOLUME_STATE: &str = "music_volume_state";
 
+impl crate::world::Object {
+    /// A sound object's Active flag ([`SOUND_ACTIVE`]): 1 where none is given, as the constructor (0x007C1F10) leaves it.
+    pub fn sound_active(&self) -> bool {
+        self.state.get(SOUND_ACTIVE).is_none_or(|&a| a != 0)
+    }
+
+    /// A sound object's playing flag ([`SOUND_PLAYING`]): clear where none is given, as the constructor leaves it.
+    pub fn sound_playing(&self) -> bool {
+        self.state.get(SOUND_PLAYING).is_some_and(|&p| p != 0)
+    }
+
+    /// A sound object's two flags written: Active and playing.
+    pub fn set_sound_flags(&mut self, active: bool, playing: bool) {
+        self.state.insert(SOUND_ACTIVE, active.into());
+        self.state.insert(SOUND_PLAYING, playing.into());
+    }
+}
+
+impl crate::World {
+    /// The sound object `id` of `area`, while it is one: an area's own sound list's objects are the area's
+    /// (`CCArea::ReadSoundList` 0x0067DA40, `area_rules::add_sound`), and a world made again by a load holds other objects
+    /// under the ids, which are left alone.
+    pub fn sound_object_mut(&mut self, id: u32, area: u32) -> Option<&mut crate::world::Object> {
+        self.get_mut(id)
+            .filter(|o| o.kind == ObjectType::Sound && o.area == area)
+    }
+}
+
 /// The sound functions `sound_function` answers.
 pub(super) const SOUNDS: &[u16] = &[
     PLAY_SOUND,
@@ -171,11 +199,10 @@ impl Functions<'_> {
                 let active = m.pop_int()? != 0;
                 for id in self.in_players_area(ObjectType::Sound, &tag) {
                     let Some(x) = self.world.get_mut(id) else { continue };
-                    if (x.state.get(SOUND_ACTIVE).copied().unwrap_or(1) != 0) == active {
+                    if x.sound_active() == active {
                         continue;
                     }
-                    x.state.insert(SOUND_ACTIVE, active.into());
-                    x.state.insert(SOUND_PLAYING, active.into());
+                    x.set_sound_flags(active, active);
                     queue.push(SoundRequest::ActivateObject { object: id, active });
                 }
             }

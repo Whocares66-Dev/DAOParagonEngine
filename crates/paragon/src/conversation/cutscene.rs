@@ -77,13 +77,14 @@
 //! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
-use crate::creature::anim::{Layers, Sampling};
+use crate::creature::anim::Layers;
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
+use paragon_core::animation::clip_set::Sampling;
 use paragon_core::conversation::participants::{
     Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects,
 };
@@ -2596,7 +2597,7 @@ fn prepare(
                         // rest plays, not the pose they would be read as (the eyes rolled white); an override clip (a
                         // face's `cs_f.*`, `mh_o.rct_odmg_v1`) replaces the pose where it keys by its weight. The rest is
                         // blended in the normal layer, as it was under the root.
-                        let sampling = Sampling::of(&clip);
+                        let sampling = Sampling::of(clip.additive, clip.is_override);
                         let parent = layers.get_or_insert_with(|| Layers::new(graph)).parent(sampling);
                         Some(Clip {
                             node: graph.add_clip(handle, 1.0, parent),
@@ -2953,7 +2954,7 @@ fn update(
             continue;
         }
         // The pose takes what the weights leave, overlays not counted (0x007D62A3). Each clip is played at the weight Bevy
-        // takes for its list's (an override clip's share of the pose: `Sampling::bevy_weight`).
+        // takes for its list's (an override clip's share of the pose: `Sampling::layer_weight`).
         let mut playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)> = Vec::new();
         let mut total = 0.0;
         for &(n, weight, clip_time) in &live[i] {
@@ -2961,7 +2962,7 @@ fn update(
                 if !clip.overlay() {
                     total += weight;
                 }
-                playing_now.push((clip.node, clip.sampling.bevy_weight(weight), clip_time, clip.length));
+                playing_now.push((clip.node, clip.sampling.layer_weight(weight), clip_time, clip.length));
             }
         }
         let rest = (1.0f32 - total).max(0.0);

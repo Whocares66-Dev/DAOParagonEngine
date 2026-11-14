@@ -138,6 +138,21 @@ pub fn kept_pause_lifted(world: &mut World) -> bool {
     kept
 }
 
+/// The stage made current while the picker is up and the area played made current again at its close: the frame-effect side
+/// of `CCArea::ActivateSavingPrevious` 0x00707040 (the controlled creature's area kept at +0x6E8, then `SetSceneActive`
+/// 0x0067C3B0 with true, whose `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's list and curve in force) and of
+/// `RestorePreviousActive` 0x00707020 (`SetSceneActive` on the kept area, so its list and curve again). `current` is what the
+/// frame has in force (the app's: the area's frame effects and its colour grade), `previous` the area kept, some while the
+/// stage is current. The stage is made current once per opening: the area kept is the one played, never the stage itself.
+/// `stage` is none until the stage's set is made (its layout read): nothing is made current before.
+pub fn make_stage_current<T: Clone>(up: bool, stage: Option<&T>, previous: &mut Option<T>, current: &mut T) {
+    match (up, previous.take(), stage) {
+        (true, None, Some(stage)) => *previous = Some(std::mem::replace(current, stage.clone())),
+        (false, Some(kept), _) => *current = kept,
+        (_, kept, _) => *previous = kept,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,5 +241,43 @@ mod tests {
             &mut world,
             &mut log
         ));
+    }
+
+    /// What the frame has in force in the tests: the frame effects by name, and the colour curve, none for the default's.
+    type Frame = (Vec<&'static str>, Option<&'static str>);
+
+    /// `CCArea::ActivateSavingPrevious` 0x00707040 makes the stage current through `SetSceneActive` 0x0067C3B0, whose
+    /// `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's own list (+0x5F4) and curve in force, the default curve where the
+    /// stage has none (+0x6CC 0); `RestorePreviousActive` 0x00707020 makes the area kept at +0x6E8 current again, its list and
+    /// curve with it.
+    #[test]
+    fn the_stage_is_current_while_the_picker_is_up_and_the_area_played_again_at_its_close() {
+        let stage: Frame = (vec!["da_bloom", "da_hsvmatrix"], None);
+        let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
+        let mut previous = None;
+
+        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(frame.0, ["da_bloom", "da_hsvmatrix"]);
+        assert_eq!(frame.1, None, "the stage has no curve: the default's");
+
+        // Every frame the picker stays up: the area kept is still the one played, not the stage.
+        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(previous.as_ref().and_then(|p| p.1), Some("cc_camp"));
+
+        make_stage_current(false, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(frame.0, ["da_bloom"]);
+        assert_eq!(frame.1, Some("cc_camp"));
+        assert!(previous.is_none());
+    }
+
+    /// Until the stage's set is made there is no stage to make current: the area played stays in force, and none is kept.
+    #[test]
+    fn nothing_is_made_current_before_the_stage_is_read() {
+        let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
+        let mut previous = None;
+        make_stage_current(true, None, &mut previous, &mut frame);
+        assert!(previous.is_none());
+        assert_eq!(frame.0, ["da_bloom"]);
+        assert_eq!(frame.1, Some("cc_camp"));
     }
 }

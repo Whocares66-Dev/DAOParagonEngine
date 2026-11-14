@@ -19,8 +19,8 @@
 //! poses (673 to 676) and the sounds are made; the crust effects are `crust` below; the unavailable tint is `lighting`'s. The stage's own set is
 //! drawn: char_stage's layout (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by
 //! level::spawn_stage_set, and its three figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera
-//! looks at"). The stage is the current area while the picker is up (0x00707040, `make_current`): the frame takes its
-//! layout's effects and its grade, and the set and the clones its atmosphere's fog, the area's again at the close.
+//! looks at"). The stage is the current area while the picker is up (0x00707040, core's `make_stage_current`): the frame
+//! takes its layout's effects and its grade, and the set and the clones its atmosphere's fog, the area's again at the close.
 //!
 //! Found while making it: a clone's skins name the source's bones (the entity mapping of the copy did not reach
 //! `SkinnedMesh::joints`), so the bodies were drawn in the camp and only the weapons (on the clone's own bones) at the
@@ -85,36 +85,8 @@ struct CurrentArea {
     grade: Option<daolib_sys::AreaGrade>,
 }
 
-/// The stage made current while the picker is up and the area played made current again at its close: the frame-effect side
-/// of `CCArea::ActivateSavingPrevious` 0x00707040 (the controlled creature's area kept at +0x6E8, then `SetSceneActive`
-/// 0x0067C3B0 with true, whose `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's list and curve in force) and of
-/// `RestorePreviousActive` 0x00707020 (`SetSceneActive` on the kept area, so its list and curve again). The stage is made
-/// current once per opening: the area kept is the one played, never the stage itself. `stage` is none until the stage's set
-/// is made (its layout read). The scene switch itself is the set's place in the world and the camera's (`camera` below).
-fn make_current(
-    up: bool,
-    stage: Option<&CurrentArea>,
-    previous: &mut Option<CurrentArea>,
-    effects: &mut crate::render::frame::AreaFrameEffects,
-    grade: &mut crate::render::grade::AreaGradeSetting,
-) {
-    match (up, previous.is_some(), stage) {
-        (true, false, Some(stage)) => {
-            *previous = Some(CurrentArea {
-                effects: std::mem::replace(&mut effects.0, stage.effects.clone()),
-                grade: std::mem::replace(&mut grade.0, stage.grade.clone()),
-            });
-        }
-        (false, true, _) => {
-            let kept = previous.take().unwrap_or_default();
-            effects.0 = kept.effects;
-            grade.0 = kept.grade;
-        }
-        _ => {}
-    }
-}
-
-/// The frame's effects and grade while the picker is up: the stage's, the area's again at the close (`make_current`).
+/// The frame's effects and grade while the picker is up: the stage's, the area's again at the close (core's
+/// `make_stage_current`, `CCArea::ActivateSavingPrevious` 0x00707040 and `RestorePreviousActive` 0x00707020).
 fn activate(
     tree: Res<SharedTree>,
     sets: Query<&crate::world::level::StageSet>,
@@ -135,8 +107,13 @@ fn activate(
     if up && current.is_none() {
         return;
     }
-    let stage = &mut *stage;
-    make_current(up, current.as_ref(), &mut stage.previous, &mut effects, &mut grade);
+    let mut now = CurrentArea {
+        effects: std::mem::take(&mut effects.0),
+        grade: grade.0.take(),
+    };
+    paragon_core::panels::party::make_stage_current(up, current.as_ref(), &mut stage.previous, &mut now);
+    effects.0 = now.effects;
+    grade.0 = now.grade;
 }
 
 pub(crate) struct PickerStagePlugin;
@@ -956,84 +933,4 @@ fn camera(
         Transform::from_translation(crate::coords::to_bevy(eye)).looking_at(crate::coords::to_bevy(target), Vec3::Y),
         FOV.to_radians(),
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::render::frame::AreaFrameEffects;
-    use crate::render::grade::AreaGradeSetting;
-
-    /// Fixture: an area's frame effect, by its name alone.
-    fn effect(name: &str) -> daolib_sys::FrameEffect {
-        daolib_sys::FrameEffect {
-            name: name.to_owned(),
-            parameters: Vec::new(),
-        }
-    }
-
-    /// Fixture: an area's grade, by its curve's name alone (the identity's HSV values).
-    fn grade(curve: &str) -> daolib_sys::AreaGrade {
-        daolib_sys::AreaGrade {
-            curve: curve.to_owned(),
-            brightness: 1.0,
-            contrast: 1.0,
-            hue: 0.0,
-            saturation: 1.0,
-        }
-    }
-
-    fn names(effects: &AreaFrameEffects) -> Vec<&str> {
-        effects.0.iter().map(|e| e.name.as_str()).collect()
-    }
-
-    fn curve(setting: &AreaGradeSetting) -> Option<&str> {
-        setting.0.as_ref().map(|g| g.curve.as_str())
-    }
-
-    /// `CCArea::ActivateSavingPrevious` 0x00707040 makes the stage current through `SetSceneActive` 0x0067C3B0, whose
-    /// `SetCurrentFrameEffects` 0x0067B1B0 puts the stage's own list (+0x5F4) and curve in force, the default curve where the
-    /// stage has none (+0x6CC 0); `RestorePreviousActive` 0x00707020 makes the area kept at +0x6E8 current again, its list and
-    /// curve with it.
-    #[test]
-    fn the_stage_is_current_while_the_picker_is_up_and_the_area_played_again_at_its_close() {
-        let stage = CurrentArea {
-            effects: vec![effect("da_bloom"), effect("da_hsvmatrix")],
-            grade: None,
-        };
-        let mut effects = AreaFrameEffects(vec![effect("da_bloom")]);
-        let mut setting = AreaGradeSetting(Some(grade("cc_camp")));
-        let mut previous = None;
-
-        make_current(true, Some(&stage), &mut previous, &mut effects, &mut setting);
-        assert_eq!(names(&effects), ["da_bloom", "da_hsvmatrix"]);
-        assert_eq!(curve(&setting), None, "the stage has no curve: the default's");
-
-        // Every frame the picker stays up: the area kept is still the one played, not the stage.
-        make_current(true, Some(&stage), &mut previous, &mut effects, &mut setting);
-        assert_eq!(
-            previous
-                .as_ref()
-                .and_then(|p| p.grade.as_ref())
-                .map(|g| g.curve.as_str()),
-            Some("cc_camp")
-        );
-
-        make_current(false, Some(&stage), &mut previous, &mut effects, &mut setting);
-        assert_eq!(names(&effects), ["da_bloom"]);
-        assert_eq!(curve(&setting), Some("cc_camp"));
-        assert!(previous.is_none());
-    }
-
-    /// Until the stage's set is made there is no stage to make current: the area played stays in force, and none is kept.
-    #[test]
-    fn nothing_is_made_current_before_the_stage_is_read() {
-        let mut effects = AreaFrameEffects(vec![effect("da_bloom")]);
-        let mut setting = AreaGradeSetting(Some(grade("cc_camp")));
-        let mut previous = None;
-        make_current(true, None, &mut previous, &mut effects, &mut setting);
-        assert!(previous.is_none());
-        assert_eq!(names(&effects), ["da_bloom"]);
-        assert_eq!(curve(&setting), Some("cc_camp"));
-    }
 }

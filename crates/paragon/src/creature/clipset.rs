@@ -20,12 +20,12 @@
 
 use std::time::Duration;
 
-use crate::creature::anim::{ClipKinds, Sampling};
+use crate::creature::anim::ClipKinds;
 use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::AnimationNodeIndex};
 use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::animation::clip_set::{MIN_WEIGHT, share_weight};
+use paragon_core::animation::clip_set::{MIN_WEIGHT, Sampling, share_weight};
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).
@@ -369,7 +369,7 @@ impl ClipSet {
     }
 
     /// An override row's clip's weight for this frame (set every frame; a row of State 1 or 2, played over the main clip),
-    /// played as its clip's own list takes it ([`crate::creature::anim::Sampling::bevy_weight`]): a clip flagged override
+    /// played as its clip's own list takes it ([`Sampling::layer_weight`]): a clip flagged override
     /// (`mh_o.arms`, `mh_o.rct_odmg_v1`, the equip overlays) replaces the normal pose by its weight, the override alone at 1
     /// or more (the sampler 0x00549E30); a clip with neither flag is a ratio of the normal tree's (0x008149D0).
     pub fn set_override(&mut self, node: AnimationNodeIndex, weight: f32) {
@@ -397,7 +397,7 @@ impl ClipSet {
 
 /// The weights of a set's clips from their tweens, advanced a frame (`WeightTween::Update`). Bevy's blend weighs by a ratio,
 /// as the exe's normal tree does, so the weights need not total anything; a clip flagged override (`kinds`, the graph's) is
-/// played at its share of the pose instead ([`Sampling::bevy_weight`]), whether it is the main clip or an overlay.
+/// played at its share of the pose instead ([`Sampling::layer_weight`]), whether it is the main clip or an overlay.
 fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds, dt: f32) {
     let main = set.main;
     let mut main_weight = 1.0;
@@ -408,7 +408,7 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
         }
         if let Some(active) = player.animation_mut(node) {
             active.set_weight(match kinds.of(node) {
-                Sampling::Override => kinds.bevy_weight(node, weight),
+                Sampling::Override => kinds.layer_weight(node, weight),
                 Sampling::Normal | Sampling::Additive => weight.max(MIN_WEIGHT),
             });
         }
@@ -433,7 +433,7 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &Clip
 fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds) {
     for &(node, weight) in &set.overrides {
         if let Some(active) = player.animation_mut(node) {
-            active.set_weight(kinds.bevy_weight(node, weight));
+            active.set_weight(kinds.layer_weight(node, weight));
         }
     }
 }
@@ -814,9 +814,9 @@ mod tests {
     }
 
     /// The share an override clip played at `played` has of the pose: Bevy's blend of the normal layer (at
-    /// [`crate::creature::anim::NORMAL_LAYER_WEIGHT`]) and then the clip (`creature::anim::Layers`).
+    /// [`paragon_core::animation::clip_set::NORMAL_LAYER_WEIGHT`]) and then the clip (`creature::anim::Layers`).
     fn override_share(played: f32) -> f32 {
-        played / (crate::creature::anim::NORMAL_LAYER_WEIGHT + played)
+        played / (paragon_core::animation::clip_set::NORMAL_LAYER_WEIGHT + played)
     }
 
     /// An overlay clip flagged override (#473) has its weight as its share of the pose whatever the normal clips weigh (the

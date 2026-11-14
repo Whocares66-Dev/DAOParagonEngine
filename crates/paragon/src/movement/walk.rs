@@ -1476,24 +1476,7 @@ fn walk(
             // second, its clip playing on while it has weight. A weight not set this frame (a move not forward sets no `runf`;
             // one in combat no lean) goes on to the target it last had. A creature not walking sets none (a stop, mode 8); idle
             // with the tree faded zeroes them (`DeactivateWhenFaded` 0x00A69DF0), and the next walk begins at its targets.
-            if walking {
-                match walker.weights.as_mut() {
-                    Some(w) => w.set(run_target, set.run_forward, set.run_lean),
-                    None => {
-                        // The tree's rest where the controller sets nothing: all of `runf`, no lean.
-                        let (left, right) = set.run_lean.unwrap_or((0.0, 0.0));
-                        let first = paragon_core::movement::MoveWeights {
-                            run: run_target,
-                            straight: set.run_forward.unwrap_or(1.0),
-                            left,
-                            right,
-                        };
-                        walker.weights = Some(paragon_core::movement::MoveTweens::at(first));
-                    }
-                }
-            } else if walker.motion == Motion::Idle && walker.held.is_none() {
-                walker.weights = None;
-            }
+            walker.set_move_weights(walking, run_target, set.run_forward, set.run_lean);
             // The weights as the tree has them now, before this frame's step: a clip is played while its weight or the one
             // it was just given is above 0.
             let now = walker

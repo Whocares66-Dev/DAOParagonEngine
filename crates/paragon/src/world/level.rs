@@ -9,7 +9,7 @@
 //! one root turned -90° about X, so every transform below is the file's own.
 
 use crate::convert;
-use crate::creature::anim::{ClipKinds, Sampling};
+use crate::creature::anim::ClipKinds;
 use crate::render::lamp_flicker::{LampFlicker, LampSlot};
 use crate::render::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, vector};
 use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
@@ -25,6 +25,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Index, Layout, LevelLayout, LightmapPart, Mao, Materials, Model, Room, Usage};
 use paragon_core::animation::character::{is_stump, takes_morph_skin, tint_slot};
+use paragon_core::animation::clip_set::Sampling;
 use paragon_core::material_instance::StaticVariant;
 use paragon_core::material_instance::{TextureRequest, add_texture_request};
 use std::f32::consts::FRAC_PI_2;
@@ -5115,7 +5116,7 @@ impl Drawing<'_, '_, '_, '_> {
         let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             let clip = crate::creature::anim::read_clip(install, &name).ok()?;
-            let sampling = Sampling::of(&clip);
+            let sampling = Sampling::of(clip.additive, clip.is_override);
             self.idles
                 .entry((
                     name.to_ascii_lowercase(),
@@ -7563,7 +7564,13 @@ pub fn spawn_character(
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
             let handle = clips.add(bevy_clip, &walk_file);
-            state.walk = Some(layered(&mut graph, layers, &mut kinds, handle, Sampling::of(&clip)));
+            state.walk = Some(layered(
+                &mut graph,
+                layers,
+                &mut kinds,
+                handle,
+                Sampling::of(clip.additive, clip.is_override),
+            ));
             animated = true;
             info!(
                 "walk cycle {walk_file}: {} s, {} channels",
@@ -7582,7 +7589,13 @@ pub fn spawn_character(
             Some(f) => clips.add(bevy_clip, f),
             None => clips.assets.add(bevy_clip),
         };
-        state.pause = Some(layered(&mut graph, layers, &mut kinds, handle, Sampling::of(clip)));
+        state.pause = Some(layered(
+            &mut graph,
+            layers,
+            &mut kinds,
+            handle,
+            Sampling::of(clip.additive, clip.is_override),
+        ));
         animated = true;
     } else if built.appearance.is_some() && !built.models.is_empty() {
         // A hero whose trees have no pause plays its other rows all the same, its pause a row it lacks (`anim::creature_graph`,
@@ -7631,7 +7644,13 @@ pub fn spawn_character(
                     let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
                     let handle = clips.add(bevy_clip, off);
-                    let node = layered(&mut graph, layers, &mut kinds, handle, Sampling::of(&clip));
+                    let node = layered(
+                        &mut graph,
+                        layers,
+                        &mut kinds,
+                        handle,
+                        Sampling::of(clip.additive, clip.is_override),
+                    );
                     // The other clip's own events (a dual wielder's drawn off-hand swings: "|Left").
                     if crate::scripting::attack::swings(&install.0).contains(&id) {
                         swing_events.insert(node, crate::scripting::attack::swing_events(&install.0, off));
@@ -7657,7 +7676,7 @@ pub fn spawn_character(
                     layers,
                     &mut kinds,
                     clips.assets.add(bevy_clip),
-                    Sampling::of(&clip),
+                    Sampling::of(clip.additive, clip.is_override),
                 );
                 if crate::scripting::attack::swings(&install.0).contains(&id)
                     && let Some(file) = &file
@@ -7685,7 +7704,7 @@ pub fn spawn_character(
                         layers,
                         &mut kinds,
                         clips.assets.add(bevy_clip),
-                        Sampling::of(&clip),
+                        Sampling::of(clip.additive, clip.is_override),
                     ),
                     clip.length,
                 ),
@@ -7709,7 +7728,7 @@ pub fn spawn_character(
                         layers,
                         &mut kinds,
                         clips.assets.add(bevy_clip),
-                        Sampling::of(&clip),
+                        Sampling::of(clip.additive, clip.is_override),
                     ),
                     clip.length,
                 ),
@@ -7736,7 +7755,7 @@ pub fn spawn_character(
                         layers,
                         &mut kinds,
                         clips.assets.add(bevy_clip),
-                        Sampling::of(&clip),
+                        Sampling::of(clip.additive, clip.is_override),
                     ),
                     clip.length,
                 ),
@@ -7759,7 +7778,7 @@ pub fn spawn_character(
             layers,
             &mut kinds,
             clips.assets.add(bevy_clip),
-            Sampling::of(&clip),
+            Sampling::of(clip.additive, clip.is_override),
         ))
     };
     let combat_pause = combat_node(1);
@@ -7779,7 +7798,7 @@ pub fn spawn_character(
             layers,
             &mut kinds,
             clips.assets.add(bevy_clip),
-            Sampling::of(&clip),
+            Sampling::of(clip.additive, clip.is_override),
         ));
     }
     // The run's lean clips (anim_base 66 runleanl, 65 runleanr), where its trees have both.
@@ -7794,7 +7813,7 @@ pub fn spawn_character(
             layers,
             &mut kinds,
             clips.assets.add(bevy_clip),
-            Sampling::of(&clip),
+            Sampling::of(clip.additive, clip.is_override),
         ))
     };
     state.run_lean = lean_node(66).zip(lean_node(65));
@@ -7823,7 +7842,7 @@ pub fn spawn_character(
                 layers,
                 &mut kinds,
                 clips.assets.add(bevy_clip),
-                Sampling::of(&clip),
+                Sampling::of(clip.additive, clip.is_override),
             ))
         };
         let nodes = ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"].map(leaf);

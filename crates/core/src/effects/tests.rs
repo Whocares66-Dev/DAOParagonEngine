@@ -1916,6 +1916,33 @@ fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
     assert!(world.next_due().is_none(), "no impact");
 }
 
+/// A projectile's model is drawn while it flies (+0x448 2: launched, not landed, not marked for removal), in no area (a
+/// script's, `FireProjectile` 0x00661C70 putting it in none) wherever the area shown is, and in its own area (a placeable's)
+/// only while that is shown.
+#[test]
+fn a_projectile_is_drawn_while_it_flies_in_no_area_or_the_one_shown() {
+    /// Fixture: a prj_base row (none is read: no tables at hand).
+    const ROW: i32 = 5;
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let other = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
+    let mut f = Functions::new(&mut world);
+    let scripts = f.fire_projectile(ROW, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), OBJECT_INVALID, 0, false, me);
+    let placeables = f.add_projectile(ROW, area, Vec3::ZERO, |p| p.launched = true);
+    let held = f.add_projectile(ROW, area, Vec3::ZERO, |_| {});
+    let drawn = |w: &World, id: u32, shown: Option<u32>| crate::drawn_projectile(w.get(id).unwrap(), shown).is_some();
+    for shown in [None, Some(area), Some(other)] {
+        assert!(drawn(&world, scripts, shown), "a script's, in no area: {shown:?}");
+    }
+    assert!(drawn(&world, placeables, Some(area)));
+    assert!(!drawn(&world, placeables, Some(other)), "another area's");
+    assert!(!drawn(&world, held, Some(area)), "held until its launch");
+    world.get_mut(placeables).unwrap().projectile.as_mut().unwrap().landed = true;
+    assert!(!drawn(&world, placeables, Some(area)), "landed");
+    assert!(!drawn(&world, me, Some(area)), "no projectile");
+}
+
 /// `CProjectile::ComputeStuckPosition` (0x007E6A80) draws the C runtime's `rand` (0x008E6A8E, the call at 0x007E6A90), once a
 /// stop: the stop moves that stream one draw on and leaves the script's `Random` and every other stream where it stood. A
 /// step nothing stops draws nothing.

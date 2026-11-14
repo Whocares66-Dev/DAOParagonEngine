@@ -35,7 +35,7 @@
 use crate::render::material::DaoCharacter;
 use crate::scripting::ScriptObject;
 use crate::ui::gui::SharedTree;
-use crate::ui::portrait::{Pose, Rig, aim, copy_of, light};
+use crate::ui::portrait::{Rig, aim, copy_of, light};
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;
@@ -50,6 +50,7 @@ use paragon_core::gui_tree::Screen;
 use paragon_core::model_node::CLONE_UNAVAILABLE_LEVELS;
 use paragon_core::model_node::lod_of_band_unavailable;
 use paragon_core::portrait::DEFAULT_APPEARANCE_HEIGHT;
+use paragon_core::portrait::Pose;
 use paragon_core::portrait::{FOV, framing};
 use paragon_gui::player::wgpu;
 use std::collections::HashMap;

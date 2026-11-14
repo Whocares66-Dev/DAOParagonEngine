@@ -244,6 +244,53 @@ pub fn override_weight(weight: f32, total: f32) -> f32 {
     w / (1.0 - w) * total.max(MIN_WEIGHT)
 }
 
+/// Which of the sampler's three lists a clip's entry goes to, by the clip's own flags (`ModelAnimationTree::CollectActiveClips`
+/// 0x008149D0, the lists `GraphicsStructures::Object` slot 49 0x0054D4B0 clears: normal +0x208, override +0x218, additive
+/// +0x228). The flags are the clip's, not its row's (`AnimationManager::IsAdditive` 0x0080FEC0 and `IsOverride` 0x0080FFA0
+/// read the same bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sampling {
+    /// Neither flag: the normal tree, its weights a ratio (divided by their sum, 0x0054D6C1..0x0054D70E).
+    #[default]
+    Normal,
+    /// AnimationIsOverride (4012, ModelAnimation +0x2C, tested at 0x00814B84): the override list.
+    Override,
+    /// AnimationIsAdditive (4011, ModelAnimation +0x2D, tested first, at 0x00814B00): the additive list, whatever +0x2C says.
+    Additive,
+}
+
+impl Sampling {
+    /// The list a clip's entry goes to by its flags, AnimationIsAdditive (`additive`) and AnimationIsOverride
+    /// (`is_override`) (0x008149D0: +0x2D tested before +0x2C).
+    pub fn of(additive: bool, is_override: bool) -> Self {
+        if additive {
+            Self::Additive
+        } else if is_override {
+            Self::Override
+        } else {
+            Self::Normal
+        }
+    }
+
+    /// The weight a clip of this list is played at for the exe's entry weight `weight` (the entry's +0xC, its tween's
+    /// weight unscaled, 0x008149D0), where the override clips are blended as a running mean after the normal layer, which
+    /// comes in at [`NORMAL_LAYER_WEIGHT`] (the app's `creature::anim::Layers`): the running mean gives an override clip
+    /// played at `w'` the share `w' / (1 + w')`, so the exe's `slerp(normal, override, w)` (the sampler 0x00545020, its step
+    /// 0x00811130) wants `w' = w / (1 - w)`, and a weight of 1 or more the override alone ([`override_weight`]). The other
+    /// lists take the weight as it is.
+    pub fn layer_weight(self, weight: f32) -> f32 {
+        match self {
+            Self::Override => override_weight(weight, NORMAL_LAYER_WEIGHT),
+            Self::Normal | Self::Additive => weight,
+        }
+    }
+}
+
+/// The weight the normal layer's blend comes into the override layer at: the exe's normal tree is a ratio of its weights
+/// (divided by their sum, `GraphicsStructures::Object` slot 49 at 0x0054D6C1..0x0054D70E), so it is the whole, 1, whatever
+/// its clips' weights.
+pub const NORMAL_LAYER_WEIGHT: f32 = 1.0;
+
 #[cfg(test)]
 mod tests {
     /// Fixture: a quarter of a one-second fade's time.
@@ -390,5 +437,36 @@ mod tests {
         // An override of half the whole equals the base's total.
         assert!((override_weight(0.5, 2.0) - 2.0).abs() < 1e-6);
         assert_eq!(override_weight(0.0, 2.0), 0.0);
+    }
+
+    /// The override clip's weight against the normal layer's: a running-mean blend gives a clip played at `w'` after a layer
+    /// at [`NORMAL_LAYER_WEIGHT`] the share `w' / (NORMAL_LAYER_WEIGHT + w')`, which is the exe's override weight `w` itself
+    /// (`slerp(Qn, Qo, Wo)`, the sampler 0x00545020), and all but the whole at a weight of 1 (`Qo` alone). The other lists
+    /// play the weight as it is.
+    #[test]
+    fn an_override_clips_share_of_the_pose_is_its_weight() {
+        let share = |w: f32| {
+            let played = Sampling::Override.layer_weight(w);
+            played / (NORMAL_LAYER_WEIGHT + played)
+        };
+        for w in [0.0, 0.25, 0.5, 0.9] {
+            assert!((share(w) - w).abs() < 1e-5, "{w}: {}", share(w));
+        }
+        assert!(
+            share(1.0) > 0.999 && share(2.0) > 0.999,
+            "at 1 or more the override alone"
+        );
+        assert_eq!(Sampling::Normal.layer_weight(0.25), 0.25);
+        assert_eq!(Sampling::Additive.layer_weight(0.25), 0.25);
+    }
+
+    /// `CollectActiveClips` (0x008149D0) tests the additive flag (+0x2D, at 0x00814B00) before the override flag (+0x2C, at
+    /// 0x00814B84): a clip with both is the additive list's; one with neither the normal tree's.
+    #[test]
+    fn collect_active_clips_0x008149d0_tests_additive_before_override() {
+        assert_eq!(Sampling::of(false, false), Sampling::Normal);
+        assert_eq!(Sampling::of(false, true), Sampling::Override);
+        assert_eq!(Sampling::of(true, false), Sampling::Additive);
+        assert_eq!(Sampling::of(true, true), Sampling::Additive);
     }
 }
