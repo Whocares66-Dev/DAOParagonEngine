@@ -508,6 +508,20 @@ impl Tree {
         self.last_ring.unwrap_or(Screen::Inventory)
     }
 
+    /// `HandleMessage_PushGUIScreenMessage` (0x00610D20) for a name that is a scene (a name that is none is answered
+    /// unhandled, 0x00610D3B, and does nothing): `ShowAndPushScene` (0x00610CE0), the scene kept as the ring's last where it
+    /// is in the ring ([`Tree::remember_ring`]), shown (slot 0x34) and pushed on the full-screen stack.
+    ///
+    /// A scene up already is not pushed again here. The exe's push of it (its `ShowScene` refuses a shown scene, 0x0060AEB0,
+    /// but the id is pushed all the same, 0x00610D13) leaves its id on the stack twice; the first pop closes the scene in both,
+    /// and only a second pop differs, closing an already closed scene where Paragon closes the one under it.
+    pub fn handle_message_push_gui_screen_message(&mut self, screen: Screen) {
+        if !self.up(screen) {
+            self.remember_ring(screen);
+            self.pushed.push(screen);
+        }
+    }
+
     /// Every full-screen screen closed.
     pub fn hide_all(&mut self) {
         self.show_screen(Screen::None);
@@ -2780,5 +2794,54 @@ mod tests {
         t.quickbar_locked = true;
         assert_eq!(t.get("Party.QuickbarExpandValue").as_deref(), Some("94"));
         assert_eq!(t.get("Party.QuickbarLocked").as_deref(), Some("1"));
+    }
+
+    /// IsFullScreenPanelShown 0x00606DB0: the loot panel is the inventory's scene (8) in its container mode, one of the
+    /// twelve; with no screen and no container nothing keeps the HUD.
+    #[test]
+    fn is_full_screen_panel_shown_0x00606db0_counts_the_loot_panel_as_the_inventory() {
+        let mut t = Tree::default();
+        assert!(!t.is_full_screen_panel_shown());
+        t.container = Some(ContainerView::default());
+        assert!(t.is_full_screen_panel_shown());
+    }
+
+    /// IsFullScreenPanelShown 0x00606DB0: a panel pushed over a screen that is none keeps the HUD too (the scene's shown
+    /// byte +0xBC is read whichever way it came up).
+    #[test]
+    fn is_full_screen_panel_shown_0x00606db0_reads_a_pushed_panel() {
+        let mut t = Tree {
+            screen: Screen::MainMenu,
+            ..Tree::default()
+        };
+        t.pushed.push(Screen::Journal);
+        assert!(t.is_full_screen_panel_shown());
+    }
+
+    /// DisplayLastFullScreenGUIMessage 0x00611780 shows +0x1D0, the inventory until a menu of the ring was shown (the
+    /// constructor's 8, 0x00613C99); a screen outside the ring is not kept (ShowAndPushScene 0x00610CE0).
+    #[test]
+    fn display_last_full_screen_gui_0x00611780_shows_the_last_ring_menu() {
+        let mut t = Tree::default();
+        assert_eq!(t.last_ring(), Screen::Inventory);
+        t.show_screen(Screen::Journal);
+        t.show_screen(Screen::Store);
+        assert_eq!(t.last_ring(), Screen::Journal, "the store is no menu of the ring");
+    }
+
+    /// PushGUIScreenMessage 0x00610D20: the scene goes over the one up and stays under it on the stack; a ring menu pushed
+    /// is the last one too (0x00610CE0), and a scene up already is not pushed twice.
+    #[test]
+    fn push_gui_screen_0x00610d20_pushes_over_the_screen_up() {
+        let mut t = Tree {
+            screen: Screen::MainMenu,
+            ..Tree::default()
+        };
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        assert_eq!((t.screen, t.top()), (Screen::MainMenu, Screen::SaveLoad));
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        assert_eq!(t.pushed, [Screen::SaveLoad]);
+        t.handle_message_push_gui_screen_message(Screen::Options);
+        assert_eq!(t.last_ring(), Screen::Options);
     }
 }

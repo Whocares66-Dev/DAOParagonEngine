@@ -4232,17 +4232,12 @@ fn chargen_message(
             let screen = tree.front_end == 1;
             return paragon_core::chargen::handle_message_set_sound_set(&mut world.0, screen, paper, args.trim());
         }
-        "GUI.TestSoundSet" if tree.front_end != 1 => return false,
         "GUI.TestSoundSet" => {
-            if let Some(entry) = tokens.first().and_then(|t| t.parse::<i32>().ok()) {
-                let creature = world.0.hero();
-                world.0.interface.sounds.push(paragon_core::SoundRequest::SoundSet {
-                    creature,
-                    entry,
-                    probability: 1.0,
-                    force: true,
-                });
-            }
+            let hero = world.0.hero();
+            let paper = world.0.get(hero).is_some().then_some(hero);
+            let screen = tree.front_end == 1;
+            let entry = tokens.first().and_then(|t| t.parse::<i32>().ok()).unwrap_or_default();
+            return paragon_core::chargen::handle_message_test_sound_set(&mut world.0, screen, paper, entry);
         }
         // `CharGenStartAppearanceScene <forward> <seeded>` (0x00739D20): whichever page it begins, the head is reset
         // (`CAppearance::ResetHead` 0x0074BA60, called at 0x00739E44, and the head saved before is forgotten,
@@ -4581,13 +4576,7 @@ fn screen_message(
         "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
             let mut tree = tree.0.lock().unwrap();
             match Screen::named(args) {
-                Some(screen) if !tree.up(screen) => {
-                    // ShowAndPushScene (0x00610CE0) keeps a ring menu as the last one shown; HandleMessage_PushGUIScreenMessage
-                    // (0x00610D20) does nothing for a name that is no scene.
-                    tree.remember_ring(screen);
-                    tree.pushed.push(screen)
-                }
-                Some(_) => {}
+                Some(screen) => tree.handle_message_push_gui_screen_message(screen),
                 // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which hid
                 // its buttons for it, has them back, as if it had been closed at once.
                 None if tree.front_end == 0 => {
@@ -4615,28 +4604,11 @@ fn screen_message(
                 .push(Invoke::new("popuplayer", "PopupLayer", "ShowDialogBoxFromGame"));
         }
         // `<movie> <function path> <argument>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or
-        // a movie's own call. As HandleMessage_InvokeCallbackMessage (0x0060ED40) runs it: the argument is the rest of the
-        // line trimmed of spaces and tabs (0x004C3310, " \t"), and always passed as one string, empty when there is none
-        // (0x0060EDC1-0x0060EDF8).
+        // a movie's own call, made as HandleMessage_InvokeCallbackMessage (0x0060ED40) makes it (`Invoke::invoke_callback`).
         "InvokeCallback" | "GameModeController.InvokeCallbackMessage" | "InvokeCallbackMessage" => {
             let mut tree = tree.0.lock().unwrap();
-            if let Some((movie, rest)) = args.trim_start().split_once(' ') {
-                let movie = movie
-                    .trim_end_matches(".swf")
-                    .trim_end_matches(".gfx")
-                    .to_ascii_lowercase();
-                let rest = rest.trim_start();
-                let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
-                let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
-                tree.invokes.push(Invoke {
-                    // An argument of only spaces and tabs, where the exe's `substr` throws, is passed empty.
-                    argument: Some(
-                        paragon_core::ec_string::trim(argument, &paragon_core::ec_string::SPACE_AND_TAB)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    ),
-                    ..Invoke::new(&movie, object, method)
-                });
+            if let Some(call) = Invoke::invoke_callback(args) {
+                tree.invokes.push(call);
             }
             if name == "InvokeCallback" {
                 tree.handle_message_dialog_box_closed_message();
@@ -4679,13 +4651,8 @@ fn screen_message(
         // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
         // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
         "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
-            let mut words = args.split_whitespace();
-            let screen = words.next().unwrap_or_default().to_owned();
-            let follower = words
-                .next()
-                .and_then(|w| w.parse::<f64>().ok())
-                .map(|v| v as i64 as u32);
-            let Some(follower) = follower.filter(|f| paragon_core::party_pool(&world.0).contains(f)) else {
+            let pool = paragon_core::party_pool(&world.0);
+            let Some((screen, follower)) = paragon_core::go_to_gui_with_follower(args, &pool) else {
                 return true;
             };
             tree.0.lock().unwrap().gui_follower = Some(follower);

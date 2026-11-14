@@ -209,8 +209,8 @@ pub use interface::chains::{
     handle_message_hide_ability_header_message, handle_message_show_ability_header_message,
 };
 pub use interface::gui::{
-    CellAsk, CellColumn, GUI_FS_COMMAND_ADVANCE_FRAME_DT, GUI_MOVIE_TIME_SCALE, GUI_OPENED, gui_closed,
-    gui_external_get_current_module_name, gui_external_get_number, gui_external_get_value,
+    CellAsk, CellColumn, GUI_FS_COMMAND_ADVANCE_FRAME_DT, GUI_MOVIE_TIME_SCALE, GUI_OPENED, go_to_gui_with_follower,
+    gui_closed, gui_external_get_current_module_name, gui_external_get_number, gui_external_get_value,
     gui_external_replace_designer_tags, gui_fs_command_advance_frame, gui_fs_command_cell_ask,
     gui_fs_command_get_item_stat, gui_fs_command_get_num_2da_rows, gui_fs_command_get_tlk_string,
     gui_fs_command_has_ability, gui_fs_command_is_modal_ability_active, gui_fs_command_set_time_scale,

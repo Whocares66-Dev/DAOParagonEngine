@@ -670,6 +670,31 @@ impl Invoke {
     pub fn is_stop_movie(&self) -> bool {
         self.object == "_root" && self.method == "FinishSceneFromGame" && self.argument.is_none()
     }
+
+    /// `GUI::DragonAgeGUISystem::HandleMessage_InvokeCallbackMessage` (0x0060ED40), the call it makes, from the message's
+    /// text `<movie> <function path> [<argument>]`: `object.method` of the path (`_root` where the path has no dot) on the
+    /// movie named (its `.swf` or `.gfx` dropped and lowercased, as the host names its movies). The argument is the rest of
+    /// the line, the message's +0x3C trimmed of spaces and tabs (`ECString::Trim` 0x004C3310 with " \t", 0x0060ED69), and
+    /// is always passed as one string argument (type 5, 0x0060EDC1; the count 1 at 0x0060EDF8): empty where there is none,
+    /// or where it is only spaces and tabs (the exe's `substr` throws there). None for a text with no path.
+    ///
+    /// Left to the host: the call is made only on a movie that is loaded (`ScaleformManager::FindMovie` 0x00511730, the
+    /// test at 0x0060ED60): a call for a movie that is not is dropped where the host plays its invokes.
+    pub fn invoke_callback(text: &str) -> Option<Invoke> {
+        let (movie, rest) = text.trim_start().split_once(' ')?;
+        let movie = movie
+            .trim_end_matches(".swf")
+            .trim_end_matches(".gfx")
+            .to_ascii_lowercase();
+        let rest = rest.trim_start();
+        let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
+        let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
+        let argument = crate::ec_string::trim(argument, &crate::ec_string::SPACE_AND_TAB).unwrap_or_default();
+        Some(Invoke {
+            argument: Some(argument.to_owned()),
+            ..Invoke::new(&movie, object, method)
+        })
+    }
 }
 
 /// `GUI::ScaleformManager::HandleMessage_StopMovieMessage` 0x00511A50: the message's name (its +4) is given to `StopMovie`
@@ -1087,6 +1112,37 @@ pub fn fill_of(current: f32, total: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::Invoke;
+
+    /// InvokeCallback 0x0060ED40: the call is `object.method` of the path on the movie named, its argument the rest of the
+    /// line trimmed of spaces and tabs (0x0060ED69), always one string (0x0060EDC1).
+    #[test]
+    fn invoke_callback_0x0060ed40_calls_the_path_with_the_trimmed_rest() {
+        let call = Invoke::invoke_callback("PopupLayer.swf _root.DialogBoxCallback0 \t yes no \t").unwrap();
+        assert_eq!(call.movie, "popuplayer");
+        assert_eq!(
+            (call.object.as_str(), call.method.as_str()),
+            ("_root", "DialogBoxCallback0")
+        );
+        assert_eq!(call.argument.as_deref(), Some("yes no"), "only the ends are cut");
+    }
+
+    /// InvokeCallback 0x0060ED40: with no argument, or one of only spaces and tabs, the call still passes one string, empty;
+    /// a path with no dot is `_root`'s; a text with no path is no call.
+    #[test]
+    fn invoke_callback_0x0060ed40_passes_an_empty_string_and_roots_a_bare_name() {
+        let call = Invoke::invoke_callback("quickbar Quickbar.SwitchWeaponSet").unwrap();
+        assert_eq!(
+            (call.object.as_str(), call.method.as_str()),
+            ("Quickbar", "SwitchWeaponSet")
+        );
+        assert_eq!(call.argument.as_deref(), Some(""));
+        let call = Invoke::invoke_callback("map Refresh  \t ").unwrap();
+        assert_eq!((call.object.as_str(), call.method.as_str()), ("_root", "Refresh"));
+        assert_eq!(call.argument.as_deref(), Some(""));
+        assert_eq!(Invoke::invoke_callback("map"), None);
+    }
+
     /// PlayOutro 0x005119F0 with no movie of the name (FindMovie 0x00511730 gives null, the JZ at 0x00511A02): no call is
     /// made, and there is no outro byte to set.
     #[test]

@@ -416,6 +416,20 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
     })
 }
 
+/// `GUI::DragonAgeGUISystem::HandleMessage_GoToGuiWithFollowerMessage` (0x0060B430), from the message's text
+/// `<scene> <follower>` (the fscommand's argument order: the scene's name, +4, then the creature's id, +0x20, which the
+/// movie passes as a number). Only for a creature of the party's pool (`CCParty::IsInPartyPool` 0x006316F0, the test at
+/// 0x0060B46C): the answer is the scene to make the full-screen GUI (a `SetFullScreenGUIMessage` of the name, sent at
+/// 0x0060B4A0) and the follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, the GUI system's +0x1F4, set
+/// first at 0x0060B47A). None, nothing done, for a creature outside the pool or a text with no creature. The message is
+/// answered handled either way.
+pub fn go_to_gui_with_follower<'a>(text: &'a str, pool: &[u32]) -> Option<(&'a str, u32)> {
+    let mut words = text.split_whitespace();
+    let scene = words.next()?;
+    let follower = words.next()?.parse::<f64>().ok()? as i64 as u32;
+    pool.contains(&follower).then_some((scene, follower))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,6 +575,25 @@ mod tests {
             Some(false)
         });
         assert_eq!(asked.get(), Some((FS_COMMAND_NO_OBJECT, FS_COMMAND_NO_NUMBER)));
+    }
+
+    /// GoToGuiWithFollower 0x0060B430: a follower of the pool is the next GUI mode's, and its scene is shown; the movie's
+    /// number is the creature's id.
+    #[test]
+    fn go_to_gui_with_follower_0x0060b430_takes_a_follower_of_the_pool() {
+        assert_eq!(go_to_gui_with_follower("Inventory 7", &[3, 7]), Some(("Inventory", 7)));
+        assert_eq!(
+            go_to_gui_with_follower("CharacterRecord 3.0", &[3, 7]),
+            Some(("CharacterRecord", 3))
+        );
+    }
+
+    /// GoToGuiWithFollower 0x0060B430: a creature outside the pool (0x0060B46C) does nothing, the scene not shown either;
+    /// a text with no creature is nothing to do.
+    #[test]
+    fn go_to_gui_with_follower_0x0060b430_does_nothing_outside_the_pool() {
+        assert_eq!(go_to_gui_with_follower("Inventory 9", &[3, 7]), None);
+        assert_eq!(go_to_gui_with_follower("Inventory", &[3, 7]), None);
     }
 
     /// A talk table of plain strings: id 7 is "Seven", id 0 is "Zero", id 255 is "Hex", id u32::MAX is "Max".
