@@ -1518,6 +1518,62 @@ mod tests {
         assert!(!uses_mana(None, 2));
     }
 
+    /// `SetClass` 0x0071B070: the class becomes CurrentClass's base, the integer's exact float (FILD 0x0071B071, the setter
+    /// at 0x0071B0BC), and a read of the class answers it.
+    #[test]
+    fn set_class_0x0071b070_the_class_is_current_classs_base() {
+        let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
+        let rows = crate::world::properties::Rows::default();
+        crate::world::properties::set(
+            &rows,
+            world.get_mut(caster).unwrap(),
+            CURRENT_CLASS,
+            crate::combat::BASE,
+            2.0,
+        );
+        let class = crate::world::properties::property(&world, caster, CURRENT_CLASS, crate::combat::BASE);
+        assert_eq!(class, 2.0);
+        assert_eq!(class as i32, 2);
+    }
+
+    /// `SetClass` 0x0071B070 calls `SetClassHasMana` (0x0071B0D3) with the class it set: changing the class from one whose
+    /// `BUsesMana` is 0 to one whose is 1 gives the creature mana, and the cost it cannot pay is then REASON_NO_MANA, not
+    /// REASON_NO_STAMINA.
+    #[test]
+    fn set_class_0x0071b070_the_mana_flag_follows_the_new_class() {
+        let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
+        let rows = crate::world::properties::Rows::default();
+        let set_class = |w: &mut World, class: f32| {
+            crate::world::properties::set(
+                &rows,
+                w.get_mut(caster).unwrap(),
+                CURRENT_CLASS,
+                crate::combat::BASE,
+                class,
+            );
+        };
+        set_class(&mut world, 1.0);
+        assert!(!crate::floaty_stats::class_has_mana(&world, Some(&ClassRows), caster));
+        set_class(&mut world, 2.0);
+        assert!(crate::floaty_stats::class_has_mana(&world, Some(&ClassRows), caster));
+        // The can't-pay reason: Arcane Bolt costs more than the caster's 10.
+        world
+            .get_mut(caster)
+            .unwrap()
+            .properties
+            .insert((crate::combat::MANA_STAMINA, crate::combat::CURRENT), 10.0);
+        let reason = |w: &mut World| {
+            let mut f = Functions::new(w);
+            f.data = Some(&ReasonRows);
+            can_use_ability(&mut f, caster, ARCANE_BOLT, "", None)
+                .map(|_| ())
+                .map_err(|r| r.reason)
+        };
+        assert_eq!(reason(&mut world), Err(Some(REASON_NO_MANA)));
+        set_class(&mut world, 1.0);
+        assert_eq!(reason(&mut world), Err(Some(REASON_NO_STAMINA)));
+    }
+
     /// CanUseAbility's reasons in the exe's order (DAOLib dev/ABILITIES.md, "Why an ability is greyed"): a disabling
     /// effect (223888) before the cost (376267 mana for a mage, 376268 stamina), the cost before the conditions (Pinning
     /// Shot without a bow: 222425), the conditions before the cooldown (no text), the cooldown before conjuring (395779);
