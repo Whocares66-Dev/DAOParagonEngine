@@ -2943,7 +2943,8 @@ mod tests {
     #[test]
     fn the_pool_is_the_active_party_in_order_then_the_rest() {
         let (mut world, ids) = party_world(&[("sten", 1), ("morrigan", 2), ("wynne", 1)]);
-        paragon_core::set_leader(&mut world, ids[2]);
+        // The leader set, the selection left (`restore_selected` with a saved -1).
+        paragon_core::restore_selected(&mut world, paragon_core::OBJECT_INVALID, ids[2]);
         let saved = captured(&world);
         let tags: Vec<&str> = saved.party.pool.iter().map(|m| m.tag.as_str()).collect();
         assert_eq!(tags, ["wynne", "sten", "morrigan"]);
@@ -2953,7 +2954,7 @@ mod tests {
     #[test]
     fn the_saved_leader_is_the_partys() {
         let (mut world, ids) = party_world(&[("sten", 1), ("wynne", 1)]);
-        paragon_core::set_leader(&mut world, ids[1]);
+        paragon_core::restore_selected(&mut world, paragon_core::OBJECT_INVALID, ids[1]);
         assert_eq!(captured(&world).party.leader, ids[1]);
     }
 
