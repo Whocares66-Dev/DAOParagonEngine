@@ -6544,4 +6544,197 @@ pub(crate) mod tests {
         );
         assert_eq!(route, Some(vec![s, b, g]));
     }
+
+    /// Fixture: the cell the step-cost tests price, in the middle of a 10 by 10 grid.
+    const COST_CELL: (i32, i32) = (5, 5);
+    /// Fixture: a goal away from [`COST_CELL`] and its neighbours.
+    const COST_GOAL: (i32, i32) = (0, 9);
+
+    /// A 10 by 10 grid of kind 0 with the given cells' whole bytes: the kind in bits 0-3, the placeable counter in 4-5,
+    /// the crowding ring in 6-7.
+    fn cost_grid(cells: &[((i32, i32), u8)]) -> WalkGrid {
+        let mut bytes = vec![0u8; 100];
+        for &((r, c), b) in cells {
+            bytes[(r * 10 + c) as usize] = b;
+        }
+        make(bytes, 10)
+    }
+
+    fn class(class: u8) -> Mover {
+        Mover {
+            class,
+            ..Mover::default()
+        }
+    }
+
+    /// `MapSearchEnvironment::Cost` (0x00A45AA0): the octile distance, 1 an orthogonal step, 1.5 a diagonal (the 1.5 at
+    /// 0x00B03BE8), on a cell with nothing to charge.
+    #[test]
+    fn cost_0x00a45aa0_is_one_orthogonal_and_one_and_a_half_diagonal() {
+        let g = cost_grid(&[]);
+        for m in [class(0), class(1)] {
+            assert_eq!(g.step_cost(COST_CELL, false, m, true, COST_GOAL), 1.0);
+            assert_eq!(g.step_cost(COST_CELL, true, m, true, COST_GOAL), 1.5);
+        }
+    }
+
+    /// 0x00A45B28: the penalties-off byte (+8) returns the bare distance, whatever the cell holds.
+    #[test]
+    fn cost_0x00a45aa0_with_penalties_off_is_the_bare_distance() {
+        let g = cost_grid(&[(COST_CELL, 7 | 0x10 | 0x40), ((4, 4), 8), ((6, 6), 7)]);
+        for m in [class(0), class(1)] {
+            assert_eq!(g.step_cost(COST_CELL, false, m, false, COST_GOAL), 1.0);
+            assert_eq!(g.step_cost(COST_CELL, true, m, false, COST_GOAL), 1.5);
+        }
+        let stamp = cost_grid(&[(COST_CELL, 6)]);
+        assert_eq!(stamp.step_cost(COST_CELL, false, class(0), false, COST_GOAL), 1.0);
+    }
+
+    /// 0x00A45B32: a step onto the goal is the bare distance, charges and all left off.
+    #[test]
+    fn cost_0x00a45aa0_onto_the_goal_is_the_bare_distance() {
+        let g = cost_grid(&[(COST_CELL, 7 | 0x10 | 0x40), ((4, 4), 8), ((6, 6), 7)]);
+        for m in [class(0), class(1)] {
+            assert_eq!(g.step_cost(COST_CELL, false, m, true, COST_CELL), 1.0);
+            assert_eq!(g.step_cost(COST_CELL, true, m, true, COST_CELL), 1.5);
+        }
+        let stamp = cost_grid(&[(COST_CELL, 6)]);
+        assert_eq!(stamp.step_cost(COST_CELL, false, class(0), true, COST_CELL), 1.0);
+    }
+
+    /// 0x00A45B76-0x00A45B85: a mover without the +0xC0 byte (class 0) pays 7 (0x00B21118) on kind 6, nothing on kind 5.
+    #[test]
+    fn cost_0x00a45aa0_class_zero_pays_seven_on_kind_six_only() {
+        let six = cost_grid(&[(COST_CELL, 6)]);
+        assert_eq!(six.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 8.0);
+        assert_eq!(six.step_cost(COST_CELL, true, class(0), true, COST_GOAL), 8.5);
+        let five = cost_grid(&[(COST_CELL, 5)]);
+        assert_eq!(five.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 1.0);
+    }
+
+    /// 0x00A45B5C-0x00A45B6E: a mover with the +0xC0 byte (class != 0) pays 7 on kind 5, nothing on kind 6.
+    #[test]
+    fn cost_0x00a45aa0_other_class_pays_seven_on_kind_five_only() {
+        let five = cost_grid(&[(COST_CELL, 5)]);
+        assert_eq!(five.step_cost(COST_CELL, false, class(1), true, COST_GOAL), 8.0);
+        assert_eq!(five.step_cost(COST_CELL, true, class(1), true, COST_GOAL), 8.5);
+        let six = cost_grid(&[(COST_CELL, 6)]);
+        assert_eq!(six.step_cost(COST_CELL, false, class(1), true, COST_GOAL), 1.0);
+    }
+
+    /// 0x00A45B89-0x00A45BB3: for class 0 a ring counter of 1, 2 or 3 adds a flat 3 (`CellRingCounter` 0x00A49240 answers 0
+    /// or 1, times the weight 3.0 at 0x00C1CDE8).
+    #[test]
+    fn cost_0x00a45aa0_class_zero_pays_a_flat_three_on_any_ring_count() {
+        for ring in 1..=3u8 {
+            let g = cost_grid(&[(COST_CELL, ring << 6)]);
+            assert_eq!(
+                g.step_cost(COST_CELL, false, class(0), true, COST_GOAL),
+                4.0,
+                "ring {ring}"
+            );
+            assert_eq!(
+                g.step_cost(COST_CELL, true, class(0), true, COST_GOAL),
+                4.5,
+                "ring {ring}"
+            );
+        }
+    }
+
+    /// The +0xC0 branch (0x00A45B65) never reads the ring: a class != 0 mover pays nothing for it.
+    #[test]
+    fn cost_0x00a45aa0_other_class_pays_nothing_for_the_ring() {
+        for ring in 1..=3u8 {
+            let g = cost_grid(&[(COST_CELL, ring << 6)]);
+            assert_eq!(
+                g.step_cost(COST_CELL, false, class(1), true, COST_GOAL),
+                1.0,
+                "ring {ring}"
+            );
+        }
+    }
+
+    /// 0x00A45BB7-0x00A45BC0: kind 7 adds 8 (0x00B1B7C8) for either class.
+    #[test]
+    fn cost_0x00a45aa0_kind_seven_pays_eight_for_either_class() {
+        let g = cost_grid(&[(COST_CELL, KIND_DOOR)]);
+        for m in [class(0), class(1)] {
+            assert_eq!(g.step_cost(COST_CELL, false, m, true, COST_GOAL), 9.0);
+            assert_eq!(g.step_cost(COST_CELL, true, m, true, COST_GOAL), 9.5);
+        }
+    }
+
+    /// 0x00A45BCA-0x00A45C4B: each diagonal neighbour of kind 8 and up adds 1 (an unsigned `JC` against 8); off the grid
+    /// is kind 9 and counts; an orthogonal neighbour is never read.
+    #[test]
+    fn cost_0x00a45aa0_each_diagonal_wall_adds_one() {
+        let (r, c) = COST_CELL;
+        let diagonals = [(r + 1, c + 1), (r - 1, c - 1), (r + 1, c - 1), (r - 1, c + 1)];
+        for n in 1..=4 {
+            let cells: Vec<_> = diagonals[..n]
+                .iter()
+                .zip([8u8, 9, 15, 8])
+                .map(|(&cell, kind)| (cell, kind))
+                .collect();
+            let g = cost_grid(&cells);
+            assert_eq!(g.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 1.0 + n as f32);
+        }
+        let orthogonal = cost_grid(&[((r + 1, c), 8), ((r - 1, c), 8), ((r, c + 1), 9), ((r, c - 1), 15)]);
+        assert_eq!(orthogonal.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 1.0);
+        // The corner (0, 0) has three diagonals off the grid.
+        let open = cost_grid(&[]);
+        assert_eq!(open.step_cost((0, 0), false, class(0), true, COST_GOAL), 4.0);
+    }
+
+    /// 0x00A45C4F-0x00A45CA3: a diagonal neighbour of kind 7 adds 1, once however many there are; an orthogonal one adds
+    /// nothing.
+    #[test]
+    fn cost_0x00a45aa0_any_diagonal_kind_seven_adds_one_once() {
+        let (r, c) = COST_CELL;
+        let one = cost_grid(&[((r - 1, c + 1), KIND_DOOR)]);
+        assert_eq!(one.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 2.0);
+        let all = cost_grid(&[
+            ((r + 1, c + 1), KIND_DOOR),
+            ((r - 1, c - 1), KIND_DOOR),
+            ((r + 1, c - 1), KIND_DOOR),
+            ((r - 1, c + 1), KIND_DOOR),
+        ]);
+        assert_eq!(all.step_cost(COST_CELL, false, class(1), true, COST_GOAL), 2.0);
+        let orthogonal = cost_grid(&[((r + 1, c), KIND_DOOR), ((r, c - 1), KIND_DOOR)]);
+        assert_eq!(orthogonal.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 1.0);
+    }
+
+    /// 0x00A45CA7-0x00A45CBF: a placeable counter (bits 4-5, 0x00A49160) of 1 to 3 adds 2 (0x00AE7108), for either class.
+    #[test]
+    fn cost_0x00a45aa0_a_placeable_counter_adds_two() {
+        for count in 1..=3u8 {
+            let g = cost_grid(&[(COST_CELL, count << 4)]);
+            for m in [class(0), class(1)] {
+                assert_eq!(
+                    g.step_cost(COST_CELL, false, m, true, COST_GOAL),
+                    3.0,
+                    "counter {count}"
+                );
+            }
+        }
+    }
+
+    /// The charges add up: a kind 6 cell with the ring and a placeable counter, a diagonal wall and a diagonal kind 7 is
+    /// 1 + 7 + 3 + 1 + 1 + 2 for class 0; a kind 7 cell with all the same is 1 + 8 + 3 + 1 + 1 + 2.
+    #[test]
+    fn cost_0x00a45aa0_charges_add_together() {
+        let (r, c) = COST_CELL;
+        let around = [((r + 1, c + 1), 8u8), ((r - 1, c - 1), KIND_DOOR)];
+        let mut cells = vec![(COST_CELL, 6 | 0x10 | 0x40)];
+        cells.extend(around);
+        let g = cost_grid(&cells);
+        assert_eq!(g.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 15.0);
+        assert_eq!(g.step_cost(COST_CELL, true, class(0), true, COST_GOAL), 15.5);
+        // Class != 0 on the same cell: no stamp, no ring.
+        assert_eq!(g.step_cost(COST_CELL, false, class(1), true, COST_GOAL), 5.0);
+        let mut cells = vec![(COST_CELL, KIND_DOOR | 0x10 | 0x40)];
+        cells.extend(around);
+        let g = cost_grid(&cells);
+        assert_eq!(g.step_cost(COST_CELL, false, class(0), true, COST_GOAL), 16.0);
+    }
 }
