@@ -1027,6 +1027,34 @@ mod commands_tests {
         assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
     }
 
+    /// `Commands::End` 0x0064A510, from `ClearCurrentCommand` (0x0073C730): the command under way is ended through the
+    /// handler's end (slot +0xC, `CSCommandHandler::End` 0x00742190) as cleared: its COMMAND_COMPLETE queued with -2 and its
+    /// type, and it is kept as the object's previous command.
+    #[test]
+    fn commands_end_0x0064a510_ends_a_cleared_command_as_cleared_and_keeps_it_as_previous() {
+        let (mut w, c) = busy(WAIT, false);
+        assert!(w.clear_current_command(c, true, false));
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(WAIT));
+        assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
+    }
+
+    /// `Commands::End` 0x0064A510: a clear's end is not immediate, so its COMMAND_COMPLETE is queued and the shared end's
+    /// creature part (`Commands::EndShared` 0x00746A0C on) runs at once, inside the clear: nothing is held for the event's
+    /// delivery, and the records are reset before that event is run.
+    #[test]
+    fn commands_end_0x0064a510_runs_the_shared_end_at_once_for_a_clear() {
+        let (mut w, c) = busy(WAIT, false);
+        w.command_ends.clear();
+        w.get_mut(c).unwrap().creature.lunging = true;
+        assert!(w.clear_current_command(c, true, false));
+        assert!(w.held_ends.is_empty());
+        assert!(!w.get(c).unwrap().creature.lunging);
+        assert!(w.command_ends.iter().any(|e| e.object == c));
+        assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
+    }
+
     /// `ClearCurrentCommand` 0x0073C752: a deactivation (`CCObject::SetActive` 0x00698CD0's `ClearAllCommands(1, 1)`, here
     /// SetObjectActive(FALSE) with no animation) ends even a static command under way, with its COMMAND_COMPLETE, while the
     /// clear of the queue (0x0073C985) keeps the static command waiting and frees the other.
