@@ -4328,3 +4328,70 @@ fn apply_effect_on_object_0x0065ca20_a_death_effect_clears_a_placeables_immortal
     );
     assert_eq!(w.get(p).unwrap().state.get("immortal").copied(), Some(0));
 }
+
+/// apr_base's `BCanBleed` for `CCCreature::CanBleed` (0x006A3A30): appearance 1 reads 0, appearance 2 reads 1; any other
+/// appearance, table or column reads nothing.
+struct Bleeding;
+
+impl crate::world::game::Data for Bleeding {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        if table != crate::tables::TABLE_APPEARANCE || column != "BCanBleed" {
+            return None;
+        }
+        match row {
+            1 => Some(0),
+            2 => Some(1),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A creature of the appearance given, its decapitation's blood event run with [`Bleeding`].
+fn decapitate_vfx(appearance: i32) -> (World, u32) {
+    let mut world = World::default();
+    let module = world.module();
+    let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+    world.get_mut(c).unwrap().appearance = appearance;
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Bleeding);
+    on_anim_event_decapitate_vfx(&mut f, c);
+    (world, c)
+}
+
+/// `OnAnimEventDecapitateVFX` 0x006A5C10: `CanBleed` true (0x006A5C3E) places the row 0x402 (0x006A5C59) on the creature's
+/// own id (0x006A5C61), once (`VfxManager::Get` 0x006A5C79, `Place` 0x006A5C80).
+#[test]
+fn on_anim_event_decapitate_vfx_places_the_blood_on_a_creature_that_bleeds() {
+    let (world, c) = decapitate_vfx(2);
+    assert_eq!(DECAPITATE_BLOOD_VFX, 0x402);
+    assert_eq!(world.vfx_places, [(c, DECAPITATE_BLOOD_VFX)]);
+}
+
+/// 0x006A5C3E: `CanBleed` false jumps to 0x006A5CB2, past every `VfxManager` call: nothing placed.
+#[test]
+fn on_anim_event_decapitate_vfx_places_nothing_on_a_creature_that_cannot_bleed() {
+    let (world, _) = decapitate_vfx(1);
+    assert!(world.vfx_places.is_empty());
+}
+
+/// `CanBleed` 0x006A3A30 starts at 1, so an appearance whose `BCanBleed` is not read bleeds and has the blood placed.
+#[test]
+fn on_anim_event_decapitate_vfx_places_the_blood_where_bleeding_is_not_read() {
+    let (world, c) = decapitate_vfx(9);
+    assert_eq!(world.vfx_places, [(c, DECAPITATE_BLOOD_VFX)]);
+}
+
+/// 0x006A5C10 calls only `CanBleed`, the id's `Get`, `VfxManager::Get`/`Place` and the request's free: no effect is made,
+/// so none goes on the creature or to the instant visuals.
+#[test]
+fn on_anim_event_decapitate_vfx_makes_no_effect() {
+    let (world, c) = decapitate_vfx(2);
+    assert!(world.instant_visuals.is_empty());
+    assert!(effect_on(&world, c).is_empty());
+}
