@@ -33,8 +33,8 @@ const SETBACK_MIN: f32 = 0.55;
 /// How far apart in x and y the corner pass's outer points must be, or the middle one is a spike and goes (the float at
 /// 0x00B59324, pushed at 0x00A4CA49).
 const SPIKE_REACH: f32 = 0.5;
-/// The least cross product of a corner's edges that is a turn, the double at 0x00B1B7D8 (0x00A4CAB3); under it, or NaN,
-/// the corner is taken as straight.
+/// The least cross product of a corner's edges that is a turn, the double at 0x00B1B7D8 (0x00A4CAB3); under it the
+/// corner is taken as straight.
 const COLLINEAR_CROSS: f64 = 0.01;
 /// The search object's +0xC8 (the search object at world+4), set once by its constructor (0x00A4E3E2) from the float at
 /// 0x00B59318: collapse's re-spacing and the corner pass's collinear reach (DAOLib's dev/PATHFINDING.md, "Why a committed
@@ -244,6 +244,11 @@ impl Smoother {
     /// blocked cut of a corner that is not obtuse (`Pathfinding::IsObtuseTurn` 0x00A4BB00) whose edges are both at least
     /// [`SETBACK_MIN`] long sets `cur` [`SETBACK`] in from its ends on each edge: the exe writes the point on the next
     /// side over `cur` and inserts the one on the previous side before it (0x00A4CD5C, 0x00A4CD69).
+    ///
+    /// Left as they are: the exe writes its two results only once the indices are in range (0x00A4C9A4), where this
+    /// returns `(0, false)`, and its one caller (`CutCornersInWindow` 0x00A4D030) passes indices of points; and a
+    /// midpoint is `a - (a - b) * 0.5` there (0x00A4CB20, 0x00A4CB97) and `(a + b) * 0.5` here, the same float for any
+    /// coordinates of a level.
     pub fn corner_pass(&mut self, grid: &WalkGrid, prev: i64, cur: i64, next: i64, tol: f32) -> (i64, bool) {
         let n = self.len();
         if [prev, cur, next].iter().any(|&i| i < 0 || i >= n) {
@@ -259,10 +264,11 @@ impl Smoother {
             return (0, true);
         }
         // `(b.y - a.y) * (c.x - b.x) - (c.y - b.y) * (b.x - a.x)` on the x87 stack, stored as a float and its absolute
-        // value compared with a double (0x00A4CA68 to 0x00A4CAC2): a NaN counts as straight.
+        // value compared with a double (0x00A4CA68 to 0x00A4CAC2). Only an ordered "under" is straight: `TEST AH, 0x5; JP`
+        // takes the unordered compare to the turn's code with the greater and the equal.
         let w = |v: f32| f64::from(v);
         let cross = ((w(b.y) - w(a.y)) * (w(c.x) - w(b.x)) - (w(c.y) - w(b.y)) * (w(b.x) - w(a.x))) as f32;
-        if !(f64::from(cross.abs()) >= COLLINEAR_CROSS) {
+        if f64::from(cross.abs()) < COLLINEAR_CROSS {
             if far(a, c, SMOOTH_SIZE) {
                 return (0, false);
             }
@@ -306,7 +312,8 @@ impl Smoother {
             return (0, false);
         }
         // The fraction `(d - 0.5) / d` of an edge at least SETBACK_MIN long (so never 0), on the x87 stack and stored as a
-        // float (0x00A4CC9F to 0x00A4CCAD); an edge under it or NaN ends the pass (`TEST AH, 0x5; JNP` at 0x00A4CC8E).
+        // float (0x00A4CC9F to 0x00A4CCAD); only an edge under it ends the pass (`TEST AH, 0x5; JNP` at 0x00A4CC8E and
+        // 0x00A4CD05 leaves on the ordered "under" alone).
         let fraction = |d: f32| {
             let d = w(d);
             ((d - SETBACK) / d) as f32
@@ -318,12 +325,12 @@ impl Smoother {
             Vec3::new(lerp(from.x, to.x), lerp(from.y, to.y), b.z)
         };
         let d1 = distance_2d(a2, b);
-        if !(d1 >= SETBACK_MIN) {
+        if d1 < SETBACK_MIN {
             return (0, false);
         }
         let p1 = toward(a2, b, fraction(d1));
         let d2 = distance_2d(b, c2);
-        if !(d2 >= SETBACK_MIN) {
+        if d2 < SETBACK_MIN {
             return (0, false);
         }
         // From b toward c2, so 0.5 short of c2.
@@ -1182,17 +1189,25 @@ mod tests {
         assert_eq!(s.points, pts(&[(1.0, 1.0), (4.0, 1.0), (7.0, 4.0), (7.0, 7.0)]));
     }
 
-    /// 0x00A4CDD1 to 0x00A4CDE2: the next midpoint goes in at `added - 1 + next`, the next point's own index, not after
-    /// the corner, when the next point is not the one after the corner.
+    /// 0x00A4CB44 to 0x00A4CB52 and 0x00A4CBBD to 0x00A4CBCB: a midpoint is halfway in height too.
     #[test]
-    fn corner_pass_inserts_the_next_midpoint_at_the_next_points_index() {
+    fn corner_pass_cuts_each_long_edge_at_its_midpoint_in_height_too() {
         let g = open(40);
         let mut s = small_mover();
-        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (10.0, 10.0), (7.0, 7.0)]);
-        assert_eq!(s.corner_pass(&g, 0, 1, 3, CORNER), (2, true));
+        s.points = vec![
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(7.0, 1.0, 2.0),
+            Vec3::new(7.0, 7.0, 4.0),
+        ];
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (2, true));
         assert_eq!(
             s.points,
-            pts(&[(1.0, 1.0), (4.0, 1.0), (10.0, 10.0), (7.0, 4.0), (7.0, 7.0)])
+            vec![
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(4.0, 1.0, 1.0),
+                Vec3::new(7.0, 4.0, 3.0),
+                Vec3::new(7.0, 7.0, 4.0),
+            ]
         );
     }
 
@@ -1239,6 +1254,24 @@ mod tests {
         assert!(!s.walks(&g, a2, c2));
         assert!(!is_obtuse_turn(a2, b, c2));
         assert!(distance_2d(a2, b) < SETBACK_MIN);
+        let before = s.points.clone();
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
+        assert_eq!(s.points, before);
+    }
+
+    /// 0x00A4CD05: the same for the edge from the corner to the next point, the previous edge long enough.
+    #[test]
+    fn corner_pass_leaves_a_blocked_corner_whose_next_edge_is_under_the_setback_least() {
+        // A kind 8 cell at x 5.5 to 6, y 1 to 1.5, on the cut from the midpoint (4, 1) to (7, 1.5).
+        let mut g = open(40);
+        g.set_kind(2, 11, 8);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 1.0 + SETBACK as f32)]);
+        let (a2, b, c2) = (Vec3::new(4.0, 1.0, 0.0), s.points[1], s.points[2]);
+        assert!(!s.walks(&g, a2, c2));
+        assert!(!is_obtuse_turn(a2, b, c2));
+        assert!(distance_2d(a2, b) >= SETBACK_MIN);
+        assert!(distance_2d(b, c2) < SETBACK_MIN);
         let before = s.points.clone();
         assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
         assert_eq!(s.points, before);
