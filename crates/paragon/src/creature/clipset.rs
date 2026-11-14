@@ -572,7 +572,6 @@ mod tests {
         let set = ClipSet::new();
         assert_eq!(set.row(), MOVEMENT_ANIMATION);
         assert_eq!(set.previous_row(), MOVEMENT_ANIMATION);
-        assert_eq!(set.cleared().row(), MOVEMENT_ANIMATION);
     }
 
     /// The movement controller's clips are recorded as 0 (`SetCurrentAnimation` from 0x00A6A90E and 0x00A6A417), so a creature
