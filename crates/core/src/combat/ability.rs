@@ -2693,6 +2693,79 @@ mod target_tests {
         assert_eq!(stance(&world, 10_003), Some(true));
         assert_eq!(stance(&world, 3), None);
     }
+
+    /// The rows' staff (bitm_base `Type` 5) and sword.
+    const STAFF_BASE: i32 = 16;
+    const SWORD_BASE: i32 = 2;
+    /// The rows' spell (AutoDraw 2), talent (AutoDraw 1) and talent with AutoDraw 0.
+    const SPELL_SHEATHES: i32 = 10_003;
+    const TALENT_DRAWS: i32 = 3;
+    const TALENT_ASKS_NOTHING: i32 = 5;
+
+    /// A hero holding an item of `base` in `slot`.
+    fn holding(base: i32, slot: i32) -> (World, u32) {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let item = world.add(ObjectType::Item, "w", "w", OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ..Default::default()
+        }));
+        world.get_mut(hero).unwrap().equipped.insert(slot, item);
+        (world, hero)
+    }
+
+    /// A staff in the main hand (`Type` 5, 0x00742F6E) and a spell (`AbilityType` 2, 0x00742F99) give 1 (0x00742FA0), which
+    /// draws, though the spell's AutoDraw (2) would sheathe.
+    #[test]
+    fn get_ability_auto_draw_0x00742f20_a_staff_draws_for_a_spell_whatever_its_row() {
+        let (world, hero) = holding(STAFF_BASE, crate::items::SLOT_MAIN);
+        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(true));
+    }
+
+    /// A staff in the main hand and an ability of another type give 0 (0x00742F9E falls to 0x00742FC6 with local_8 still 0),
+    /// which leaves the weapons as they are, though the talent's AutoDraw (1) would draw.
+    #[test]
+    fn get_ability_auto_draw_0x00742f20_a_staff_asks_nothing_for_another_type() {
+        let (world, hero) = holding(STAFF_BASE, crate::items::SLOT_MAIN);
+        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), None);
+        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_ASKS_NOTHING), None);
+    }
+
+    /// Any other main hand takes the row's AutoDraw (0x00742FAB-0x00742FC6): 1 draws, 2 sheathes, 0 asks nothing.
+    #[test]
+    fn get_ability_auto_draw_0x00742f20_another_main_hand_takes_the_rows_auto_draw() {
+        let (world, hero) = holding(SWORD_BASE, crate::items::SLOT_MAIN);
+        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), Some(true));
+        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(false));
+        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_ASKS_NOTHING), None);
+    }
+
+    /// An empty main hand skips the type's read (0x00742F4D), its type 0 (local_4 cleared at 0x00742F34): the row's
+    /// AutoDraw, a spell's too.
+    #[test]
+    fn get_ability_auto_draw_0x00742f20_an_empty_main_hand_takes_the_rows_auto_draw() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(false));
+        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), Some(true));
+    }
+
+    /// Only the main hand is asked (`ItemIn(0)`, 0x00742F41-0x00742F46): a staff in the off hand leaves the spell to its row.
+    #[test]
+    fn get_ability_auto_draw_0x00742f20_a_staff_in_the_off_hand_is_not_asked() {
+        let (world, hero) = holding(STAFF_BASE, crate::items::SLOT_OFFHAND);
+        assert_eq!(ability_stance(&world, &StanceRows, hero, SPELL_SHEATHES), Some(false));
+        assert_eq!(ability_stance(&world, &StanceRows, hero, TALENT_DRAWS), Some(true));
+    }
+
+    /// An ability with no AutoDraw in its row gives 0 (local_8 cleared at 0x00742F2D), asking nothing of the weapons.
+    #[test]
+    fn get_ability_auto_draw_0x00742f20_no_auto_draw_asks_nothing() {
+        let (world, hero) = holding(SWORD_BASE, crate::items::SLOT_MAIN);
+        assert_eq!(ability_stance(&world, &StanceRows, hero, 999), None);
+    }
 }
 
 #[cfg(test)]
