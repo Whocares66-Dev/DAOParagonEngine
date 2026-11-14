@@ -611,6 +611,117 @@ fn effects_by_creator_come_from_the_creators_area_and_its_valid_effects() {
     assert_eq!(ids(&mut w, -1), [3]);
 }
 
+/// The ids `GetEffects` gives back for one holder, its filters in the order the script command pops them: type, ability,
+/// creator, duration type, id (`EffectsHolder::CollectMatchingEffects` 0x00A64D10 into `EffectList::CollectMatchingEffects`
+/// 0x00A64950, includeInvalid 0).
+fn collected(w: &mut World, o: u32, kind: i32, ability: i32, creator: u32, duration_type: i32, id: i32) -> Vec<i32> {
+    let v = call(
+        w,
+        o,
+        GET_EFFECTS,
+        &[O(o), I(kind), I(ability), O(creator), I(duration_type), I(id)],
+    );
+    let [Value::Array(_, handles)] = &v[..] else {
+        panic!("{v:?}")
+    };
+    handles.iter().map(|h| effect(w, h).id).collect()
+}
+
+/// A creature in its own area holding the given effects.
+fn holding(effects: Vec<EffectData>) -> (World, u32) {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    w.get_mut(c).unwrap().effects = effects;
+    (w, c)
+}
+
+/// 0x00A64950 walks the list from its first entry to its last, appending each match once, in the list's order.
+#[test]
+fn collect_matching_effects_keeps_the_list_order() {
+    let (mut w, c) = holding(vec![
+        held(1013, 3, 0, 5, 30),
+        held(1013, 3, 0, 5, 10),
+        held(1013, 3, 0, 5, 20),
+    ]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [30, 10, 20]);
+}
+
+/// includeInvalid 0 (both callers' value): an effect whose invalid word (+0x48) is set is left out (0x00A649A8).
+#[test]
+fn collect_matching_effects_leaves_out_invalid_effects() {
+    let mut gone = held(1013, 3, 0, 5, 2);
+    gone.invalid = true;
+    let (mut w, c) = holding(vec![held(1013, 3, 0, 5, 1), gone, held(1013, 3, 0, 5, 3)]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 3]);
+}
+
+/// Type 0 is any; any other type (+0x24) exactly (0x00A649B9).
+#[test]
+fn collect_matching_effects_type_zero_is_any_else_exact() {
+    let (mut w, c) = holding(vec![held(1013, 3, 0, 5, 1), held(1014, 3, 0, 5, 2)]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2]);
+    assert_eq!(collected(&mut w, c, 1014, 0, OBJECT_INVALID, 0, -1), [2]);
+    assert!(collected(&mut w, c, 1015, 0, OBJECT_INVALID, 0, -1).is_empty());
+}
+
+/// Creator -1 is any; any other creator (+0x40) exactly (0x00A649D1).
+#[test]
+fn collect_matching_effects_creator_invalid_is_any_else_exact() {
+    let (mut w, c) = holding(vec![held(1013, 3, 0, 5, 1), held(1013, 3, 0, 6, 2)]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2]);
+    assert_eq!(collected(&mut w, c, 0, 0, 6, 0, -1), [2]);
+    assert!(collected(&mut w, c, 0, 0, 7, 0, -1).is_empty());
+}
+
+/// Ability 0 is any; any other (+0x44) exactly, a negative one too (0x00A649EA). GetEffects turns a -1 into 0 before
+/// (0x00673DD0), so -2 is the negative asked here.
+#[test]
+fn collect_matching_effects_ability_zero_is_any_else_exact() {
+    let (mut w, c) = holding(vec![
+        held(1013, 3, 0, 5, 1),
+        held(1013, 3, 7, 5, 2),
+        held(1013, 3, -2, 5, 3),
+    ]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2, 3]);
+    assert_eq!(collected(&mut w, c, 0, 7, OBJECT_INVALID, 0, -1), [2]);
+    assert_eq!(collected(&mut w, c, 0, -2, OBJECT_INVALID, 0, -1), [3]);
+}
+
+/// Id -1 is any; any other id (+0x20) exactly (0x00A64A02).
+#[test]
+fn collect_matching_effects_id_minus_one_is_any_else_exact() {
+    let (mut w, c) = holding(vec![held(1013, 3, 0, 5, 0), held(1013, 3, 0, 5, 4)]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [0, 4]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, 0), [0]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, 4), [4]);
+}
+
+/// Duration type 0 is any; any other (+0x28) exactly (0x00A64A17).
+#[test]
+fn collect_matching_effects_duration_type_zero_is_any_else_exact() {
+    let (mut w, c) = holding(vec![
+        held(1013, DURATION_TEMPORARY, 0, 5, 1),
+        held(1013, DURATION_PERMANENT, 0, 5, 2),
+    ]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1, 2]);
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, DURATION_PERMANENT, -1), [2]);
+}
+
+/// Every filter must pass together (the ANDs into 0x00A64A29): one failing leaves the effect out.
+#[test]
+fn collect_matching_effects_needs_every_filter_to_pass() {
+    let (mut w, c) = holding(vec![
+        held(1013, DURATION_PERMANENT, 7, 6, 1),
+        held(1014, DURATION_PERMANENT, 7, 6, 2),
+        held(1013, DURATION_TEMPORARY, 7, 6, 3),
+        held(1013, DURATION_PERMANENT, 8, 6, 4),
+        held(1013, DURATION_PERMANENT, 7, 5, 5),
+    ]);
+    assert_eq!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, -1), [1]);
+    assert!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, 2).is_empty());
+}
+
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();
