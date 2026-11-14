@@ -3,7 +3,8 @@
 # keeper.sh restart "<why>": the same restart by hand, when a tool fix must take effect now (logged and marked alike).
 # keeper.sh slots: the slot build folders a restart clears, listed (a dry check; nothing is deleted).
 # - Queues the run's finished batches (port.py train) and starts the gate runner (master's gate.sh train) when no train
-#   holds the queue's lock.
+#   holds the queue's lock and nothing was queued since the last tick (a quiet tick: what is queued together gates
+#   together).
 # - Asks watchdog.py whether the run should be restarted, and if so restarts it: the run is stopped, and once no build
 #   is left running in the slots, every slot's incremental cache is cleared (a build killed mid-way leaves half-written
 #   objects); the repository is moved to master (a failure logged), a RESTART mark written to the run's log and its
@@ -77,9 +78,14 @@ esac
 
 n=0
 last_wait=""
+queued=""  # the queue's length at the last tick
 while :; do
     (cd "$REPO" && python tools/chain/port.py train) >> "$KEEPER_LOG" 2>&1
-    start_gate
+    # A train starts only after a quiet tick, one in which nothing was queued: what comes in close together gates as one
+    # train and one build (three tools commits queued minutes apart ran as three trains, 2026-11-14).
+    now=$(wc -l < "$GATE_QUEUE" 2>/dev/null || echo 0)
+    [ "$now" = "$queued" ] && start_gate
+    queued=$now
     if running; then r=1; else r=0; fi
     out=$(cd "$CHAIN" && python watchdog.py "$r")
     case "$out" in

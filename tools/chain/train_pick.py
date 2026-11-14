@@ -1,11 +1,12 @@
 """What the gate runner gates next, and which batch a failed train's errors name (gate.sh train).
 
-  train_pick.py lane <pending>        the lines to gate now: a tool-only or urgent line alone, else all of them
+  train_pick.py lane <pending>        the lines to gate now: an urgent line alone, else every tool-only line, else all
   train_pick.py blame <log> <tried>   the lines whose files the log's errors name, each file one line's alone, or nothing
 
 A pending file holds "<line number> <name> <commit>..." per line. A line is tool-only when every commit touches only
-tools/chain or .claude/skills: it needs no cargo build and cannot affect a code batch, so it goes first, alone (train
-102844: four proven port batches were rebuilt because one tool test failed). An `urgent-*` line (a master repair, a pin
+tools/chain or .claude/skills: it needs no cargo build and cannot affect a code batch, so the tool-only lines go first,
+together and apart from the code lines (train 102844: four proven port batches were rebuilt because one tool test
+failed). An `urgent-*` line (a master repair, a pin
 bump) goes first too. A failed train is put on the batches whose files the errors name; bisecting is for when no batch
 is named, or two share a named file (2026-11-12: two trains bisected for 40 minutes each over one bad batch)."""
 import os
@@ -29,12 +30,17 @@ def lines(path):
 
 
 def lane(rows, files=files_of):
-    """The rows to gate now: the first urgent or tool-only row alone, else every row."""
+    """The rows to gate now: the first urgent row alone; else every tool-only row together, as one train (three tools
+    commits queued minutes apart ran as three trains, 2026-11-14); else every row."""
     for row in rows:
-        paths = [p for c in row[2:] for p in files(c)]
-        if row[1].startswith("urgent-") or (paths and all(p.startswith(TOOL_PATHS) for p in paths)):
+        if row[1].startswith("urgent-"):
             return [row]
-    return rows
+
+    def tool_only(row):
+        paths = [p for c in row[2:] for p in files(c)]
+        return bool(paths) and all(p.startswith(TOOL_PATHS) for p in paths)
+
+    return [row for row in rows if tool_only(row)] or rows
 
 
 def tests_of(commit):

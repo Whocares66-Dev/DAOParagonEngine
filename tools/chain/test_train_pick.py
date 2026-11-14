@@ -12,9 +12,17 @@ files = FILES.get
 
 
 class Lane(unittest.TestCase):
-    def test_a_tool_only_line_goes_first_and_alone(self):
+    def test_a_tool_only_line_goes_first_without_the_code_lines(self):
         rows = [["1", "port-a", "c1"], ["2", "tool-fix", "c2"], ["3", "port-b", "c3"]]
         self.assertEqual(train_pick.lane(rows, files), [["2", "tool-fix", "c2"]])
+
+    def test_every_tool_only_line_goes_in_one_train(self):
+        rows = [["1", "tool-a", "c2"], ["2", "port-a", "c1"], ["3", "tool-b", "c2"]]
+        self.assertEqual(train_pick.lane(rows, files), [["1", "tool-a", "c2"], ["3", "tool-b", "c2"]])
+
+    def test_an_urgent_line_goes_before_the_tool_lines(self):
+        rows = [["1", "tool-a", "c2"], ["2", "urgent-pin", "c4"]]
+        self.assertEqual(train_pick.lane(rows, files), [["2", "urgent-pin", "c4"]])
 
     def test_an_urgent_line_goes_first_and_alone(self):
         rows = [["1", "port-a", "c1"], ["2", "urgent-pin", "c4"]]
