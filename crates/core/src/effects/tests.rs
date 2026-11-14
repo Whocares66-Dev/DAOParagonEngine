@@ -4383,7 +4383,7 @@ fn on_anim_event_decapitate_vfx_places_nothing_on_a_creature_that_cannot_bleed()
 /// `CanBleed` 0x006A3A30 sets its output to 1 (0x006A3A55) before the table's slot 0x28 call (0x006A3A6A) for the column
 /// 0x423AD260, so an appearance with no row in the fixture's table answers that 1, bleeds and has the blood placed.
 #[test]
-fn on_anim_event_decapitate_vfx_places_the_blood_where_bleeding_is_not_read() {
+fn on_anim_event_decapitate_vfx_places_the_blood_on_an_appearance_with_no_row() {
     let (world, c) = decapitate_vfx(9);
     assert_eq!(world.vfx_places, [(c, DECAPITATE_BLOOD_VFX)]);
 }
@@ -4473,7 +4473,7 @@ fn on_anim_event_deathblow_damage_gives_nothing_to_a_creature_that_cannot_bleed(
 /// `CanBleed` 0x006A3A30 sets its output to 1 (0x006A3A55) before the table's slot 0x28 call (0x006A3A6A), so an appearance
 /// with no row in the fixture's table answers that 1, bleeds and gets the blood.
 #[test]
-fn on_anim_event_deathblow_damage_bleeds_where_bleeding_is_not_read() {
+fn on_anim_event_deathblow_damage_bleeds_on_an_appearance_with_no_row() {
     let (world, c, _) = deathblow_damage(9, "");
     assert_eq!(instant_rows(&world), [(c, DEATHBLOW_BLOOD_EFFECT)]);
 }
