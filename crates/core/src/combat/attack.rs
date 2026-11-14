@@ -4335,6 +4335,7 @@ mod tests {
 /// the melee ring's claim (`CCCreature::MeleeRingSpot` 0x006A8EE0).
 #[cfg(test)]
 mod combat_tests {
+    use super::{Hand, LEFT_SWING, Swing, attack_impact, impact_hand, swing_is_main_hand};
     use crate::math::Vec3;
     use crate::script_commands::{
         ADD_TACTIC_PRESET_ID, ENGINE_APPLY_EFFECT_ON_OBJECT, GET_CREATURE_PROPERTY, SET_TACTIC_PRESET_ID,
@@ -5079,6 +5080,89 @@ mod combat_tests {
         // A clip whose events cannot be read strikes once, the main hand's.
         let unread = swing_impacts(None, 0.0, 1.0, 1.0);
         assert!(unread[0].main_hand);
+    }
+
+    /// A swing whose two hands both attack, main hand result 1 and off hand result 2, at target 7.
+    fn both_hands() -> Swing {
+        Swing {
+            hands: [
+                Hand {
+                    result: 1,
+                    target: 7,
+                    effect: 3,
+                },
+                Hand {
+                    result: 2,
+                    target: 7,
+                    effect: 4,
+                },
+            ],
+            ..Swing::default()
+        }
+    }
+
+    /// `CCCreature::OnAnimEventAttackImpact` 0x006A6230: "Left" anywhere in the event's string (`ECString::Find` from 0 not
+    /// -1, 0x006A6292) raises the off hand's record (0x006A0170) alone.
+    #[test]
+    fn on_anim_event_attack_impact_0x006a6230_left_raises_the_off_hands_record() {
+        for text in ["Left", "|Left", "dw Left swing", "xLeftx"] {
+            assert_eq!(impact_hand(text), 1, "{text:?}");
+            let blow = both_hands().of_hand(impact_hand(text));
+            assert_eq!((blow.hands[0].result, blow.hands[1].result), (0, 2), "{text:?}");
+        }
+    }
+
+    /// An event without "Left" raises the main hand's record (0x006A0160) alone.
+    #[test]
+    fn on_anim_event_attack_impact_0x006a6230_without_left_raises_the_main_hands_record() {
+        for text in ["", "Right", "|Lef", "impact"] {
+            assert_eq!(impact_hand(text), 0, "{text:?}");
+            let blow = both_hands().of_hand(impact_hand(text));
+            assert_eq!((blow.hands[0].result, blow.hands[1].result), (1, 0), "{text:?}");
+        }
+    }
+
+    /// The find is case-sensitive: "left" and "LEFT" are not "Left", the main hand's.
+    #[test]
+    fn on_anim_event_attack_impact_0x006a6230_the_find_is_case_sensitive() {
+        assert_eq!(impact_hand("left"), 0);
+        assert_eq!(impact_hand("|left"), 0);
+        assert_eq!(impact_hand("LEFT"), 0);
+    }
+
+    /// The hand ("Left", 0x006A6230) and the on-hit weapon ([`LEFT_SWING`], `SwingIsMainHand` 0x0069E690 from
+    /// `RaiseAttackImpact`) are two tests: "Left" without the bar raises the off hand's record with the main hand's weapon;
+    /// "|Left" the off hand's record with the off hand's weapon.
+    #[test]
+    fn on_anim_event_attack_impact_0x006a6230_picks_the_hand_apart_from_the_weapon() {
+        assert_eq!((impact_hand("Left"), swing_is_main_hand("Left")), (1, true));
+        assert_eq!((impact_hand(LEFT_SWING), swing_is_main_hand(LEFT_SWING)), (1, false));
+        assert_eq!((impact_hand(""), swing_is_main_hand("")), (0, true));
+        let events = crate::swing::SwingEvents::of([(1, 0.2, "Left"), (1, 0.4, LEFT_SWING)]);
+        let impacts = crate::swing::swing_impacts(Some(&events), 0.0, 1.0, 1.0);
+        let got: Vec<_> = impacts.iter().map(|i| (i.hand, i.main_hand)).collect();
+        assert_eq!(got, [(Some(1), true), (Some(1), false)]);
+    }
+
+    /// The picked hand's own record strikes: a creature with nothing in its off hand (result 0 there) raises nothing at a
+    /// "|Left" impact, though its main hand attacks; the main hand's empty record likewise at a plain one.
+    #[test]
+    fn on_anim_event_attack_impact_0x006a6230_an_empty_picked_record_raises_nothing() {
+        let mut main_only = both_hands();
+        main_only.hands[1] = Hand::default();
+        let blow = main_only.of_hand(impact_hand(LEFT_SWING));
+        assert!(blow.hands.iter().all(|h| h.result == 0), "{blow:?}");
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let attacker = world.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        world.take_due_events_for_test();
+        attack_impact(&mut world, attacker, 7, &blow);
+        assert_eq!(world.waiting(), 0);
+        let mut off_only = both_hands();
+        off_only.hands[0] = Hand::default();
+        let blow = off_only.of_hand(impact_hand(""));
+        attack_impact(&mut world, attacker, 7, &blow);
+        assert_eq!(world.waiting(), 0);
     }
 }
 
