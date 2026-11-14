@@ -495,6 +495,8 @@ impl<N> MultiMoveWalker<'_, N> {
                 Answer::Searching => {
                     walk.searching = true;
                     walk.begun = true;
+                    // Vector 2, the standing count's last place, is the creature's place (0x007A9460).
+                    self.stall.placed(here.xy());
                     return 0;
                 }
                 // 5 or 8: `StopMovement(true)`, -4.

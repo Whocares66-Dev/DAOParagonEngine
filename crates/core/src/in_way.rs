@@ -722,6 +722,47 @@ mod tests {
         );
     }
 
+    /// `MoveUpdate` 0x007A9130's walk part (0x007A959B-0x007A95F6): out of combat `HandleCreaturesInTheWay` 0x007A3810 minds
+    /// no one for a ghost walker; in combat the creatures in the way go straight to `CreaturesInTheWayInCombat` 0x007A8FF0,
+    /// which has no ghost test of its own.
+    #[test]
+    fn move_update_0x007a9130_a_ghost_walker_minds_its_way_only_in_combat() {
+        let mut world = World::default();
+        let walker = creature(&mut world, Vec3::ZERO);
+        world.party_state.selection = vec![walker];
+        world.get_mut(walker).unwrap().state.insert("ghost", 1);
+        let _ahead = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
+        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        let mut f = Functions::new(&mut world);
+        let delta = Vec3::new(0.0, 1.0, 0.0);
+        let mut blocked = Blocked::Clear;
+        let out_of_combat = step(
+            &mut f,
+            walker,
+            Vec3::ZERO,
+            delta,
+            false,
+            false,
+            &mut blocked,
+            &|_, _| false,
+            &|_, _, _| true,
+        );
+        assert_eq!(out_of_combat, Verdict::Clear);
+        assert_eq!(blocked, Blocked::Clear);
+        let in_combat = step(
+            &mut f,
+            walker,
+            Vec3::ZERO,
+            delta,
+            false,
+            true,
+            &mut blocked,
+            &|_, _| true,
+            &|_, _, _| true,
+        );
+        assert_eq!(in_combat, Verdict::Blocked);
+    }
+
     #[test]
     fn a_stranger_blocks_and_a_follow_move_meeting_the_controlled_one_is_done() {
         let mut world = World::default();

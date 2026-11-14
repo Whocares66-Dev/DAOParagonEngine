@@ -223,6 +223,8 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
             w.path = vec![held, held];
             w.next = 1;
         }
+        // Vector 2, the standing count's last place, is the creature's place (0x007A9460).
+        c.stall.placed(here.xy());
         c.searching = Some(search);
         return;
     }
@@ -498,7 +500,11 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         }
         // The 4 sets flags 0 and 4 and returns 0 (0x007A9437-0x007A947D): the search goes on, the walker on what it has.
         Answer::Searching => {
-            host.parts().0.growing = Some(growing);
+            // Vector 2, the standing count's last place, is the creature's place (0x007A9460).
+            let here = host.here().xy();
+            let c = host.parts().0;
+            c.stall.placed(here);
+            c.growing = Some(growing);
             true
         }
         Answer::Found => false,

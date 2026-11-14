@@ -1066,6 +1066,12 @@ impl Stall {
         self.armed = true;
     }
 
+    /// The search answered 4 (still searching): the update keeps the creature's place as the next walk part's to compare with
+    /// (`SetVector(2, position)` at 0x007A9460) and returns before the walk part, counting nothing.
+    pub fn placed(&mut self, here: Vec2) {
+        self.previous = Some(here);
+    }
+
     /// One walk part of `ms` milliseconds with the controller's place `here`: whether it has stood too long.
     pub fn stood(&mut self, here: Vec2, ms: f32, quick: bool, ai_level: i32) -> bool {
         // No place to compare with (the first update): a step, as vector 2 holds nothing near.
@@ -1860,6 +1866,28 @@ mod tests {
             failed |= s.stood(Vec2::new(0.0, 0.0), 100.0, true, 3);
         }
         assert!(failed);
+    }
+
+    /// `MoveUpdate` 0x007A9130 at 0x007A9460: a search answering 4 makes the creature's place vector 2, so the next walk
+    /// part's step is measured from it. A walker still there counts at once; one 2 cm or more away starts the count again.
+    #[test]
+    fn move_update_0x007a9130_an_answer_4_makes_the_place_vector_2() {
+        let here = Vec2::new(1.0, 1.0);
+        let mut s = Stall::default();
+        s.restart();
+        s.placed(here);
+        for _ in 0..3 {
+            assert!(!s.stood(here, 299.0, true, 4));
+        }
+        assert!(s.stood(here, 299.0, true, 4));
+        let mut s = Stall::default();
+        s.restart();
+        s.placed(here);
+        let away = Vec2::new(1.03, 1.0);
+        for _ in 0..4 {
+            assert!(!s.stood(away, 299.0, true, 4));
+        }
+        assert!(s.stood(away, 299.0, true, 4));
     }
 
     /// 0x007A97DA: at AI levels 0 and 1 the counter is skipped, so such an approach never fails for standing.

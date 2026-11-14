@@ -357,6 +357,8 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
         match answer {
             Answer::Searching => {
                 approach.search = Some((goal, calls));
+                // Vector 2, the standing count's last place, is the creature's place (0x007A9460).
+                approach.stall.placed(cx.here);
                 // A 4 after a path was given (a long route's rest planned, `ReplanLongRoute` 0x00A4DDA0) leaves it growing.
                 approach.growing = growing;
                 // The answer 4 on the fresh call makes the held waypoint the path (`FinishDirectPath` 0x00A62C30, 0x007A9450):
@@ -1399,5 +1401,97 @@ mod search_tests {
     fn move_update_long_updates_add_nothing_to_the_standing_count() {
         assert_eq!(stands_until(300.0, true, 4, 200), None);
         assert_eq!(stands_until(299.0, true, 4, 200), Some(4), "1196 ms > 1000");
+    }
+
+    /// A walker on the second waypoint of a path from `from` to `to`.
+    fn walking(from: Vec2, to: Vec2) -> MovementController<()> {
+        let mut walker = MovementController::<()>::default();
+        walker.path = vec![from.extend(0.0), to.extend(0.0)];
+        walker.next = 1;
+        walker
+    }
+
+    /// An approach whose first run is over, walking to `goal`.
+    fn begun(goal: Vec2) -> Approach {
+        Approach {
+            begun: true,
+            goal: Some(goal),
+            ..Approach::new(0.0, None)
+        }
+    }
+
+    /// `MoveUpdate` 0x007A9130 (0x007A9219-0x007A923A): the search block runs on the first run (flag 0 clear), with a search
+    /// under way (flag 4), with a goal chosen this update (flag 3) or in state 2. A begun walk on its path with none of these
+    /// goes straight to the walk part and searches nothing. With no grid every search answers no path, -4.
+    #[test]
+    fn move_update_searches_only_on_the_first_run_a_search_a_new_goal_or_a_repath() {
+        let (here, goal) = (Vec2::new(1.0, 1.0), Vec2::new(5.0, 5.0));
+        let run = |approach: &mut Approach, mut blocked: Blocked| {
+            let mut world = World::default();
+            let mut walker = walking(here, goal);
+            walk_once(approach, &mut world, None, &mut walker, &mut blocked, here, goal)
+        };
+        assert_eq!(run(&mut Approach::new(0.0, None), Blocked::Clear), Walk::Ended(-4));
+        assert_eq!(run(&mut begun(goal), Blocked::Clear), Walk::Going(None));
+        let mut searching = begun(goal);
+        searching.search = Some((goal, 1));
+        assert_eq!(run(&mut searching, Blocked::Clear), Walk::Ended(-4));
+        let mut chosen = begun(goal);
+        chosen.regoaled = true;
+        assert_eq!(run(&mut chosen, Blocked::Clear), Walk::Ended(-4));
+        assert_eq!(run(&mut begun(goal), Blocked::Repath), Walk::Ended(-4));
+    }
+
+    /// 0x007A9240-0x007A92A7, the search then answering 4: a fresh search (flag 3) asks the controller's stop only of a walk
+    /// not yet begun (`StopMovement(!flag 0)`, 0x007A9288), its path dropped; a begun walk keeps moving, to the waypoint it
+    /// held and no farther (`HoldAtWaypoint` 0x007A926E, `FinishDirectPath` 0x007A944E). The blocked state settles as state 3
+    /// for [`crate::in_way::SETTLE_MS`] (0x007A92A1).
+    #[test]
+    fn move_update_a_fresh_search_stops_only_a_walk_not_begun_and_settles() {
+        for first_run_over in [false, true] {
+            let mut g = walled(Some((8, 20)));
+            let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+            let held = Vec2::new(a.x, a.y + 0.5);
+            let mut world = World::default();
+            let mut walker = walking(a, held);
+            walker.motion = crate::movement::Motion::Moving;
+            let mut blocked = Blocked::Clear;
+            let mut approach = Approach {
+                begun: first_run_over,
+                regoaled: true,
+                ..Approach::new(0.0, None)
+            };
+            let answer = walk_once(&mut approach, &mut world, Some(&mut g), &mut walker, &mut blocked, a, b);
+            assert_eq!(answer, Walk::Going(None), "the search answers 4");
+            if first_run_over {
+                assert_eq!(walker.path, vec![held.extend(0.0), held.extend(0.0)]);
+                assert_eq!(walker.next, 1);
+                assert_eq!(walker.motion, crate::movement::Motion::Moving);
+            } else {
+                assert!(walker.path.is_empty(), "the path dropped");
+                assert_eq!(walker.motion, crate::movement::Motion::Stopping);
+            }
+            assert_eq!(blocked, Blocked::Settling(crate::in_way::SETTLE_MS));
+        }
+    }
+
+    /// 0x007A9460-0x007A946B: a search answering 4 makes the creature's place vector 2, so the next walk part counts a walker
+    /// that has not moved at once: with the count armed by the chosen goal (0x007A925E), four updates of 299 ms pass the
+    /// 1,000 ms limit, where a vector 2 left as it was would spend the first of them as a step.
+    #[test]
+    fn move_update_an_answer_4_keeps_the_place_as_vector_2() {
+        let mut g = walled(Some((8, 20)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let (mut world, mut walker, mut blocked) = (
+            World::default(),
+            MovementController::<()>::default(),
+            Blocked::default(),
+        );
+        let mut approach = Approach::new(0.0, None);
+        let answer = walk_once(&mut approach, &mut world, Some(&mut g), &mut walker, &mut blocked, a, b);
+        assert_eq!(answer, Walk::Going(None));
+        assert!(approach.search.is_some(), "the search goes on");
+        let stood: Vec<bool> = (0..4).map(|_| approach.stall.stood(a, 299.0, true, 4)).collect();
+        assert_eq!(stood, [false, false, false, true]);
     }
 }
