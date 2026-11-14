@@ -1614,6 +1614,72 @@ mod commands_tests {
         assert_eq!(w.start_next(c).map(|q| q.floats.clone()), Some(vec![2.0]));
         assert_eq!(waiting(&w, c), [3.0]);
     }
+
+    /// A creature with nothing under way and waits queued, each `(seconds, static)`.
+    fn queued(waits: &[(f32, bool)]) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for &(seconds, is_static) in waits {
+            w.add_command(
+                c,
+                CommandData {
+                    is_static,
+                    ..wait(seconds)
+                },
+            );
+        }
+        events(&mut w);
+        (w, c)
+    }
+
+    /// `CCObject::ForScript_ClearAllCommands` (0x0073C930): every waiting command whose +0xC is 0 (0x0073C985) is taken off
+    /// the list (`ListRemoveValue` 0x0073C992) and freed (`CommandPool::Release` 0x0073C9A3), with no COMMAND_COMPLETE sent.
+    #[test]
+    fn for_script_clear_all_commands_0x0073c930_frees_the_plain_waiting_commands_silently() {
+        let (mut w, c) = queued(&[(1.0, false), (2.0, false)]);
+        assert!(w.clear_all_commands_with(c, true, false));
+        assert!(w.get(c).unwrap().commands.is_empty());
+        assert!(completions(&mut w, c).is_empty());
+    }
+
+    /// `CCObject::ForScript_ClearAllCommands` (0x0073C930): a waiting command whose +0xC is set (`JNZ` at 0x0073C989) stays
+    /// on the list, whatever the arguments, and the static ones left keep their order.
+    #[test]
+    fn for_script_clear_all_commands_0x0073c930_keeps_the_static_waiting_commands_in_order() {
+        for and_static in [false, true] {
+            let (mut w, c) = queued(&[(1.0, true), (2.0, false), (3.0, true), (4.0, false)]);
+            w.clear_all_commands_with(c, true, and_static);
+            assert_eq!(waiting(&w, c), [1.0, 3.0], "{and_static}");
+            assert!(completions(&mut w, c).is_empty(), "{and_static}");
+        }
+    }
+
+    /// `CCObject::ForScript_ClearAllCommands` (0x0073C930) then calls `ClearCurrentCommand(-2, 0, hard, and_static)`
+    /// (0x0073C9C6): a hard clear ends a plain command under way, its COMMAND_COMPLETE CLEARED (-2), and the waiting
+    /// commands are dropped with no event of their own.
+    #[test]
+    fn for_script_clear_all_commands_0x0073c930_ends_the_command_under_way_as_cleared() {
+        let (mut w, c) = busy(WAIT, false);
+        assert!(w.clear_all_commands_with(c, true, false));
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.iter().map(|q| q.is_static).collect::<Vec<_>>(), [true]);
+        assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
+    }
+
+    /// `CCObject::ForScript_ClearAllCommands` (0x0073C930) passes its second argument as `ClearCurrentCommand`'s a5 (0x0073C9BE):
+    /// a static command under way survives a hard clear without it, no COMMAND_COMPLETE sent, and ends CLEARED with it.
+    #[test]
+    fn for_script_clear_all_commands_0x0073c930_ends_a_static_command_under_way_only_with_and_static() {
+        let (mut w, c) = busy(WAIT, true);
+        w.clear_all_commands_with(c, true, false);
+        assert!(w.get(c).unwrap().current.as_ref().is_some_and(|q| q.is_static));
+        assert!(completions(&mut w, c).is_empty());
+        let (mut w, c) = busy(WAIT, true);
+        assert!(w.clear_all_commands_with(c, true, true));
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
+    }
 }
 
 /// `CSSubActionHandler::FilterMoveResult` (0x007A3190): which of the move update's answers hold position turns into -8.
