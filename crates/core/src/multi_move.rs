@@ -951,6 +951,54 @@ mod tests {
         );
     }
 
+    /// `HasAlternatePath` (0x007A23A0): an alternate that exists and is in use is had.
+    #[test]
+    fn a_created_alternate_path_is_had() {
+        let mut slots = PathSlots::new(vec![1]);
+        slots.create_alternate_path();
+        assert!(slots.has_alternate_path());
+    }
+
+    /// Selecting the primary leaves the alternate's in-use byte, so the alternate is still had.
+    #[test]
+    fn selecting_the_primary_keeps_the_alternate_had() {
+        let mut slots = PathSlots::new(vec![1]);
+        slots.create_alternate_path();
+        slots.select_primary_path();
+        assert!(slots.has_alternate_path());
+    }
+
+    /// An alternate that exists but is not in use (the fresh one adoption leaves) is not had.
+    #[test]
+    fn an_alternate_not_in_use_is_not_had() {
+        let mut slots = PathSlots::new(vec![1]);
+        slots.create_alternate_path();
+        slots.adopt_alternate_path();
+        assert!(!slots.has_alternate_path());
+    }
+
+    /// No alternate: a new controller's, or one freed, is not had.
+    #[test]
+    fn no_alternate_path_is_not_had() {
+        let mut slots = PathSlots::new(vec![1]);
+        assert!(!slots.has_alternate_path());
+        slots.create_alternate_path();
+        slots.free_alternate();
+        assert!(!slots.has_alternate_path());
+    }
+
+    /// Asking changes nothing: the current path and the primary are as they were.
+    #[test]
+    fn asking_for_the_alternate_path_changes_nothing() {
+        let mut slots = PathSlots::new(vec![1]);
+        slots.create_alternate_path();
+        slots.current().push(7);
+        assert!(slots.has_alternate_path());
+        assert!(slots.has_alternate_path());
+        assert_eq!(slots.current(), &mut vec![7]);
+        assert_eq!(slots.primary(), &vec![1]);
+    }
+
     /// The arrival radius is the band's most less its least, never below 0.
     #[test]
     fn the_radius_is_the_bands_width() {
