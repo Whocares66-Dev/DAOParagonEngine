@@ -54,9 +54,14 @@ const FAILED: i32 = -1;
 #[derive(Resource, Default)]
 pub struct ScriptWorld(pub World);
 
-/// The hero's template's script, variables and sound set (`CCPlayer::CreateHero` 0x0069D910 loads `default_player`, or the
-/// resref of the record it is given, through `LoadCreatureFromTemplate`), as a new game's hero has them, creation's reset
-/// makes them again and an import lays them under the saved hero. False where the template cannot be read.
+/// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads `default_player`,
+/// or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose `CCCreature::Load` reads
+/// the whole template), as a new game's hero has them, creation's reset makes them again and an import lays them under the
+/// saved hero. False where the template cannot be read.
+///
+/// A world with no creation and no save (a level or an area started directly) keeps the hero this makes: with its template's
+/// appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276: with none, it was
+/// drawn as a bare model with no performer, and its commands never began).
 pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero: u32, template: &str) -> bool {
     let Some(t) = crate::world::area::template_script(install, &format!("{template}.utc")) else {
         return false;
@@ -68,7 +73,31 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     h.locals = t.locals;
     // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
     paragon_core::load_sound_set(world, hero, &t.sound_set);
+    lay_template_looks(world, install, hero, template);
     true
+}
+
+/// A creature template's looks laid over a creature, as `CCCreature::Load` reads them from the template that
+/// `CCPlayer::LoadCreatureFromTemplate` (0x0069D790) opens: its `Appearance Data`'s appearance and gender, and its race. A
+/// save's record laid over after replaces them; creation's choices change them through the scripts.
+pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creature: u32, template: &str) {
+    let Ok(bytes) = install.read(&format!("{template}.utc")) else {
+        return;
+    };
+    let resolved = daolib_sys::Resolved::resolve(install, &bytes).ok();
+    let race = daolib_sys::Creature::parse(&bytes)
+        .ok()
+        .and_then(|g| g.int(daolib_sys::CreatureInt::Race));
+    let Some(c) = world.get_mut(creature) else {
+        return;
+    };
+    if let Some(r) = resolved {
+        c.appearance = r.appearance;
+        c.state.insert("gender", r.gender);
+    }
+    if let Some(race) = race {
+        c.state.insert("race", race as i32);
+    }
 }
 
 /// The script world of a new game: its module takes the campaign's script and variables (the
@@ -955,5 +984,39 @@ mod clock_tests {
         );
         world.0.tick(17.0);
         assert!(creature_clock(&world) >= until, "and ends 1 s after it");
+    }
+}
+
+#[cfg(test)]
+mod hero_template_tests {
+    use super::*;
+
+    /// default_player.utc's `Appearance Data` (chargen.rim): `Appearance_Type` 15 and `Gender` 1; and its `Race`, 3.
+    const DEFAULT_PLAYER_APPEARANCE: i32 = 15;
+    const DEFAULT_PLAYER_GENDER: i32 = 1;
+    const DEFAULT_PLAYER_RACE: i32 = 3;
+
+    /// `CCPlayer::CreateHero` (0x0069D910) lays default_player's whole template over the new hero
+    /// (`LoadCreatureFromTemplate` 0x0069D790, `CCCreature::Load`): with no creation and no save after it (a level or an
+    /// area started directly) the hero has the template's looks, so it is drawn as itself, with its trees and a performer
+    /// for its commands (#276: its appearance was left 0, it was drawn as a bare model, and its commands never began).
+    #[test]
+    fn the_hero_made_has_default_players_looks() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut world = World::default();
+        let hero = world.hero();
+        assert!(hero_template_script(&mut world, &install, hero, "default_player"));
+        let h = world.get(hero).unwrap();
+        assert_eq!(h.appearance, DEFAULT_PLAYER_APPEARANCE);
+        assert_eq!(h.state.get("gender").copied(), Some(DEFAULT_PLAYER_GENDER));
+        assert_eq!(h.state.get("race").copied(), Some(DEFAULT_PLAYER_RACE));
+        let look = crate::creature::character::hero_look(&world);
+        let look = look.expect("the hero is drawn from its looks");
+        assert_eq!(
+            (look.appearance, look.gender),
+            (DEFAULT_PLAYER_APPEARANCE, DEFAULT_PLAYER_GENDER)
+        );
     }
 }
