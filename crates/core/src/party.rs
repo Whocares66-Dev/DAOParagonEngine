@@ -3012,6 +3012,24 @@ mod tests {
         assert!(!is_active_party_member(&w, dog));
     }
 
+    /// 0x006A2CE0 only reads (`GetParty` 0x006A2CC0, the id's `Get` 0x0053CC40 and `IsInParty` 0x00631830 store nothing): asked
+    /// again it answers the same, and the active party and the follower states are as they were.
+    #[test]
+    fn is_active_party_member_0x006a2ce0_changes_nothing() {
+        let (mut w, hero, f) = hero_and_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        let before = members(&w);
+        for _ in 0..2 {
+            assert!(is_active_party_member(&w, hero));
+            assert!(is_active_party_member(&w, f));
+            assert!(!is_active_party_member(&w, g));
+        }
+        assert_eq!(members(&w), before);
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        assert_eq!(follower_state(&w, g), 0);
+        assert!(w.get(w.party()).is_some());
+    }
+
     /// 0x00631830 on an id the active list does not hold (a creature never a follower, the invalid id, an id with no
     /// object): false, VectorContains (0x008663A0) comparing values alone.
     #[test]
