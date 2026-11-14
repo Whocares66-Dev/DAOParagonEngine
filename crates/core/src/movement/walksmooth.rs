@@ -50,6 +50,13 @@ fn far(a: Vec3, b: Vec3, tolerance: f32) -> bool {
     a.xy().distance_squared(b.xy()) > tolerance * tolerance
 }
 
+/// `Pathfinding::IsObtuseTurn` (0x00A4BB00): the turn at `b` is obtuse, the squares of the sides a-b and b-c together
+/// strictly under the square of a-c, in x and y.
+pub fn is_obtuse_turn(a: Vec3, b: Vec3, c: Vec3) -> bool {
+    let sq = |p: Vec3, q: Vec3| p.xy().distance_squared(q.xy());
+    sq(a, b) + sq(b, c) < sq(a, c)
+}
+
 /// The output point vector and the smoothing's window over it (the path record's fields +0x30 to +0x44).
 #[derive(Clone, Debug)]
 pub struct Smoother {
@@ -220,9 +227,7 @@ impl Smoother {
             }
             return (inserted, true);
         }
-        // Obtuse (0x00A4BB00): the squares of the two sides together under the square of the third.
-        let sq = |p: Vec3, q: Vec3| p.xy().distance_squared(q.xy());
-        if sq(a2, b) + sq(b, c2) < sq(a2, c2) {
+        if is_obtuse_turn(a2, b, c2) {
             return (0, false);
         }
         let d1 = euclid(b, a2);
@@ -802,6 +807,88 @@ mod tests {
         let s = Smoother::new(Mover::default(), true);
         assert!(s.points.is_empty());
         assert!(s.is_smoothing_done(false));
+    }
+
+    /// 0x00A4BB00: the squares of the sides a-b and b-c (5 + 5) under the square of a-c (16): obtuse.
+    #[test]
+    fn is_obtuse_turn_answers_true_for_an_obtuse_turn() {
+        let p = pts(&[(0.0, 0.0), (2.0, 1.0), (4.0, 0.0)]);
+        assert!(is_obtuse_turn(p[0], p[1], p[2]));
+    }
+
+    /// 0x00A4BB00: the sides' squares (13 + 13) over the square of a-c (16): acute, false.
+    #[test]
+    fn is_obtuse_turn_answers_false_for_an_acute_turn() {
+        let p = pts(&[(0.0, 0.0), (2.0, 3.0), (4.0, 0.0)]);
+        assert!(!is_obtuse_turn(p[0], p[1], p[2]));
+    }
+
+    /// 0x00A4BB00: a right angle (2 + 2 against 4) is not obtuse: equality goes to 0 (TEST AH, 0x41 at 0x00A4BB6E).
+    #[test]
+    fn is_obtuse_turn_answers_false_for_a_right_angle() {
+        let p = pts(&[(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)]);
+        assert!(!is_obtuse_turn(p[0], p[1], p[2]));
+    }
+
+    /// 0x00A4BB00 reads x and y only: heights that would make the turn obtuse in 3D leave an acute turn acute, and an
+    /// obtuse one stays obtuse whatever the heights.
+    #[test]
+    fn is_obtuse_turn_ignores_the_points_heights() {
+        let (a, b, c) = (
+            Vec3::new(0.0, 0.0, -10.0),
+            Vec3::new(2.0, 3.0, 0.0),
+            Vec3::new(4.0, 0.0, 10.0),
+        );
+        assert!(!is_obtuse_turn(a, b, c));
+        let (a, b, c) = (
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::new(2.0, 1.0, -7.0),
+            Vec3::new(4.0, 0.0, 3.0),
+        );
+        assert!(is_obtuse_turn(a, b, c));
+    }
+
+    /// 0x00A4BB00 is symmetric in its outer points: swapping a and c gives the same answer, on a lopsided turn too.
+    #[test]
+    fn is_obtuse_turn_is_symmetric_in_its_outer_points() {
+        for list in [
+            [(0.0, 0.0), (1.0, 0.5), (5.0, 0.0)],
+            [(0.0, 0.0), (1.0, 3.0), (5.0, 0.0)],
+            [(0.0, 0.0), (1.0, 1.0), (2.0, 0.0)],
+        ] {
+            let p = pts(&list);
+            assert_eq!(
+                is_obtuse_turn(p[0], p[1], p[2]),
+                is_obtuse_turn(p[2], p[1], p[0]),
+                "{list:?}"
+            );
+        }
+        let p = pts(&[(0.0, 0.0), (1.0, 0.5), (5.0, 0.0)]);
+        assert!(is_obtuse_turn(p[2], p[1], p[0]));
+    }
+
+    /// The corner pass (0x00A4C930) leaves an obtuse corner whose cut is blocked as it is (0x00A4CC48 JNZ past the
+    /// setback points), where a right-angle one is rounded by setback points.
+    #[test]
+    fn a_corner_pass_leaves_an_obtuse_corner_with_a_blocked_cut_untouched() {
+        // The cut runs from the midpoint (4, 1) to the midpoint (9.5, 2); one kind 8 cell on it at x 7 to 7.5, y 1.5 to 2.
+        let mut g = open(40);
+        g.set_kind(3, 14, 8);
+        let mut s = Smoother::new(
+            Mover {
+                size: 0.25,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (12.0, 3.0)]);
+        let (a2, b, c2) = (Vec3::new(4.0, 1.0, 0.0), s.points[1], Vec3::new(9.5, 2.0, 0.0));
+        assert!(!s.walks(&g, a2, c2));
+        assert!(is_obtuse_turn(a2, b, c2));
+        let before = s.points.clone();
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
+        assert_eq!(s.points, before);
     }
 
     /// A smoother with W.30 `tail`, W.3C `settled` and the follower's waypoint W.44 `base`, taken through `follow`.
