@@ -936,6 +936,45 @@ mod tests {
         assert_eq!(both.animations_for(2, 1), [10]);
     }
 
+    /// `PackBitList` (0x00A3A3B0) packs an empty value list to 0 (0x00A3A3CE to 0x00A3A436): the TargetResult field, given
+    /// no column and no value, adds nothing to the key, so no hands and no result make key 0 and a result alone is its key.
+    #[test]
+    fn pack_bit_list_0x00a3a3b0_an_empty_list_packs_to_nothing() {
+        let t = CombatAnimTable::new(vec![row(1, 3, 10), row(2, 9, 11)]);
+        assert_eq!(t.pack_key(0, 0), 0);
+        for result in [1, 3, 9] {
+            assert_eq!(t.pack_key(0, result), result);
+        }
+    }
+
+    /// `PackBitList` (0x00A3A3B0) shifts a field's one value by totalBits less its column's width, 0 (0x00A3A3F6, 0x00A3A416),
+    /// so the hands and the result reach `PackKey` as themselves: the result is the key's low bits as given, and the hands
+    /// are the bits above the result field's width as given.
+    #[test]
+    fn pack_bit_list_0x00a3a3b0_a_field_of_one_column_packs_to_its_value() {
+        // Results up to 9: a 4-bit result field.
+        let t = CombatAnimTable::new(vec![row(1, 1, 10), row(2, 9, 11), row(3, 3, 12)]);
+        for hands in 0..4 {
+            for result in 0..10 {
+                let key = t.pack_key(hands, result);
+                assert_eq!(key & 0xF, result, "hands {hands}, result {result}");
+                assert_eq!(key >> 4, hands, "hands {hands}, result {result}");
+            }
+        }
+    }
+
+    /// `PackBitList` (0x00A3A3B0) ORs the whole shifted value in (0x00A3A41D), unmasked to its column's width: a result of 7
+    /// in a 2-bit field keeps its third bit, which lands on the hands' first, and hands of 4 in a 2-bit field keep theirs.
+    #[test]
+    fn pack_bit_list_0x00a3a3b0_a_value_is_not_masked_to_its_width() {
+        // Hands up to 2 and results up to 3: both fields 2 bits wide.
+        let t = CombatAnimTable::new(vec![row(2, 3, 10), row(1, 1, 11)]);
+        assert_eq!(t.pack_key(0, 7), 7);
+        assert_eq!(t.pack_key(0, 7), t.pack_key(1, 3));
+        assert_eq!(t.pack_key(4, 0), 4 << 2);
+        assert_eq!(t.pack_key(4, 5), (4 << 2) | 5);
+    }
+
     /// Table 104 as plain cells: its row IDs in their order, and each row's (ID, column, value).
     struct Cells {
         ids: Vec<i32>,
