@@ -1607,4 +1607,166 @@ mod tests {
         assert_eq!(judge(&mut f, hero, at, p, &[two], false, &|_, _| false), Verdict::Clear);
         assert!(world.get(two).unwrap().commands.front().is_some());
     }
+
+    /// What `ReactToCreatureInTheWay`'s roll path (0x007A3B43-0x007A3B7A) makes of `n` creatures in the way from the
+    /// world's streams as they stand: the roll of `REPATH_ROLL_RANGE`, then on a miss the wait; and the streams after.
+    fn rolled(world: &World, n: i32) -> (Blocked, crate::random::Randoms) {
+        let mut r = world.random;
+        let roll = r.random_below(REPATH_ROLL_RANGE) as i32;
+        let b = if roll <= REPATH_CHANCE - (n - 1) * REPATH_LESS_EACH {
+            Blocked::Repath
+        } else {
+            Blocked::Waiting(r.random_wait_ms())
+        };
+        (b, r)
+    }
+
+    /// `ReactToCreatureInTheWay` (0x007A3A3B, 0x007A3A49, 0x007A3A6C, 0x007A3A8B, 0x007A3AA2): a ghost walker, an empty
+    /// list, a ghost first entry or a state not 0 leave the state as it was and draw nothing from either stream.
+    #[test]
+    fn react_to_creature_in_the_way_0x007a3a20_leaves_all_alone_unless_clear_and_minded() {
+        let mut world = World::default();
+        let (a, b, ghost_one) = (
+            creature(&mut world, Vec3::ZERO),
+            creature(&mut world, Vec3::ZERO),
+            creature(&mut world, Vec3::ZERO),
+        );
+        world.get_mut(ghost_one).unwrap().state.insert("ghost", 1);
+        let streams = world.random;
+        for state in [Blocked::Settling(100), Blocked::Waiting(50), Blocked::Repath] {
+            let mut blocked = state;
+            react(&mut world, &mut blocked, a, &[b]);
+            assert_eq!(blocked, state);
+        }
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, a, &[]);
+        react(&mut world, &mut blocked, a, &[ghost_one, b]);
+        assert_eq!(blocked, Blocked::Clear);
+        world.get_mut(a).unwrap().state.insert("ghost", 1);
+        react(&mut world, &mut blocked, a, &[b]);
+        assert_eq!(blocked, Blocked::Clear);
+        assert_eq!(world.random, streams);
+    }
+
+    /// `ReactToCreatureInTheWay` (0x007A3AE3-0x007A3AF6): between two active party members the controlled walker
+    /// searches again, without a roll or a wait drawn.
+    #[test]
+    fn react_to_creature_in_the_way_0x007a3a20_the_controlled_walker_searches_again_without_a_roll() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, Vec3::ZERO);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let streams = world.random;
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, hero, &[one]);
+        assert_eq!(blocked, Blocked::Repath);
+        assert_eq!(world.random, streams);
+    }
+
+    /// `ReactToCreatureInTheWay` (0x007A3B01, 0x007A3B2B-0x007A3B3C): a member meeting the controlled creature waits the
+    /// wait stream's next time, no roll drawn.
+    #[test]
+    fn react_to_creature_in_the_way_0x007a3a20_a_member_meeting_the_controlled_one_waits() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, Vec3::ZERO);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let mut streams = world.random;
+        let wait = streams.random_wait_ms();
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, one, &[hero]);
+        assert_eq!(blocked, Blocked::Waiting(wait));
+        assert!((200..400).contains(&wait));
+        assert_eq!(world.random, streams);
+    }
+
+    /// `ReactToCreatureInTheWay` (0x007A3B03-0x007A3B2B): between two members neither controlled, the lower follower slot
+    /// against the controlled creature searches again, the other waits; neither draws a roll.
+    #[test]
+    fn react_to_creature_in_the_way_0x007a3a20_the_lower_follower_slot_searches_again() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, Vec3::ZERO);
+        let two = member(&mut world, Vec3::ZERO);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let (s1, s2) = (
+            crate::party::follow::slot_raw(&world, one, hero),
+            crate::party::follow::slot_raw(&world, two, hero),
+        );
+        let (low, high) = if s1 < s2 { (one, two) } else { (two, one) };
+        let streams = world.random;
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, low, &[high]);
+        if s1 == s2 {
+            // Equal slots: not lower, so it waits (JGE 0x007A3B19).
+            let mut after = streams;
+            assert_eq!(blocked, Blocked::Waiting(after.random_wait_ms()));
+            assert_eq!(world.random, after);
+            return;
+        }
+        assert_eq!(blocked, Blocked::Repath);
+        assert_eq!(world.random, streams);
+        let mut after = streams;
+        let wait = after.random_wait_ms();
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, high, &[low]);
+        assert_eq!(blocked, Blocked::Waiting(wait));
+        assert_eq!(world.random, after);
+    }
+
+    /// `ReactToCreatureInTheWay` (0x007A3B43-0x007A3B7A): with only one of the two an active party member (here the
+    /// controlled hero meeting a stranger, and meeting a non-party follower, which is not one), the roll decides by the
+    /// whole list's length; from four creatures it always waits.
+    #[test]
+    fn react_to_creature_in_the_way_0x007a3a20_otherwise_a_roll_by_the_list_length_decides() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let stranger = creature(&mut world, Vec3::ZERO);
+        let escort = member(&mut world, Vec3::ZERO);
+        world.party_state.non_party.push(escort);
+        let others = [(); 3].map(|_| creature(&mut world, Vec3::ZERO));
+        crate::party::restore_selected(&mut world, hero, hero);
+        assert!(!crate::party::in_party(&world, escort));
+        for b in [stranger, escort] {
+            for n in 1..=4 {
+                for _ in 0..20 {
+                    let mut list = vec![b];
+                    list.extend_from_slice(&others[..n - 1]);
+                    let (want, streams) = rolled(&world, n as i32);
+                    let mut blocked = Blocked::Clear;
+                    react(&mut world, &mut blocked, hero, &list);
+                    assert_eq!(blocked, want, "{b} {n}");
+                    assert_eq!(world.random, streams);
+                    if n == 4 {
+                        assert!(matches!(blocked, Blocked::Waiting(_)));
+                    }
+                }
+            }
+        }
+    }
+
+    /// `ReactToCreatureInTheWay` (0x007A3A75): only the first entry is minded. A stranger first and the controlled hero
+    /// after it is a roll over the two; a member first and a ghost after it is the members' rule.
+    #[test]
+    fn react_to_creature_in_the_way_0x007a3a20_minds_only_the_first_entry() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, Vec3::ZERO);
+        let stranger = creature(&mut world, Vec3::ZERO);
+        let ghost_one = creature(&mut world, Vec3::ZERO);
+        world.get_mut(ghost_one).unwrap().state.insert("ghost", 1);
+        crate::party::restore_selected(&mut world, hero, hero);
+        for _ in 0..20 {
+            let (want, streams) = rolled(&world, 2);
+            let mut blocked = Blocked::Clear;
+            react(&mut world, &mut blocked, one, &[stranger, hero]);
+            assert_eq!(blocked, want);
+            assert_eq!(world.random, streams);
+        }
+        let streams = world.random;
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, hero, &[one, ghost_one]);
+        assert_eq!(blocked, Blocked::Repath);
+        assert_eq!(world.random, streams);
+    }
 }
