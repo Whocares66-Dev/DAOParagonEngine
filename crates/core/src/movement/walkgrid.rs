@@ -636,6 +636,21 @@ impl WalkGrid {
         self.direct_flagged(from, to, m, false, false)
     }
 
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): the straight-walk test on the walk grid of the location's area.
+    /// `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46721) gives for the location's area (+0x20): none
+    /// answers false (0x00A46728 to 0x00A4674E); otherwise it is the grid the test runs on (stored at +0xDC, 0x00A46733)
+    /// and the answer is [`WalkGrid::direct_flagged`]'s (0x00A4BB80) with the two flags as passed.
+    pub fn can_walk_straight(
+        grid: Option<&WalkGrid>,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        flag_a: bool,
+        ignore_counter: bool,
+    ) -> bool {
+        grid.is_some_and(|g| g.direct_flagged(from, to, m, flag_a, ignore_counter))
+    }
+
     /// [`WalkGrid::direct`] with the flags `Pathfinder::CanWalkStraight` (0x00A4BB80) takes after the points: `flag_a` lets a
     /// creature's stamp pass (kind 6 for class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter`
     /// leaves the placeable counter unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach
@@ -3999,6 +4014,57 @@ pub(crate) mod tests {
         assert!(!look_ahead(&g), "kind 7 blocks");
         g.set_kind(4, 4, 8);
         assert!(!look_ahead(&g), "kind 8 blocks");
+    }
+
+    /// A class 0 mover one cell wide, for `World::CanWalkStraight`'s tests.
+    const NARROW: Mover = Mover {
+        size: 0.5,
+        class: 0,
+        budget: None,
+    };
+
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): no grid for the location's area answers false (0x00A46728 to
+    /// 0x00A4674E), whatever the flags.
+    #[test]
+    fn can_walk_straight_0x00a46710_no_grid_answers_false() {
+        let (a, b) = (Vec2::new(1.0, 1.0), Vec2::new(4.0, 1.0));
+        for (flag_a, ignore_counter) in [(false, false), (true, true), (true, false), (false, true)] {
+            assert!(!WalkGrid::can_walk_straight(None, a, b, NARROW, flag_a, ignore_counter));
+        }
+    }
+
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): with a grid, a clear line answers true (0x00A4674A).
+    #[test]
+    fn can_walk_straight_0x00a46710_a_clear_line_answers_true() {
+        let g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, false));
+        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true));
+    }
+
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): with a grid, a wall across the line answers false (0x00A4674E).
+    #[test]
+    fn can_walk_straight_0x00a46710_a_blocked_line_answers_false() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+        g.set_kind(4, 4, 7);
+        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, false));
+        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true));
+    }
+
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710) passes both flags on unchanged (0x00A46732, 0x00A4673D): flag A
+    /// lets a creature's stamp pass, flag B leaves the placeable counter unasked, each alone.
+    #[test]
+    fn can_walk_straight_0x00a46710_passes_its_flags_on() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+        g.set_kind(4, 4, 6);
+        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, true));
+        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, false));
+        g.set_kind(4, 4, 0);
+        g.add_counter(4, 4);
+        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, false));
+        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, true));
     }
 
     /// Fixture: the counter of a cell two traps counted.

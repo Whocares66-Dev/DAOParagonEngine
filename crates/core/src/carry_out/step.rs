@@ -1242,11 +1242,14 @@ fn begin_flight<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
         let mover = mover_of(cx.ctx.data, cx.f.world, object);
         // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
         let personal_space = crate::per_space(cx.f, object);
-        let grid = cx.grid.as_deref();
+        // The walk grid held is the creature's area's: the location's area (+0x20, which `CanWalkStraight` looks up) has it only
+        // where it is that area, and a location with no grid here has none to walk.
+        let in_area = cx.f.world.get(object).is_some_and(|o| o.area == l.area);
+        let grid = cx.grid.as_deref().filter(|_| in_area);
         let walks = |from: Vec3, to: Vec3| {
             // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
-            // placeable counter not minded. No grid: nothing stands in the way.
-            grid.is_none_or(|g| g.direct_flagged(from.xy(), to.xy(), mover, true, true))
+            // placeable counter not minded.
+            WalkGrid::can_walk_straight(grid, from.xy(), to.xy(), mover, true, true)
         };
         let skip_walk_test = command.flags.first().copied().unwrap_or(false);
         let flight = super::fly_at(

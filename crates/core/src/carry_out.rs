@@ -1474,6 +1474,26 @@ mod tests {
         assert_eq!(clip_and_facing(fly_with(&w, c, &to, false, 1.0, true)).0, FLY_TURN_CLIP);
     }
 
+    /// `CSSubActionHandler::Fly` (0x007A2B60) asks `World::CanWalkStraight` (0x00A46710, flags 1 and 1): with no walk grid
+    /// for the location's area it answers false, so a flight with flag 0 clear fails with -4.
+    #[test]
+    fn can_walk_straight_0x00a46710_a_flight_with_no_grid_fails() {
+        let (w, c) = flyer(Vec3::new(1.0, 2.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        let to = place(Vec3::new(1.0, 12.0, 0.0), 0.0);
+        let mover = crate::movement::walkgrid::Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        let walks = |a: Vec3, b: Vec3| {
+            crate::movement::walkgrid::WalkGrid::can_walk_straight(None, a.xy(), b.xy(), mover, true, true)
+        };
+        assert_eq!(
+            fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &|_| None),
+            Fly::Failed(-4)
+        );
+    }
+
     /// At s_flyTurnMaxDistance (15 m, 0x00C0F6A8) or further the clip is the flight's (252), whatever the angle and the
     /// personal space, and the facing the bearing.
     #[test]
