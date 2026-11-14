@@ -233,10 +233,10 @@ const DEATH: i32 = 4;
 /// `CCPlayer::RaiseEntryEvents` (0x0069DA70), for the hero as a game's load or a new game places it: ENTER (8) to the
 /// module, from the creature, unless the module has the event disabled (`CCModule::IsEventEnabled`), and the engine's own
 /// DEATH (4) to the controlled creature when the creature is already dead and has its DEATH enabled (DAOLib dev/COMBAT.md
-/// :304). Both are queued, delivered with the next events (`AIMaster::AddEventDeltaTime`, delta 10). The area's ENTER is
-/// the area's (`CCArea::AddObject` 0x0068BF90), not this function's.
+/// :304). Both go through `AIMaster::AddEventDeltaTime(0, 0, ..)` (0x0069DB18, 0x0069DB92): due now, behind the events
+/// due with them, and waiting while the world is held. The DEATH has no creator (the event's own -1, `CScriptEvent`
+/// 0x0069BAC0). The area's ENTER is the area's (`CCArea::AddObject` 0x0068BF90), not this function's.
 pub fn raise_entry_events(world: &mut World, creature: u32) {
-    let at = world.now;
     let module = world.module();
     // No module: the exe's JZ at 0x0069DAA7 leaves the function, the DEATH check (0x0069DB27) with it.
     let Some(module_object) = world.get(module) else {
@@ -246,20 +246,13 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
         let mut event = crate::vm::events::EventData::new(ENTER);
         event.creator = creature;
         event.target = module;
-        world.queue(crate::vm::events::Queued {
-            at,
-            event,
-            script: None,
-        });
+        world.add_event_delta_time(module, 0, 0, event, None);
     }
     if world.creature_dead(creature) && world.get(creature).is_some_and(|c| !c.disabled_events.contains(&DEATH)) {
+        let to = super::controlled(world);
         let mut event = crate::vm::events::EventData::new(DEATH);
-        event.target = super::controlled(world);
-        world.queue(crate::vm::events::Queued {
-            at,
-            event,
-            script: None,
-        });
+        event.target = to;
+        world.add_event_delta_time(to, 0, 0, event, None);
     }
 }
 
@@ -445,19 +438,128 @@ mod tests {
         assert_eq!(controlled_area(&w), w.get(hero).unwrap().area);
     }
 
-    /// A creature entering the module tells the module (unless it turned the event off), and one that enters dead is told
-    /// of its death: the scripts that run on a dead hero's load depend on it (0x0069DA70).
+    /// The events waiting, as (to, kind, creator, target), front first.
+    fn waiting(w: &World) -> Vec<(u32, i32, u32, u32)> {
+        w.pending_events()
+            .iter()
+            .map(|(to, q)| (*to, q.event.kind, q.event.creator, q.event.target))
+            .collect()
+    }
+
+    /// `RaiseEntryEvents` 0x0069DA70: with no module (`GetModule` null, the JZ at 0x0069DAA7) nothing is raised, not even
+    /// the DEATH of a dead creature.
     #[test]
-    fn a_dead_creature_entering_the_module_is_told_of_its_death() {
+    fn raise_entry_events_0x0069da70_raises_nothing_without_a_module() {
         let (mut w, hero, _, _) = party_of_three();
-        raise_entry_events(&mut w, hero);
         let module = w.module();
-        let (to, q) = w.next_due_to().unwrap();
-        assert_eq!((to, q.event.kind, q.event.creator), (module, ENTER, hero));
-        assert!(w.next_due_to().is_none());
+        w.destroy(module);
+        w.set_dead_for_test(hero, true);
+        let before = w.queue_len();
+        raise_entry_events(&mut w, hero);
+        assert_eq!(w.queue_len(), before);
+    }
+
+    /// 0x0069DAB6..0x0069DAF8: where the module has ENTER enabled, ENTER is queued to the module, the creature its creator.
+    #[test]
+    fn raise_entry_events_0x0069da70_queues_enter_to_the_module_from_the_creature() {
+        let (mut w, hero, _, _) = party_of_three();
+        w.truncate_queue(0);
+        let module = w.module();
+        raise_entry_events(&mut w, hero);
+        assert_eq!(waiting(&w), [(module, ENTER, hero, module)]);
+    }
+
+    /// 0x0069DABD: a module with ENTER disabled gets none, and the DEATH test still runs (the jump goes to 0x0069DB1D).
+    #[test]
+    fn raise_entry_events_0x0069da70_skips_a_disabled_enter_but_not_the_death() {
+        let (mut w, hero, _, _) = party_of_three();
+        let module = w.module();
         w.get_mut(module).unwrap().disabled_events.insert(ENTER);
+        w.truncate_queue(0);
+        raise_entry_events(&mut w, hero);
+        assert!(waiting(&w).is_empty(), "a living creature: nothing");
         w.set_dead_for_test(hero, true);
         raise_entry_events(&mut w, hero);
+        assert_eq!(waiting(&w), [(hero, DEATH, crate::vm::value::OBJECT_INVALID, hero)]);
+    }
+
+    /// 0x0069DB1D..0x0069DB92: a dead creature with DEATH enabled gets DEATH queued to the controlled creature
+    /// (`GetControlledCreature` 0x0069D2E0), not to itself, with no creator (`CScriptEvent` 0x0069BAC0's -1), after ENTER.
+    #[test]
+    fn raise_entry_events_0x0069da70_queues_death_to_the_controlled_creature() {
+        let (mut w, hero, a, _) = party_of_three();
+        let module = w.module();
+        assert!(set_selection_list(&mut w, &[a], true));
+        w.set_dead_for_test(hero, true);
+        w.truncate_queue(0);
+        raise_entry_events(&mut w, hero);
+        assert_eq!(
+            waiting(&w),
+            [
+                (module, ENTER, hero, module),
+                (a, DEATH, crate::vm::value::OBJECT_INVALID, a)
+            ]
+        );
+    }
+
+    /// 0x0069DB27 and 0x0069DB35: no DEATH for a living creature, nor for a dead one with DEATH disabled; it is the
+    /// creature's own DEATH that is tested (`MOV ECX, EBX` at 0x0069DB2B), not the controlled one's.
+    #[test]
+    fn raise_entry_events_0x0069da70_raises_no_death_for_the_living_or_a_disabled_death() {
+        let (mut w, hero, a, _) = party_of_three();
+        let module = w.module();
+        assert!(set_selection_list(&mut w, &[a], true));
+        w.truncate_queue(0);
+        raise_entry_events(&mut w, hero);
+        assert_eq!(waiting(&w), [(module, ENTER, hero, module)], "alive");
+        w.truncate_queue(0);
+        w.set_dead_for_test(hero, true);
+        w.get_mut(hero).unwrap().disabled_events.insert(DEATH);
+        raise_entry_events(&mut w, hero);
+        assert_eq!(
+            waiting(&w),
+            [(module, ENTER, hero, module)],
+            "DEATH disabled on the creature"
+        );
+        w.truncate_queue(0);
+        w.get_mut(hero).unwrap().disabled_events.remove(&DEATH);
+        w.get_mut(a).unwrap().disabled_events.insert(DEATH);
+        raise_entry_events(&mut w, hero);
+        assert_eq!(
+            waiting(&w).len(),
+            2,
+            "the controlled creature's DEATH setting is not read"
+        );
+    }
+
+    /// 0x0069DB18 and 0x0069DB92: both go through `AddEventDeltaTime(0, 0, ..)` (0x0064ACE0): due now, behind an event
+    /// already due (`AddEventNow`), and held while the world is held, not delivered at once; ENTER comes out before DEATH.
+    #[test]
+    fn raise_entry_events_0x0069da70_queues_through_add_event_delta_time() {
+        let (mut w, hero, _, _) = party_of_three();
+        let module = w.module();
+        w.truncate_queue(0);
+        let at = w.now;
+        let mut earlier = crate::vm::events::EventData::new(1);
+        earlier.target = module;
+        w.queue(crate::vm::events::Queued {
+            at,
+            event: earlier,
+            script: None,
+        });
+        w.set_dead_for_test(hero, true);
+        w.set_held(true);
+        raise_entry_events(&mut w, hero);
+        assert!(w.pending_events().iter().all(|(_, q)| q.at == at), "due now");
+        let (_, first) = w.next_due_to().unwrap();
+        assert_eq!(first.event.kind, 1, "the event queued earlier, not held");
+        assert!(
+            w.next_due_to().is_none(),
+            "ENTER and DEATH wait while the world is held"
+        );
+        w.set_held(false);
+        let (to, q) = w.next_due_to().unwrap();
+        assert_eq!((to, q.event.kind), (module, ENTER));
         let (to, q) = w.next_due_to().unwrap();
         assert_eq!((to, q.event.kind), (hero, DEATH));
     }
