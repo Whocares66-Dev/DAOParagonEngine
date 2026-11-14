@@ -1150,12 +1150,13 @@ impl WalkGrid {
         }
     }
 
-    /// Adds 1 to a cell's placeable counter, to 3 at most (`Grid::AddPlaceableCounter` 0x00A490B0): bits 4-5 alone, the
-    /// kind untouched; nothing off the grid.
+    /// Adds 1 to a cell's placeable counter, to 3 at most (`Grid::AddPlaceableCounter` 0x00A490B0): bits 4-5 alone
+    /// (`AND AL, 0x30` and the `XOR` back at 0x00A490F8), the kind and the ring untouched; nothing off the grid
+    /// (0x00A490BD-0x00A490D3) or on a grid holding no cells (its array null, 0x00A490B4).
     fn add_counter(&mut self, row: i32, column: i32) {
-        if let Some(i) = self.index(row, column) {
-            let n = ((self.bytes[i] >> 4) & 3).saturating_add(1).min(3);
-            self.bytes[i] = (self.bytes[i] & !0x30) | (n << 4);
+        if let Some(b) = self.index(row, column).and_then(|i| self.bytes.get_mut(i)) {
+            let n = ((*b >> 4) & 3).saturating_add(1).min(3);
+            *b = (*b & !0x30) | (n << 4);
         }
     }
 
@@ -2948,6 +2949,84 @@ pub(crate) mod tests {
     fn cell_kind_0x00a49070_no_cells_is_off_grid() {
         let g = make(Vec::new(), 3);
         assert_eq!([g.kind(0, 0), g.kind(1, 2)], [OFF_GRID, OFF_GRID]);
+    }
+
+    /// A grid of `rows` by `columns` with every byte the one given, for `AddPlaceableCounter`'s (0x00A490B0) tests.
+    fn filled(rows: i32, columns: i32, byte: u8) -> WalkGrid {
+        let mut g = make(vec![byte; (rows * columns) as usize], rows);
+        g.rows = rows;
+        g.columns = columns;
+        g
+    }
+
+    /// `AddPlaceableCounter` (0x00A490B0): a cell's counter, bits 4-5, goes up by one a call.
+    #[test]
+    fn add_placeable_counter_0x00a490b0_adds_one() {
+        let mut g = filled(3, 3, 0);
+        g.add_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x10);
+        g.add_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x20);
+        g.add_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x30);
+    }
+
+    /// `AddPlaceableCounter` (0x00A490B0): a counter at 3 stays at 3, neither wrapping to 0 nor carrying into the ring.
+    #[test]
+    fn add_placeable_counter_0x00a490b0_stops_at_three() {
+        let mut g = filled(3, 3, 0x30);
+        g.add_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x30);
+        let mut g = filled(3, 3, 0xB5);
+        g.add_counter(1, 1);
+        assert_eq!(g.bytes[4], 0xB5);
+    }
+
+    /// `AddPlaceableCounter` (0x00A490B0): only bits 4-5 are written; the kind (bits 0-3) and the ring (6-7) are kept.
+    #[test]
+    fn add_placeable_counter_0x00a490b0_keeps_the_kind_and_ring() {
+        let mut g = filled(3, 3, 0xC7);
+        g.add_counter(1, 1);
+        assert_eq!(g.bytes[4], 0xD7);
+        assert_eq!(g.kind(1, 1), 7);
+        let mut g = filled(3, 3, 0x4F);
+        g.add_counter(1, 1);
+        assert_eq!(g.bytes[4], 0x5F);
+    }
+
+    /// `AddPlaceableCounter` (0x00A490B0): cell (row, column) is byte row * columns + column; on a grid that is not
+    /// square, that cell alone is counted.
+    #[test]
+    fn add_placeable_counter_0x00a490b0_counts_row_major_by_the_columns() {
+        let mut g = filled(2, 3, 0);
+        g.add_counter(1, 0);
+        assert_eq!(g.bytes, vec![0, 0, 0, 0x10, 0, 0]);
+        let mut g = filled(3, 2, 0);
+        g.add_counter(1, 0);
+        assert_eq!(g.bytes, vec![0, 0, 0x10, 0, 0, 0]);
+    }
+
+    /// `AddPlaceableCounter` (0x00A490B0): a cell off the grid changes nothing, not the row before's last cell nor the
+    /// next row's first.
+    #[test]
+    fn add_placeable_counter_0x00a490b0_off_grid_changes_nothing() {
+        let mut g = filled(3, 4, 0);
+        let before = g.clone();
+        for (r, c) in [(-1, 0), (0, -1), (1, -1), (3, 0), (0, 4), (1, 4), (4, 5)] {
+            g.add_counter(r, c);
+        }
+        assert!(g.same_bytes(&before));
+        g.add_counter(2, 3);
+        assert_eq!(g.bytes[11], 0x10, "the last row's last column is on the grid");
+    }
+
+    /// `AddPlaceableCounter` (0x00A490B0): a grid holding no cells changes nothing, even inside its rows and columns.
+    #[test]
+    fn add_placeable_counter_0x00a490b0_no_cells_changes_nothing() {
+        let mut g = make(Vec::new(), 3);
+        g.add_counter(1, 1);
+        assert!(g.bytes.is_empty());
+        assert_eq!(g.kind(1, 1), OFF_GRID);
     }
 
     /// `GetLightSubset` (0x00A49010): 255 is none in the 16-bit list as in the 8-bit one; any other entry, 0xFFFF
