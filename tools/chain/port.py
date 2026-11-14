@@ -452,12 +452,39 @@ def diff_of(wt, r):
     return "".join(sh("git", "show", "--format=", c, cwd=wt)[1] for c in r["commits"])
 
 
+# A file of tests: a crate's tests/ folder or a tests.rs module, all of it tests though it holds no #[cfg(test)].
+TEST_FILE = re.compile(r"(^|/)tests/.*\.rs$|(^|/)tests\.rs$")
+
+
+def code_of(text):
+    """A Rust file with every top-level `#[cfg(test)]` item taken out, not only the last: core's files hold several
+    since the tests moved into src (world.rs eight), and a test added to an earlier one read as code, so the one-reading
+    rule sent 29 of 36 tests-only audits to the judge (the overseer, 2026-11-14)."""
+    out, lines, i = [], text.split("\n"), 0
+    while i < len(lines):
+        if lines[i].rstrip() == "#[cfg(test)]":
+            i += 1
+            while i < len(lines) and lines[i].startswith("#["):  # more attributes on the same item
+                i += 1
+            if i < len(lines) and not lines[i].rstrip().endswith(";"):  # a block: to its closing brace at column 0
+                while i < len(lines) and lines[i].rstrip() != "}":
+                    i += 1
+            i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
+
+
 def code_changed(wt, r):
-    """Whether a function's commits touch anything but tests: some file's code, above its test module, differs."""
+    """Whether a function's commits touch anything but tests: some file's code, outside its test items and test files,
+    differs."""
     for c in r["commits"]:
         for f in files_of(sh("git", "show", "--format=", c, cwd=wt)[1]):
+            if TEST_FILE.search(f.replace("\\", "/")):
+                continue
             old, new = (sh("git", "show", "%s:%s" % (rev, f), cwd=wt) for rev in (c + "~1", c))
-            if not f.endswith(".rs") or split_tests(old[1] if old[0] == 0 else "")[0] != split_tests(new[1] if new[0] == 0 else "")[0]:
+            if not f.endswith(".rs") or code_of(old[1] if old[0] == 0 else "") != code_of(new[1] if new[0] == 0 else ""):
                 return True
     return False
 

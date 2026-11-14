@@ -30,6 +30,21 @@ mod tests {
 
 
 class Rules(unittest.TestCase):
+    def test_code_of_takes_out_every_top_level_test_item_not_only_the_last(self):
+        """A test added to an earlier of a file's test modules is no code change (29 of 36 tests-only audits read as
+        code under split_tests, and would have gone to the judge)."""
+        src = ("fn a() {}\n#[cfg(test)]\nmod t1 {\n    #[test]\n    fn x() {}\n}\nfn b() {}\n#[cfg(test)]\nuse foo::bar;\n"
+               "#[cfg(test)]\n#[allow(x)]\nmod t2 {\n}\nfn c() {}\n")
+        self.assertEqual(port.code_of(src), "fn a() {}\nfn b() {}\nfn c() {}\n")
+        more = src.replace("    fn x() {}\n", "    fn x() {}\n    #[test]\n    fn y() {}\n")
+        self.assertEqual(port.code_of(more), port.code_of(src))
+        self.assertNotEqual(port.code_of(src.replace("fn b() {}", "fn b() { 1; }")), port.code_of(src))
+
+    def test_a_file_of_tests_is_all_tests(self):
+        for path in ("crates/core/src/items/tests.rs", "crates/data/tests/ldf_types.rs"):
+            self.assertTrue(port.TEST_FILE.search(path), path)
+        self.assertFalse(port.TEST_FILE.search("crates/core/src/world.rs"))
+
     def test_a_files_tests_are_its_last_top_level_test_item(self):
         code, tests = port.split_tests(RUST)
         self.assertTrue(code.endswith("// 0x00401010\n\n"))
