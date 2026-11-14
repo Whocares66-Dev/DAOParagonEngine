@@ -1273,8 +1273,24 @@ pub fn client_listed(world: &World, o: u32) -> bool {
     world.get(o).is_some_and(|c| c.scene.listed())
 }
 
-/// An object's fade alpha, what its model is drawn at (`CCObject::UpdateFade` 0x00695A90; `CCObject::GetAppliedFade`
-/// 0x00695140 reads it back): 1 in the scene and shown, 0 out of it.
+/// `CCObject::GetAppliedFade` (0x00695140): the fade last handed to the object's model, +0x194 (`FLD [ECX + 0x194]`; the
+/// decompile's +0x190, the stored fade, is wrong). Its readers are `CCObject::UpdateFade` 0x00695A90, which steps from it
+/// (CALL 0x00695AA9, [`step_fade`]), and `CameraRig::GetObjectFade` 0x006C2550. Here it is the visibility fade's alpha: 1
+/// in the scene and shown, 0 out of it, 1 for an object the world has not got (`GetObjectFade`'s `FLD1` at 0x006C2555).
+///
+/// Left, as `CCObject::ApplyFade`'s (0x00695080, the one writer of +0x194: it copies the stored fade +0x190 there at
+/// 0x00695114-0x00695120 once the model has been given it, and only for an object with a model, +0x154) and its callers',
+/// not this read's:
+/// - Paragon keeps no applied fade apart from the stored one: [`Scene`]'s alpha is both, as if `ApplyFade` ran after every
+///   `SetFade` (0x00695060). In the exe a creature's runs at the end of slot 0x160 (`CCCreature::RefreshIsInParty`
+///   0x006BD4D0, CALL 0x006BD6EC), which `ThrottleUpdate` cuts short (0x006BD4D8-0x006BD4EB) on the frames it holds back,
+///   while `ClientAIMaster::Update` 0x0064A2D0 runs `UpdateFade` every frame before it (0x0064A44C, then slot 0x160 at
+///   0x0064A463): a throttled creature's fade moves only on the frames of its full update, by that frame's milliseconds
+///   (in a pause `UpdateObjectsPaused` 0x0064A100 applies every frame, 0x0064A19C). Here it moves every frame.
+/// - The stored fade has other writers through `SetFade`, the corpse's decay (`UpdateCorpseDecay` 0x006BC670), the camera's
+///   near fade (`CameraRig::SetObjectFade` 0x006C2520) and the dialogue mode (0x0068D810, 0x0068DDD0), so in the exe a
+///   visibility fade starts from whatever they last applied, and the near fade from the visibility's. Here each keeps its
+///   own alpha (`CorpseDecay::fade`, the host's near fade) and this answers the visibility's alone.
 pub fn scene_alpha(world: &World, o: u32) -> f32 {
     world.get(o).map_or(1.0, |c| c.scene.alpha)
 }
@@ -4797,6 +4813,72 @@ mod tests {
         tick_scene(&mut w, 0.0169, 0.0169);
         let alpha = w.get(p).unwrap().scene.alpha;
         assert!((alpha - (1.0 - 16.0 / 500.0)).abs() < 1e-6, "{alpha}");
+    }
+
+    /// A world in explore (where a hide fades, `SetVisible` 0x0069A950) with one placeable shown and whole.
+    fn fading_world() -> (World, u32) {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        (w, p)
+    }
+
+    /// `GetAppliedFade` (0x00695140) answers the fade as it stands (`FLD [ECX + 0x194]`, `RET`): 1 shown and whole, the
+    /// value partway mid-fade with no rounding, 0 faded out; the alpha effects' scale (+0x198) is not in it.
+    #[test]
+    fn get_applied_fade_0x00695140_answers_the_fade_as_it_stands() {
+        let (mut w, p) = fading_world();
+        assert_eq!(scene_alpha(&w, p), 1.0);
+        w.get_mut(p).unwrap().fade_scale = 0.5;
+        assert_eq!(scene_alpha(&w, p), 1.0, "the scale is not in the fade");
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.1, 0.1);
+        let partway = scene_alpha(&w, p);
+        assert!((partway - (1.0 - 100.0 / 500.0)).abs() < 1e-6, "{partway}");
+        tick_scene(&mut w, 1.0, 1.0);
+        assert_eq!(scene_alpha(&w, p), 0.0);
+    }
+
+    /// `GetAppliedFade` (0x00695140) is a read alone (one `FLD` and a `RET`): asked twice it answers the same, and the
+    /// fade's state, target and listing stand as they were.
+    #[test]
+    fn get_applied_fade_0x00695140_changes_nothing() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.1, 0.1);
+        let before = w.get(p).unwrap().scene;
+        let (target, listed) = (get_fade_target_alpha(&w, p), client_listed(&w, p));
+        let first = scene_alpha(&w, p);
+        assert_eq!(scene_alpha(&w, p), first);
+        assert_eq!(w.get(p).unwrap().scene, before);
+        assert_eq!(get_fade_target_alpha(&w, p), target);
+        assert_eq!(client_listed(&w, p), listed);
+    }
+
+    /// `UpdateFade` (0x00695A90) steps from what `GetAppliedFade` answers (CALL 0x00695AA9): a hide's next step takes its
+    /// milliseconds over 500 off that value (0x00695B8B-0x00695BAC), and a show partway through adds them to it
+    /// (0x00695AFD-0x00695B1C), not to 0 or 1.
+    #[test]
+    fn update_fade_0x00695a90_steps_from_the_applied_fade() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.1, 0.1);
+        let from = scene_alpha(&w, p);
+        tick_scene(&mut w, 0.1, 0.1);
+        let down = scene_alpha(&w, p);
+        assert!((down - (from - 100.0 / 500.0)).abs() < 1e-6, "{from} then {down}");
+        set_visible(&mut w, p, true, 0.05, 0.05);
+        let up = scene_alpha(&w, p);
+        assert!((up - (down + 50.0 / 500.0)).abs() < 1e-6, "{down} then {up}");
+    }
+
+    /// `CameraRig::GetObjectFade` (0x006C2550) answers 1 for an id with no object (`FLD1` at 0x006C2555, the `JZ` at
+    /// 0x006C2568 passing over the `GetAppliedFade` call).
+    #[test]
+    fn get_object_fade_0x006c2550_is_one_for_no_object() {
+        let (w, _) = fading_world();
+        assert_eq!(scene_alpha(&w, OBJECT_INVALID), 1.0);
     }
 
     /// `SetVisibilityImmediate` (0x00695C20) takes its alpha from `GetFadeTargetAlpha` (CALL 0x00695C53): a creature hidden
