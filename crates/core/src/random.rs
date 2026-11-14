@@ -149,14 +149,18 @@ impl Randoms {
         (f64::from((self.look_at >> 16) & 0x7FFF) * UNIT_SCALE) as f32
     }
 
-    /// `RandomSymmetric(n)` (0x0073D540): the next 15 bits of the stream at 0x00C36C10 modulo 2n, less n, so from -n to n - 1. `n` of 0
-    /// is a divide fault in the exe; here 0, with no draw.
+    /// `RandomSymmetric(n)` (0x0073D540): the next 15 bits of the stream at 0x00C36C10 modulo 2n, less n, so from -n to n - 1
+    /// for a positive n. The divisor is `n + n` wrapped (`LEA` at 0x0073D563) and the division signed (`IDIV` at 0x0073D566),
+    /// so the remainder keeps the draw's sign and a negative n gives `draw % -2n - n`, from -n up; the `SUB` at 0x0073D56B
+    /// wraps. A divisor of 0 (n of 0 or `i32::MIN`) is a divide fault in the exe; here 0, with no draw.
     pub fn symmetric(&mut self, n: i32) -> i32 {
-        if n <= 0 {
+        let divisor = n.wrapping_mul(2);
+        if divisor == 0 {
             return 0;
         }
-        self.symmetric = self.symmetric.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
-        (((self.symmetric >> 16) & 0x7FFF) % (n as u32 * 2)) as i32 - n
+        self.symmetric = self.symmetric.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+        let draw = ((self.symmetric >> LCG_SHIFT) & LCG_MASK) as i32;
+        draw.wrapping_rem(divisor).wrapping_sub(n)
     }
 
     /// The next 15 bits of the stream at 0x00C36C10 (`RandomSymmetric`'s, 0x0073D540) modulo `n`, as `CCArea::FanSearch` draws
@@ -248,6 +252,85 @@ mod tests {
         let mut r = Randoms::default();
         assert_eq!(r.symmetric(360), 38 - 360);
         assert!((0..1000).all(|_| (-360..360).contains(&r.symmetric(360))));
+    }
+
+    /// `RandomSymmetric` (0x0073D540, 0x0073D549 to 0x0073D554) steps the stream at 0x00C36C10 once per call, whatever n is,
+    /// and the step persists: the stream it leaves is the one the next draw of the same stream (FanSearch's) takes up.
+    #[test]
+    fn each_symmetric_draw_steps_the_shared_stream_once_for_any_n() {
+        for n in [360, 1, -5, 0x4000_0000, i32::MAX] {
+            let (mut a, mut b) = (Randoms::default(), Randoms::default());
+            a.symmetric(n);
+            b.symmetric_stream_below(1);
+            assert_eq!(
+                a.symmetric_stream_below(30_000),
+                b.symmetric_stream_below(30_000),
+                "n = {n}"
+            );
+        }
+    }
+
+    /// The draw is bits 16 to 30 of `seed * 0x343FD + 0x269EC3` (0x0073D549 to 0x0073D55C): with 2n of 32768 the modulus
+    /// leaves the draw whole, so the answer is the draw less n, step after step from launch state 0.
+    #[test]
+    fn the_symmetric_draw_is_the_generators_fifteen_bits() {
+        let mut r = Randoms::default();
+        let mut seed = 0u32;
+        for _ in 0..100 {
+            seed = seed.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+            let draw = ((seed >> LCG_SHIFT) & LCG_MASK) as i32;
+            assert_eq!(r.symmetric(16384), draw - 16384);
+        }
+    }
+
+    /// For a positive n the answer is the draw modulo 2n, less n (IDIV at 0x0073D566, remainder at 0x0073D569, SUB at
+    /// 0x0073D56B): from launch state 0, the draws 38, 7719, 21238 give these for n of 360 and 10.
+    #[test]
+    fn a_positive_n_answers_the_draw_modulo_two_n_less_n() {
+        let mut r = Randoms::default();
+        assert_eq!(r.symmetric(360), 38 % 720 - 360);
+        assert_eq!(r.symmetric(10), 7719 % 20 - 10);
+        assert_eq!(r.symmetric(360), 21238 % 720 - 360);
+        let mut r = Randoms::default();
+        let all: Vec<i32> = (0..2000).map(|_| r.symmetric(3)).collect();
+        assert!(all.iter().all(|v| (-3..3).contains(v)));
+        assert!(
+            (-3..3).all(|v| all.contains(&v)),
+            "every value from -n to n - 1 is reached"
+        );
+    }
+
+    /// A negative n divides signed by a negative 2n (IDIV at 0x0073D566): the draw is never negative, so the remainder is
+    /// the draw modulo |2n|, and less n the answer is from |n| to 3|n| - 1.
+    #[test]
+    fn a_negative_n_answers_the_draw_modulo_minus_two_n_less_n() {
+        let mut r = Randoms::default();
+        assert_eq!(r.symmetric(-360), 38 % 720 + 360);
+        assert_eq!(r.symmetric(-10), 7719 % 20 + 10);
+        let mut r = Randoms::default();
+        assert!((0..1000).all(|_| (5..15).contains(&r.symmetric(-5))));
+    }
+
+    /// The doubling wraps (LEA at 0x0073D563) and so does the subtraction (SUB at 0x0073D56B): n of 0x40000000 divides
+    /// by i32::MIN, which leaves the draw whole; n of i32::MAX divides by -2, and the remainder less i32::MAX stays in range.
+    #[test]
+    fn the_doubling_and_the_subtraction_wrap() {
+        let mut r = Randoms::default();
+        assert_eq!(r.symmetric(0x4000_0000), 38 - 0x4000_0000);
+        let mut r = Randoms::default();
+        assert_eq!(r.symmetric(i32::MAX), 38 % 2 - i32::MAX);
+        assert_eq!(r.symmetric(-0x4000_0001), (7719 % 0x7FFF_FFFE) + 0x4000_0001);
+    }
+
+    /// A divisor of 0 (n of 0, or i32::MIN, whose doubling wraps to 0) is the exe's divide fault at 0x0073D566; here it
+    /// answers 0 and leaves the stream where it stood.
+    #[test]
+    fn a_divisor_of_zero_answers_zero_with_no_draw() {
+        let mut r = Randoms::default();
+        assert_eq!(r.symmetric(0), 0);
+        assert_eq!(r.symmetric(i32::MIN), 0);
+        assert_eq!(r, Randoms::default());
+        assert_eq!(r.symmetric(360), 38 - 360);
     }
 
     use super::*;
