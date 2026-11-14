@@ -241,6 +241,17 @@ pub fn heroic_properties_saved(o: &Object) -> Vec<(i32, f32, f32)> {
         .collect()
 }
 
+/// `CreatureProperties::DeleteHeroicStatList` (0x00796FF0): the creature's heroic vector (`CreatureProperties` +0x10, which
+/// `LoadHeroicDefinitions` 0x007966D0 fills as the creature joins the pool) is emptied, every heroic property with it, ids
+/// 1000 to 1999: a later join makes them anew. The party-wide set (ids 2000 and up, the static `s_partyProperties`) is
+/// not the creature's and stays.
+pub(crate) fn delete_heroic_stat_list(world: &mut World, o: u32) {
+    if let Some(x) = world.get_mut(o) {
+        x.properties
+            .retain(|(property, _), _| !(HEROIC_FIRST..PARTY_FIRST).contains(property));
+    }
+}
+
 /// A depletable's regeneration properties a save kept (16304, 16303), set as they were: the load stores them without
 /// clamping, as the property classes' ReadFromSave (vftable slot 18) does.
 pub fn restore_regeneration(world: &mut World, o: u32, property: i32, regen: Option<i32>, combat_regen: Option<i32>) {

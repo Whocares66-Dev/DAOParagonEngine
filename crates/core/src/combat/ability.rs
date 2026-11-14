@@ -4166,13 +4166,43 @@ mod abilities_tests {
         let (mut w, _, active, _) = item_party();
         let potion = into_pack(&mut w, "potion_a");
         w.interface.quickbars.entry(active).or_default();
+        w.interface.auto_level_up.insert(active, 1);
         acquired(&mut w);
         set_follower_state(&mut w, active, 0);
         assert!(!w.interface.quickbars.contains_key(&active));
+        assert!(!w.interface.auto_level_up.contains_key(&active));
+        assert!(!has_ability_source(&w, active, ITEM, "potion_a", None));
         assert!(has_ability(&mut w, active, ITEM));
         assert!(acquired(&mut w).is_empty());
         set_follower_state(&mut w, active, 1);
         assert!(has_ability_source(&w, active, ITEM, "potion_a", Some(potion)));
+    }
+
+    /// `UnregisterAttributes` (0x00719B70) empties the leaver's heroic stat list (`DeleteHeroicStatList` 0x00796FF0, the CALL at
+    /// 0x00719E83, on the creature's own vector at properties +0x10): no heroic property (ids 1000 up) is the creature's after it.
+    /// Its own properties (below 1000, the first vector) are not touched.
+    #[test]
+    fn unregister_attributes_0x00719b70_empties_the_leavers_heroic_stats() {
+        let (mut w, _, active, _) = item_party();
+        crate::world::properties::restore_heroic_property(&mut w, active, 1, 7.0, 2.0, None);
+        crate::world::properties::restore_property(&mut w, active, 1, 12.0, 0.0, None);
+        assert_eq!(
+            crate::world::properties::heroic_properties_saved(w.get(active).unwrap()),
+            [(1, 7.0, 2.0)]
+        );
+        set_follower_state(&mut w, active, 0);
+        assert!(crate::world::properties::heroic_properties_saved(w.get(active).unwrap()).is_empty());
+        assert!(crate::world::properties::saved_own_properties(w.get(active).unwrap()).contains(&1));
+    }
+
+    /// `DeleteHeroicStatList` (0x00796FF0) empties only the creature's own heroic vector (properties +0x10): the party-wide set
+    /// (ids 2000 up, the static `s_partyProperties` 0x00C3896C) is the party's and keeps its values when a member leaves the pool.
+    #[test]
+    fn unregister_attributes_0x00719b70_keeps_the_party_wide_heroic_stats() {
+        let (mut w, _, active, _) = item_party();
+        crate::world::properties::restore_party_property(&mut w, 3, 5.0);
+        set_follower_state(&mut w, active, 0);
+        assert_eq!(crate::world::properties::party_properties_saved(&w), [(3, 5.0)]);
     }
 
     /// `CCCreature::RaiseProjectileLaunched` (0x006AFA40): the look-at's loaded byte is cleared (0x006AFA6F) and the oldest loaded

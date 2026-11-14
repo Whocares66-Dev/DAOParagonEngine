@@ -305,10 +305,14 @@ pub(crate) fn on_join_pool(world: &mut World, who: u32) {
 /// that might, `CCParty::Remove` 0x006377E0's `GuiAbilitiesRemoveIfOwner` call at 0x006378EB, acts only for a creature
 /// that is still the first of the active list, which `Remove` has just taken the creature out of at 0x00637828). A
 /// creature that joins again is given a new party data (`AddToPool` 0x0063A020, which makes it when the creature has none).
+/// With the party data, `UnregisterAttributes` empties the creature's heroic stat list (`DeleteHeroicStatList` 0x00796FF0,
+/// the CALL at 0x00719E83). The exe does all this only for a creature with party data (0x00719BA0), which every pool member
+/// has (`EnsurePartyData` 0x0071CCD0 as it joins).
 pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
     world.party_state.item_abilities.remove(&who);
     world.interface.quickbars.remove(&who);
     world.interface.auto_level_up.remove(&who);
+    crate::world::properties::delete_heroic_stat_list(world, who); // CALL 0x00796FF0 at 0x00719E83
 }
 
 #[cfg(test)]
