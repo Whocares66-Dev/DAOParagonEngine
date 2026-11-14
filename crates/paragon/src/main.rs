@@ -448,9 +448,7 @@ fn main() -> AppExit {
         let h = &l.save.hero;
         app.insert_resource(world::level::StartAt(
             Some(Vec2::new(h.position[0], h.position[1])),
-            Some(Quat::from_rotation_z(
-                save::savegame::facing_of(h.orientation).to_radians(),
-            )),
+            Some(save::savegame::hero_turn(h.orientation)),
         ));
         app.insert_resource(world::level::ModuleLoaded {
             sent: false,

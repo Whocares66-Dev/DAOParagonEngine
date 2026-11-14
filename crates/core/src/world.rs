@@ -320,7 +320,65 @@ impl<'a, T> IntoIterator for &'a Vars<T> {
     }
 }
 
+/// A variable's value as a save holds it: one of the five kinds [`LocalKind`] names.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SavedVar {
+    Int(i32),
+    Float(f32),
+    Text(String),
+    Object(u32),
+    Resource(String),
+}
+
 impl Locals {
+    /// The variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them, for every object (creature,
+    /// placeable, item, area, module): only a record whose changed byte (+0x10) is set, and only the five types
+    /// `GetSaveLabelForType` (0x007024A0) and `WriteValueField` (0x00702BC0) handle: int 1, float 2, string 3, object 4,
+    /// resource 12. A player or item-property variable is not written. By name, the kinds of one name in that order.
+    pub fn write_to_save(&self) -> Vec<(String, SavedVar)> {
+        let mut out = Vec::new();
+        for (name, v) in &self.ints {
+            if self.ints.is_changed(name) {
+                out.push((name.clone(), SavedVar::Int(*v)));
+            }
+        }
+        for (name, v) in &self.floats {
+            if self.floats.is_changed(name) {
+                out.push((name.clone(), SavedVar::Float(*v)));
+            }
+        }
+        for (name, v) in &self.strings {
+            if self.strings.is_changed(name) {
+                out.push((name.clone(), SavedVar::Text(v.clone())));
+            }
+        }
+        for (name, v) in &self.objects {
+            if self.objects.is_changed(name) {
+                out.push((name.clone(), SavedVar::Object(*v)));
+            }
+        }
+        for (name, v) in &self.resources {
+            if self.resources.is_changed(name) {
+                out.push((name.clone(), SavedVar::Resource(v.clone())));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// A saved variable stored over what the object has (its template's, an area's): the loaders (0x00705E90,
+    /// 0x007053D0) store each as a setter does, the changed byte set, so the next save writes it again.
+    pub fn read_from_save(&mut self, name: &str, value: SavedVar) {
+        let name = name.to_owned();
+        match value {
+            SavedVar::Int(i) => _ = self.ints.insert(name, i),
+            SavedVar::Float(f) => _ = self.floats.insert(name, f),
+            SavedVar::Text(t) => _ = self.strings.insert(name, t),
+            SavedVar::Object(o) => _ = self.objects.insert(name, o),
+            SavedVar::Resource(r) => _ = self.resources.insert(name, r),
+        }
+    }
+
     /// The variables held now are the declaration (a campaign's, a template's): no changed byte is set.
     pub fn mark_all_declared(&mut self) {
         self.ints.mark_all_declared();
@@ -709,6 +767,23 @@ pub struct Object {
     pub aoe: Option<crate::combat::aoe::AoeData>,
 }
 
+/// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).
+const GENDER_BASE: u8 = 1;
+/// The highest the byte less [`GENDER_BASE`] may be for the gender to be kept (`CMP DL, 2; JA`, 0x00747B59).
+const GENDER_SPAN: u8 = 2;
+/// The gender any other byte becomes (`MOV byte ptr [ECX + 0x50], 1`, 0x00747B64).
+const GENDER_DEFAULT: i32 = 1;
+
+/// `CAppearance::SetGender` (0x00747B50): the byte kept where it is 1 to 3, else 1.
+pub fn set_gender(gender: i32) -> i32 {
+    let byte = gender as u8;
+    if byte.wrapping_sub(GENDER_BASE) <= GENDER_SPAN {
+        i32::from(byte)
+    } else {
+        GENDER_DEFAULT
+    }
+}
+
 impl Object {
     /// `CAppearance::SetGore` (0x00747C40): a creature's gore, within 0 and 1, a NaN stored as 1.0 (its compare is unordered,
     /// 0x0065D6AD). The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it; anything but a
@@ -760,6 +835,14 @@ impl Object {
     pub fn load_rotation(&mut self, q: crate::math::Quat) {
         self.rotation = q;
         self.orientation = q.y_axis();
+    }
+
+    /// The engine angle, in degrees, of a creature a save holds with the quaternion `q`: the loader takes the quaternion
+    /// as it is, with no normalizing, and makes its Y axis the orientation vector (`CCObject::LoadFromStruct` 0x00698ED0:
+    /// `Quaternion::GetYAxis` at 0x00698F7C into `SetOrientation` at 0x00698F84), and a creature's model is made level and
+    /// turned to that vector's `ToAngle` (`CCCreature::OnModelLoaded` 0x006C04C0 at 0x006C0531).
+    pub fn loaded_facing(q: crate::math::Quat) -> f32 {
+        q.y_axis().to_angle()
     }
 
     /// The quaternion a save writes for it, field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to 0x00697FAD): its model's
@@ -6047,5 +6130,85 @@ mod facing_tests {
         o.set_facing(90.0);
         assert_eq!(o.orientation, Vec3::from_angle(90.0));
         assert!(o.orientation.y > 0.0, "{}", o.orientation.y);
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+    use crate::math::{Quat, Vec3};
+
+    /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte is set, and only the
+    /// five types of `GetSaveLabelForType` (0x007024A0): a variable never set stays out, and a player or item-property
+    /// variable is not written at all, however it was set.
+    #[test]
+    fn only_changed_variables_of_the_five_types_are_written() {
+        use crate::Value;
+        let mut l = Locals::default();
+        l.ints.declare("DECLARED".into(), 5);
+        l.floats.insert("F".into(), 1.5);
+        l.strings.insert("S".into(), "x".into());
+        l.objects.insert("O".into(), 7);
+        l.resources.insert("R".into(), "res".into());
+        l.players.insert("P".into(), Value::Int(1));
+        l.item_properties.insert("IP".into(), Value::Int(2));
+        l.set_int("SET", 3);
+        let vars = l.write_to_save();
+        let names: Vec<&str> = vars.iter().map(|v| v.0.as_str()).collect();
+        assert_eq!(
+            names,
+            ["F", "O", "R", "S", "SET"],
+            "DECLARED was never set; P and IP are not of the five types, so nothing writes them"
+        );
+        assert_eq!(vars[0].1, SavedVar::Float(1.5));
+        assert_eq!(vars[4].1, SavedVar::Int(3));
+    }
+
+    /// In the exe the engine's own writes go through the same table setters as a script's, so an engine-set value (here the
+    /// ambient pattern `restore_ambient` files) has its changed byte set and is saved.
+    #[test]
+    fn an_engine_written_variable_is_saved() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        assert!(crate::conversation::restore_ambient(&mut world, c, 4));
+        let names: Vec<String> = world
+            .get(c)
+            .unwrap()
+            .locals
+            .write_to_save()
+            .into_iter()
+            .map(|v| v.0)
+            .collect();
+        assert_eq!(names, ["AMBIENT_ANIM_PATTERN", "AMBIENT_SYSTEM_STATE"]);
+    }
+
+    /// A variable a load stored has its changed byte set (0x00705E90, 0x007053D0), so the next save writes it again.
+    #[test]
+    fn a_loaded_variable_is_written_again() {
+        let mut l = Locals::default();
+        l.ints.declare("TEMPLATE".into(), 1);
+        l.read_from_save("LOADED", SavedVar::Int(2));
+        let names: Vec<String> = l.write_to_save().into_iter().map(|v| v.0).collect();
+        assert_eq!(names, ["LOADED"]);
+    }
+
+    /// `CAppearance::SetGender` (0x00747B50): 1 to 3 are kept (the compare at 0x00747B59), any other byte is 1, and only
+    /// the low byte is read.
+    #[test]
+    fn set_gender_0x00747b50_keeps_1_to_3_and_makes_the_rest_1() {
+        assert_eq!([1, 2, 3].map(set_gender), [1, 2, 3]);
+        assert_eq!([0, 4, -1, 255].map(set_gender), [1, 1, 1, 1]);
+        assert_eq!(set_gender(0x102), 2, "the byte alone");
+    }
+
+    /// The loader's orientation is the saved quaternion's Y axis (0x00698F7C) and a creature faces along its `ToAngle`:
+    /// a turn about z gives its angle, and a quaternion tilted about x keeps the bearing of its turned +Y.
+    #[test]
+    fn a_loaded_creature_faces_along_the_quaternions_y_axis() {
+        let turned = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
+        assert!((Object::loaded_facing(turned) - 40.0).abs() < 1e-3);
+        let tilted = Quat::from_yaw_pitch_roll(40.0, 30.0, 0.0);
+        assert!((Object::loaded_facing(tilted) - 40.0).abs() < 1e-3);
+        assert_eq!(Object::loaded_facing(tilted), tilted.y_axis().to_angle());
     }
 }

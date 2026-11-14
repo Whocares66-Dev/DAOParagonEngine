@@ -51,6 +51,16 @@ impl Default for Decays {
     }
 }
 
+impl Decays {
+    /// The total time a save keeps (SavegameCreatureTimeBeforeDecay, field 16499, whole milliseconds): kept where the
+    /// save the game was loaded from had one (`had`) or a script (command 702) has changed the default ([`TOTAL_MS`]),
+    /// else none.
+    pub fn saved_total(&self, had: bool) -> Option<i32> {
+        let total = self.total_ms as i32;
+        (had || total != TOTAL_MS as i32).then_some(total)
+    }
+}
+
 /// One creature's decay: what the host reads to draw the fade.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CorpseDecay {
@@ -944,5 +954,21 @@ mod corpse_tests {
         w.get_mut(bag).unwrap().state.insert("body_bag_of", held as i32);
         cache_body_bag_appearance_type(&mut w, bag, Some(passed));
         assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&WORD));
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+
+    #[test]
+    fn the_decay_total_is_kept_when_set() {
+        let mut decay = Decays::default();
+        assert_eq!(decay.saved_total(false), None);
+        decay.total_ms = 90_000.0;
+        assert_eq!(decay.saved_total(false), Some(90_000));
+        decay.total_ms = 60_000.0;
+        assert_eq!(decay.saved_total(false), None);
+        assert_eq!(decay.saved_total(true), Some(60_000));
     }
 }

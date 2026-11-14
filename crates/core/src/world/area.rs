@@ -281,6 +281,18 @@ pub fn trigger_type_of(kind: i32) -> i32 {
     }
 }
 
+/// A trigger's struct label in a save, by its class (16112; DAOLib dev/SAVE_WRITER.md, "The trigger base"): the plain
+/// trigger, the transition, the trap, the reverb, sounds and music regions.
+const TRIGGER_SAVE_LABELS: [&str; 6] = ["TRGR", "TRAT", "TRTP", "TRAR", "TRAV", "TRAM"];
+
+/// The struct a trigger of `class` is saved as: its class's label, the plain trigger's for none or one outside the six.
+pub fn trigger_save_label(class: Option<i32>) -> &'static str {
+    class
+        .and_then(|c| usize::try_from(c).ok())
+        .and_then(|i| TRIGGER_SAVE_LABELS.get(i))
+        .unwrap_or(&TRIGGER_SAVE_LABELS[0])
+}
+
 /// What a creature's script, state and VarTable a template gives (a placed object's, then its instance's over it).
 pub struct TemplateLocals {
     pub script: String,
@@ -817,5 +829,19 @@ mod object_read_fields {
         assert_eq!(o.state.get("ai_level_lock"), Some(&1));
         assert_eq!(o.strings.get("dialog").map(String::as_str), Some("instance_dlg"));
         assert_eq!(o.state.get("has_conversation"), Some(&1));
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+
+    /// Each class has its struct; none, a negative one and one past the music region are the plain trigger's.
+    #[test]
+    fn a_trigger_is_saved_as_its_classs_struct() {
+        assert_eq!(trigger_save_label(Some(0)), "TRGR");
+        assert_eq!(trigger_save_label(Some(MUSIC_REGION)), "TRAM");
+        assert_eq!(trigger_save_label(Some(REVERB_REGION)), "TRAR");
+        assert_eq!([None, Some(-1), Some(6)].map(trigger_save_label), ["TRGR"; 3]);
     }
 }

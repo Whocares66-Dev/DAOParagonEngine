@@ -103,25 +103,17 @@ impl Plugin for InputPlugin {
 mod game_mode_explore {
     use super::*;
 
-    /// The inputs whose being down pauses the game in an explore or combat frame: input 0x3D (`RadialTargetMode`) or 0x46
-    /// (`LinearAnalogTargetMode`), the pad's targeting modes (`Input::IsDown` 0x00892340 at 0x00713105 and 0x00713122).
-    const PAUSING_INPUTS: [NumberedInput; 2] = [NumberedInput::RadialTargetMode, NumberedInput::LinearAnalogTargetMode];
-
-    /// Whether either pausing input is down (0x0071310C, 0x00713129).
-    pub(super) fn target_mode_down(is_down: impl Fn(NumberedInput) -> bool) -> bool {
-        PAUSING_INPUTS.into_iter().any(is_down)
-    }
-
     /// `GameModeExplore::Update` (0x00712F90, which combat's update runs too): after the interaction markers and before the
-    /// drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at 0x00713135, byPlayer 0) every frame an input of
-    /// [`PAUSING_INPUTS`] is down. It only pauses (a held key does not toggle) and the world's training-mode refusal is of an unpause.
+    /// drag select and the steering, `CClientExoApp::SetPaused(1, 0)` (the call at 0x00713135, byPlayer 0) every frame one
+    /// of the pausing inputs is down (`paragon_core::input::target_mode_down`). It only pauses (a held key does not toggle)
+    /// and the world's training-mode refusal is of an unpause.
     pub(super) fn update(
         inputs: Res<Inputs>,
         mut time: ResMut<Time<Virtual>>,
         mut world: ResMut<crate::scripting::ScriptWorld>,
     ) {
         if world.0.interface.game_mode.is_explore_or_combat()
-            && target_mode_down(|input| inputs.is_down(input))
+            && paragon_core::input::target_mode_down(|input| inputs.is_down(input))
             && world.0.set_paused(true)
         {
             time.pause();
@@ -157,19 +149,5 @@ fn user_pause(
             }
             info!("user pause: {}", time.is_paused());
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::game_mode_explore::target_mode_down;
-    use super::*;
-
-    /// `GameModeExplore::Update` (0x00712F90, 0x0071310C and 0x00713129): input 0x3D or input 0x46 down pauses; neither does not.
-    #[test]
-    fn explore_update_pauses_while_either_target_mode_input_is_down() {
-        assert!(target_mode_down(|i| i == NumberedInput::RadialTargetMode));
-        assert!(target_mode_down(|i| i == NumberedInput::LinearAnalogTargetMode));
-        assert!(!target_mode_down(|i| i == NumberedInput::MoveCharacterForward));
     }
 }

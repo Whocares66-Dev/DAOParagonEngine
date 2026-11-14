@@ -242,8 +242,10 @@ pub use interface::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
 pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
 // calls them.
-pub use commands::{direction, facing_of_direction};
 pub use effects::{EFFECT_TYPE_AOE, held_pictures, visual_of};
+// A saved game's rules over plain records (#392): the app copies the shim's records into them and back.
+pub use combat::tactics::SAVED_NO_OBJECT;
+pub use commands::saved::{DataArrays, LiveSubactions, SavedCommand};
 pub use interface::explore_actions::{
     ActionHost, CURSOR_ATTACK, CURSOR_CHEST, CURSOR_CONVERSE, CURSOR_EXAMINE, CURSOR_INVALID, CURSOR_STANDARD,
     KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
@@ -256,6 +258,7 @@ pub use interface::quickbar::{
     QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, rebuild_movie_quick_slots, set_quickslot,
     update_quickbar_usable, update_quickbars,
 };
+pub use interface::quickbar::{SavedQuickslot, load_quickbars, save_quickbars};
 pub use interface::sound::{
     SoundRequest, gui_fs_command_play_gui_sound, gui_fs_command_play_sound, gui_fs_command_stop_gui_sound,
 };
@@ -284,6 +287,7 @@ pub use items::loot::{
     fill_body_bag, lootable_body_bag,
 };
 pub use items::saved::{Holding, SavedItem, position_to_location, restore_item, tag_of};
+pub use items::saved::{saved_property_vfx, saved_subitems};
 pub use items::{
     GuiItemMove, ItemData, ItemProps, ItemTemplate, NO_ON_HIT_PROPERTY, PropertyVfx, SLOT_MAIN, SLOT_OFFHAND,
     TemplateItem, TemplateItems, destroy_item, drop_item_gui, equip_item, equip_item_gui, equip_sound_row,
@@ -316,6 +320,7 @@ pub use party::{
     set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at, tick_scene, update_ai_level,
     update_all_ai_levels, updated as ai_updated,
 };
+pub use party::{adopt_party, travelling};
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
     take_items_alert, take_level_up_notices, take_post_campaign_save,
@@ -336,7 +341,9 @@ pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::NO_MODEL;
 pub use world::area as area_rules;
 pub use world::area_index;
+pub use world::properties::saved_own_properties;
 pub use world::{Pictures, set_object_active};
+pub use world::{SavedVar, set_gender};
 // The game modes' enter, leave and load rules (GameModes triage, second pass): the app's mode hosts call them.
 pub use interface::mode_effects;
 

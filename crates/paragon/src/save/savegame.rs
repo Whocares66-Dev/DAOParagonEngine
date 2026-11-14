@@ -157,13 +157,11 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
     Ok(Arc::new(save))
 }
 
-/// A facing in degrees about z from a saved quaternion (x, y, z, w).
-pub fn facing_of(q: [f32; 4]) -> f32 {
-    Quat::from_xyzw(q[0], q[1], q[2], q[3])
-        .normalize()
-        .to_euler(EulerRot::ZYX)
-        .0
-        .to_degrees()
+/// The hero's turn in the scene from its saved quaternion: about z by the angle the loaded creature faces
+/// (`paragon_core::Object::loaded_facing`, degrees), made radians for Bevy's rotation.
+pub fn hero_turn(q: [f32; 4]) -> Quat {
+    let facing = paragon_core::Object::loaded_facing(paragon_core::math::Quat::from_array(q));
+    Quat::from_rotation_z(paragon_core::math::angle::degrees_to_radians(facing))
 }
 
 fn turn_of(q: [f32; 4]) -> Quat {
@@ -172,37 +170,21 @@ fn turn_of(q: [f32; 4]) -> Quat {
 
 fn locals_of(vars: &[Var]) -> Locals {
     let mut l = Locals::default();
-    for v in vars {
-        match &v.value {
-            VarValue::Int(i) => _ = l.ints.insert(v.name.clone(), *i),
-            VarValue::Float(f) => _ = l.floats.insert(v.name.clone(), *f),
-            VarValue::Text(t) => _ = l.strings.insert(v.name.clone(), t.clone()),
-            VarValue::Object(o) => _ = l.objects.insert(v.name.clone(), *o),
-            VarValue::Resource(r) => _ = l.resources.insert(v.name.clone(), r.clone()),
-        }
-        // The loaders (0x00705E90, 0x007053D0) store each variable as a setter does: the changed byte set, so the next
-        // save writes it again (`Vars::insert`).
-    }
+    set_vars(&mut l, vars);
     l
 }
 
-/// Variables set over an object's (the template's, the area's): the save's win.
+/// Variables set over an object's (the template's, the area's): the save's win (`Locals::read_from_save`).
 pub(crate) fn set_vars(over: &mut Locals, vars: &[Var]) {
-    let saved = locals_of(vars);
-    for (k, v) in &saved.ints {
-        over.ints.insert(k.clone(), *v);
-    }
-    for (k, v) in &saved.floats {
-        over.floats.insert(k.clone(), *v);
-    }
-    for (k, v) in &saved.strings {
-        over.strings.insert(k.clone(), v.clone());
-    }
-    for (k, v) in &saved.objects {
-        over.objects.insert(k.clone(), *v);
-    }
-    for (k, v) in &saved.resources {
-        over.resources.insert(k.clone(), v.clone());
+    for v in vars {
+        let value = match &v.value {
+            VarValue::Int(i) => paragon_core::SavedVar::Int(*i),
+            VarValue::Float(f) => paragon_core::SavedVar::Float(*f),
+            VarValue::Text(t) => paragon_core::SavedVar::Text(t.clone()),
+            VarValue::Object(o) => paragon_core::SavedVar::Object(*o),
+            VarValue::Resource(r) => paragon_core::SavedVar::Resource(r.clone()),
+        };
+        over.read_from_save(&v.name, value);
     }
 }
 
@@ -255,8 +237,7 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
         visual_stopped: false,
         // A saved duration is already fitted (+0x2C as the game kept it).
         visual_fitted: true,
-        ends: (e.duration_type == paragon_core::DURATION_TEMPORARY)
-            .then(|| now + f64::from((e.duration - e.time_index).max(0.0))),
+        ends: EffectData::loaded_ends(e.duration_type, e.duration, e.time_index, now),
     }
 }
 
@@ -297,61 +278,31 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_core::SavedItem {
     }
 }
 
-/// A party member's quick bars as the stats' load puts them (0x0062C3D0, read for #196): each of the five lists
-/// (SavegameQuickslots, SavegameQuickslots1 to 4) is its bar, each slot keyed by its SavegameQuickslotNumber (the writer
-/// 0x0062B1E0 always writes it; the load takes the list index where it is absent, which core's reader gives as 0) and kept the
-/// first where two share a key (the map's insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used
-/// from an item names the item by tag and template: the slot keeps them as its copies, and its item is the one of that tag
-/// in the backpack (the GUI ability record found by tag, 0x0062A300), or none where it is gone, the slot kept and greyed
-/// (CanUseAbility's 244342; DAOLib dev/GUI.md, "The quickbar: ... a slot's item"). A creature saved without the party's
-/// data (no CPS1) has none.
+/// A party member's quick bars as the stats' load puts them (`paragon_core::load_quickbars`, 0x0062C3D0). A creature saved
+/// without the party's data (no CPS1) has none.
 pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
     if !c.has_quickbar {
         return;
     }
-    let mut bar = paragon_core::Quickbar::default();
-    // A slot without a number is keyed by its index in its bar's list (0x0062C3D0; DAOLib #248, dev/GUI.md:1714).
-    let mut index = [0; paragon_core::QUICKBARS as usize];
-    for q in &c.quickslots {
-        if !(0..paragon_core::QUICKBARS).contains(&q.bar) {
-            continue;
-        }
-        let place = &mut index[q.bar as usize];
-        let at = *place;
-        // The index advances for every element, an ability-less one too (0x0062C3D0: `index` is the loop's counter).
-        *place += 1;
-        // An element whose ability (0x3fb7) is 0 makes no entry (0x0062C486: `if (iVar4 != 0)`).
-        if q.ability == 0 {
-            continue;
-        }
-        let key = (q.bar, q.number.unwrap_or(at));
-        if bar.slots.contains_key(&key) {
-            continue;
-        }
-        let mut slot = paragon_core::QuickSlot::ability(q.ability);
-        // The tag (0x3fb8) is always assigned and the template (0x3fbf) always set lowercased, whether or not the tag is
-        // empty (0x0062C3D0, CResRef::SetFromWideCString at 0x0062C486 on).
-        slot.tag = q.item_tag.clone();
-        slot.template = q.template.to_ascii_lowercase();
-        if !q.item_tag.is_empty() {
-            let found = world
-                .backpack(id)
-                .iter()
-                .copied()
-                .find(|&i| world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(&q.item_tag)));
-            slot.item = found.unwrap_or(paragon_core::OBJECT_INVALID);
-        }
-        bar.slots.insert(key, slot);
-    }
-    // SavegameCurentQbar is taken where below 5 (a signed test, as SetQuickslotBar's).
-    if c.current_quickbar < paragon_core::QUICKBARS {
-        bar.current = c.current_quickbar;
-    }
-    bar.locked = c.quickbar_locked;
-    world.interface.quickbars.insert(id, bar);
-    // The party data's auto level-up (16329, read as a signed byte by `LoadQuickbars` 0x0062C3D0 and set on +0x30): 0, 1
-    // or 2 (forced), what GetAutoLevelUp answers and the level-up screen reads.
-    world.interface.auto_level_up.insert(id, c.auto_level_up);
+    let slots: Vec<_> = c
+        .quickslots
+        .iter()
+        .map(|q| paragon_core::SavedQuickslot {
+            ability: q.ability,
+            item_tag: q.item_tag.clone(),
+            template: q.template.clone(),
+            number: q.number,
+            bar: q.bar,
+        })
+        .collect();
+    paragon_core::load_quickbars(
+        world,
+        id,
+        &slots,
+        c.current_quickbar,
+        c.quickbar_locked,
+        c.auto_level_up,
+    );
 }
 
 /// A creature's saved state put on its object in the script world: where it is, its states, its
@@ -493,7 +444,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.creature.items_scaled = c.items_scaled;
         // `CAppearance::SetGender` (0x0074A890 calls it at 0x0074A99A): 1 to 3 are kept, any other gender is 1.
         if let Some(gender) = c.appearance.gender {
-            o.state.insert("gender", set_gender(gender)); // CALL 0x0074A99A
+            o.state.insert("gender", paragon_core::set_gender(gender)); // CALL 0x0074A99A
         }
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
@@ -1246,23 +1197,6 @@ const RACES_TABLE: i32 = 5;
 /// The appearance's +0x54, the races table's index `LoadFromStruct` reads (0x0074A8FC): the value the constructor gives it (0x0074A440).
 const APPEARANCE_RACE_INDEX: i32 = 0;
 
-/// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).
-const GENDER_BASE: u8 = 1;
-/// The highest the byte less [`GENDER_BASE`] may be for the gender to be kept (`CMP DL, 2; JA`, 0x00747B59).
-const GENDER_SPAN: u8 = 2;
-/// The gender any other byte becomes (`MOV byte ptr [ECX + 0x50], 1`, 0x00747B64).
-const GENDER_DEFAULT: i32 = 1;
-
-/// `CAppearance::SetGender` (0x00747B50): the byte kept where it is 1 to 3, else 1.
-fn set_gender(gender: i32) -> i32 {
-    let byte = gender as u8;
-    if byte.wrapping_sub(GENDER_BASE) <= GENDER_SPAN {
-        i32::from(byte)
-    } else {
-        GENDER_DEFAULT
-    }
-}
-
 /// The engine's script event, the id `SignalEvent` and `DelayEvent` queue a script's event with (type 10: `SignalEvent`
 /// 0x00657E40 passes it to `AddEventDeltaTime`) and a save keeps it as (`CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR
 /// for it alone, EBAS for every other): the type `CCObject::EventHandler` (0x00698A50) runs a script for (its compare with 0xA).
@@ -1645,18 +1579,6 @@ fn overlay_audio_trigger(t: &mut crate::world::area::Trigger, s: &SavedTrigger) 
     }
 }
 
-/// The party and the hero in the area entered: the hero's and each member's area, so that the
-/// members are drawn where the save had them (draw_made draws what the script world has in the
-/// area shown).
-pub fn adopt_party(world: &mut World, area: u32) {
-    let hero = world.hero();
-    let members: Vec<u32> = paragon_core::party_pool(world).into_iter().chain([hero]).collect();
-    for m in members {
-        paragon_core::add_to_object_lists(world, m, area); // CALL 0x00682420 at 0x00682483
-    }
-    paragon_core::update_all_ai_levels(world);
-}
-
 /// A saved game loaded into the running game (the remote control's `paragon/load`): what is shown is
 /// let go, the script world made again from the save, and its area built as the first was (its level,
 /// walk grid, objects and the hero), as an area transition builds one.
@@ -1734,7 +1656,7 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
         held: false,
     });
     let h = &save.hero;
-    let turn = Quat::from_rotation_z(facing_of(h.orientation).to_radians());
+    let turn = hero_turn(h.orientation);
     let grade = area
         .area_id
         .and_then(|id| crate::render::grade::of_area(&install, id).ok());
@@ -1952,7 +1874,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
             let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
             tree.write(saved);
             // Let go: everything the area holds that is not the party's.
-            let travelling = crate::save::capture::travelling(w);
+            let travelling = paragon_core::travelling(w);
             let mut gone: Vec<u32> = w
                 .ids()
                 .into_iter()

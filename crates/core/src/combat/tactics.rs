@@ -99,6 +99,24 @@ pub fn refresh_tactic_items(world: &mut World, o: u32) -> bool {
     true
 }
 
+/// SavegameTacticEntryTargetObjectID and ConditionObjectID where the row names no object: 0. The row's constructor
+/// (0x007AD310) zeroes both and only the GUI sets them (DAOLib dev/PARTY.md), and the rows of the original's saves hold 0.
+pub const SAVED_NO_OBJECT: u32 = 0;
+
+impl Tactic {
+    /// The object a saved row names (`PartyTacticEntry::ReadFromSave` 0x007ADD20 reads the target's and the condition's
+    /// ids): none for [`SAVED_NO_OBJECT`], and for 0xFFFFFFFF, the read's default where the field is absent and what an
+    /// earlier Paragon wrote.
+    pub fn object_from_saved(id: u32) -> Option<u32> {
+        (id != SAVED_NO_OBJECT && id != u32::MAX).then_some(id)
+    }
+
+    /// The id a save keeps for a row's object: [`SAVED_NO_OBJECT`] for none.
+    pub fn saved_object(object: Option<u32>) -> u32 {
+        object.unwrap_or(SAVED_NO_OBJECT)
+    }
+}
+
 /// A creature's tactics as the exe's `PartyTactics` keeps them and a save writes them (PTT1; DAOLib dev/PARTY.md,
 /// "Tactics: the engine's share"): `restore_tactics` puts them back, `tactics_of` reads them.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -720,5 +738,20 @@ mod tests {
         assert_eq!(tactics_of(&w, c).unwrap(), before);
         assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
         assert_eq!(w.interface.alert_requests.len(), alerts);
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+
+    /// A row with no object is saved with 0, as the original's rows are; 0xFFFFFFFF reads as none too.
+    #[test]
+    fn a_saved_rows_object_is_none_for_0_and_for_minus_1() {
+        assert_eq!(Tactic::object_from_saved(SAVED_NO_OBJECT), None);
+        assert_eq!(Tactic::object_from_saved(u32::MAX), None);
+        assert_eq!(Tactic::object_from_saved(12), Some(12));
+        assert_eq!(Tactic::saved_object(None), 0);
+        assert_eq!(Tactic::saved_object(Some(12)), 12);
     }
 }

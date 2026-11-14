@@ -6706,7 +6706,7 @@ pub fn spawn_area(
     // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
     paragon_core::area_rules::enter_area(&mut world.0, area_object);
     if module_loaded.from_save {
-        crate::save::savegame::adopt_party(&mut world.0, area_object);
+        paragon_core::adopt_party(&mut world.0, area_object);
         // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
         // (savegame::end_loading).
         world.0.begin_loading(2);

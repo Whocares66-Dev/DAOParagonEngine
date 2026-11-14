@@ -513,6 +513,106 @@ impl Functions<'_> {
     }
 }
 
+/// A slot as a save's quick bar lists hold it: its ability, its item's tag and template (empty for an ability not an
+/// item's), its slot number (none for a slot saved without one, DAOLib #248) and its bar (0 to 4: the list it is in,
+/// SavegameQuickslots and SavegameQuickslots1 to 4).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedQuickslot {
+    pub ability: i32,
+    pub item_tag: String,
+    pub template: String,
+    pub number: Option<i32>,
+    pub bar: i32,
+}
+
+/// A party member's quick bars as the stats' load puts them (`CreatureAbilities::LoadQuickbars` 0x0062C3D0, read for
+/// #196): each of the five lists is its bar, each slot keyed by its SavegameQuickslotNumber (the writer 0x0062B1E0 always
+/// writes it; the load takes the list index where it is absent) and kept the first where two share a key (the map's
+/// insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used from an item names the item by tag
+/// and template: the slot keeps them as its copies, and its item is the one of that tag in the backpack (the GUI ability
+/// record found by tag, 0x0062A300), or none where it is gone, the slot kept and greyed (CanUseAbility's 244342; DAOLib
+/// dev/GUI.md, "The quickbar: ... a slot's item"). The party data's auto level-up (16329) is read by the same load.
+pub fn load_quickbars(
+    world: &mut crate::world::World,
+    id: u32,
+    slots: &[SavedQuickslot],
+    current: i32,
+    locked: bool,
+    auto_level_up: i32,
+) {
+    let mut bar = Quickbar::default();
+    // A slot without a number is keyed by its index in its bar's list (0x0062C3D0; DAOLib #248, dev/GUI.md:1714).
+    let mut index = [0; QUICKBARS as usize];
+    for q in slots {
+        if !(0..QUICKBARS).contains(&q.bar) {
+            continue;
+        }
+        let place = &mut index[q.bar as usize];
+        let at = *place;
+        // The index advances for every element, an ability-less one too (0x0062C3D0: `index` is the loop's counter).
+        *place += 1;
+        // An element whose ability (0x3fb7) is 0 makes no entry (0x0062C486: `if (iVar4 != 0)`).
+        if q.ability == 0 {
+            continue;
+        }
+        let key = (q.bar, q.number.unwrap_or(at));
+        if bar.slots.contains_key(&key) {
+            continue;
+        }
+        let mut slot = QuickSlot::ability(q.ability);
+        // The tag (0x3fb8) is always assigned and the template (0x3fbf) always set lowercased, whether or not the tag is
+        // empty (0x0062C3D0, CResRef::SetFromWideCString at 0x0062C486 on).
+        slot.tag = q.item_tag.clone();
+        slot.template = q.template.to_ascii_lowercase();
+        if !q.item_tag.is_empty() {
+            let found = world
+                .backpack(id)
+                .iter()
+                .copied()
+                .find(|&i| world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(&q.item_tag)));
+            slot.item = found.unwrap_or(OBJECT_INVALID);
+        }
+        bar.slots.insert(key, slot);
+    }
+    // SavegameCurentQbar is taken where below 5 (a signed test, as SetQuickslotBar's).
+    if current < QUICKBARS {
+        bar.current = current;
+    }
+    bar.locked = locked;
+    world.interface.quickbars.insert(id, bar);
+    // The party data's auto level-up (16329, read as a signed byte by `LoadQuickbars` 0x0062C3D0 and set on +0x30): 0, 1
+    // or 2 (forced), what GetAutoLevelUp answers and the level-up screen reads.
+    world.interface.auto_level_up.insert(id, auto_level_up);
+}
+
+/// A creature's quick bars as the writer 0x0062B1E0 puts them: per bar its list (SavegameQuickslots, then 1 to 4), each
+/// slot its ability, its item's tag and template (an item used from: the slot's copies, kept when the item is gone; DAOLib
+/// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written), in slot order.
+/// None for a creature without party data.
+pub fn save_quickbars(world: &crate::world::World, id: u32) -> Vec<SavedQuickslot> {
+    let Some(bars) = world.interface.quickbars.get(&id) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<_> = bars.slots.iter().collect();
+    slots.sort_unstable_by_key(|(key, _)| **key);
+    slots
+        .into_iter()
+        .map(|(&(bar, number), s)| {
+            // The copies, rewritten from the item while it exists (0x0062D760).
+            let live = s.is_item().then(|| world.get(s.item)).flatten();
+            SavedQuickslot {
+                ability: s.ability,
+                item_tag: live.map_or_else(|| s.tag.clone(), |i| i.tag.clone()),
+                template: live.map_or_else(|| s.template.clone(), |i| i.resref.clone()),
+                // The key (node+0xC) of every slot, a slot loaded without a number too, which the load keyed by its index
+                // in its list (0x0062B1E0 at 0x0062B36C writes it whenever the struct has the field, as it does).
+                number: Some(number),
+                bar,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -920,5 +1020,86 @@ mod tests {
             Some(SPELL + 20),
             "the smallest key above from: from itself"
         );
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+    use crate::world::World;
+
+    /// An element with ability 0 makes no entry but its index counts (0x0062C486), and a slot's template is kept
+    /// lowercased with its tag, the tag empty or not.
+    #[test]
+    fn a_quick_slot_of_ability_0_is_skipped_and_the_template_lowercased() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let slot = |ability, template: &str| SavedQuickslot {
+            ability,
+            number: None,
+            bar: 1,
+            template: template.into(),
+            ..Default::default()
+        };
+        load_quickbars(&mut world, hero, &[slot(0, ""), slot(6, "GEN_IM_Pot")], 0, false, 0);
+        let bar = &world.interface.quickbars[&hero];
+        assert_eq!(bar.slots.len(), 1);
+        assert_eq!(
+            bar.slots[&(1, 1)].template,
+            "gen_im_pot",
+            "keyed by its index, the skipped one's counted"
+        );
+    }
+
+    /// A slot saved without a number (DAOLib #248) is keyed by its index in its bar's list, as the load 0x0062C3D0 keys
+    /// it, the first of two equal keys kept; it is written back with the number it was keyed by, and a slot made after
+    /// has its number.
+    #[test]
+    fn a_quick_slot_without_a_number_takes_its_place_in_the_list() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let slot = |number, ability| SavedQuickslot {
+            ability,
+            number,
+            bar: 2,
+            ..Default::default()
+        };
+        let saved = [slot(None, 5), slot(Some(0), 6), slot(None, 7), slot(Some(9), 8)];
+        load_quickbars(&mut world, hero, &saved, 2, false, 0);
+        let bar = &world.interface.quickbars[&hero];
+        let of = |n| bar.slots.get(&(2, n)).map(|s| s.ability);
+        assert_eq!(of(0), Some(5), "the first of a key is kept");
+        assert_eq!(of(2), Some(7), "its index in the list, numbered or not");
+        assert_eq!(of(9), Some(8));
+        assert_eq!(bar.slots.len(), 3);
+        world
+            .interface
+            .quickbars
+            .get_mut(&hero)
+            .unwrap()
+            .slots
+            .insert((2, 4), QuickSlot::ability(10));
+        let written: Vec<_> = save_quickbars(&world, hero)
+            .into_iter()
+            .map(|q| (q.ability, q.number))
+            .collect();
+        assert_eq!(written, [(5, Some(0)), (7, Some(2)), (10, Some(4)), (8, Some(9))]);
+    }
+
+    /// `CCCreatureStats::SaveToStruct` writes the quickbars only for a creature with party data (+0x1B4 tested at
+    /// 0x0071BCC7 before SaveQuickbars 0x0062B1E0): a creature that has none writes no slot.
+    #[test]
+    fn a_creature_without_party_data_writes_no_quickbar() {
+        let mut world = World::default();
+        let module = world.module();
+        let c = world.add(
+            crate::world::ObjectType::Creature,
+            "c",
+            "c",
+            module,
+            crate::math::Vec3::ZERO,
+        );
+        assert!(!world.interface.quickbars.contains_key(&c));
+        assert!(save_quickbars(&world, c).is_empty());
     }
 }

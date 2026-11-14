@@ -13,6 +13,7 @@ pub(crate) mod animation;
 pub(crate) mod functions;
 pub mod interact;
 pub(crate) mod queue;
+pub mod saved;
 
 #[cfg(test)]
 mod tests;
@@ -308,20 +309,3 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
 /// script.ldf's `COMMAND_LOOPING` and `COMMAND_FAILED_INVALID_DATA`.
 pub const LOOPING: i32 = 2;
 pub const INVALID_DATA: i32 = -3;
-
-/// A SCRIPT facing in degrees as an orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y. A location's
-/// facing here is the engine angle, so it goes through `crate::mirror_facing` on the way.
-pub fn direction(facing: f32) -> Vec3 {
-    let a = facing.to_radians();
-    Vec3::new(-a.sin(), -a.cos(), 0.0)
-}
-
-/// The facing of an orientation vector: atan2(-x, -y) in degrees, a zero vector as (1, 0, 0).
-pub fn facing_of_direction(v: Vec3) -> f32 {
-    let (x, y) = if v.x * v.x + v.y * v.y <= crate::math::NO_DIRECTION_SQUARED {
-        (1.0, 0.0)
-    } else {
-        (v.x, v.y)
-    };
-    (-x).atan2(-y).to_degrees()
-}

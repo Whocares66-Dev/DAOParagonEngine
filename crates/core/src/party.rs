@@ -338,6 +338,26 @@ pub fn pool(world: &World) -> Vec<u32> {
     with_states(world, &[ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE])
 }
 
+/// The objects that go with the party from area to area: the pool (party+0x244) and the hero, which is what
+/// `GameModeLoading::RemovePartyFromArea` 0x006C8720 takes out of the old area and `PlaceParty` 0x006C73C0 places. A
+/// non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so it
+/// stays in its area and is saved with that area's creatures (`CCCreature::SaveToStruct` 0x006B2470 writes its non-party
+/// byte 0x3F97, `IsNonPartyFollower` 0x00631870).
+pub fn travelling(world: &World) -> Vec<u32> {
+    let mut all = pool(world);
+    all.push(world.hero());
+    all
+}
+
+/// The party and the hero in the area entered: the hero's and each member's area becomes it (each added to the area's
+/// object lists, the call at 0x00682483 of 0x00682420), and the AI levels are worked out again.
+pub fn adopt_party(world: &mut World, area: u32) {
+    for m in travelling(world) {
+        crate::world::add_to_object_lists(world, m, area); // CALL 0x00682420 at 0x00682483
+    }
+    update_all_ai_levels(world);
+}
+
 fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
     let hero = world.hero();
     // Only a creature has a follower state (`SetFollowerState` takes a creature), and the pass over the objects is made by each

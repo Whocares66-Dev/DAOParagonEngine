@@ -21,7 +21,7 @@ use daolib_sys::save::{
     SavedEvent, SavedItem, SavedMusic, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedSound,
     SavedStore, SavedSubaction, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
 };
-use paragon_core::{EffectData, LocalKind, Locals, Object, ObjectType, World};
+use paragon_core::{EffectData, Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
@@ -45,64 +45,29 @@ pub fn save_file(name: &str) -> PathBuf {
     saves_dir().join(format!("{clean}.json"))
 }
 
-/// The corpse decay's total time to keep (field 16499): kept where the save it came from had one or a script
-/// (command 702) has changed the default, else none.
+/// The corpse decay's total time to keep (field 16499, `Decays::saved_total`): kept where the save it came from had one.
 fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
-    let total = world.decay.total_ms as i32;
-    base.and_then(|b| b.campaign.creature_time_before_decay)
-        .map(|_| total)
-        .or((total != 60_000).then_some(total))
+    let had = base.is_some_and(|b| b.campaign.creature_time_before_decay.is_some());
+    world.decay.saved_total(had)
 }
 
-/// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them, for every object (creature, placeable,
-/// item, area, module): only a record whose changed byte (+0x10) is set (`Locals::changed`), and only the five types
-/// `GetSaveLabelForType` (0x007024A0) and `WriteValueField` (0x00702BC0) handle: int 1, float 2, string 3, object 4,
-/// resource 12. A player or item-property variable is not written. Called as the exe does: `CCObject::SaveToStruct` for an
-/// object (0x006980E8), `CCArea::WriteToSave` for an area (0x00683D6A), `CCModule::WriteToSave` for the module (0x005FEF26).
+/// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them (`Locals::write_to_save`). Called
+/// as the exe does: `CCObject::SaveToStruct` for an object (0x006980E8), `CCArea::WriteToSave` for an area (0x00683D6A),
+/// `CCModule::WriteToSave` for the module (0x005FEF26).
 fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
-    let mut out = Vec::new();
-    for (name, v) in &l.ints {
-        if l.is_changed(LocalKind::Int, name) {
-            out.push(Var {
-                name: name.clone(),
-                value: VarValue::Int(*v),
-            });
-        }
-    }
-    for (name, v) in &l.floats {
-        if l.is_changed(LocalKind::Float, name) {
-            out.push(Var {
-                name: name.clone(),
-                value: VarValue::Float(*v),
-            });
-        }
-    }
-    for (name, v) in &l.strings {
-        if l.is_changed(LocalKind::Text, name) {
-            out.push(Var {
-                name: name.clone(),
-                value: VarValue::Text(v.clone()),
-            });
-        }
-    }
-    for (name, v) in &l.objects {
-        if l.is_changed(LocalKind::Object, name) {
-            out.push(Var {
-                name: name.clone(),
-                value: VarValue::Object(*v),
-            });
-        }
-    }
-    for (name, v) in &l.resources {
-        if l.is_changed(LocalKind::Resource, name) {
-            out.push(Var {
-                name: name.clone(),
-                value: VarValue::Resource(v.clone()),
-            });
-        }
-    }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out
+    l.write_to_save()
+        .into_iter()
+        .map(|(name, value)| Var {
+            name,
+            value: match value {
+                paragon_core::SavedVar::Int(i) => VarValue::Int(i),
+                paragon_core::SavedVar::Float(f) => VarValue::Float(f),
+                paragon_core::SavedVar::Text(t) => VarValue::Text(t),
+                paragon_core::SavedVar::Object(o) => VarValue::Object(o),
+                paragon_core::SavedVar::Resource(r) => VarValue::Resource(r),
+            },
+        })
+        .collect()
 }
 
 fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
@@ -114,9 +79,7 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
             kind: e.kind,
             duration_type: e.duration_type,
             duration: e.duration,
-            time_index: e
-                .ends
-                .map_or(0.0, |end| (f64::from(e.duration) - (end - now)).max(0.0) as f32),
+            time_index: e.saved_time_index(now),
             animation: e.animation,
             // `CGameEffect::GetAnimationPriority` (0x00A65380), written at 0x00A6555D to 0x40EC.
             priority: paragon_core::animation_priority(e), // the call at 0x00A6555D
@@ -183,16 +146,8 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         properties: i.props.properties.clone(),
         powers: i.props.powers.clone(),
         property_effects: i.props.property_effects.clone(),
-        // ItemSubitemsResRefs from the rune slots (the writer 0x00754020: none where every slot is empty, else each slot's
-        // rune's template, empty for an empty one or a rune gone).
-        subitems: if i.runes.iter().all(|r| *r == paragon_core::OBJECT_INVALID) {
-            Vec::new()
-        } else {
-            i.runes
-                .iter()
-                .map(|r| world.get(*r).map_or(String::new(), |o| o.resref.clone()))
-                .collect()
-        },
+        // ItemSubitemsResRefs from the rune slots (the writer 0x00754020).
+        subitems: paragon_core::saved_subitems(world, &i.runes),
         crafting_recipe: i.props.crafting_recipe,
         droppable: i.droppable,
         damaged: i.damaged,
@@ -208,11 +163,7 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         effects: effects_of(&o.effects, world.now),
         // ItemPropertyVFXID (1018), one per property, and the property shown (16233, 16234): the writer 0x00754020 writes
         // them for every item.
-        property_vfx: {
-            let mut ids = i.property_vfx.effects.clone();
-            ids.resize(i.props.properties.len(), -1);
-            ids
-        },
+        property_vfx: paragon_core::saved_property_vfx(&i.property_vfx.effects, i.props.properties.len()),
         current_vfx: Some(i.property_vfx.current),
         current_vfx_power: Some(i.property_vfx.power),
         // The byte at +0x46C (SetItemHeraldry's low byte) as field 16237 (0x3F6D, 0x007545A4).
@@ -240,14 +191,7 @@ fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
 }
 
 fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
-    let mut properties: Vec<i32> = o
-        .properties
-        .keys()
-        .map(|(p, _)| *p)
-        .filter(|p| paragon_core::is_own_property(*p))
-        .collect();
-    properties.sort_unstable();
-    properties.dedup();
+    let properties = paragon_core::saved_own_properties(o);
     // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them: its passives taken off for its weapon
     // condition and put on for none.
     let o = &paragon_core::save_to_struct(world, o);
@@ -269,30 +213,16 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
         .collect()
 }
 
-/// A creature's quick bars as the writer 0x0062B1E0 puts them: per bar its list (SavegameQuickslots, then 1 to 4), each slot its
-/// ability, its item's tag and template (an item used from: the slot's copies, kept when the item is gone; DAOLib
-/// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written but for a slot
-/// loaded without one, DAOLib #248), in slot order.
+/// A creature's quick bars as the writer 0x0062B1E0 puts them (`paragon_core::save_quickbars`).
 pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
-    let Some(bars) = world.interface.quickbars.get(&id) else {
-        return Vec::new();
-    };
-    let mut slots: Vec<_> = bars.slots.iter().collect();
-    slots.sort_unstable_by_key(|(key, _)| **key);
-    slots
+    paragon_core::save_quickbars(world, id)
         .into_iter()
-        .map(|(&(bar, number), s)| {
-            // The copies, rewritten from the item while it exists (0x0062D760).
-            let live = s.is_item().then(|| world.get(s.item)).flatten();
-            Quickslot {
-                ability: s.ability,
-                item_tag: live.map_or_else(|| s.tag.clone(), |i| i.tag.clone()),
-                template: live.map_or_else(|| s.template.clone(), |i| i.resref.clone()),
-                // The key (node+0xC) of every slot, a slot loaded without a number too, which the load keyed by its index
-                // in its list (0x0062B1E0 at 0x0062B36C writes it whenever the struct has the field, as it does).
-                number: Some(number),
-                bar,
-            }
+        .map(|q| Quickslot {
+            ability: q.ability,
+            item_tag: q.item_tag,
+            template: q.template,
+            number: q.number,
+            bar: q.bar,
         })
         .collect()
 }
@@ -527,19 +457,6 @@ fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
     }
 }
 
-/// The objects that go with the party from area to area: the hero and the pool (party+0x244), which is what
-/// `GameModeLoading::RemovePartyFromArea` 0x006C8720 takes out of the old area and `PlaceParty` 0x006C73C0 places. A non-party
-/// follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member), so it stays in its area
-/// and is saved with that area's creatures (`CCCreature::SaveToStruct` 0x006B2470 writes its non-party byte 0x3F97 (`IsNonPartyFollower` 0x00631870)).
-pub(crate) fn travelling(world: &World) -> Vec<u32> {
-    let mut all = paragon_core::party_pool(world);
-    all.push(world.hero());
-    all
-}
-
-/// A trigger's struct label by its class (16112; DAOLib dev/SAVE_WRITER.md, "The trigger base").
-const TRIGGER_LABELS: [&str; 6] = ["TRGR", "TRAT", "TRTP", "TRAR", "TRAV", "TRAM"];
-
 /// The area object's saved struct: what the script world holds in it, and from `fixtures` what its load made that the script
 /// world does not hold (the triggers' classes and points). The struct holds every list of the area (`whole`), as the engine's
 /// writer 0x00683C80 writes it, when `fixtures` are this area's, the audio host's fields laid over by [`AudioNow`]; else the
@@ -551,7 +468,7 @@ pub(crate) fn area_of(
     live: Live<'_>,
 ) -> Option<SavedArea> {
     let a = world.get(area)?;
-    let travelling = travelling(world);
+    let travelling = paragon_core::travelling(world);
     let whole = fixtures.areas.contains(&area);
     let mut out = SavedArea {
         whole,
@@ -588,11 +505,7 @@ pub(crate) fn area_of(
                     current_command,
                     current_subactions,
                     id,
-                    kind: shape
-                        .and_then(|s| usize::try_from(s.trigger_type).ok())
-                        .and_then(|i| TRIGGER_LABELS.get(i))
-                        .unwrap_or(&TRIGGER_LABELS[0])
-                        .to_string(),
+                    kind: paragon_core::area_rules::trigger_save_label(shape.map(|s| s.trigger_type)).to_string(),
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
                     position: o.position.to_array(),
@@ -1694,39 +1607,6 @@ mod tests {
         assert_eq!(area.vars.len(), vars.len());
     }
 
-    /// In the exe the engine's own writes go through the same table setters as a script's, so an engine-set value (here the
-    /// ambient pattern `restore_ambient` files) has its changed byte set and is saved.
-    #[test]
-    fn an_engine_written_variable_is_saved() {
-        let mut world = World::default();
-        let c = world.add(ObjectType::Creature, "c", "c", 0, paragon_core::math::Vec3::ZERO);
-        assert!(paragon_core::conversation::restore_ambient(&mut world, c, 4));
-        let names: Vec<String> = script_variable_table_write_to_save(&world.get(c).unwrap().locals)
-            .into_iter()
-            .map(|v| v.name)
-            .collect();
-        assert_eq!(names, ["AMBIENT_ANIM_PATTERN", "AMBIENT_SYSTEM_STATE"]);
-    }
-
-    /// A variable a load stored has its changed byte set (0x00705E90, 0x007053D0), so the next save writes it again.
-    #[test]
-    fn a_loaded_variable_is_written_again() {
-        let mut l = Locals::default();
-        l.ints.declare("TEMPLATE".into(), 1);
-        crate::save::savegame::set_vars(
-            &mut l,
-            &[Var {
-                name: "LOADED".into(),
-                value: VarValue::Int(2),
-            }],
-        );
-        let names: Vec<String> = script_variable_table_write_to_save(&l)
-            .into_iter()
-            .map(|v| v.name)
-            .collect();
-        assert_eq!(names, ["LOADED"]);
-    }
-
     /// The abilities in the order given become the talent, spell and skill lists, each in its order; an item's ability and
     /// one with no row are in none.
     #[test]
@@ -1746,23 +1626,6 @@ mod tests {
         assert_eq!(c.talents, [300, 100, 200]);
         assert_eq!(c.spells, [1000, 2000]);
         assert_eq!(c.skills, [600]);
-    }
-
-    /// `CCCreatureStats::SaveToStruct` writes the quickbars only for a creature with party data (+0x1B4 tested at 0x0071BCC7
-    /// before SaveQuickbars 0x0062B1E0): a creature that has none writes no slot.
-    #[test]
-    fn a_creature_without_party_data_writes_no_quickbar() {
-        let mut world = World::default();
-        let module = world.module();
-        let c = world.add(
-            paragon_core::ObjectType::Creature,
-            "c",
-            "c",
-            module,
-            paragon_core::math::Vec3::ZERO,
-        );
-        assert!(!world.interface.quickbars.contains_key(&c));
-        assert!(quickslots_of(&world, c).is_empty());
     }
 
     /// A character's autosaves fill slots 1 to 4, then the oldest is taken (players.md "The slot and the gates"); another
@@ -1791,12 +1654,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The decay's total is kept where the save the game came from had one (`Decays::saved_total`'s `had`).
     #[test]
-    fn the_decay_total_is_kept_when_set() {
-        let mut world = World::default();
-        assert_eq!(decay_total(&world, None), None);
-        world.decay.total_ms = 90_000.0;
-        assert_eq!(decay_total(&world, None), Some(90_000));
+    fn the_decay_total_is_kept_where_the_base_save_had_one() {
+        let world = World::default();
         let mut base = Save::from_parts(
             Default::default(),
             Default::default(),
@@ -1806,7 +1667,7 @@ mod tests {
             0,
             0,
         );
-        world.decay.total_ms = 60_000.0;
+        assert_eq!(decay_total(&world, None), None);
         assert_eq!(decay_total(&world, Some(&base)), None);
         base.campaign.creature_time_before_decay = Some(60_000);
         assert_eq!(decay_total(&world, Some(&base)), Some(60_000));
@@ -1839,7 +1700,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         // The selection and the leader, as the host restores them (savegame.rs).
         let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
         let (selected, leader) = (known(save.party.selected), known(save.party.leader));
@@ -1903,7 +1764,7 @@ mod tests {
             paragon_core::math::Vec3::ZERO,
         );
         world.hero();
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         world.now = 10.0 + run;
         world
     }
@@ -1977,7 +1838,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let door = world.add(
             ObjectType::Placeable,
             "door",
@@ -2067,7 +1928,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area2);
+        paragon_core::adopt_party(&mut again, area2);
         crate::save::savecommand::restore_commands(
             &mut again,
             hero2,
@@ -2112,7 +1973,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let id = world.add(
             ObjectType::Creature,
             "alistair",
@@ -2140,7 +2001,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area2);
+        paragon_core::adopt_party(&mut again, area2);
         let id2 = again.add(
             ObjectType::Creature,
             "alistair",
@@ -2174,7 +2035,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let id = world.add(
             ObjectType::Creature,
             "sten",
@@ -2211,7 +2072,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let states = [("sten", 1), ("morrigan", 2), ("wynne", 7)];
         for (tag, state) in states {
             let id = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(1.0, 2.0, 0.0).core());
@@ -2245,7 +2106,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area2);
+        paragon_core::adopt_party(&mut again, area2);
         for m in &read.party.pool {
             let id = again.add(
                 ObjectType::Creature,
@@ -2329,7 +2190,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let store = world.add(
             ObjectType::Store,
             "store_tst",
@@ -2388,7 +2249,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area2);
+        paragon_core::adopt_party(&mut again, area2);
         let store2 = again.add(
             ObjectType::Store,
             "store_tst",
@@ -2426,7 +2287,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let aoe = world.add(ObjectType::AreaOfEffect, "", "", area, Vec3::new(4.0, 5.0, 0.5).core());
         let pad = world.add(
             ObjectType::Placeable,
@@ -2487,7 +2348,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area2);
+        paragon_core::adopt_party(&mut again, area2);
         let id = savegame::restore_aoe(&mut again, area2, &saved);
         assert_eq!(id, aoe);
         let o = again.get(id).unwrap();
@@ -2543,7 +2404,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let store = world.add(
             ObjectType::Store,
             "store_tst",
@@ -2589,7 +2450,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area2);
+        paragon_core::adopt_party(&mut again, area2);
         let store2 = again.add(
             ObjectType::Store,
             "store_tst",
@@ -2842,7 +2703,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let hero = world.hero();
         let (new, old) = pack(&mut world);
         world.get_mut(new).unwrap().item.as_mut().unwrap().newly_acquired = true;
@@ -2878,7 +2739,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area);
+        paragon_core::adopt_party(&mut again, area);
         let party = again.party();
         {
             let mut f = paragon_core::Functions::new(&mut again);
@@ -2922,7 +2783,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut world, area);
+        paragon_core::adopt_party(&mut world, area);
         let door = world.add(
             ObjectType::Placeable,
             "door",
@@ -2955,7 +2816,7 @@ mod tests {
             2,
             paragon_core::math::Vec3::ZERO,
         );
-        savegame::adopt_party(&mut again, area);
+        paragon_core::adopt_party(&mut again, area);
         savegame::restore_events(&mut again, &first);
         let kept = capture(&again, None, &tree, &Default::default(), &|_, _| None).expect("capture");
         assert!(

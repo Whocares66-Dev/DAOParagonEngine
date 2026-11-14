@@ -211,6 +211,19 @@ pub struct EffectData {
 }
 
 impl EffectData {
+    /// How far into its duration a save says the effect is (its TimeIndex): the duration less the time it has left on
+    /// the world's clock, never below 0; 0 for one with no end.
+    pub fn saved_time_index(&self, now: f64) -> f32 {
+        self.ends
+            .map_or(0.0, |end| (f64::from(self.duration) - (end - now)).max(0.0) as f32)
+    }
+
+    /// When an effect a save holds ends on the world's clock: a temporary one what is left of its duration from `now`
+    /// (the duration less its TimeIndex, never below 0); any other never.
+    pub fn loaded_ends(duration_type: i32, duration: f32, time_index: f32, now: f64) -> Option<f64> {
+        (duration_type == DURATION_TEMPORARY).then(|| now + f64::from((duration - time_index).max(0.0)))
+    }
+
     /// The visual effects table's row this effect shows while it is held, if any: its engine int 2
     /// (`EFFECT_INTEGER_VFX`), made a visual by 0x0079FC10 when above 0 on a valid effect (+0x48 clear): the row, scale
     /// and tint read by 0x0079F540, the visual made through the holder's slot 0x40, its handle kept at +0x74; otherwise

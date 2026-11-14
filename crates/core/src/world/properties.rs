@@ -208,6 +208,19 @@ pub fn is_own_property(property: i32) -> bool {
     property < HEROIC_FIRST
 }
 
+/// The ids of a creature's own properties as a save lists them (the list 0x3FDE): each it holds once, in order of id.
+pub fn saved_own_properties(o: &Object) -> Vec<i32> {
+    let mut properties: Vec<i32> = o
+        .properties
+        .keys()
+        .map(|(p, _)| *p)
+        .filter(|p| is_own_property(*p))
+        .collect();
+    properties.sort_unstable();
+    properties.dedup();
+    properties
+}
+
 /// A creature's heroic properties as a save writes them: the index (the id less 1000), base and modifier of each it holds, in
 /// index order.
 pub fn heroic_properties_saved(o: &Object) -> Vec<(i32, f32, f32)> {

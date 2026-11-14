@@ -5,7 +5,7 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
-use crate::world::{Locals, ObjectType};
+use crate::world::{Locals, ObjectType, World};
 
 /// `SlotItemLocation::PositionToLocation` (0x00797420): an equipment item's saved `Position` as its slot and weapon set. Each
 /// float is converted with the x87 rounding mode set to toward zero (`FNSTCW`, `OR 0xC00` at 0x00797432, then `FISTP` for x and,
@@ -251,6 +251,27 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     Some(id)
 }
 
+/// ItemSubitemsResRefs from an item's rune slots (the writer 0x00754020): none where every slot is empty, else each
+/// slot's rune's template, empty for an empty slot or a rune gone.
+pub fn saved_subitems(world: &World, runes: &[u32]) -> Vec<String> {
+    if runes.iter().all(|r| *r == OBJECT_INVALID) {
+        Vec::new()
+    } else {
+        runes
+            .iter()
+            .map(|r| world.get(*r).map_or(String::new(), |o| o.resref.clone()))
+            .collect()
+    }
+}
+
+/// ItemPropertyVFXID (1018) as the writer 0x00754020 writes it for every item: one id per property, -1 for a property
+/// that put no visual on.
+pub fn saved_property_vfx(effects: &[i32], properties: usize) -> Vec<i32> {
+    let mut ids = effects.to_vec();
+    ids.resize(properties, -1);
+    ids
+}
+
 /// A saved tag is "" where it equals the template's resref (the loader maps "" back to it).
 pub fn tag_of(tag: &str, template: &str) -> String {
     if tag.eq_ignore_ascii_case(template) {
@@ -268,5 +289,32 @@ mod tests {
     fn a_tag_equal_to_the_template_is_saved_empty() {
         assert_eq!(tag_of("GEN00FL_Alistair", "gen00fl_alistair"), "");
         assert_eq!(tag_of("alistair", "gen00fl_alistair"), "alistair");
+    }
+}
+
+#[cfg(test)]
+mod saved_list_tests {
+    use super::*;
+
+    /// One id per property: a list shorter than the properties is filled with -1, a longer one cut.
+    #[test]
+    fn the_property_visuals_are_one_per_property() {
+        assert_eq!(saved_property_vfx(&[7], 3), [7, -1, -1]);
+        assert_eq!(saved_property_vfx(&[7, 8, 9], 2), [7, 8]);
+        assert!(saved_property_vfx(&[], 0).is_empty());
+    }
+
+    /// No list for an item with every slot empty; else a name per slot, empty for an empty slot or a rune gone.
+    #[test]
+    fn the_subitems_are_the_runes_templates_slot_by_slot() {
+        let mut world = World::default();
+        let rune = world.add(ObjectType::Item, "rune", "gen_im_rune", 0, Vec3::ZERO);
+        assert!(saved_subitems(&world, &[OBJECT_INVALID, OBJECT_INVALID]).is_empty());
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        assert_eq!(
+            saved_subitems(&world, &[OBJECT_INVALID, rune, GONE]),
+            ["", "gen_im_rune", ""]
+        );
     }
 }
