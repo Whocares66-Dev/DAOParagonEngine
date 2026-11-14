@@ -191,8 +191,9 @@ pub fn erase(world: &mut crate::World, erased: &[u32]) {
 /// release.
 pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Scripts, object: u32) -> bool {
     // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
+    let model_level = world.get_model_lod_level(object);
     if let Some(o) = world.get_mut(object) {
-        o.save_lod_state();
+        o.save_lod_state(model_level);
     }
     enters_dialogue(world, scripts, object);
     world.clear_all_commands_hard(object);
@@ -275,6 +276,20 @@ mod tests {
             o.commands.len() == 1 && o.commands[0].is_static,
             "only the static queued one stays"
         );
+    }
+
+    /// BindLookAt (0x007F2460) calls SaveLodState (0x006952A0 at 0x007F24C9) on the object it binds: the level its model is
+    /// drawn at in the world is the one kept (+0x428, from GetModelLodLevel 0x00695DE0), and a creature with no model keeps -1.
+    #[test]
+    fn a_bind_saves_the_model_level_the_world_draws() {
+        let mut world = crate::World::default();
+        let drawn = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let bare = world.add(crate::ObjectType::Creature, "d", "d", 0, Vec3::ZERO);
+        world.model_levels.insert(drawn, 2);
+        bind_effects(&mut world, &mut Bare, drawn);
+        bind_effects(&mut world, &mut Bare, bare);
+        assert_eq!(world.get(drawn).unwrap().saved_model_level, 2);
+        assert_eq!(world.get(bare).unwrap().saved_model_level, crate::world::NO_MODEL_LEVEL);
     }
 
     /// Scripts with no install: the release made through core's rule alone.

@@ -657,6 +657,9 @@ pub const MODEL_LEVELS: u8 = 0xF;
 /// Level 1's bit, which `AnimBase::UnavailableLevels` (0x00A5CB10) always sets in what it answers (`OR EAX, 2`), so the band's
 /// choice (0x00A5D5D0) never takes level 1 and `CCObject::GetUnavailableLevels` (0x00695240) answers it set.
 pub const LEVEL_1_UNAVAILABLE: u8 = 2;
+/// The model level `CCObject::GetModelLodLevel` (0x00695DE0) answers an object with no model (`OR EAX, 0xffffffff` at
+/// 0x00695DE6), and the one `CCObject::CCObject` (0x006999A5) and `RestoreLodState` (0x006952EC) leave kept at +0x428.
+pub const NO_MODEL_LEVEL: i32 = -1;
 
 /// The unavailable levels `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) gives the actor's model: every level but its
 /// CutsceneActorLod (+0x4E8), `~(1 << (lod & 0x1F)) & 0xF`. The shift takes the low five bits of any value, so a lod of -1 or
@@ -739,9 +742,12 @@ pub struct Object {
     /// (`ForceModelLevel` 0x007CD160); 0 again where it leaves the party or the non-party followers (`CCParty::Remove`
     /// 0x00637913, `RemoveNonPartyFollower` 0x00631E79). Not saved: a load makes the holder anew.
     pub unavailable_levels: u8,
-    /// The unavailable levels `CCObject::SaveLodState` (0x006952A0) kept at +0x420 for `RestoreLodState` (0x006952C0): what
+    /// The unavailable levels `CCObject::SaveLodState` (0x006952A0) kept at +0x424 for `RestoreLodState` (0x006952C0): what
     /// `GetUnavailableLevels` answered, level 1 set.
     pub saved_unavailable_levels: u8,
+    /// The model level `CCObject::SaveLodState` (0x006952A0) kept at +0x428 for `RestoreLodState` (0x006952C0): what
+    /// `GetModelLodLevel` (0x00695DE0) answered. [`NO_MODEL_LEVEL`] as constructed (0x006999A5) and once restored (0x006952EC).
+    pub saved_model_level: i32,
     /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
     /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
     pub scene: crate::party::Scene,
@@ -859,17 +865,20 @@ impl Object {
     }
 
     /// `CCObject::SaveLodState` (0x006952A0), called by `Conversation::BindLookAt` (0x007F24C9): the unavailable levels as
-    /// [`Object::get_unavailable_levels`] answers them, kept at +0x420. (Its other half, slot 26's level at +0x424, is the
-    /// band's choice again on the next band pass, which Paragon makes each frame.)
-    pub fn save_lod_state(&mut self) {
+    /// [`Object::get_unavailable_levels`] answers them (CALL 0x00695240 at 0x006952A3), kept at +0x424 (0x006952AB), and
+    /// `model_level`, what its slot 0x64 answers (`GetModelLodLevel` 0x00695DE0 at 0x006952B6,
+    /// [`World::get_model_lod_level`]), kept at +0x428 (0x006952B8).
+    pub fn save_lod_state(&mut self, model_level: i32) {
         self.saved_unavailable_levels = self.get_unavailable_levels();
+        self.saved_model_level = model_level;
     }
 
     /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the kept levels set back
-    /// (`SetUnavailableLevels` at 0x006952CA) and +0x420 cleared to 0.
+    /// (`SetUnavailableLevels` at 0x006952CA), +0x424 cleared to 0 (0x006952E2) and +0x428 to [`NO_MODEL_LEVEL`] (0x006952EC).
     pub fn restore_lod_state(&mut self) {
         self.unavailable_levels = self.saved_unavailable_levels;
         self.saved_unavailable_levels = 0;
+        self.saved_model_level = NO_MODEL_LEVEL;
     }
 
     /// `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) on the model `GetEntity` (0x007CF410) gives, here the bound creature's:
@@ -1997,6 +2006,7 @@ impl World {
                 lod_class: LOD_CLASS_CONSTRUCTED,
                 unavailable_levels: 0,
                 saved_unavailable_levels: 0,
+                saved_model_level: NO_MODEL_LEVEL,
                 scene: Default::default(),
                 state: HashMap::new(),
                 roam: None,
@@ -2285,6 +2295,12 @@ impl World {
 
     pub fn hero(&self) -> u32 {
         self.hero
+    }
+
+    /// `CCObject::GetModelLodLevel` (0x00695DE0): the level its model is drawn at (the dword at model +0x150,
+    /// [`World::model_levels`]), [`NO_MODEL_LEVEL`] for an object with no model (0x00695DE6).
+    pub fn get_model_lod_level(&self, object: u32) -> i32 {
+        self.model_levels.get(&object).copied().unwrap_or(NO_MODEL_LEVEL)
     }
 
     /// Whether an object is a creature whose CharType is exactly 1 (`IsHero`, 0x00660A20: the byte +0x7D4 == 1; any
@@ -4062,14 +4078,14 @@ mod lod_state_tests {
         let o = w.get_mut(hero).unwrap();
         assert_eq!(o.unavailable_levels, 0);
         o.force_model_level(-1);
-        o.save_lod_state();
+        o.save_lod_state(NO_MODEL_LEVEL);
         o.restore_lod_state();
         assert_eq!(o.unavailable_levels, MODEL_LEVELS);
         assert_eq!(o.saved_unavailable_levels, 0);
         // A save before any force keeps level 1's bit, as `GetUnavailableLevels` answers it (0x00A5CB10).
         let mut fresh = w.get(hero).unwrap().clone();
         fresh.unavailable_levels = 0;
-        fresh.save_lod_state();
+        fresh.save_lod_state(NO_MODEL_LEVEL);
         fresh.restore_lod_state();
         assert_eq!(fresh.unavailable_levels, LEVEL_1_UNAVAILABLE);
     }
@@ -4116,11 +4132,84 @@ mod lod_state_tests {
         // Forced to level 1, the one level the force leaves free and the answer takes away again.
         o.force_model_level(1);
         assert_eq!(o.unavailable_levels & LEVEL_1_UNAVAILABLE, 0);
-        o.save_lod_state();
+        o.save_lod_state(NO_MODEL_LEVEL);
         assert_eq!(o.saved_unavailable_levels, o.get_unavailable_levels());
         assert_eq!(o.saved_unavailable_levels, MODEL_LEVELS);
         o.restore_lod_state();
         assert_eq!(o.unavailable_levels, MODEL_LEVELS);
+    }
+
+    /// `SaveLodState` (0x006952A0) keeps `GetUnavailableLevels`' answer at +0x424 (0x006952AB): the stored levels with level
+    /// 1 added, even where level 1 was clear.
+    #[test]
+    fn save_lod_state_0x006952a0_keeps_the_levels_with_level_1() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let o = w.get_mut(hero).unwrap();
+        o.unavailable_levels = 0b0101;
+        o.save_lod_state(NO_MODEL_LEVEL);
+        assert_eq!(o.saved_unavailable_levels, 0b0101 | LEVEL_1_UNAVAILABLE);
+    }
+
+    /// `SaveLodState` keeps slot 0x64's answer at +0x428 (0x006952B8): `GetModelLodLevel` (0x00695DE0), the level its model is
+    /// drawn at, -1 with no model.
+    #[test]
+    fn save_lod_state_0x006952a0_keeps_the_model_level() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.model_levels.insert(hero, 3);
+        let level = w.get_model_lod_level(hero);
+        assert_eq!(level, 3);
+        w.get_mut(hero).unwrap().save_lod_state(level);
+        assert_eq!(w.get(hero).unwrap().saved_model_level, 3);
+
+        let placeable = w.add(ObjectType::Placeable, "q", "q", w.module(), Vec3::ZERO);
+        let none = w.get_model_lod_level(placeable);
+        assert_eq!(none, NO_MODEL_LEVEL);
+        w.get_mut(placeable).unwrap().save_lod_state(none);
+        assert_eq!(w.get(placeable).unwrap().saved_model_level, NO_MODEL_LEVEL);
+    }
+
+    /// `SaveLodState` writes only +0x424 and +0x428: the model's stored levels and the level it is drawn at are read, not
+    /// changed.
+    #[test]
+    fn save_lod_state_0x006952a0_changes_nothing_it_reads() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.model_levels.insert(hero, 2);
+        let level = w.get_model_lod_level(hero);
+        let o = w.get_mut(hero).unwrap();
+        o.unavailable_levels = 0b1000;
+        o.save_lod_state(level);
+        assert_eq!(o.unavailable_levels, 0b1000);
+        assert_eq!(w.model_levels.get(&hero), Some(&2));
+    }
+
+    /// Each save stores both values whole (0x006952AB, 0x006952B8): a second save replaces the first's, nothing combined.
+    #[test]
+    fn save_lod_state_0x006952a0_a_second_save_replaces_the_first() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let o = w.get_mut(hero).unwrap();
+        o.unavailable_levels = 0b1001;
+        o.save_lod_state(3);
+        o.unavailable_levels = 0b0100;
+        o.save_lod_state(0);
+        assert_eq!(o.saved_unavailable_levels, 0b0100 | LEVEL_1_UNAVAILABLE);
+        assert_eq!(o.saved_model_level, 0);
+    }
+
+    /// A constructed object keeps -1 at +0x428 (`CCObject::CCObject` 0x006999A5), and `RestoreLodState` (0x006952EC) puts
+    /// -1 back after a save.
+    #[test]
+    fn save_lod_state_0x006952a0_kept_level_is_minus_1_before_and_after() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let o = w.get_mut(hero).unwrap();
+        assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
+        o.save_lod_state(2);
+        o.restore_lod_state();
+        assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
     }
 }
 
