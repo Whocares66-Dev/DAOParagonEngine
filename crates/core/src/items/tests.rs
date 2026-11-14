@@ -354,6 +354,31 @@ fn creature(w: &mut World) -> u32 {
     w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
 }
 
+/// `GuiFSCommand::GetItemStat` 0x007152F0: a movie's "<item> <stat>" answers the item's GetItemStat of the stat, as the
+/// script's GetItemStat does (0.75 armour times leather's 1.2); an id no item has (a creature's, or none) answers nothing.
+#[test]
+fn get_item_stat_fs_command_0x007152f0_answers_the_items_stat() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = boots[..] else { panic!("{boots:?}") };
+    let stat = crate::gui_fs_command_get_item_stat(&w, &data, &format!("{boots} 1"));
+    assert_eq!(stat, Some(0.75 * 1.2));
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_STAT, &[O(boots), I(1)]),
+        [F(0.75 * 1.2)]
+    );
+    assert_eq!(crate::gui_fs_command_get_item_stat(&w, &data, &format!("{c} 1")), None);
+    assert_eq!(crate::gui_fs_command_get_item_stat(&w, &data, "x 1"), None);
+}
+
 #[test]
 fn created_equipped_and_unequipped() {
     let data = Tables::new();

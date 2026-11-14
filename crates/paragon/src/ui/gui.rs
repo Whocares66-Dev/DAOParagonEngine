@@ -2321,30 +2321,14 @@ impl Host for Hook {
                 let text = paragon_core::panels::datetime::format_float(args);
                 Some(ExternalValue::String(text).into())
             }
-            // "<item> <stat>": itemstats at the item's base item for the stat's column (itemstatdefines' Label), times
-            // materialrules at the material's row, 1 where there is none (items.rs's stat_of, the engine's GetItemStat).
-            // `GuiFSCommand::GetItemStat` 0x007152F0 (`ForScript_GetItemStat`; no item, no answer).
+            // `GuiFSCommand::GetItemStat` 0x007152F0, "<item> <stat>" (core's `gui_fs_command_get_item_stat`): the world's
+            // item of that id answers its GetItemStat, the number; no such item, or nothing lent, no answer.
             "GetItemStat" => {
-                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-                let [item, stat] = n.as_slice() else { return None };
-                let (base, material) = {
-                    let tree = self.tree.lock().unwrap();
-                    let i = tree.item(*item as u32)?;
-                    (i.base_item, i.material)
-                };
-                let text = |t: i32, row: i32, c: &str| {
-                    self.install
-                        .worksheet_cell(t, row, c)
-                        .ok()
-                        .and_then(|c| c.text().map(str::to_owned))
-                };
-                let number =
-                    |t: i32, row: i32, c: &str| self.install.worksheet_cell(t, row, c).ok().and_then(|c| c.number());
-                let label = text(109, *stat as i32, "Label").unwrap_or_default();
-                let value = number(110, base, &label).unwrap_or(0.0);
-                let mat = number(89, material, "Material").unwrap_or(0.0) as i32;
-                let factor = if mat > 0 { number(159, mat, &label) } else { None };
-                Some(ExternalValue::Number(value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)).into())
+                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                let stat = self
+                    .lend
+                    .with(|lent| paragon_core::gui_fs_command_get_item_stat(&lent.world.0, &data, args))??;
+                Some(ExternalValue::Number(f64::from(stat)).into())
             }
             // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
             // the name exact, its record's +0x10C; a name not listed is false), core's `Interface::has_achievement_by_name`

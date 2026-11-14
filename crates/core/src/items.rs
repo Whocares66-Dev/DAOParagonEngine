@@ -491,7 +491,7 @@ pub(crate) fn hand_types(world: &World, data: Option<&dyn Data>, creature: u32) 
 /// `CCItem::GetStatColumnHash` 0x007530A0 names: the Label lowercased),
 /// times materialrules at the material's row (materialtypes' Material) and the same column; a
 /// multiplier of 0 or less, or none, counts as 1.
-fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f32 {
+pub(crate) fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f32 {
     let Some(label) = data.m2da_string(ITEM_STAT_DEFINES, "Label", stat, "") else {
         return 0.0;
     };
