@@ -1513,6 +1513,91 @@ mod tests {
         assert_eq!(host.played, [AIM_LOOP, FIRE, WITHDRAW]);
     }
 
+    /// `CurrentActionQueue::RemoveSubAction` (0x00745240, called at 0x0073CC65 after a handler's answer other than 0) takes
+    /// the finished sub-action off the command's list at +0xC: the aim's loop and Fire, both done at 5.5 s, are not run
+    /// again at a later step.
+    #[test]
+    fn remove_sub_action_0x00745240_a_removed_step_is_not_run_again() {
+        let mut world = World::default();
+        let (caster, state) = aimed_use(&mut world);
+        let mut host = aim_host(5.5);
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        assert_eq!(host.played, [AIM_LOOP, FIRE]);
+        host.now = 5.8;
+        let (left, _) = left.expect("the use goes on").carry_out(&mut f, &mut host, caster);
+        assert_eq!(host.played, [AIM_LOOP, FIRE], "neither removed step runs again");
+        let CastPhase::Aimed { loop_at, fire_at, .. } = left.expect("the use goes on").phase else {
+            panic!("the use left its aim");
+        };
+        assert_eq!((loop_at, fire_at), (None, None));
+    }
+
+    /// 0x00745240 removes only the given record: Withdraw, still on the list, keeps its own time (6 s) and runs then, after
+    /// the steps before it were taken off.
+    #[test]
+    fn remove_sub_action_0x00745240_keeps_the_other_steps_due_at_their_times() {
+        let mut world = World::default();
+        let (caster, state) = aimed_use(&mut world);
+        let mut host = aim_host(5.5);
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        let left = left.expect("the use goes on");
+        let CastPhase::Aimed {
+            withdraw_at,
+            impact_at,
+            impacted,
+            until,
+            ..
+        } = left.phase
+        else {
+            panic!("the use left its aim");
+        };
+        assert_eq!(
+            (withdraw_at, impact_at, impacted, until),
+            (Some(6.0), 10.0, false, 20.0)
+        );
+        host.now = 6.5;
+        let (left, _) = left.carry_out(&mut f, &mut host, caster);
+        assert!(left.is_some());
+        assert_eq!(host.played, [AIM_LOOP, FIRE, WITHDRAW]);
+    }
+
+    /// `ListRemoveValue` skips an empty list (0x00745230): a use whose steps are all taken off goes on with nothing played
+    /// and nothing changed.
+    #[test]
+    fn remove_sub_action_0x00745240_with_no_steps_left_changes_nothing() {
+        let phase = CastPhase::Aimed {
+            wait: (0.0, 0.0),
+            loop_at: None,
+            fire_at: None,
+            withdraw_at: None,
+            impact_at: 10.0,
+            impacted: false,
+            until: 20.0,
+        };
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world, phase);
+        let mut host = aim_host(5.0);
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        assert!(host.played.is_empty());
+        let CastPhase::Aimed {
+            loop_at,
+            fire_at,
+            withdraw_at,
+            impact_at,
+            impacted,
+            until,
+            ..
+        } = left.expect("the use goes on").phase
+        else {
+            panic!("the use left its aim");
+        };
+        assert_eq!((loop_at, fire_at, withdraw_at), (None, None, None));
+        assert_eq!((impact_at, impacted, until), (10.0, false, 20.0));
+    }
+
     /// The trace reads a depletable's current value (PROPERTY_VALUE_CURRENT) and nothing where the scripts set none.
     #[test]
     fn the_current_value_is_the_scripts() {
