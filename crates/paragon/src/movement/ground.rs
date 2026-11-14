@@ -2215,6 +2215,20 @@ mod tests {
         assert_eq!(g.room_of(&w, creature), on);
     }
 
+    /// `SetRoom` (0x00695D10): given the room it already has (the same room and id, the compares at 0x00695D23 and
+    /// 0x00695D2B), nothing changes (0x00695D31 to the return). An object asked again where it stands, and one moved to
+    /// another place of the same room (an empty scene's layout chunk everywhere), reads that room each time.
+    #[test]
+    fn set_room_keeps_the_room_an_object_is_given_again() {
+        let (mut w, a, _) = two();
+        let g = scene(&[]);
+        let room = Some(paragon_core::room_rules::LAYOUT_CHUNK);
+        assert_eq!(g.room_of(&w, a), room);
+        assert_eq!(g.room_of(&w, a), room, "asked again where it stands");
+        w.get_mut(a).unwrap().position = Vec3::new(3.0, 4.0, 0.0).core();
+        assert_eq!(g.room_of(&w, a), room, "moved within the same room");
+    }
+
     /// A GFF4 field's flag: a list (DAOLib dao/core/Gff4.h `kList`).
     const GFF_LIST: u32 = 0x8000;
     /// A GFF4 field's flag: a struct (Gff4.h `kStruct`).
