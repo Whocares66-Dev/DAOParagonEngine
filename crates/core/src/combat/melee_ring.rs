@@ -3124,15 +3124,24 @@ mod tests {
         melee_ring_place(&mut f, a, target, false, fits)
     }
 
-    /// The height over `p` at which the direction from the origin is `degrees` of elevation exactly, as `Vector3::Elevation`
-    /// of `Vector3::Normalized` gives it: the float nearest the tangent's, stepped a float at a time until it is.
-    fn height_at_elevation(p: Vec2, degrees: f32) -> f32 {
-        let guess = p.length() * degrees.to_radians().tan();
-        (0..100_000u32)
-            .flat_map(|i| [guess.to_bits() + i, guess.to_bits() - i])
-            .map(f32::from_bits)
-            .find(|&z| Vec3::new(p.x, p.y, z).normalized().elevation() == degrees)
-            .expect("a height at exactly that elevation")
+    /// The elevation of the direction from the origin to `p` at height `z`, as `PointFits` takes it: `Vector3::Elevation`
+    /// (0x004EE5A0) of `Vector3::Normalized` (0x00451A30).
+    fn elevation_at(p: Vec2, z: f32) -> f32 {
+        Vec3::new(p.x, p.y, z).normalized().elevation()
+    }
+
+    /// The two adjacent float heights over `p` either side of [`SLOPE_DEGREES`]: the highest whose elevation is at most it and
+    /// the next float up, whose elevation is over it. Stepped up a float at a time from the height of 59.99 degrees.
+    fn heights_about_the_limit(p: Vec2) -> (f32, f32) {
+        let mut z = p.length() * 59.99f32.to_radians().tan();
+        assert!(elevation_at(p, z) <= SLOPE_DEGREES);
+        loop {
+            let next = f32::from_bits(z.to_bits() + 1);
+            if elevation_at(p, next) > SLOPE_DEGREES {
+                return (z, next);
+            }
+            z = next;
+        }
     }
 
     /// 0x007CB103, 0x007CB108: the point is set to the cell's height under it, and that is the place's height.
@@ -3144,17 +3153,20 @@ mod tests {
         assert!((got.xy().length() - stand(PLAIN_SPACE, 0.0)).abs() < 1e-4, "{got:?}");
     }
 
-    /// 0x007CB13F against the double 60 at 0x00B03BF8, `TEST AH, 0x41; JP` at 0x007CB147: below 60 degrees fits, and exactly
-    /// 60 (C3 alone, odd parity) fits too.
+    /// 0x007CB13F against the double 60 at 0x00B03BF8, `TEST AH, 0x41; JP` at 0x007CB147: below 60 (C0) and equal (C3) both
+    /// fall through, so the test is "at most 60". The steepest float height whose elevation is at most 60 fits; the next
+    /// float up, over 60, fits nowhere.
     #[test]
     fn point_fits_a_slope_of_60_degrees_or_less_fits() {
         assert_eq!(f64::from(SLOPE_DEGREES), 60.0);
         let below = |p: Vec2| Some(p.length() * 59.0f32.to_radians().tan());
         assert_eq!(place_of_point(Vec2::ZERO, fit_place(0.0, &below).unwrap().xy()), 0);
-        let exact = |p: Vec2| Some(height_at_elevation(p, SLOPE_DEGREES));
-        let got = fit_place(0.0, &exact).unwrap();
+        let at_most = |p: Vec2| Some(heights_about_the_limit(p).0);
+        let got = fit_place(0.0, &at_most).unwrap();
         assert_eq!(place_of_point(Vec2::ZERO, got.xy()), 0);
-        assert_eq!(got.normalized().elevation(), SLOPE_DEGREES);
+        assert!(elevation_at(got.xy(), got.z) <= SLOPE_DEGREES);
+        let over = |p: Vec2| Some(heights_about_the_limit(p).1);
+        assert_eq!(fit_place(0.0, &over), None);
     }
 
     /// 0x007CB132 (FABS), 0x007CB14A: more than 60 degrees above or below the ring's centre does not fit, so with every place
@@ -4082,14 +4094,13 @@ mod tests {
         }
     }
 
-    /// 0x007CB1B2 is the only store, to +9: the ring's holders, a claim and its margin and a perceived body, are as they were
-    /// after the clear ring's refresh takes every near-only mark off.
+    /// 0x007CB1B2 is the only store, to +9: a claim and its margin are as they were after the clear ring's refresh takes every
+    /// near-only mark off. (The refresh rebuilds the perceived bodies' marks itself after the near-only marks, their runs
+    /// stopping at near-only places, 0x007CC730, so the bodies are no measure of the clear; the ring here has none.)
     #[test]
     fn clear_near_only_leaves_the_holders() {
         let mut world = World::default();
         let target = claimed_target(&mut world);
-        let body = creature(&mut world, Vec3::new(-1.8, 0.0, 0.0));
-        world.get_mut(target).unwrap().creature.perceived = vec![body];
         let mut refresh = |clear: bool| {
             let ring_clear = move |_: Vec2, _: f32| clear;
             let no_wedge = |_: [Vec2; 3]| false;
@@ -4100,17 +4111,14 @@ mod tests {
             };
             refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
             let r = &world.melee.by_target[&target][0];
-            (r.near, r.claim, r.margin, r.body, r.guard)
+            (r.near, r.claim, r.margin)
         };
-        let (near, claim, margin, body_marks, guard) = refresh(false);
+        let (near, claim, margin) = refresh(false);
         assert!(near.iter().all(|n| *n));
-        assert!(claim.iter().any(|h| *h != OBJECT_INVALID) && body_marks.contains(&body));
-        let (near, claim_after, margin_after, body_after, guard_after) = refresh(true);
+        assert!(claim.iter().any(|h| *h != OBJECT_INVALID) && margin.iter().any(|h| *h != OBJECT_INVALID));
+        let (near, claim_after, margin_after) = refresh(true);
         assert!(near.iter().all(|n| !*n));
-        assert_eq!(
-            (claim_after, margin_after, body_after, guard_after),
-            (claim, margin, body_marks, guard)
-        );
+        assert_eq!((claim_after, margin_after), (claim, margin));
     }
 
     /// 0x006AC7DC..0x006AC8B2: a place's middle (halfway between its two vertices, so the radius times cos 4.5 degrees from
