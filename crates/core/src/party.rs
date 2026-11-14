@@ -1304,13 +1304,14 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
 }
 
 /// A click's select (Party::Select 0x00639E50; `SelectCharacterMessage`'s handler 0x00639F90 is `Select(id, 0)`), of a controllable living creature: `add` false makes
-/// it the selection, so controlled, and sends it ON_SELECT (89, the id in both object slots); `add`
-/// true (Shift) appends it, or takes it out where others are selected, control kept.
+/// it the selection, so controlled, and sends it ON_SELECT (89, the id its creator and its target, no object); `add`
+/// true (Shift) appends it (`AppendToSelection` 0x006355A0), or takes it out where others are selected, control kept.
 pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) -> bool {
     let world = &mut *f.world;
-    // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7).
+    // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
+    // where more than one id is stored (+0x184's size, an id whose creature is gone counted too).
     if add && selection(world).contains(&o) {
-        if selection(world).len() > 1 {
+        if world.party_state.selection.len() > 1 {
             deselect(world, o);
         }
         return true;
@@ -1319,17 +1320,15 @@ pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) ->
         return false;
     }
     if add {
-        world.party_state.selection = selection(world);
-        world.party_state.selection.push(o);
-        world.party_state.selection_changed = true;
+        selection::append_to_selection(world, o); // CALL 0x006355A0 at 0x00639EF0
         return true;
     }
-    // SetSelection answering nonzero (0x00639F09 not taken) sends ON_SELECT.
+    // SetSelection answering nonzero (0x00639F09 not taken) sends ON_SELECT, a new `CScriptEvent` (0x0069BAC0) with its
+    // type (+0x20), creator (+0x24) and target (+0x28) set (0x00639F34-0x00639F4A) and its data arrays left empty.
     if set_selection(world, o, true) {
         let mut event = crate::vm::events::EventData::new(ON_SELECT);
         event.creator = o;
         event.target = o;
-        event.objects = vec![o, o];
         // `CCObject::RunEventScript` (0x00639F58, `CALL 0x00698960`): the script runs inside the select, not at the frame.
         f.run_event_script(o, event);
     }
@@ -3084,6 +3083,125 @@ mod tests {
         assert_eq!(selection(&w), [a]);
         assert_eq!(controlled(&w), a);
         assert_eq!(leader(&w), hero);
+    }
+
+    /// The ON_SELECT events waiting (with no script runner `RunEventScript` leaves them queued, due now).
+    fn on_selects(w: &World) -> Vec<crate::vm::events::EventData> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == ON_SELECT)
+            .map(|(_, q)| q.event.clone())
+            .collect()
+    }
+
+    /// `CCParty::Select` 0x00639E50 (0x00639E83-0x00639EA6): an uncontrollable creature (+0x7F9 clear), a dead one (slot
+    /// 0x1D0) and an id with no creature are neither selected nor appended, and nothing is sent.
+    #[test]
+    fn select_0x00639e50_refuses_what_cannot_be_selected() {
+        let (mut w, hero, a, b) = hero_a_b();
+        w.get_mut(a).unwrap().state.insert("controllable", 0);
+        w.set_dead_for_test(b, true);
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.truncate_queue(0);
+        for o in [a, b, GONE] {
+            for add in [false, true] {
+                select(&mut Functions::new(&mut w), o, add);
+                assert_eq!(selection(&w), [hero], "{o} add {add}");
+            }
+        }
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00639F02: a plain click makes the creature the whole selection, controlled, with the Click (SetSelection's click 1).
+    #[test]
+    fn select_0x00639e50_a_click_makes_the_creature_the_selection_with_a_click() {
+        use crate::{SELECTION_CLICK, SoundRequest};
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        w.interface.sounds.clear();
+        select(&mut Functions::new(&mut w), a, false);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(
+            w.interface.sounds,
+            [SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
+    }
+
+    /// 0x00639F34-0x00639F58: ON_SELECT (89) to the creature, it the creator (+0x24) and the target (+0x28), no data at all.
+    #[test]
+    fn select_0x00639e50_on_select_names_the_creature_creator_and_target_with_no_data() {
+        let (mut w, _, a, _) = hero_a_b();
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), a, false);
+        let events = on_selects(&w);
+        assert_eq!(events.len(), 1);
+        let e = &events[0];
+        assert_eq!((e.creator, e.target), (a, a));
+        assert!(e.objects.is_empty());
+        assert!(e.ints.is_empty());
+        assert!(e.strings.is_empty());
+    }
+
+    /// 0x00639F09: a click on the creature that is already the whole selection: SetSelection answers 0, no ON_SELECT.
+    #[test]
+    fn select_0x00639e50_no_on_select_for_the_selection_already_made() {
+        let (mut w, hero, _, _) = hero_a_b();
+        assert_eq!(w.party_state.selection, [hero]);
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), hero, false);
+        assert_eq!(selection(&w), [hero]);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00639EE7-0x00639EF0: Shift on a creature not selected appends it after the others; control stays with the first,
+    /// and no ON_SELECT.
+    #[test]
+    fn select_0x00639e50_shift_appends_control_kept() {
+        let (mut w, hero, a, b) = hero_a_b();
+        w.truncate_queue(0);
+        select(&mut Functions::new(&mut w), b, true);
+        select(&mut Functions::new(&mut w), a, true);
+        assert_eq!(selection(&w), [hero, b, a]);
+        assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
+    }
+
+    /// 0x00639ED7 (`JBE`): Shift on the only one selected does nothing: no cycle to the next, as a Deselect would make.
+    #[test]
+    fn select_0x00639e50_shift_on_the_only_one_selected_does_nothing() {
+        let (mut w, hero, _, _) = hero_a_b();
+        select(&mut Functions::new(&mut w), hero, true);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+    }
+
+    /// 0x00639EBB-0x00639ED4: Shift's count is of the stored ids, a gone one too: the creature and a gone id selected, Shift
+    /// takes the creature out and the gone id stays.
+    #[test]
+    fn select_0x00639e50_shift_counts_the_stored_ids_a_gone_one_too() {
+        let (mut w, _, a, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.party_state.selection = vec![a, GONE];
+        select(&mut Functions::new(&mut w), a, true);
+        assert_eq!(w.party_state.selection, [GONE]);
+    }
+
+    /// `AppendToSelection` 0x006355A0 (from 0x00639EF0) pushes onto the stored list as it is: an id whose creature is gone
+    /// stays in it, before the one appended.
+    #[test]
+    fn select_0x00639e50_shift_append_keeps_the_stored_list() {
+        let (mut w, hero, a, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        w.party_state.selection = vec![hero, GONE];
+        select(&mut Functions::new(&mut w), a, true);
+        assert_eq!(w.party_state.selection, [hero, GONE, a]);
     }
 
     /// `CCParty::RestoreSelection` 0x00638560: a saved -1 (0x00638566 `CMP EAX,-1 / JZ`) calls nothing: a selection of
@@ -4847,7 +4965,14 @@ mod tests {
         assert_eq!(w.get(hero).unwrap().state.get("ai_level"), Some(&3));
         assert_eq!(w.get(hero).unwrap().commands.len(), 1);
         let (to, q) = w.next_due_to().unwrap();
-        assert_eq!((to, q.event.kind, q.event.objects.clone()), (a, ON_SELECT, vec![a, a]));
+        assert_eq!(
+            (to, q.event.kind, q.event.creator, q.event.target),
+            (a, ON_SELECT, a, a)
+        );
+        assert!(
+            q.event.objects.is_empty(),
+            "no data: creator and target alone (0x00639F34-0x00639F4A)"
+        );
         // SetPrimaryControlled: no ON_SELECT.
         call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
         assert_eq!(controlled(&w), b);
