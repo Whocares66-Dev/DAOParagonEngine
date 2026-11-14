@@ -3299,6 +3299,72 @@ mod abilities_tests {
         assert_eq!(reason(can_use(&mut w, c, ITEM, "any_tag")), Ok(None));
     }
 
+    /// A pool member (party data at +0x1B4, 0x0071C0A8) asks its item-ability instances: one holding an item is a source even
+    /// where its own ability list lacks the ability.
+    #[test]
+    fn has_ability_source_0x0071c0a0_an_instance_holding_an_item_is_a_source_whatever_the_list() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        set_follower_state(&mut w, c, 1);
+        w.get_mut(c).unwrap().abilities.remove(&ITEM);
+        let instance = ItemInstance {
+            ability: ITEM,
+            tag: "gen_im_potion".into(),
+            item: 5,
+        };
+        w.party_state.item_abilities.insert(c, vec![instance]);
+        // `HasItemAbilitySource` 0x0062AA20: the instance's item is not −1 (0x0062AA55), the creature's own list not asked.
+        assert!(has_ability_source(&w, c, ITEM, "gen_im_potion", None));
+    }
+
+    /// `HasItemAbilitySource` 0x0062AA20 for a pool member asked for an item: the instance's item must be that one (0x0062AA6A);
+    /// asked for none (−1, 0x0062AA61), any item it holds will do.
+    #[test]
+    fn has_ability_source_0x0071c0a0_a_given_item_must_be_the_instances() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        set_follower_state(&mut w, c, 1);
+        let instance = ItemInstance {
+            ability: ITEM,
+            tag: "gen_im_potion".into(),
+            item: 5,
+        };
+        w.party_state.item_abilities.insert(c, vec![instance]);
+        assert!(has_ability_source(&w, c, ITEM, "gen_im_potion", Some(5)));
+        assert!(!has_ability_source(&w, c, ITEM, "gen_im_potion", Some(6)));
+        assert!(has_ability_source(&w, c, ITEM, "gen_im_potion", None));
+    }
+
+    /// A pool member with no instance for the ability and tag has no source (`FindInList` finds none, 0x0062AA46), even with
+    /// the ability in its own list and an instance under another tag or of another ability.
+    #[test]
+    fn has_ability_source_0x0071c0a0_no_instance_for_the_ability_and_tag_is_no_source() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        set_follower_state(&mut w, c, 1);
+        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        let instance = ItemInstance {
+            ability: ITEM,
+            tag: "potion_a".into(),
+            item: 5,
+        };
+        w.party_state.item_abilities.insert(c, vec![instance]);
+        assert!(!has_ability_source(&w, c, ITEM, "potion_b", None));
+        assert!(!has_ability_source(&w, c, ITEM + 1, "potion_a", None));
+    }
+
+    /// A creature without party data is asked neither the tag nor the item (`HasAbility(ability, 0)` at 0x0071C0B8): any
+    /// item id answers as none does, its own list deciding.
+    #[test]
+    fn has_ability_source_0x0071c0a0_outside_the_party_the_item_is_not_asked() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        assert!(!has_ability_source(&w, c, ITEM, "t", Some(5)));
+        w.get_mut(c).unwrap().abilities.add_ability(ITEM);
+        assert!(has_ability_source(&w, c, ITEM, "t", Some(5)));
+        assert!(has_ability_source(&w, c, ITEM, "t", Some(6)));
+    }
+
     /// A pool member asks its item-ability instances: one whose item is −1 is no source (`HasItemAbilitySource` 0x0062AA20, the
     /// test at 0x0071C0AA's callee), whatever its own ability list holds.
     #[test]
