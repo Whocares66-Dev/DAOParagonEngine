@@ -4525,6 +4525,32 @@ fn load_equip_item_list_does_not_read_equips_answer() {
     assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [6]);
     assert!(o.weapon_sets.is_empty());
     assert!(w.backpack(c).is_empty());
+    // The item is deleted only where `LoadFromListEntry` fails (0x006BCD3D): this one stays, held by nothing.
+    assert!(
+        w.ids()
+            .into_iter()
+            .any(|i| w.get(i).is_some_and(|o| o.resref == "slab"))
+    );
+}
+
+/// A refused entry's add is the whole `Backpack::AddItem` (0x00761940, the add under the global flag 8, at 0x006BCDAE), and
+/// nothing on the way sets a flag that silences it: in a pool member's backpack `CCParty::OnItemAdded` (0x006313A0) marks
+/// the item newly acquired, raises the "Items received" alert and INVENTORY_ADDED.
+#[test]
+fn load_equip_item_list_adds_a_refused_item_as_backpack_add_item_does() {
+    let data = Tables::new();
+    let (mut w, hero) = load_equip_list(&data, vec![equip_entry("boots", SLOT_CHEST, -1)], vec![], false, true);
+    let pack = w.backpack(hero).to_vec();
+    assert_eq!(resrefs(&w, &pack), ["boots"]);
+    assert!(marked(&w, pack[0]), "newly acquired");
+    assert!(crate::party::take_items_alert(&mut w), "the items alert");
+    let mut added = 0;
+    while let Some((_, q)) = w.next_due_to() {
+        if q.event.kind == EVENT_INVENTORY_ADDED && q.event.objects == [pack[0]] {
+            added += 1;
+        }
+    }
+    assert!(added > 0, "INVENTORY_ADDED");
 }
 
 /// An entry whose item template does not exist makes nothing (0x006BCD35), and the next entry is still equipped.

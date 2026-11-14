@@ -319,8 +319,11 @@ impl Functions<'_> {
     /// - `EQUIP_OK`: `CCCreature::Equip` (0x006BC7F0) puts the item in the slot and the entry's SetNumber (-1 where it has none,
     ///   0x006BCD64), and its add runs the on-equip. Equip's answer is not read (0x006BCD8E): an item it refuses stays where
     ///   nothing holds it.
-    /// - `EQUIP_NO` or `EQUIP_UNUSABLE`: `Backpack::AddItem` (0x00761940) puts the item in the backpack, merged onto a stack
-    ///   that takes it (0x006BCD98, 0x006BCDC0).
+    /// - `EQUIP_NO` or `EQUIP_UNUSABLE`: `Backpack::AddItem` (0x00761940, at 0x006BCDAE and 0x006BCDD3) adds the item to the
+    ///   backpack: the whole add under the global flag 8 (`add_item_to`), merged onto a stack that takes it or placed where
+    ///   `FindLocationFor` says. Neither this function nor its callers (0x006C06F0, 0x006C1E30, 0x0065D8A0) write the global
+    ///   flags, so for a pool member the party's `OnItemAdded` (0x006313A0) follows: INVENTORY_ADDED, the items alert, the
+    ///   newly-acquired mark, the pack-full flag.
     ///
     /// Then, with `replace`, the template's `ItemList` is loaded into the backpack (`Backpack::LoadItemsFromTemplate` 0x00761EC0,
     /// at 0x006BCE20), after the equipped list.
@@ -336,11 +339,7 @@ impl Functions<'_> {
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, item, entry.slot, entry.set));
                 }
                 EQUIP_NO | EQUIP_UNUSABLE => {
-                    if self.merge_onto_stacks(creature, item) {
-                        self.world.destroy(item);
-                    } else {
-                        self.put_in(creature, item);
-                    }
+                    super::add_item_to(self, item, creature); // 0x006BCDAE, 0x006BCDD3; its ItemMove is not read
                 }
                 _ => {}
             }
