@@ -943,14 +943,22 @@ mod tests {
         assert_eq!(octile(flat(2.0, 3.0), flat(2.0, 3.0)), 0.0);
     }
 
-    /// 0x00A4C090 reads x and y only and takes the legs' sizes: heights change nothing, nor the points' order.
+    /// 0x00A4C090 reads x and y only (0x00A4C0C3-0x00A4C0E0): heights change nothing.
     #[test]
-    fn octile_ignores_heights_and_the_points_order() {
-        let (a, b) = (Vec3::new(1.0, 2.0, 0.0), Vec3::new(6.0, 4.0, 0.0));
+    fn octile_ignores_heights() {
         let (a_high, b_low) = (Vec3::new(1.0, 2.0, 20.0), Vec3::new(6.0, 4.0, -20.0));
-        assert_eq!(octile(a_high, b_low), octile(a, b));
-        assert_eq!(octile(b, a), octile(a, b));
-        assert_eq!(octile(a, b), 3.0 + 2.0 * std::f32::consts::SQRT_2);
+        assert_eq!(octile(a_high, b_low), 3.0 + 2.0 * std::f32::consts::SQRT_2);
+    }
+
+    /// 0x00A4C090 takes each leg's size (FABS at 0x00A4C0CF and 0x00A4C0EB): the points' order and the legs' signs
+    /// change nothing.
+    #[test]
+    fn octile_ignores_the_points_order_and_the_legs_signs() {
+        let expected = 3.0 + 2.0 * std::f32::consts::SQRT_2;
+        assert_eq!(octile(flat(1.0, 2.0), flat(6.0, 4.0)), expected);
+        assert_eq!(octile(flat(6.0, 4.0), flat(1.0, 2.0)), expected);
+        assert_eq!(octile(flat(1.0, 4.0), flat(6.0, 2.0)), expected);
+        assert_eq!(octile(flat(6.0, 2.0), flat(1.0, 4.0)), expected);
     }
 
     /// 0x00A4C020: points 5 apart (3, 4) are farther than 4.9.

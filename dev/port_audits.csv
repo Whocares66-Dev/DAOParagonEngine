@@ -514,6 +514,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00632640,CCParty::GetFollowerWouldBeLocation,changed,False,,b4-1114-124831-26884,0.67,1.7
 0x006326C0,CCParty::CatchUpMembers,changed,False,,b8-1114-130401-29620,0.64,1.7
 0x00632BB0,CCParty::GetFollowerFormationPositionForControlled,changed,False,,b4-1114-124831-26884,0.46,1.3
+0x00635B40,CCParty::RebuildSelectedCreatures,changed,False,,b4-1114-131105-29620,0.28,1.1
+0x00635B60,CCParty::RebuildBar,changed,True,,b4-1114-131105-29620,3.59,7.6
+0x006368F0,CCParty::SetSelection,changed,False,,b4-1114-131105-29620,0.86,2.1
+0x00636C00,CCParty::SelectFirstControllable,changed,False,,b4-1114-131105-29620,0.39,0.9
+0x00636CD0,CCParty::CycleSelection,changed,False,,b4-1114-131105-29620,0.44,1.2
 0x0063C320,GUI::GUIFloatyLayer::HasDescriptionFloaty,changed,True,True,b5-1113-112805-18144,0.86,3.8
 0x0063C3F0,GUI::GUIFloatyLayer::CountFloatiesOfKind,changed,True,True,b5-1113-112805-18144,0.71,3.6
 0x0063E4A0,GUI::GUIFloatyLayer::CreateFloaty,changed,True,True,b5-1113-112805-18144,0.8,3.3
@@ -552,6 +557,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064BC00,HostilityRow::AddHostileGroup,changed,False,True,b1-1112-233108-10424,0.67,2.4
 0x0064BD20,HostilityRow::Load,changed,False,True,b1-1112-233108-10424,0.81,2.8
 0x0064BDE0,AIMaster::InitHostilityTable,changed,False,,b6-1114-123906-26884,0.16,0.6
+0x0064BE80,AIMaster::ClearHostility,changed,False,,b6-1114-130809-29620,0.29,1.0
+0x0064BF00,AIMaster::FindOrCreateHostilityRow,changed,True,,b6-1114-130809-29620,1.16,3.0
+0x0064C310,GroupHostility::Load,changed,True,,b6-1114-130809-29620,1.32,3.4
 0x0064DC00,GUI::ShowContainerGUIMessage::ForScript_OpenInventory,changed,True,True,b5-1112-204331-10424,1.34,1.8
 0x0064F5D0,DisplayFloatyMessage::DisplayFloatyMessage_FromArgs,changed,True,True,b2-1112-200117-49168,0.84,3.7
 0x00650F70,General::Token::GetValue,changed,False,True,b5-1112-163542-48472,1.79,70.1
@@ -581,6 +589,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00694E50,CCCreature::AnimationLength,changed,True,False,b5-1114-113228-26000,4.5,7.6
 0x00694E70,CCCreature::HasAnimation,changed,False,,b5-1114-122057-26884,0.54,1.1
 0x00695180,CCObject::Area,changed,True,False,b6-1114-113346-26000,2.41,4.6
+0x006951C0,CCObject::GetShownInRoom,changed,False,,b6-1114-130809-29620,0.28,0.7
+0x00695240,CCObject::GetUnavailableLevels,changed,True,,b6-1114-130809-29620,2.09,4.1
 0x00695320,CCObject::PersonalSpaces,changed,True,False,b3-1114-113533-26000,2.01,3.6
 0x006953D0,CCObject::GetInteractionRadius,changed,True,True,b2-1114-103741-26000,0.59,1.9
 0x006953E0,EffectMatcher::InvalidWordIs,changed,True,True,b1-1114-113204-26000,1.25,2.6
@@ -854,6 +864,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074DFB0,CCPlaceable::GetPatchUseSpot,changed,True,,b1-1114-122057-26884,3.5,6.4
 0x0074E640,CCPlaceable::UnstampTrapPatch,changed,False,,b1-1114-122057-26884,0.86,1.6
 0x0074F900,CCPlaceable::RaiseTrapTriggeredEvent,changed,True,,b1-1114-122057-26884,2.59,3.4
+0x0074FBD0,CCPlaceable::ForScript_SetTrapDetected,changed,True,,b1-1114-125237-26884,1.84,4.3
 0x00751410,CCPlaceable::OnAnimEventProjectileLoad,changed,True,False,b2-1112-231527-10424,5.82,11.7
 0x00753710,CCItem::ReadEntryFields,same,False,True,b3-1112-215101-10424,0.99,2.2
 0x007572D0,CCItem::ReadFields,changed,True,False,b2-1112-221055-10424,7.34,16.9
@@ -907,7 +918,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A1AE0,SubAction::RemainingMs,changed,True,True,b6-1114-111951-26000,1.07,2.0
 0x007A2210,CSSubActionHandler::ApproachTimedOut,changed,True,True,b5-1114-102643-26000,0.95,2.4
 0x007A2270,CSSubActionHandler::ClampRangeFloats,changed,True,True,b5-1114-104351-26000,0.97,2.9
-0x007A23A0,MovementController::HasAlternatePath,changed,False,,b3-1114-124957-26884,0.16,0.8
 0x007A23C0,MovementController::SetDesiredDirection,changed,True,,b2-1114-124658-26884,1.04,2.1
 0x007A2B60,CSSubActionHandler::Fly,changed,True,False,b3-1112-180823-48028,6.34,13.2
 0x007A3090,SubActions::WithinBand,changed,True,True,b5-1114-104351-26000,1.18,4.0
@@ -1115,6 +1125,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A3CA10,GeodesicSphere::AddUniqueVertex,changed,True,True,b5-1112-194432-21452,3.0,5.5
 0x00A3CAF0,GeodesicSphere::SubdivideTriangle,changed,True,True,b5-1112-194432-21452,2.65,3.6
 0x00A3CD60,GeodesicSphere::GeodesicSphere,changed,False,True,b5-1112-194432-21452,1.75,6.0
+0x00A45570,Pathfinding::MapSearchEnvironment::IsDoorCell,changed,True,,b1-1114-125237-26884,0.9,2.0
+0x00A455C0,Pathfinding::Grid::CanStep,changed,True,,b1-1114-125237-26884,1.38,3.8
+0x00A45670,Pathfinding::MapSuperAbstractionSearchEnvironment::Cost,changed,True,,b1-1114-125237-26884,2.35,4.9
+0x00A457E0,Pathfinding::MapAbstractionSearchEnvironment::Cost,changed,True,,b1-1114-125237-26884,2.49,4.6
 0x00A45F20,Pathfinding::MapAbstractionSearchEnvironment::GetSuccessors,changed,True,False,b1-1113-030040-28440,3.64,9.7
 0x00A46710,Pathfinding::World::CanWalkStraight,changed,True,False,b2-1114-110310-26000,3.24,6.5
 0x00A469C0,Pathfinding::World::StampCreature,changed,False,,b3-1114-122057-26884,1.0,3.4
@@ -1122,6 +1136,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A471E0,Pathfinding::Grid::TriangleClear,failed,True,True,b4-1112-151136-22880,7.86,11.3
 0x00A483A0,Pathfinding::Path::SetWaypointAndTruncate,changed,False,True,b1-1112-150928-31268,0.68,2.4
 0x00A491A0,Pathfinding::Grid::AddRingCounter,changed,False,,b3-1114-122057-26884,0.23,0.5
+0x00A4BA70,Pathfinding::Pathfinder::ShouldCollapseTail,changed,True,,b7-1114-130401-29620,0.88,2.2
+0x00A4BB00,Pathfinding::IsObtuseTurn,changed,True,,b7-1114-130401-29620,1.12,2.8
+0x00A4BF00,Pathfinding::Distance2D,changed,True,,b7-1114-130401-29620,1.27,3.3
+0x00A4C020,Pathfinding::IsFartherThan2D,changed,True,,b7-1114-130401-29620,0.6,1.5
+0x00A4C090,Pathfinding::OctileDistance2D,changed,True,,b7-1114-130401-29620,0.68,1.9
 0x00A4C4A0,Pathfinding::Pathfinder::IsSmoothingDone,failed,False,True,b2-1112-150928-31268,7.49,5.5
 0x00A53340,Pathfinding::AbstractSearch::PushOpenNode,changed,True,False,b3-1114-091713-38240,1.65,4.8
 0x00A53690,Stub::GetDword_0x34,changed,False,True,b3-1112-193415-21452,0.87,2.7
@@ -1147,9 +1166,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A5B950,CDataArrays::SetObject,changed,True,True,b3-1112-225827-10424,4.13,5.1
 0x00A5BA10,CDataArrays::SetString,changed,True,False,b3-1112-232147-10424,1.75,3.9
 0x00A61280,AnimBase::ApplyModelOpacity,changed,True,False,b5-1113-004659-46964,7.44,18.7
-0x00A625B0,MovementPath::Free,changed,False,,b3-1114-124957-26884,0.28,1.0
-0x00A625E0,MovementPath::NextWaypoint,changed,False,,b3-1114-124957-26884,0.8,1.4
-0x00A62610,MovementPath::ClearWaypoints,changed,False,,b3-1114-124957-26884,0.53,1.3
 0x00A62620,MovementPath::GetWaypoint,changed,False,,b3-1114-131006-29620,1.89,1.3
 0x00A62640,MovementPath::Step,failed,False,True,b2-1112-150928-31268,6.6,6.1
 0x00A626F0,MovementPath::Direct,changed,True,True,b4-1114-112142-26000,1.95,5.6
