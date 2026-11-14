@@ -111,14 +111,17 @@ _global.daoHandles = function(mc)
    return typeof mc.onPress == "function" || typeof mc.onRelease == "function" || typeof mc.onReleaseOutside == "function" || typeof mc.onRollOver == "function" || typeof mc.onRollOut == "function" || typeof mc.onDragOver == "function";
 };
 
-// The topmost clip at a point (in stage pixels) under `mc`: its children first, the highest depth first, then `mc`.
-// A clip that does not cover the point is not entered (a clip's bounds hold all it contains); a clip with
-// hitTestDisable (a drag's impostor) takes no part. With `all` false only a clip that takes the mouse counts.
-_global.daoTop = function(mc, all, x, y)
+// The topmost clip at a point (in stage pixels) under `mc`, as Scaleform's pick finds it (HitTest_ShapesNoInvisible): only a
+// visible shape counts, of a clip that is visible and not hitTestDisable (the extension MovieUtils.HideMovie and DisableHitTest
+// set, which Flash and Ruffle do not know), nor in one that is. The answer is {top, hit}: `top` the topmost clip, its children
+// first, the highest depth first, then `mc`, with `all` false only a clip that takes the mouse; `hit` whether a visible shape of
+// `mc` or of its visible children is under the point, so a clip with no handler of its own still makes its parent hit (a
+// button's graphic). A clip that does not cover the point is not entered (a clip's bounds hold all it contains).
+_global.daoPick = function(mc, all, x, y)
 {
    if(!mc._visible || mc.hitTestDisable == true || !mc.hitTest(x, y, false))
    {
-      return null;
+      return {top: null, hit: false};
    }
    var kids = new Array();
    for(var k in mc)
@@ -134,45 +137,52 @@ _global.daoTop = function(mc, all, x, y)
       return b.d - a.d;
    });
    var seen = new Object();
+   var hit = false;
    for(var i = 0; i < kids.length; i++)
    {
       var c = kids[i].c;
       if(seen[c._name] != true)
       {
          seen[c._name] = true;
-         var r = _global.daoTop(c, all, x, y);
-         if(r != null)
+         var r = _global.daoPick(c, all, x, y);
+         if(r.top != null)
          {
             return r;
          }
+         hit = hit || r.hit;
       }
    }
-   if(mc != _root && mc.hitTest(x, y, true) && (all || _global.daoHandles(mc)))
+   if(!hit && mc != _root)
    {
-      // Flash's hitTest counts the shapes of a hidden child, Scaleform's pick does not: a clip hit only through hidden
-      // children is not hit (the store's sort picker, whose hidden overlay covers the stage, took every click, #148): the
-      // hidden children under the point are moved away while the clip is tested again, then put back.
+      // `mc`'s own shapes (the root's never count): Flash's hitTest counts every child's shapes, a hidden one's and one under a hidden or
+      // hitTestDisable clip deeper down included (the popup layer's empty tutorial box, whose hidden text is two levels
+      // under it, covered the start menu's lower buttons; the store's sort picker's hidden overlay took every click, #148).
+      // The children, already answered above, are moved away while `mc` is tested, then put back.
       var moved = new Array();
       for(var j = 0; j < kids.length; j++)
       {
          var h = kids[j].c;
-         if((!h._visible || h.hitTestDisable == true) && h.hitTest(x, y, true))
+         if(h.hitTest(x, y, true))
          {
             moved.push(h);
             h._x += 1000000;
          }
       }
-      var hit = moved.length == 0 || mc.hitTest(x, y, true);
+      hit = mc.hitTest(x, y, true);
       for(var m = 0; m < moved.length; m++)
       {
          moved[m]._x -= 1000000;
       }
-      if(hit)
-      {
-         return mc;
-      }
    }
-   return null;
+   if(hit && mc != _root && (all || _global.daoHandles(mc)))
+   {
+      return {top: mc, hit: true};
+   }
+   return {top: null, hit: hit};
+};
+_global.daoTop = function(mc, all, x, y)
+{
+   return _global.daoPick(mc, all, x, y).top;
 };
 
 // Scaleform's: the topmost entity at the mouse, or at a point. The forms are (), (testAll), (x, y) and (x, y, testAll);
