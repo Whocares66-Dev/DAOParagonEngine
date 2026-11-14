@@ -4,7 +4,11 @@
 //! sends to. The host plays; these say what to play and when.
 
 use crate::GameMode;
-use crate::math::Vec3;
+use crate::math::{Vec2, Vec3};
+
+pub mod event;
+pub mod materials;
+pub mod voice;
 
 // --- A sound object (CCSoundObject, 0x4B0 bytes) ---------------------------------------------------------------------
 
@@ -389,6 +393,75 @@ pub fn reverb_preset_at<'a>(own: &'a str, regions: impl IntoIterator<Item = (&'a
         }
     }
     preset
+}
+
+/// A trigger's Type whose class is `CCTriggerAudioReverb` (a reverb region).
+pub const TRIGGER_AUDIO_REVERB: i32 = 3;
+
+/// A trigger's Type whose class is `CCTriggerAudioVolume` (a sounds region).
+pub const TRIGGER_AUDIO_VOLUME: i32 = 4;
+
+/// [`reverb_preset_at`] over an area's triggers as its file gives them, each (Type, outline on the ground, preset): the
+/// two reverb-capable classes ([`TRIGGER_AUDIO_REVERB`], [`TRIGGER_AUDIO_VOLUME`]: the cast at slot 0x1D4 answers for no
+/// other), each holding the point by `CCTrigger::ContainsPoint` (0x00799130, the virtual call at 0x0067DCB0's loop), its
+/// rectangle the outline's bounds (`CCTrigger::GetBoundingBox`).
+pub fn reverb_preset_at_point<'a, 'o>(
+    own: &'a str,
+    triggers: impl IntoIterator<Item = (i32, &'o [Vec2], &'a str)>,
+    point: Vec2,
+) -> &'a str {
+    reverb_preset_at(
+        own,
+        triggers
+            .into_iter()
+            .filter(|(kind, ..)| matches!(*kind, TRIGGER_AUDIO_REVERB | TRIGGER_AUDIO_VOLUME))
+            .map(|(_, outline, reverb)| {
+                let bounds = |of: fn(&Vec2) -> f32| {
+                    outline
+                        .iter()
+                        .map(of)
+                        .fold((f32::MAX, f32::MIN), |(least, most), v| (least.min(v), most.max(v)))
+                };
+                let ((left, right), (bottom, top)) = (bounds(|p| p.x), bounds(|p| p.y));
+                (
+                    reverb,
+                    crate::world::interact::contains_point(point, outline),
+                    right - left,
+                    top - bottom,
+                )
+            }),
+    )
+}
+
+#[cfg(test)]
+mod reverb_point_tests {
+    use super::*;
+
+    fn square(at: f32, half: f32) -> Vec<Vec2> {
+        vec![
+            Vec2::new(at - half, -half),
+            Vec2::new(at + half, -half),
+            Vec2::new(at + half, half),
+            Vec2::new(at - half, half),
+        ]
+    }
+
+    /// 0x0067DCB0: the smallest reverb-capable trigger that holds the point, else the area's own.
+    #[test]
+    fn a_point_takes_the_smallest_reverb_region_that_holds_it_else_the_areas() {
+        let (big, small, music) = (square(0.0, 10.0), square(0.0, 2.0), square(0.0, 1.0));
+        let triggers = || {
+            [
+                (TRIGGER_AUDIO_REVERB, big.as_slice(), "hall"),
+                (TRIGGER_AUDIO_VOLUME, small.as_slice(), "closet"),
+                // A music region (Type 5) has no preset to give, however small.
+                (5, music.as_slice(), "music"),
+            ]
+        };
+        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(0.0, 0.0)), "closet");
+        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(5.0, 0.0)), "hall");
+        assert_eq!(reverb_preset_at_point("own", triggers(), Vec2::new(50.0, 0.0)), "own");
+    }
 }
 
 // --- The music-volume trigger (CCTriggerAudioMusicVolume, Type 5) ----------------------------------------------------

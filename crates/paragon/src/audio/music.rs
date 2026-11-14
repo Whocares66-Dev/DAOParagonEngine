@@ -566,8 +566,7 @@ fn follow_state(
         p.voice = None;
         if let Some(Repeat::Spawn { min_ms, max_ms }) = part.map(|x| x.repeat) {
             // A spawner: the next wave is due its interval after the last began, or at once if that is past.
-            let wait =
-                (min_ms as f32 + crate::audio::soundbank::rand() * max_ms.saturating_sub(min_ms) as f32) / 1000.0;
+            let wait = Repeat::spawn_wait(min_ms, max_ms, crate::audio::soundbank::rand());
             p.respawn_at = Some((p.started + wait).max(now));
             info!(
                 "music: {} plays again in {:.0} s",

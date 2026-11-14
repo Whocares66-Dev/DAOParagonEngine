@@ -13,6 +13,7 @@ pub mod destroy;
 pub mod doors;
 pub(crate) mod game;
 pub mod interact;
+pub mod level_files;
 pub(crate) mod objects;
 pub(crate) mod placement;
 pub(crate) mod plots;

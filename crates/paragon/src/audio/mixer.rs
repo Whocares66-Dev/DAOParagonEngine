@@ -31,7 +31,8 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
 use paragon_core::GameMode;
 pub use paragon_core::audio::SoundSettings;
-use paragon_core::audio::{pause_names, scale_after_cutscene, slider_gain, voice_category_gain};
+use paragon_core::audio::voice;
+use paragon_core::audio::{pause_names, scale_after_cutscene, voice_category_gain};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -263,21 +264,14 @@ pub struct Spatial {
 }
 
 impl Spatial {
-    /// The distance the rolloff runs out at: the max distance, widened by the scale for a custom rolloff
-    /// (`ApplyMaxDistanceScale` 0x005B6AF0 sets the content's property to scale x max and answers whether that took, 0x005B6B13;
-    /// without a content, 0x005B6AF7, it does nothing).
+    /// The distance the rolloff runs out at ([`voice::rolloff_reach`], `ApplyMaxDistanceScale` 0x005B6AF0).
     pub fn reach(&self) -> f32 {
-        if self.custom_rolloff {
-            self.max * self.scale
-        } else {
-            self.max
-        }
+        voice::rolloff_reach(self.max, self.scale, self.custom_rolloff)
     }
 
-    /// The listener's offset to the sound, as FMOD takes it: the position itself when it is head-relative (the occlusion test's
-    /// start distance is the position's length then, 0x005B7273).
+    /// The listener's offset to the sound, as FMOD takes it ([`voice::listener_offset`]).
     pub fn offset(&self, listener: &Listener) -> Vec3 {
-        if self.relative { self.at } else { self.at - listener.at }
+        voice::listener_offset(self.at.core(), listener.at.core(), self.relative).glam()
     }
 }
 
@@ -304,8 +298,8 @@ pub struct VoiceSpec {
     pub music: bool,
     /// The FMOD category of its event, lower case (`music`, `ambient`, `footsteps`), whose duck it takes.
     pub category: String,
-    /// The event's fade-out in seconds, which stopping it runs (`Event::stop(e, false)`); at least 34 ms (`Load`
-    /// 0x005BAB36 raises every event's to it, `sound_settings` row 5).
+    /// The event's fade-out in seconds, which stopping it runs (`Event::stop(e, false)`); at least 34 ms
+    /// (`CContent_FMOD::LoadEvent` 0x005C3390 raises every event's to it, `sound_settings` row 5).
     pub fade_out: f32,
     /// The event's path and the reverb preset of the place it plays at (the instance's +0x54 and the content's +0x70, set by
     /// `SetReverbPresetName` 0x005B69A0; empty for none): the reverb it sends to is [`paragon_core::audio::reverb_send`]'s.
@@ -328,17 +322,12 @@ impl VoiceSpec {
             sync: None,
             music: false,
             category: String::new(),
-            fade_out: MIN_FADE_OUT,
+            fade_out: paragon_core::audio::event::fade_out_seconds(0),
             reverb_path: String::new(),
             reverb_preset: String::new(),
         }
     }
 }
-
-/// The old voice's lead before a voice on a marker starts, and how far on a marker is looked for (the
-/// exe's constants, 0x005C4E79: 400 ms and 15 s).
-const SYNC_LEAD: f32 = 0.4;
-const SYNC_WINDOW: f32 = 15.0;
 
 /// A voice's id, from [`Mixer::play`].
 pub type VoiceId = u64;
@@ -402,12 +391,6 @@ pub struct Mixer {
 pub fn pause_orders(event: &EventRef) -> Vec<String> {
     pause_names(event.event().parameters.iter().map(|p| p.name.as_str()))
 }
-
-/// The least fade-out of any event (`sound_settings` row 5, "force minimum fadeout", hard-coded as 34 ms in `Load`).
-pub const MIN_FADE_OUT: f32 = 0.034;
-
-/// The categories whose voices `sound_settings` row 1 limits (the manager's recount; lower case).
-const AMBIENT_VO: [&str; 3] = ["voambient", "voambient_ss", "crambient_ss"];
 
 /// The settings of an install's `sound_settings` table ([`SoundSettings`]).
 pub fn read_sound_settings(install: &daolib_sys::Index) -> SoundSettings {
@@ -535,22 +518,16 @@ impl Mixer {
         }
     }
 
-    /// Whether the event is refused at its start: a voice event (its path holds `/VO/`, `CContent_FMOD` slot +0xAC
-    /// 0x005C32D0) of the ambient VO categories while `others` (barks outside the mixer) and the voices counted last frame
-    /// have reached row 1's limit (the resolver, 0x005BA66C..0x005BA691; silently). The slot's global flag [0x00C32510]
-    /// is FMOD being up. The count is of those three categories alone (the recount zeroes it at 0x005BD8EE and adds a voice of
-    /// exactly those names that is playing at 0x005BDBC1).
+    /// Whether the event is refused at its start ([`voice::refuses_ambient_vo`], the resolver, 0x005BA66C): a voice event
+    /// of the ambient VO categories while `others` (barks outside the mixer) and the voices counted last frame have
+    /// reached row 1's limit.
     pub fn refuses_ambient_vo(&self, path: &str, category: &str, others: usize) -> bool {
-        path.contains("/VO/")
-            && AMBIENT_VO.iter().any(|c| c.eq_ignore_ascii_case(category))
-            && self.ambient_vo_full(others)
+        voice::refuses_ambient_vo(path, category, self.ambient_vo_full(others))
     }
 
     /// Whether the ambient VO playing (the voices counted last frame and `others`) has reached row 1's limit.
     pub fn ambient_vo_full(&self, others: usize) -> bool {
-        self.settings
-            .ambient_vo_limit
-            .is_some_and(|limit| self.ambient_vo + others >= limit)
+        voice::ambient_vo_full(self.settings.ambient_vo_limit, self.ambient_vo, others)
     }
 
     /// Every sounding spatial voice with its occlusion and the gain it has before distance and occlusion: its volume, its
@@ -600,9 +577,7 @@ impl Mixer {
         let Some(e) = self.voices.get_mut(&id) else { return };
         if let State::Loading(_) = e.state {
             let secs = Duration::from_millis(ms).as_secs_f32();
-            let into_lead = secs.min(e.spec.lead);
-            e.spec.lead -= into_lead;
-            e.spec.start += secs - into_lead;
+            (e.spec.lead, e.spec.start) = voice::seek(e.spec.lead, e.spec.start, secs);
         }
     }
 
@@ -676,48 +651,23 @@ pub fn to_game(p: Vec3) -> Vec3 {
     crate::coords::to_game(p)
 }
 
-/// The level a voice's distance gives it: its own curve over the distance, or FMOD's rolloff.
+/// The level a voice's distance gives it ([`voice::rolloff`]): its own curve over the distance, or FMOD's rolloff.
 fn rolloff(s: &Spatial, d: f32) -> f32 {
-    let max = s.reach();
-    if let Some(env) = &s.envelope {
-        if d >= max {
-            0.0
-        } else {
-            env.at(d / max.max(f32::EPSILON))
-        }
-    } else if d >= max {
-        0.0
-    } else if d <= s.min.max(1e-3) {
-        1.0
-    } else {
-        s.min.max(1e-3) / d
-    }
+    let curve = s.envelope.as_ref().map(|e| move |x: f32| e.at(x));
+    voice::rolloff(s.reach(), s.min, curve.as_ref().map(|c| c as &dyn Fn(f32) -> f32), d)
 }
 
-/// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9): its gain before distance, the
-/// rolloff at its distance and what its occlusion lets through; 0 beyond its reach or fully occluded. This mixer's design:
-/// FMOD's own is closed.
+/// A voice's audibility, what `Event::getInfo` answers the occlusion test with (0x005B72F9, [`voice::audibility`]).
 pub fn audibility(s: &Spatial, listener: &Listener, gain: f32, occlusion: f32) -> f32 {
-    gain * rolloff(s, s.offset(listener).length()) * (1.0 - occlusion)
+    voice::audibility(gain, rolloff(s, s.offset(listener).length()), occlusion)
 }
 
-/// The left and right gains of a voice heard from `at`, and its distance.
+/// The left and right gains of a voice heard from `at`, and its distance ([`voice::pan_gains`] at its rolloff).
 pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
     let to = s.offset(listener);
     let d = to.length();
     let level = rolloff(s, d);
-    // Pan by the side the voice is on, less as it comes near (a voice at the listener is centred).
-    let flat = Vec3::new(to.x, to.y, 0.0);
-    let side = if flat.length() > 1e-3 {
-        (flat.normalize().dot(listener.right) * (flat.length() / 2.0).min(1.0)).clamp(-1.0, 1.0)
-    } else {
-        0.0
-    };
-    let angle = (side * 0.7 + 1.0) * std::f32::consts::FRAC_PI_4;
-    let (l, r) = (
-        angle.cos() * std::f32::consts::SQRT_2,
-        angle.sin() * std::f32::consts::SQRT_2,
-    );
+    let (l, r) = voice::pan_gains(to.core(), listener.right.core());
     (level * l, level * r, d)
 }
 
@@ -784,11 +734,11 @@ impl Default for Volumes {
 impl Volumes {
     pub fn from_options(o: &crate::ui::options::Options) -> Self {
         let gain = |disabled: &str, volume: &str| {
-            if o.number(disabled) != 0.0 || o.number("AudioOptions.SoundDisabled") != 0.0 {
-                0.0
-            } else {
-                slider_gain(o.number(volume))
-            }
+            voice::options_gain(
+                o.number(disabled) != 0.0,
+                o.number("AudioOptions.SoundDisabled") != 0.0,
+                o.number(volume),
+            )
         };
         Self {
             effects: gain("AudioOptions.SFXDisabled", "AudioOptions.SoundFXVolume"),
@@ -867,15 +817,11 @@ fn drive(
     let dt = time.delta_secs();
     let mut ended = Vec::new();
     // Where the live voices are, for a voice that starts on a marker of one.
-    // The sync reads each voice's place as `GetChannelGroupPositionMs` gives it (0x005BF2C0), in ms, taken to seconds.
-    let positions: std::collections::HashMap<VoiceId, f32> = mixer
+    // The sync reads each voice's place as `GetChannelGroupPositionMs` gives it (0x005BF2C0), in ms.
+    let positions: std::collections::HashMap<VoiceId, u32> = mixer
         .voices
         .keys()
-        .filter_map(|&id| {
-            mixer
-                .position_ms(id)
-                .map(|ms| (id, Duration::from_millis(u64::from(ms)).as_secs_f32()))
-        })
+        .filter_map(|&id| mixer.position_ms(id).map(|ms| (id, ms)))
         .collect();
     let ids: Vec<VoiceId> = mixer.voices.keys().copied().collect();
     let ducks = mixer.ducks.clone();
@@ -902,15 +848,17 @@ fn drive(
                     let rate = pcm.rate.max(1) as f32;
                     let (mut start, mut lead) = (spec.start, spec.lead);
                     if let Some(&p) = spec.sync.and_then(|o| positions.get(&o)) {
-                        let target = p + SYNC_LEAD;
-                        let marker = pcm
+                        // The wave's markers are kept in seconds; the exe's sync points and positions are ms.
+                        let points = pcm
                             .markers
                             .iter()
-                            .copied()
-                            .find(|&m| m > target && m - target < SYNC_WINDOW)
-                            .unwrap_or(target);
-                        start = marker % pcm.seconds().max(0.001);
-                        lead = (marker - p).max(0.0);
+                            .map(|m| Duration::from_secs_f32(m.max(0.0)).as_millis() as u32);
+                        // With no point the exe sets the new track no position; the mixer's own, kept from before the
+                        // rule was read: where the old voice will be when the lead is over.
+                        let at = voice::sync_point(p, points).unwrap_or(p + voice::SYNC_LEAD_MS);
+                        let seconds = |ms: u32| Duration::from_millis(u64::from(ms)).as_secs_f32();
+                        start = seconds(at) % pcm.seconds().max(0.001);
+                        lead = seconds(at - p);
                     }
                     let clip = Clip {
                         pcm: pcm.clone(),
@@ -947,12 +895,7 @@ fn drive(
                         age: 0.0,
                         fade: if spec.fade_in > 0.0 { 0.0 } else { 1.0 },
                         target: if stopping { 0.0 } else { 1.0 },
-                        rate: match entry.stop_after {
-                            Some(s) if s > 0.0 => 1.0 / s,
-                            Some(_) => f32::INFINITY,
-                            None if spec.fade_in > 0.0 => 1.0 / spec.fade_in,
-                            None => f32::INFINITY,
-                        },
+                        rate: voice::fade_rate(entry.stop_after, spec.fade_in),
                         stopping,
                     });
                 }
@@ -965,11 +908,7 @@ fn drive(
         live.controls.set_paused(held);
         if !held {
             live.age += dt;
-            live.fade = if live.fade < live.target {
-                (live.fade + live.rate * dt).min(live.target)
-            } else {
-                (live.fade - live.rate * dt).max(live.target)
-            };
+            live.fade = voice::fade_step(live.fade, live.target, live.rate, dt);
         }
         let spec = &entry.spec;
         // The duck's gain per category as the backend's SetCategory holds it (0x005B6224).
@@ -991,7 +930,7 @@ fn drive(
             send_of(&spec.reverb_path, &spec.reverb_preset, spec.music, &r.groups)
         });
         live.controls.set_wet(wet_left, wet_right, send);
-        let length = live.seconds - (live.start / 2f32.powf(spec.pitch)).min(live.seconds) + live.lead;
+        let length = voice::voice_seconds(live.seconds, live.start, 2f32.powf(spec.pitch), live.lead);
         let done = !spec.looping && live.age >= length;
         if done || (live.stopping && live.fade <= 0.0) {
             commands.entity(live.entity).try_despawn();
@@ -1005,7 +944,7 @@ fn drive(
     mixer.ambient_vo = mixer
         .voices
         .values()
-        .filter(|e| AMBIENT_VO.contains(&e.spec.category.as_str()))
+        .filter(|e| voice::AMBIENT_VO.contains(&e.spec.category.as_str()))
         .count();
 }
 
@@ -1366,34 +1305,6 @@ mod tests {
         assert_eq!(reach(&m), 10.0);
     }
 
-    // ApplyMaxDistanceScale 0x005B6AF0: the scale widens a custom rolloff only; a head-relative position is the offset itself.
-    // 0x005B6AF7: a voice with no event is not widened (the voice's spatial part is absent); 0x005B6B17: the call took here, as
-    // the scale is read by the next rolloff.
-    #[test]
-    fn the_scale_widens_a_custom_rolloff_and_a_relative_position_is_the_offset() {
-        let l = Listener {
-            at: Vec3::new(100.0, 0.0, 0.0),
-            right: Vec3::X,
-            placed: true,
-        };
-        let mut s = Spatial {
-            at: Vec3::new(105.0, 0.0, 0.0),
-            min: 1.0,
-            max: 10.0,
-            envelope: None,
-            occludable: true,
-            scale: 1.8,
-            custom_rolloff: false,
-            relative: false,
-        };
-        assert_eq!(s.reach(), 10.0);
-        s.custom_rolloff = true;
-        assert!((s.reach() - 18.0).abs() < 1e-5);
-        assert_eq!(s.offset(&l), Vec3::new(5.0, 0.0, 0.0));
-        s.relative = true;
-        assert_eq!(s.offset(&l), Vec3::new(105.0, 0.0, 0.0));
-    }
-
     // A paused voice sounds nothing and keeps its place.
     #[test]
     fn a_paused_clip_plays_silence_and_does_not_move_on() {
@@ -1421,29 +1332,5 @@ mod tests {
         assert!(out[..4].iter().all(|s| *s == 0.0));
         assert!(out[4] > 0.9 && out[5] > 0.4);
         assert_eq!(out[6], 0.0);
-    }
-
-    #[test]
-    fn a_voice_is_louder_near_and_silent_beyond_its_distance_and_panned_to_its_side() {
-        let l = Listener {
-            at: Vec3::ZERO,
-            right: Vec3::X,
-            placed: true,
-        };
-        let at = |x: f32| Spatial {
-            at: Vec3::new(x, 0.0, 0.0),
-            min: 1.0,
-            max: 20.0,
-            envelope: None,
-            occludable: true,
-            scale: 1.0,
-            custom_rolloff: true,
-            relative: false,
-        };
-        let (nl, nr, _) = spatial_gains(&l, &at(2.0));
-        let (fl, fr, _) = spatial_gains(&l, &at(10.0));
-        assert!(nr > fr && nr > nl);
-        assert!(fl < nl);
-        assert_eq!(spatial_gains(&l, &at(25.0)).0, 0.0);
     }
 }

@@ -13,6 +13,7 @@ use crate::scripting::ScriptWorld;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
 use paragon_core::SoundRequest;
+use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, fade_out_seconds};
 use paragon_core::sound_set::disables_2da_probabilities;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -237,29 +238,19 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
 #[derive(Resource, Default)]
 struct Started(Vec<(String, VoiceId)>);
 
-/// The `#music:` orders of an event's parameters (DAOLib dev/AUDIO.md, "Music" section 6; 0x005B9750 parses them as the
-/// instance is made, 0x005BAC80 gives the track to the controller's PlayTrack, 0x005B70C0, as it starts):
-/// `#music:<track>[,<n>[,<ms>]]`, spaces removed, n above 0 handing back to `main` when the track ends (unless the track
-/// is `main` or `combat`), ms the delay before the switch.
+/// The `#music:` orders of an event's parameters (core's `parse_music_order`, 0x005B9750), as the music's commands.
 fn music_orders(event: &crate::audio::soundbank::EventRef) -> Vec<MusicCommand> {
-    let mut out = Vec::new();
-    for p in &event.event().parameters {
-        let Some(order) = p.name.strip_prefix("#music:") else {
-            continue;
-        };
-        let order: String = order.chars().filter(|c| *c != ' ').collect();
-        let fields: Vec<&str> = order.split(',').collect();
-        let track = fields[0].to_owned();
-        let n: i32 = fields.get(1).and_then(|f| f.parse().ok()).unwrap_or(0);
-        let ms: f32 = fields.get(2).and_then(|f| f.parse().ok()).unwrap_or(0.0);
-        let plain = track.eq_ignore_ascii_case("main") || track.eq_ignore_ascii_case("combat");
-        out.push(MusicCommand::Track {
-            name: track,
-            return_to_main: n > 0 && !plain,
-            delay: ms / 1000.0,
-        });
-    }
-    out
+    event
+        .event()
+        .parameters
+        .iter()
+        .filter_map(|p| paragon_core::audio::event::parse_music_order(&p.name))
+        .map(|order| MusicCommand::Track {
+            name: order.track,
+            return_to_main: order.return_to_main,
+            delay: order.delay,
+        })
+        .collect()
 }
 
 /// A line's voice that holds a `#music:` order in its event's parameters changes the music when it
@@ -442,7 +433,7 @@ fn script_requests(
                     let mut spec = VoiceSpec::new(format!("script {event} [{file}]"), wave.clone(), part.gain);
                     spec.pitch = part.pitch;
                     spec.category = e.event().category.to_ascii_lowercase();
-                    spec.fade_out = (e.event().fade_out_ms as f32 / 1000.0).max(crate::audio::mixer::MIN_FADE_OUT);
+                    spec.fade_out = fade_out_seconds(e.event().fade_out_ms);
                     spec.looping = part.repeat == Repeat::Loop;
                     spec.spatial = Some(Spatial {
                         at: position.glam(),
@@ -451,8 +442,8 @@ fn script_requests(
                         envelope: part.distance_envelope().cloned(),
                         occludable: crate::audio::occlusion::occludable_category(&spec.category),
                         scale: 1.0,
-                        custom_rolloff: e.event().mode & 0x0400_0000 != 0,
-                        relative: e.event().mode & 0x0004_0000 != 0,
+                        custom_rolloff: e.event().mode & MODE_CUSTOM_ROLLOFF != 0,
+                        relative: e.event().mode & MODE_HEAD_RELATIVE != 0,
                     });
                     let id = mixer.play(spec);
                     started.0.push((event.clone(), id));

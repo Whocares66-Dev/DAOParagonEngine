@@ -27,6 +27,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
 use paragon_core::GameMode;
+use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::{
     EventProperties, InWorldOrder, Pannable, PannableOrder, PannableRegion, SoundObjectFields, SoundObjectState,
     audio_volume_radius,
@@ -164,25 +165,23 @@ fn fields(s: &AreaSound) -> SoundObjectFields {
     }
 }
 
-/// The reverb preset of a point (CCArea::GetReverbPresetAtPoint 0x0067DCB0): of the triggers that hold one (their cast,
-/// slot 0x1D4: CCTriggerAudioReverb, kind 3, and CCTriggerAudioVolume, kind 4) whose shape holds the point, the one whose
-/// bounding box has the smallest area, the first of equals and only below 9999999; else the area's own.
+/// The reverb preset of a point (`CCArea::GetReverbPresetAtPoint` 0x0067DCB0, core's `reverb_preset_at_point`), over the
+/// area's triggers as its file gives them: each (Type, outline, preset).
 pub fn reverb_preset_at<'a>(
     own: &'a str,
     triggers: impl IntoIterator<Item = (i32, &'a [Vec2], &'a str)>,
     point: Vec2,
 ) -> &'a str {
-    paragon_core::audio::reverb_preset_at(
+    let outlines: Vec<(i32, Vec<paragon_core::math::Vec2>, &'a str)> = triggers
+        .into_iter()
+        .map(|(kind, outline, reverb)| (kind, outline.iter().map(|p| p.core()).collect(), reverb))
+        .collect();
+    paragon_core::audio::reverb_preset_at_point(
         own,
-        triggers
-            .into_iter()
-            .filter(|(kind, ..)| matches!(kind, 3 | 4))
-            .map(|(_, outline, reverb)| {
-                let (min, max) = outline
-                    .iter()
-                    .fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
-                (reverb, inside(point, outline), max.x - min.x, max.y - min.y)
-            }),
+        outlines
+            .iter()
+            .map(|(kind, outline, reverb)| (*kind, outline.as_slice(), *reverb)),
+        point.core(),
     )
 }
 
@@ -468,8 +467,7 @@ fn play_sounds(
                 }
                 r.voice = None;
                 if let Repeat::Spawn { min_ms, max_ms } = r.part.repeat {
-                    let wait = min_ms as f32 + rand() * (max_ms.saturating_sub(min_ms)) as f32;
-                    r.next_at = Some(now + wait / 1000.0);
+                    r.next_at = Some(now + Repeat::spawn_wait(min_ms, max_ms, rand()));
                 } else if r.part.repeat == Repeat::Once {
                     r.done = true;
                 }
@@ -500,13 +498,12 @@ fn play_sounds(
             let gain = r.part.gain * props.volume;
             let pitch = props.pitch;
             let fade_in = props.fade_in_ms as f32 / 1000.0;
-            let fade_out = props.fade_out_ms as f32 / 1000.0;
             let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
             spec.pitch = pitch;
             spec.reverb_path = event.path().to_owned();
             spec.reverb_preset = o.reverb.clone();
             spec.category = event.event().category.to_ascii_lowercase();
-            spec.fade_out = fade_out.max(crate::audio::mixer::MIN_FADE_OUT);
+            spec.fade_out = paragon_core::audio::event::fade_out_seconds(props.fade_out_ms.max(0) as u32);
             spec.looping = r.part.repeat == Repeat::Loop;
             spec.fade_in = fade_in;
             spec.spatial = Some(Spatial {
@@ -516,8 +513,8 @@ fn play_sounds(
                 envelope: r.part.distance_envelope().cloned(),
                 occludable: o.sound.occludable,
                 scale: 1.0,
-                custom_rolloff: event.event().mode & 0x0400_0000 != 0,
-                relative: event.event().mode & 0x0004_0000 != 0,
+                custom_rolloff: event.event().mode & MODE_CUSTOM_ROLLOFF != 0,
+                relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
             });
             let voice = mixer.play(spec);
             mixer.start_pauses(&[voice], &event);
@@ -590,31 +587,6 @@ fn listener_reverb(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn square(at: f32, half: f32) -> Vec<Vec2> {
-        vec![
-            Vec2::new(at - half, -half),
-            Vec2::new(at + half, -half),
-            Vec2::new(at + half, half),
-            Vec2::new(at - half, half),
-        ]
-    }
-
-    #[test]
-    fn a_point_takes_the_smallest_reverb_region_that_holds_it_else_the_areas() {
-        let (big, small, music) = (square(0.0, 10.0), square(0.0, 2.0), square(0.0, 1.0));
-        let triggers = || {
-            [
-                (3, big.as_slice(), "hall"),
-                (4, small.as_slice(), "closet"),
-                // A music region has no preset to give, however small.
-                (5, music.as_slice(), "music"),
-            ]
-        };
-        assert_eq!(reverb_preset_at("own", triggers(), Vec2::ZERO), "closet");
-        assert_eq!(reverb_preset_at("own", triggers(), Vec2::new(5.0, 0.0)), "hall");
-        assert_eq!(reverb_preset_at("own", triggers(), Vec2::new(50.0, 0.0)), "own");
-    }
 
     /// A script's `ActivateSoundByTag` (0x007C2190) is what a save of the area keeps (the writer 0x007C2970 writes Active
     /// as it stands), for the area's own objects and a sounds region's apart, and for no other area.

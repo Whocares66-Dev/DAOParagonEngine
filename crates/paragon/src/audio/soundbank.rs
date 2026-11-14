@@ -22,7 +22,9 @@
 //! between 1 and 1 ms plays once (jowan_mage, mage_end, beraht). Simple events (stingers) play once.
 
 use bevy::audio::{AudioSource, Decodable, Source};
-use daolib_sys::{Codec, Fev, FevEntry, FevEnvelope, FevEvent, FevInstance, Fsb};
+use daolib_sys::{Codec, Fev, FevEntry, FevEnvelope, FevEvent, Fsb};
+pub use paragon_core::audio::event::Repeat;
+use paragon_core::audio::event::{instance_plays, parameter_fraction, pick_entry};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,19 +55,6 @@ impl PcmData {
 pub struct Wave {
     pub bank: String,
     pub index: u32,
-}
-
-/// How a part repeats once started.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Repeat {
-    Once,
-    /// The wave again from its start, without a gap.
-    Loop,
-    /// A wave again at random between the two times (ms) after the last began.
-    Spawn {
-        min_ms: u32,
-        max_ms: u32,
-    },
 }
 
 /// A uniform random number in [0, 1): xorshift, one stream for all sound.
@@ -114,33 +103,10 @@ pub struct Part {
 
 impl Part {
     /// The entry to play, not `last` where the play mode says so and there is a choice; its index
-    /// among the entries.
+    /// among the entries ([`pick_entry`]).
     pub fn pick(&self, last: Option<usize>) -> Option<usize> {
-        let n = self.entries.len();
-        if n == 0 {
-            return None;
-        }
-        let avoid = matches!(self.play_mode, 2 | 3) && n > 1;
-        if matches!(self.play_mode, 0 | 3) {
-            return Some(last.map_or(0, |l| (l + 1) % n));
-        }
-        let total: u32 = self.entries.iter().map(|e| e.1.max(1)).sum();
-        for _ in 0..8 {
-            let mut at = (rand() * total as f32) as u32;
-            let mut chosen = n - 1;
-            for (i, e) in self.entries.iter().enumerate() {
-                let w = e.1.max(1);
-                if at < w {
-                    chosen = i;
-                    break;
-                }
-                at -= w;
-            }
-            if !(avoid && Some(chosen) == last) {
-                return Some(chosen);
-            }
-        }
-        Some(0)
+        let weights: Vec<u32> = self.entries.iter().map(|e| e.1).collect();
+        pick_entry(self.play_mode, &weights, last, rand)
     }
 
     /// The envelope over the distance from the listener (flags 0xC): x the distance over the
@@ -171,14 +137,10 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                 .map_or(p.min, |v| v.1)
         });
         for (ii, inst) in layer.instances.iter().enumerate() {
-            if let (Some(p), Some(v)) = (param, value) {
-                let (lo, hi) = (
-                    p.min + inst.start * (p.max - p.min),
-                    p.min + (inst.start + inst.length) * (p.max - p.min),
-                );
-                if v < lo - 1e-4 || v > hi + 1e-4 {
-                    continue;
-                }
+            if let (Some(p), Some(v)) = (param, value)
+                && !instance_plays(p.min, p.max, inst.start, inst.length, v)
+            {
+                continue;
             }
             let Some(def) = event.fev.definitions.get(inst.definition as usize) else {
                 continue;
@@ -205,9 +167,9 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                 .iter()
                 .find(|en| en.flags & 0xFFF == 0x204)
                 .map_or(1.0, |en| {
-                    let range = param.map_or(1.0, |p| (p.max - p.min).max(1e-6));
-                    let x = param.zip(value).map_or(0.0, |(p, v)| (v - p.min) / range);
-                    en.at(x)
+                    en.at(param
+                        .zip(value)
+                        .map_or(0.0, |(p, v)| parameter_fraction(p.min, p.max, v)))
                 });
             out.push(Part {
                 event: event.clone(),
@@ -217,31 +179,11 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                 play_mode: def.play_mode,
                 gain: e.volume * def.volume.max(0.0) * layer_volume,
                 pitch: e.pitch + def.pitch,
-                repeat: repeat_of(e, inst, def.spawn_min, def.spawn_max),
+                repeat: Repeat::of(e.simple, inst.mode, inst.loop_mode, def.spawn_min, def.spawn_max),
             });
         }
     }
     out
-}
-
-fn repeat_of(e: &FevEvent, inst: &FevInstance, spawn_min: u32, spawn_max: u32) -> Repeat {
-    if e.simple {
-        return Repeat::Once;
-    }
-    // 0 and 2 loop (2 plays to its end at its stop, which isn't told apart here).
-    if inst.mode != 1 {
-        return Repeat::Loop;
-    }
-    if inst.loop_mode == 1 {
-        return Repeat::Loop;
-    }
-    if spawn_max > 1 {
-        return Repeat::Spawn {
-            min_ms: spawn_min,
-            max_ms: spawn_max,
-        };
-    }
-    Repeat::Once
 }
 
 /// The install's sound files and what was read of them.

@@ -350,6 +350,7 @@ pub use world::destroy;
 pub use world::doors;
 pub use world::game::{Data, ObjectTemplate, PlaceableTransition};
 pub use world::interact as use_rules;
+pub use world::level_files;
 pub use world::objects::placeables::{
     IS_BODY_BAG, action_unless_plot, can_perform_placeable_action, jump_point_of_placeable, model_top_height,
     patch_covers, placeable_set_facing_angle, placeable_should_show_interactive_effect, placeable_update_turn,

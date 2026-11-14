@@ -66,6 +66,8 @@ pub enum ParameterKind {
 /// its pass asks before its material object's, [`apply_pass_parameters`]).
 pub type Parameters<P> = std::collections::BTreeMap<(ParameterKind, String), P>;
 
+pub mod node;
+
 /// `GraphicsStructures::Morph::NodeInfo::ApplyMaterialParams` (0x005696E0): a morph node's material parameters put
 /// on a mesh node's material object instance, or taken off it. Nothing is done for a node with no material object
 /// (`node`, 0x005696E9: `Morph::ReadNode` 0x00588A60 makes one only for a node that lists a texture, a vector or a
