@@ -595,6 +595,37 @@ fn a_pooled_template_is_taken_from_its_pool() {
     assert_eq!(f.world.ids().len(), before, "nothing was made");
 }
 
+/// `CCObject::SetEventScript` (0x00651A90) as CreateObject's handler (0x00669550) calls it with the script asked: the
+/// object's event script (+0x26C) becomes that name, replacing the one it held (a pooled creature's), and is what its
+/// events run and its save writes (+0x288 set). A new object made without a template takes it the same.
+#[test]
+fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
+    let mut w = World::default();
+    let (area, first, _) = pooled(&mut w);
+    w.get_mut(first).unwrap().script = "old_script".into();
+    let mut f = Functions::new(&mut w);
+    let taken = f.create_object(
+        CREATURE_TYPE,
+        "hurlock",
+        here(area),
+        "new_script",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
+    assert_eq!(taken, first);
+    assert_eq!(f.world.get(first).unwrap().script, "new_script");
+    let made = f.create_object(
+        CREATURE_TYPE,
+        "wolf",
+        here(area),
+        "wolf_script",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    );
+    assert_ne!(made, OBJECT_INVALID);
+    assert_eq!(f.world.get(made).unwrap().script, "wolf_script");
+}
+
 /// Fixture: `OBJECT_TYPE_PLACEABLE`, script constant 64 (the type argument of CreateObject).
 const PLACEABLE_TYPE: i32 = 64;
 

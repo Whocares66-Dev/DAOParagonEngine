@@ -1293,6 +1293,20 @@ mod tests {
             .find(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::AreaOfEffect))
     }
 
+    /// `ApplyAreaOfEffect` (0x007A0230) hands the effect's string 0 to `CCObject::SetEventScript` (0x00651A90): the area of
+    /// effect's event script (+0x26C) is that name (EffectAreaOfEffect's "plate.ncs", kept as "plate"), the one its events
+    /// run and its save writes (+0x288 set).
+    #[test]
+    fn apply_area_of_effect_0x00651a90_makes_the_effects_string_its_script() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(1.0, 2.0, 0.0));
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        apply_on(&mut w, plate, plate, 10, 2, 30.0);
+        let aoe = the_aoe(&w).expect("an area of effect made");
+        assert_eq!(w.get(aoe).unwrap().script, "plate");
+    }
+
     fn walk(world: &mut World, creature: u32, to: Vec3) {
         world.get_mut(creature).unwrap().position = to;
     }
