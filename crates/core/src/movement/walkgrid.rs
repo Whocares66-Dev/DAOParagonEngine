@@ -5469,19 +5469,19 @@ pub(crate) mod tests {
     /// The charge 0x00A457E0 adds: twice the first level's block cells (0x00A458FE, 0x00A45A43).
     const FIRST_SIDE: f32 = (2 * FIRST_TEST_BLOCK_CELLS) as f32;
 
-    /// A mover whose stamp radius is the cell's (0.6 x PersonalSpace), not wide.
+    /// A mover whose PersonalSpace is the cell's: its stamp radius (0.6 of it) is under the cell, not wide.
     fn narrow_mover(g: &WalkGrid) -> Mover {
         Mover {
-            size: g.cell / 0.6,
+            size: g.cell,
             class: 0,
             budget: None,
         }
     }
 
-    /// A mover a little wider than [`narrow_mover`]: wide.
+    /// A mover whose PersonalSpace is two cells: its stamp radius (0.6 of it) is over the cell, wide.
     fn wide_mover(g: &WalkGrid) -> Mover {
         Mover {
-            size: g.cell / 0.6 + 0.1,
+            size: 2.0 * g.cell,
             class: 0,
             budget: None,
         }
