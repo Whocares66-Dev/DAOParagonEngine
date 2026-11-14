@@ -86,7 +86,8 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
 /// The fields a placeable alone has: the getters answer 0 and the setter does nothing for
 /// anything else. The trap's (GetTrapDetectionDifficulty, GetTrapDisarmDifficulty,
 /// SetTrapDetected), a trigger's trap too (DAOLib dev/script_commands/inventory.md, 0x00668A20 and
-/// 0x0074FBD0; SetTrapDetected's walk-grid patch for the pathfinder, 0x0074E5E0, is not made);
+/// 0x0074FBD0; SetTrapDetected's walk-grid patch for the pathfinder, 0x0074E5E0, is the grid's,
+/// `WalkGrid::for_script_set_trap_detected`, applied by the host from the state);
 /// and the placeable's own (placeables.md, each by `GetPlaceableById`): its state (-1 for anything
 /// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
 /// TreasureCategory and LocPopupText.

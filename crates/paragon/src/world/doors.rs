@@ -256,7 +256,8 @@ fn grid_patches_of(
 /// A detected trap's patch counted into the walk grid's placeable counter (bits 4-5), and taken off when it is undetected
 /// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
 /// SETTRAPDETECTED 0x0065A740 calls it with force 0;). The count follows the "trap_detected"
-/// state: counted when it is set and the grid has not applied it, lifted when it is clear and the grid has. A grid read again has none, so a detected
+/// state: counted when it is set and the grid has not applied that value, lifted when it is clear and the grid has (the
+/// change test and both stamps are `WalkGrid::for_script_set_trap_detected`'s). A grid read again has none, so a detected
 /// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
 /// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A).
 /// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are not made (one reading only).
