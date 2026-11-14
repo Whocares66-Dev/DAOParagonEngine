@@ -454,6 +454,11 @@ pub struct Interface {
     /// load, 3 saving, 7 an area transition or character creation's end, 8 a new game (`GameModeLoadingData`, DAOLib
     /// dev/LOAD_EVENTS.md "A request's kind"); 0 for none. DoAutoSave's gate reads it ([`may_autosave`]).
     pub loading_kind: i32,
+    /// Whether the kind that chose the load's screen had `SetLoadKind` (0x006C63F0) call `UseWorldMapAsScreen` (0x006C6060): the
+    /// kinds 4, 5 and 7 do, the kinds 2, 3 and 8 set their own screen instead. The area load steps' kind (6) leaves it as it was,
+    /// its case touching no screen, so a transition's world map stays the screen through its load events. Set by
+    /// [`crate::World::set_load_kind`]; the host's load screen tests the world map's scene and travel against it.
+    pub loading_world_map_asked: bool,
     /// The loading mode's LOD gate (`GameModeLoading` +0x14B, `ShouldUpdateLod` 0x006C58E0, DAOLib dev/LOAD_EVENTS.md): clear on
     /// the mode's enter (0x006C5953), set by `Worker` (0x006C65C6), by `UpdateLightLoading` after `PlaceParty` (0x006C8650) and by
     /// `AreaLoadSteps` while the area's chunks are waited for (0x006C9199). While clear, the mode's frame tail runs no
@@ -766,6 +771,7 @@ impl Default for Interface {
             autosave_asked: false,
             post_campaign_save_asked: false,
             loading_kind: 0,
+            loading_world_map_asked: false,
             loading_lod: false,
             loading: Default::default(),
             end_credits_music: false,

@@ -2642,7 +2642,8 @@ impl World {
     /// new game: `GameModeLoadingData`, DAOLib dev/LOAD_EVENTS.md "A request's kind"), which is also the state the mode
     /// runs in; forced, as the host's loads enter it.
     pub fn begin_loading(&mut self, kind: i32) {
-        self.interface.loading_kind = kind;
+        // Every kind a host load begins with runs no fade (`LoadKind::begins_fade`), so nothing is due here.
+        self.set_load_kind(kind);
         // `GameModeLoadingState::Begin` (0x006C50B0) sets the state's active byte, which `IsFinished` (0x006C51E0) answers by, and
         // clears its fields (not the interruptible byte, +0xC4: the mode's enter clears it, and a new game's `NewSave` phase
         // sets it, [`LoadPhase::NewSave`]; the host's loads are none of the new game's).
@@ -2661,6 +2662,44 @@ impl World {
         self.conversation_taken = false;
         self.cutscenes_asked.clear();
         self.switch_game_mode(GameMode::Loading, true);
+    }
+
+    /// `GameModeLoading::SetLoadKind` (0x006C63F0): the kind kept (`GameModeLoadingData` +0, the store at 0x006C63F8), and of its
+    /// case what the rules hold: whether it called `UseWorldMapAsScreen` (0x006C6060; the kinds 4, 5 and 7, CALLs 0x006C647A,
+    /// 0x006C64AC and 0x006C64CF) or set a screen of its own (2, 3 and 8), kept as [`crate::Interface::loading_world_map_asked`]
+    /// for the host's load screen; the area load steps' kind (6) and the kinds no case takes leave it. The state's begin
+    /// (`GameModeLoadingState::Begin` 0x006C50B0) is [`Self::begin_loading`]'s, the screens the host's.
+    ///
+    /// Answers whether the case ran `GameModeLoading::BeginFade` (0x006C60F0, the CALL at 0x006C64C4, [`crate::LoadKind::begins_fade`]),
+    /// whose camera work the host does: the explore controller (`CClientExoApp`+0x114, its +0x60) given the controlled creature
+    /// (`CameraControllerBase::SetTarget` 0x007EE840 with `GetControlledCreatureId` 0x005D5CA0; nothing where it has that one
+    /// already), its reset byte +0x25 set and its slot +0x14 called (the reset `GameModeController::RequestCameraReset`
+    /// 0x006949C0 also asks), then its slot +0x1C and `CameraRig::Update` (0x006C4C60) each given one step of 65505 s (the
+    /// float at 0x00B07ECC), so the camera lands behind the creature at once. The fade's rest is not here: the creature's room
+    /// (`CCObject::UpdateRoom` 0x00695D70) is the host's every frame (movement/ground.rs), and the area's focus object
+    /// (`CCArea::SetFocusObject` 0x0067F5C0) and the call through `CClientExoApp`+0x158's slot +0x130 have no port yet.
+    pub fn set_load_kind(&mut self, kind: i32) -> bool {
+        use crate::interface::mode_effects::LoadKind;
+        self.interface.loading_kind = kind;
+        let Some(load_kind) = LoadKind::from_i32(kind) else {
+            return false;
+        };
+        if load_kind.begins_fade() {
+            return true;
+        }
+        self.interface.loading_world_map_asked = LoadKind::uses_world_map_as_screen(kind);
+        false
+    }
+
+    /// A load's routine has ended and the area's load steps (`GameModeLoading::AreaLoadSteps` 0x006C8EF0) follow: the routine
+    /// sets the kind 6 through the mode's slot +0x38 (`SetLoadKind`) as its last work, a game load's last phase at 0x006C8328
+    /// ([`LoadPhase::Finish`](crate::interface::mode_effects::LoadPhase)), the light loading's at 0x006C868D and the area list
+    /// swap's at 0x006C8E57. The host makes the routines' work at once and then queues the steps' events, so it calls this
+    /// before them. Only the loading mode sets a kind: an area shown with no load (a level from the command line) has none.
+    /// Answers whether `BeginFade`'s camera work is due ([`Self::set_load_kind`]).
+    pub fn begin_area_load_steps(&mut self) -> bool {
+        use crate::interface::mode_effects::LoadKind;
+        self.interface.game_mode == GameMode::Loading && self.set_load_kind(LoadKind::AreaLoadSteps as i32)
     }
 
     /// The loading mode's LOD gate set (`GameModeLoading` +0x14B := 1): by the load's worker (0x006C65C6), by the light loading

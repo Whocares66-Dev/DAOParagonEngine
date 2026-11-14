@@ -57,6 +57,13 @@ impl LoadKind {
         )
     }
 
+    /// Whether `SetLoadKind` (0x006C63F0) runs `GameModeLoading::BeginFade` (0x006C60F0) for the kind: 6 alone (the CALL at
+    /// 0x006C64C4). Its case calls neither `UseWorldMapAsScreen` nor `SetScreen`, so the load's screen stays as the kind
+    /// before it chose it.
+    pub fn begins_fade(self) -> bool {
+        self == Self::AreaLoadSteps
+    }
+
     /// The routine `GameModeLoading::Update` runs for the kind.
     pub fn routine(self) -> LoadRoutine {
         match self {
@@ -593,9 +600,9 @@ pub fn gui_screen_to_show(current: GameMode, screen: i32) -> Option<i32> {
 }
 
 /// Whether leaving the mode asks the explore camera to reset (`GameModeController::RequestCameraReset` 0x006949C0, called by the
-/// movie mode's leave 0x006DBE20, the cutscene mode's leave and the area load's steps 0x006C8EF0; the loading mode's
-/// fade, 0x006C60F0, also re-targets the camera at the controlled creature). The area load is no mode's leave: the host asks
-/// for its reset there.
+/// movie mode's leave 0x006DBE20, the cutscene mode's leave and the area load's steps 0x006C8EF0). The area load is no mode's
+/// leave: its reset is the loading mode's fade (`BeginFade` 0x006C60F0, [`LoadKind::begins_fade`]), which
+/// [`crate::World::begin_area_load_steps`] answers for.
 pub fn leave_resets_camera(mode: GameMode) -> bool {
     matches!(mode, GameMode::Movie | GameMode::Cutscene)
 }
@@ -853,6 +860,23 @@ mod tests {
         }
         for kind in [KIND_NEGATIVE, KIND_NONE, KIND_ARRIVED, KIND_PAST_TABLE] {
             assert!(!LoadKind::uses_world_map_as_screen(kind), "kind {kind}");
+        }
+    }
+
+    /// `SetLoadKind` (0x006C63F0): the area load steps' kind (6) alone runs `BeginFade` (0x006C64C4); every other case begins
+    /// the load's state or clears it, and the jump table's default (0x006C64F5) does nothing.
+    #[test]
+    fn begin_fade_is_the_area_load_steps_kind_alone() {
+        assert!(LoadKind::AreaLoadSteps.begins_fade());
+        for kind in [
+            LoadKind::GameLoad,
+            LoadKind::Save,
+            LoadKind::AreaListSwap,
+            LoadKind::LightLoading,
+            LoadKind::AreaTransition,
+            LoadKind::NewGame,
+        ] {
+            assert!(!kind.begins_fade(), "{kind:?}");
         }
     }
 

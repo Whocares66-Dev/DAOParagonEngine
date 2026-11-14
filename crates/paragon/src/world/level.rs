@@ -6561,7 +6561,7 @@ pub fn spawn_area(
     mut clips: crate::audio::creature_sound::NamedClips,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
-    (mut module_loaded, mut shown_area, warm, mut script_cache, mut fixtures, mut kept, tree): (
+    (mut module_loaded, mut shown_area, warm, mut script_cache, mut fixtures, mut kept, tree, mut camera): (
         ResMut<ModuleLoaded>,
         ResMut<ShownArea>,
         Option<Res<WarmUp>>,
@@ -6569,6 +6569,7 @@ pub fn spawn_area(
         ResMut<crate::world::area::Fixtures>,
         ResMut<crate::world::area::KeptAreas>,
         Res<crate::save::savegame::SaveTree>,
+        MessageWriter<crate::camera::CameraTarget>,
     ),
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
@@ -6746,6 +6747,14 @@ pub fn spawn_area(
     let postload = AREALOAD_POSTLOADEXIT + SAVED_LOAD_STEP * saved;
     // The module's ENTER is the game load's (`CCPlayer::LoadFromSavegame` 0x0069DBB0, with the module's events above), not
     // an area's.
+    // The load's routine is over and the area's load steps follow: the kind 6 set (`SetLoadKind` 0x006C63F0 from the routine's
+    // end), whose `BeginFade` (0x006C60F0) re-targets the explore camera at the controlled creature, sets its reset and lands it
+    // with one long step: the reset behind the creature (`Camera::target_entered`), which waits in the camera for the creature
+    // to be followed (spawned after the area in a transition). `SetTarget` 0x007EE840 is called at 0x006C610B,
+    // `CameraRig::Update` 0x006C4C60 at 0x006C613D.
+    if world.0.begin_area_load_steps() {
+        camera.write(crate::camera::CameraTarget::Entered);
+    }
     for (target, kind) in [
         (area_object, EVENT_ENTER),
         (area_object, special),

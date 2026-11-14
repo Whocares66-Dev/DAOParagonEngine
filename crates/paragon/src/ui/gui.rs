@@ -5051,10 +5051,9 @@ fn screen_pause(
         if up && *entered && interface.game_mode != GameMode::Gui {
             *entered = false;
             // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
-            // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
+            // kinds 4, 5, 7, kept through the area load steps' kind 6) only keeps its screens up for the load's own steps.
             let mut t = tree.0.lock().unwrap();
-            let map_loading = interface.game_mode == GameMode::Loading
-                && paragon_core::LoadKind::uses_world_map_as_screen(interface.loading_kind);
+            let map_loading = interface.game_mode == GameMode::Loading && interface.loading_world_map_asked;
             let map_loading = keeps_world_map_up(
                 map_loading,
                 t.screen == Screen::WorldMap,

@@ -1344,6 +1344,65 @@ fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
     assert!(!world.interface.loading.interruptible);
 }
 
+/// A load's routine ends by setting the kind 6 (`SetLoadKind` 0x006C63F0 through the mode's slot +0x38: a game load's last phase
+/// 0x006C8328, the light loading's end 0x006C868D, the area list swap's 0x006C8E57), whose case runs `BeginFade` (0x006C64C4):
+/// the camera's re-target at the controlled creature is due, for a saved game's load and an area transition alike.
+#[test]
+fn the_area_load_steps_kind_runs_the_fade_after_every_load() {
+    let area_load_steps = crate::LoadKind::AreaLoadSteps as i32;
+    for begun in [crate::LoadKind::GameLoad, crate::LoadKind::AreaTransition] {
+        let mut world = World::default();
+        world.begin_loading(begun as i32);
+        assert!(world.begin_area_load_steps(), "{begun:?}");
+        assert_eq!(world.interface.loading_kind, area_load_steps);
+        assert_eq!(
+            world.interface.game_mode,
+            GameMode::Loading,
+            "the steps run in the mode"
+        );
+    }
+    // The kinds a load begins with run no fade.
+    let mut world = World::default();
+    for kind in 2..=8 {
+        assert_eq!(world.set_load_kind(kind), kind == area_load_steps, "kind {kind}");
+    }
+}
+
+/// Only the loading mode sets a kind: an area shown with no load under way runs no fade and keeps its kind.
+#[test]
+fn no_fade_without_a_load() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::Explore, true);
+    assert!(!world.begin_area_load_steps());
+    assert_eq!(world.interface.loading_kind, 0);
+}
+
+/// `SetLoadKind`'s case 6 calls neither `UseWorldMapAsScreen` (0x006C6060) nor `SetScreen`: a transition's world map stays the
+/// load's screen through its load steps, and a saved game's load (its case sets screen 0x0E) never asks for it.
+#[test]
+fn the_area_load_steps_keep_the_screen_the_load_chose() {
+    let mut world = World::default();
+    world.begin_loading(crate::LoadKind::AreaTransition as i32);
+    assert!(world.interface.loading_world_map_asked);
+    world.begin_area_load_steps();
+    assert!(world.interface.loading_world_map_asked, "kind 6 leaves the screen");
+    world.begin_loading(crate::LoadKind::GameLoad as i32);
+    assert!(!world.interface.loading_world_map_asked);
+    world.begin_area_load_steps();
+    assert!(!world.interface.loading_world_map_asked);
+}
+
+/// The game mode controller's save gate (0x006CB740) refuses the loading states 2 and 3 alone: once a saved game's load has
+/// reached its area's load steps (kind 6), a script's DoAutoSave in the area's load events is taken, as in the game.
+#[test]
+fn an_autosave_is_taken_in_a_saved_games_load_steps() {
+    let mut world = World::default();
+    world.begin_loading(crate::LoadKind::GameLoad as i32);
+    assert!(!crate::interface::may_autosave(&world));
+    world.begin_area_load_steps();
+    assert!(crate::interface::may_autosave(&world));
+}
+
 /// `GameModeController::TakeRequest` (0x00640C60) with the loading mode current: it takes a request only when slot 11 (`IsFinished`
 /// 0x006C51E0) or slot 12 (`IsInterruptible` 0x006C58C0, with the stack not empty) answers true; a load under way answers false to
 /// both, so a stack mode's request waits on the stack and a base mode's in the base slot until the load ends, and the stack is

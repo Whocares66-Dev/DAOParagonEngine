@@ -28,7 +28,7 @@ use crate::world::level::{LevelRoot, ModuleLoaded};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_core::{GameMode, LoadKind};
+use paragon_core::GameMode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -188,8 +188,9 @@ fn run(
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
         screen.kind = std::mem::take(&mut screen.next);
         // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC, the test at 0x006C607E) and a travel under way (WorldMap +0xA8 non-zero), called by
-        // `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF).
-        if LoadKind::uses_world_map_as_screen(script.0.interface.loading_kind)
+        // `SetLoadKind` for the kinds 4, 5 and 7 alone (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF); the area load steps' kind
+        // that follows leaves the screen they chose (core's `loading_world_map_asked`).
+        if script.0.interface.loading_world_map_asked
             && screen.world_map
             && script.0.interface.world_map.travel.state != 0
         {

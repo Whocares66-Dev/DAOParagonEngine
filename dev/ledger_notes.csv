@@ -8186,7 +8186,7 @@ gog,decision,note
 0x006c5e40,replaced,"GameModeLoading::ResetWorldForLoad: Silences the old area's sounds and music, destroys all effects, clears the ambient dialogs and tells the GUI; the transition despawns the old area's root with its effects and audio, and a load drops conversations (World::drop_conversations)."
 0x006c5ec0,replaced,GameModeLoading::NotifyGuiLoadStarted: One call to the GUI system's load-started handler; ui/loadscreen.rs shows the loading screen on game mode Loading.
 0x006c5ee0,not-needed,GameModeLoading::SendLoadFrameRateTelemetry: Online telemetry of the frame rate during a load.
-0x006c60f0,replaced,"GameModeLoading::BeginFade: Re-targets the explore camera at the controlled creature, asks the camera reset, updates the rig, sets the area's focus object and starts the GUI fade; input/camera.rs follows the controlled creature and ui/loadscreen.rs fades."
+0x006c60f0,left,"GameModeLoading::BeginFade: the camera's re-target, reset and long step are ported (World::set_load_kind, begin_area_load_steps; spawn_area's CameraTarget::Entered); left: the area's focus object (CCArea::SetFocusObject 0x0067F5C0, not ported) and the call through CClientExoApp+0x158's slot +0x130."
 0x006c6190,not-needed,the engine class registry: Rust types need none
 0x006c61e0,not-needed,copy constructor: Clone derives
 0x006c6310,not-needed,GameModeLoadingData::`scalar deleting destructor': Scalar-deleting destructor.
