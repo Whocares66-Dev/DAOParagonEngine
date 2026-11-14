@@ -202,16 +202,38 @@ pub fn get_safe_location(
     reachable: bool,
     probe: &paragon_core::SafeProbe,
 ) -> SafeSearch {
+    get_safe_location_from(grid, at, 0.0, max_radius, stamp_radius, reachable, true, probe)
+}
+
+/// [`get_safe_location`] with GetSafeLocation's minimum radius (its 9th argument) and snap flag (its 7th) as given, as
+/// `PartyFollow::SlotLocation` asks it (0x007607CD: snap 0, a minimum radius of both personal spaces): with snap 0 the
+/// point keeps its z (no `GetGroundHeight`); a minimum radius other than 0 skips the test of the point itself
+/// (`param_9 == 0.0` before `IsLocationSafe`) and starts the rings there.
+#[allow(clippy::too_many_arguments)]
+pub fn get_safe_location_from(
+    grid: &WalkGrid,
+    at: [f32; 3],
+    min_radius: f32,
+    max_radius: f32,
+    stamp_radius: f32,
+    reachable: bool,
+    snap: bool,
+    probe: &paragon_core::SafeProbe,
+) -> SafeSearch {
     let centre = Vec2::new(at[0], at[1]).core();
     let ground = crate::movement::ground::current();
     let [x, y, given_z] = at;
-    let snapped = ground.as_ref().map_or(given_z, |g| g.height(at));
+    let snapped = if snap {
+        ground.as_ref().map_or(given_z, |g| g.height(at))
+    } else {
+        given_z
+    };
     let ray = |p: paragon_core::math::Vec2| {
         let z = if p == centre { snapped } else { grid.grid_height_at(p) }; // CALL 0x0073E5CC
         ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
     };
     let point = paragon_core::math::Vec3::new(x, y, snapped);
-    if grid.is_free(centre, stamp_radius) && ray(centre) {
+    if min_radius == 0.0 && grid.is_free(centre, stamp_radius) && ray(centre) {
         return SafeSearch::Found(point);
     }
     if reachable && let Some(g) = ground.as_ref() {
@@ -235,7 +257,7 @@ pub fn get_safe_location(
             .is_none_or(|g| g.segment_clear_except_creatures([x, y, given_z], [p.x, p.y, grid.grid_height_at(p)])) // CALL 0x0073E575
     };
     let reach: Option<&dyn Fn(paragon_core::math::Vec2) -> bool> = reachable.then_some(&reach);
-    match grid.get_safe_location_with(centre, 0.0, max_radius, stamp_radius, reach, &ray) {
+    match grid.get_safe_location_with(centre, min_radius, max_radius, stamp_radius, reach, &ray) {
         Some(found) => {
             let seed = grid.grid_height_at(found); // CALL 0x0073E675
             let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));

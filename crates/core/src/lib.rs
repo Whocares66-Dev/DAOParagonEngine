@@ -302,7 +302,8 @@ pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update,
     get_follower_would_be_location, group_move, issue_move, jump_spot, move_click, party_after_conversation,
-    party_follow, place_in_party_formation, replan, should_move, slot_of, slot_offset, would_be,
+    party_follow, place_in_party_formation, place_near_controlled_in_formation, replan, should_move, slot_of,
+    slot_offset, would_be,
 };
 pub use party::item_abilities::{ItemInstance, has_ability_source};
 pub use party::names::{

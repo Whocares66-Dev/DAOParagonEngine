@@ -378,6 +378,39 @@ impl paragon_core::Data for InstallData<'_> {
         crate::movement::walk::current().and_then(|grid| crate::movement::follow::free_toward(&grid, spot, toward)) // CALL 0x0073E7F0 at 0x00760703
     }
 
+    fn walk_straight(
+        &self,
+        from: CoreVec3,
+        to: CoreVec3,
+        mover: paragon_core::movement::walkgrid::Mover,
+    ) -> Option<bool> {
+        // `MovementPath::Direct(1, 1)` (0x00A626F0 over `CanWalkStraight` 0x00A46710): both flags set.
+        crate::movement::walk::current().map(|grid| grid.direct_flagged(from.xy(), to.xy(), mover, true, true))
+    }
+
+    fn safe_search_beyond(
+        &self,
+        at: CoreVec3,
+        min_radius: f32,
+        max_radius: f32,
+        probe: &paragon_core::SafeProbe,
+    ) -> Option<paragon_core::SafeSearch> {
+        // `PartyFollow::SlotLocation`'s call (0x007607CD): reachable 1, snap 0; IsFree's radius the default mover's, as
+        // `safe_spot` takes it.
+        crate::movement::walk::current().map(|grid| {
+            crate::movement::walk::get_safe_location_from(
+                &grid,
+                at.to_array(),
+                min_radius,
+                max_radius,
+                paragon_core::movement::walkgrid::Mover::default().stamp_radius(),
+                true,
+                false,
+                probe,
+            )
+        })
+    }
+
     fn safe_location(
         &self,
         at: CoreVec3,

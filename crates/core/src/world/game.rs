@@ -198,6 +198,24 @@ pub trait Data {
     fn free_formation_spot(&self, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
         None
     }
+    /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1 and 1:
+    /// creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to `to` for
+    /// `mover`. None where the host has no walk grid.
+    fn walk_straight(&self, _from: Vec3, _to: Vec3, _mover: crate::movement::walkgrid::Mover) -> Option<bool> {
+        None
+    }
+    /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`, rings from
+    /// `min_radius` out to `max_radius`, reachable flag 1, snap 0 (the point keeps its z), creatureCheck 1 (the probe's
+    /// discs); a `min_radius` other than 0 skips the test of the point itself. None where the host has no walk grid.
+    fn safe_search_beyond(
+        &self,
+        _at: Vec3,
+        _min_radius: f32,
+        _max_radius: f32,
+        _probe: &crate::SafeProbe,
+    ) -> Option<crate::SafeSearch> {
+        None
+    }
     /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask (0x006B1600,
     /// `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long, its centre `above`
     /// the feet. None where the host has no collision.

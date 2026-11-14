@@ -247,12 +247,11 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<Vec3>
     if kind != ObjectType::Creature {
         return Some(at);
     }
-    let leader = controlled(f.world);
-    if target == leader
-        && mover != leader
-        && let Some(slot) = slot_of(f.world, mover, leader).filter(|s| *s < SLOTS)
-    {
-        return would_be(f.world, leader, slot, true, None);
+    // The target the controlled creature (`IsControlled` at 0x007A3E00) and the mover's party byte set (`InPartyByte` at
+    // 0x007A3E0B): its place in the formation (CALL 0x006AA440 at 0x007A3E1C), the target's own place where that answers
+    // false (the mover the controlled creature itself).
+    if target == controlled(f.world) && crate::creature_update::party_byte(f.world, mover) {
+        return Some(place_in_party_formation(f, mover, target).unwrap_or(at)); // CALL 0x006AA440 at 0x007A3E1C
     }
     let away = per_space(f, mover) + per_space(f, target);
     // `RandomSymmetric(360)` degrees (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359.
@@ -266,22 +265,71 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<Vec3>
 /// 0x007A4100) ask it for a party member's formation slot instead of the spot given.
 const NEAR_CONTROLLED_SQUARED: f32 = 0.01;
 
-/// `CCCreature::PlaceInPartyFormation` (0x006AA440) as its two script callers ask it: a party member that is not the
-/// controlled creature, asked for a spot whose squared distance in x and y from the controlled creature is under 0.01,
-/// takes its slot of the arrival formation about the controlled creature instead; any other creature or spot, the spot
-/// given. The exe then asks GetSafeLocation about the answer, as the callers here do.
-pub fn place_in_party_formation(world: &World, creature: u32, at: Vec3) -> Vec3 {
-    let leader = controlled(world);
-    let Some(l) = world.get(leader) else { return at };
+/// The gate `ScriptCommand::SETPOSITION` (0x006554B0, at 0x006555F9) and `CSSubActionHandler::JumpToLocation` (0x007A4100, at
+/// 0x007A426A) both put before `CCCreature::PlaceInPartyFormation`: a creature whose party byte is set (`InPartyByte`
+/// 0x0069F140), not the controlled creature (`IsControlled` 0x006A7D30), asked for a spot whose squared distance in x and y
+/// from the controlled creature is under 0.01, takes its place in the formation ([`place_in_party_formation`]); any other
+/// creature or spot, the spot given. The exe then asks GetSafeLocation about the answer, as the callers here do.
+pub fn place_near_controlled_in_formation(f: &Functions<'_>, creature: u32, at: Vec3) -> Vec3 {
+    let leader = controlled(f.world);
+    let Some(l) = f.world.get(leader) else { return at };
     let near = at.xy().distance_squared(l.position.xy()) < NEAR_CONTROLLED_SQUARED;
-    if near
-        && creature != leader
-        && crate::party::in_party(world, creature)
-        && let Some(slot) = slot_of(world, creature, leader).filter(|s| *s < SLOTS)
-    {
-        return would_be(world, leader, slot, true, None).unwrap_or(at);
+    if near && crate::creature_update::party_byte(f.world, creature) && creature != leader {
+        return place_in_party_formation(f, creature, leader).unwrap_or(at);
     }
     at
+}
+
+/// How far about the controlled creature `PartyFollow::SlotLocation` looks for a safe place for an arrival slot it has no
+/// straight walk from, metres (the float 0x00AE7308, loaded at 0x007607B8).
+const ARRIVAL_SAFE_REACH: f32 = 5.0;
+
+/// `CCCreature::PlaceInPartyFormation` (0x006AA440): `creature`'s place in the arrival formation about `controlled`, or None
+/// (the exe's false, its `out` left as it was) for a creature whose party byte is clear (`InPartyByte` 0x0069F140) or that is
+/// the controlled creature (`IsControlled` 0x006A7D30).
+///
+/// The slot is `CCParty::GetFollowerSlot` (0x00631D90, [`slot_raw`]) of the creature behind `controlled`, and the place
+/// `PartyFollow::SlotLocation` (0x007605B0, arrival 1): the slot's offset of the arrival table (0x00C0D2F0) on the sides the
+/// party has, turned by the bearing of the controlled creature's orientation vector (+0x130, `SlotOffsetLocation`
+/// 0x00A38A40) and added to its place (+0x120). Where the creature is in an area (its slot 0xA0, `GetArea` 0x00695CD0) the
+/// walk grid's steps follow: a spot not free moved to the nearest free one back toward the controlled creature (`IsFree`
+/// 0x00A62A90, `NearestFree` 0x0073E7F0); then, with no straight walk from it to the controlled creature
+/// (`MovementPath::Direct(1, 1)` 0x00A626F0), GetSafeLocation (0x0073E370) about the controlled creature, from both personal
+/// spaces out to 5 m, whose point is taken where it writes one.
+pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u32) -> Option<Vec3> {
+    let world = &*f.world;
+    if !crate::creature_update::party_byte(world, creature) || creature == crate::party::controlled(world) {
+        return None;
+    }
+    let (leader_at, orientation) = world.get(controlled).map(|l| (l.position, l.orientation))?;
+    // A slot outside the table (none counted, -1) takes the table's last, as `slot_offset` does past it.
+    let slot = usize::try_from(slot_raw(world, creature, controlled)).unwrap_or(SLOTS); // CALL 0x00631D90 at 0x006AA47B
+    let (x, y) = slot_offset(slot, true, world.party_state.follow.swapped);
+    let way = forward(orientation.to_angle()); // `Vector3::ToAngle` 0x004EE570 at 0x00A38A9B
+    let mut spot = Vec3::new(
+        leader_at.x + x * way.y + y * way.x,
+        leader_at.y - x * way.x + y * way.y,
+        leader_at.z,
+    );
+    let in_area = world.get(creature).is_some_and(|o| world.get(o.area).is_some()); // slot 0xA0 at 0x006AA49C
+    let Some(data) = f.data.filter(|_| in_area) else {
+        return Some(spot);
+    };
+    if let Some(free) = data.free_formation_spot(spot, leader_at) {
+        spot = free; // CALL 0x00A62A90 at 0x007606BC, 0x0073E7F0 at 0x00760703
+    }
+    let mover = crate::move_update::mover_of(f.data, world, creature);
+    if data.walk_straight(spot, leader_at, mover) == Some(false) {
+        // CALL 0x00A626F0 at 0x00760766; the minimum radius both personal spaces (slot 0x9C at 0x00760792, 0x007607A4).
+        let away = per_space(f, controlled) + per_space(f, creature);
+        let probe = f.safe_probe(creature, true);
+        if let Some(crate::SafeSearch::Found(p) | crate::SafeSearch::Stopped(p)) =
+            data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe)
+        {
+            spot = p; // CALL 0x0073E370 at 0x007607CD
+        }
+    }
+    Some(spot)
 }
 
 /// What a creature is doing as the follow reads it: its current command, else its queue's first
@@ -857,10 +905,281 @@ mod tests {
         (a - b).to_array().iter().all(|d| d.abs() < 1e-4)
     }
 
+    /// The creature's party byte (+0xC95, `InPartyByte` 0x0069F140) set, as its update sets it for a party member.
+    fn party_byte(w: &mut World, o: u32) {
+        w.get_mut(o).unwrap().creature.timers.party_byte = true;
+    }
+
+    /// A walk grid as `SlotLocation` asks it: the free spot `free_formation_spot` gives, whether the straight walk passes,
+    /// what GetSafeLocation writes, and what it was asked (the centre, minimum and maximum radius).
+    struct SlotGrid {
+        free: Option<Vec3>,
+        straight: bool,
+        safe: crate::SafeSearch,
+        asked: std::cell::Cell<Option<(Vec3, f32, f32)>>,
+    }
+
+    impl SlotGrid {
+        fn new(free: Option<Vec3>, straight: bool, safe: crate::SafeSearch) -> Self {
+            Self {
+                free,
+                straight,
+                safe,
+                asked: std::cell::Cell::new(None),
+            }
+        }
+    }
+
+    impl crate::world::game::Data for SlotGrid {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn free_formation_spot(&self, _: Vec3, _: Vec3) -> Option<Vec3> {
+            self.free
+        }
+        fn walk_straight(&self, _: Vec3, _: Vec3, _: crate::movement::walkgrid::Mover) -> Option<bool> {
+            Some(self.straight)
+        }
+        fn safe_search_beyond(&self, at: Vec3, min: f32, max: f32, _: &crate::SafeProbe) -> Option<crate::SafeSearch> {
+            self.asked.set(Some((at, min, max)));
+            Some(self.safe)
+        }
+    }
+
+    /// `PlaceInPartyFormation` (0x006AA440): a creature whose party byte is clear answers false (0x006AA44A), even an
+    /// active party member.
+    #[test]
+    fn place_in_party_formation_0x006aa440_answers_none_for_a_creature_whose_party_byte_is_clear() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let fns = Functions::new(&mut w);
+        assert_eq!(place_in_party_formation(&fns, f[0], hero), None);
+    }
+
+    /// `PlaceInPartyFormation` (0x006AA440): the controlled creature answers false (`IsControlled`, 0x006AA453), its party
+    /// byte set or not.
+    #[test]
+    fn place_in_party_formation_0x006aa440_answers_none_for_the_controlled_creature() {
+        let (mut w, _) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        party_byte(&mut w, hero);
+        let fns = Functions::new(&mut w);
+        assert_eq!(place_in_party_formation(&fns, hero, hero), None);
+    }
+
+    /// `PlaceInPartyFormation` (0x006AA440): a member's place is the controlled creature's plus its arrival slot's offset
+    /// (0x00C0D2F0), the slot `GetFollowerSlot`'s (0x00631D90): the first follower slot 0, the second slot 1.
+    #[test]
+    fn place_in_party_formation_0x006aa440_puts_each_member_on_its_arrival_slot_about_the_controlled_creature() {
+        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(10.0, 20.0, 0.0);
+        party_byte(&mut w, f[0]);
+        party_byte(&mut w, f[1]);
+        let fns = Functions::new(&mut w);
+        let (x0, y0) = ARRIVAL[0];
+        let (x1, y1) = ARRIVAL[1];
+        assert!(near(
+            place_in_party_formation(&fns, f[0], hero).unwrap(),
+            Vec3::new(10.0 + x0, 20.0 + y0, 0.0)
+        ));
+        assert!(near(
+            place_in_party_formation(&fns, f[1], hero).unwrap(),
+            Vec3::new(10.0 + x1, 20.0 + y1, 0.0)
+        ));
+    }
+
+    /// `SlotOffsetLocation` (0x00A38A40) as `PlaceInPartyFormation` asks it: the offset is turned by the bearing of the
+    /// controlled creature's orientation vector (+0x130), and its walking direction counts for nothing.
+    #[test]
+    fn place_in_party_formation_0x006aa440_turns_the_slot_by_the_orientation_vector_not_the_walk() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        party_byte(&mut w, f[0]);
+        // Facing +x: right is -y, so slot 0 (x -1 to the right, y -0.5 ahead) is at (-0.5, 1).
+        w.get_mut(hero).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+        w.party_state.motion.insert(
+            hero,
+            Motion {
+                destination: Vec3::new(0.0, 30.0, 0.0),
+                direction: Vec2::new(0.0, 1.0),
+            },
+        );
+        let fns = Functions::new(&mut w);
+        let (x, y) = ARRIVAL[0];
+        assert!(near(
+            place_in_party_formation(&fns, f[0], hero).unwrap(),
+            Vec3::new(y, -x, 0.0)
+        ));
+    }
+
+    /// `SlotLocation` (0x007605E2..0x00760611): while the party's sides byte (+0x450) is 0 slot 0 takes slot 1's side.
+    #[test]
+    fn place_in_party_formation_0x006aa440_takes_the_neighbours_side_while_the_sides_are_swapped() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        party_byte(&mut w, f[0]);
+        w.party_state.follow.swapped = true;
+        let fns = Functions::new(&mut w);
+        let (x, y) = ARRIVAL[1];
+        assert!(near(
+            place_in_party_formation(&fns, f[0], hero).unwrap(),
+            Vec3::new(x, y, 0.0)
+        ));
+    }
+
+    /// `SlotOffsetLocation` (0x00A38A40): the offset has no z, so the place keeps the controlled creature's height.
+    #[test]
+    fn place_in_party_formation_0x006aa440_keeps_the_controlled_creatures_z() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(0.0, 0.0, 3.0);
+        party_byte(&mut w, f[0]);
+        let fns = Functions::new(&mut w);
+        assert_eq!(place_in_party_formation(&fns, f[0], hero).unwrap().z, 3.0);
+    }
+
+    /// `GetFollowerSlot` (0x00631DE8) as `PlaceInPartyFormation` asks it: a non-party follower with its party byte set takes
+    /// slot (party size - 1 + its index among the non-party followers), here 3 - 1 + 0 = 2.
+    #[test]
+    fn place_in_party_formation_0x006aa440_puts_a_non_party_follower_after_the_party() {
+        let (mut w, _) = party(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::new(5.0, 5.0, 0.0));
+        w.party_state.non_party.push(dog);
+        party_byte(&mut w, dog);
+        let fns = Functions::new(&mut w);
+        let (x, y) = ARRIVAL[2];
+        assert!(near(
+            place_in_party_formation(&fns, dog, hero).unwrap(),
+            Vec3::new(x, y, 0.0)
+        ));
+    }
+
+    /// `SlotLocation` (0x007606BC, 0x00760703): in an area, a place the grid finds not free is the free spot nearest it back
+    /// toward the controlled creature; with a straight walk from there, GetSafeLocation is not asked.
+    #[test]
+    fn place_in_party_formation_0x006aa440_moves_a_blocked_place_to_free_ground() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        party_byte(&mut w, f[0]);
+        let grid = SlotGrid::new(Some(Vec3::new(-0.5, -0.25, 0.0)), true, crate::SafeSearch::Nothing);
+        let mut fns = Functions::new(&mut w);
+        fns.data = Some(&grid);
+        assert_eq!(
+            place_in_party_formation(&fns, f[0], hero),
+            Some(Vec3::new(-0.5, -0.25, 0.0))
+        );
+        assert_eq!(grid.asked.get(), None);
+    }
+
+    /// `SlotLocation` (0x00760766, 0x007607CD): with no straight walk to the controlled creature, GetSafeLocation is asked about
+    /// the controlled creature, from both personal spaces out to 5 m, and the point it writes is the place, found or stopped;
+    /// one that writes nothing leaves the place as it was.
+    #[test]
+    fn place_in_party_formation_0x006aa440_takes_a_safe_place_about_the_leader_with_no_straight_walk() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
+        party_byte(&mut w, f[0]);
+        let spaces = 2.0 * crate::combat::attack::APPEARANCE_RADIUS;
+        let found = Vec3::new(6.0, 4.0, 0.0);
+        for (safe, want) in [
+            (crate::SafeSearch::Found(found), found),
+            (crate::SafeSearch::Stopped(found), found),
+            (
+                crate::SafeSearch::Nothing,
+                Vec3::new(4.0 + ARRIVAL[0].0, 4.0 + ARRIVAL[0].1, 0.0),
+            ),
+        ] {
+            let grid = SlotGrid::new(None, false, safe);
+            let mut fns = Functions::new(&mut w);
+            fns.data = Some(&grid);
+            assert!(
+                near(place_in_party_formation(&fns, f[0], hero).unwrap(), want),
+                "{safe:?}"
+            );
+            let (at, min, max) = grid.asked.get().unwrap();
+            assert_eq!(at, Vec3::new(4.0, 4.0, 0.0));
+            assert!((min - spaces).abs() < 1e-6, "{min}");
+            assert_eq!(max, ARRIVAL_SAFE_REACH);
+        }
+    }
+
+    /// `SlotLocation` (0x00760699): a creature in no area (`GetArea` null) takes the slot's place, the grid not asked.
+    #[test]
+    fn place_in_party_formation_0x006aa440_asks_no_grid_for_a_creature_in_no_area() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        party_byte(&mut w, f[0]);
+        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
+        let elsewhere = crate::SafeSearch::Found(Vec3::new(7.0, 7.0, 0.0));
+        let grid = SlotGrid::new(Some(Vec3::new(9.0, 9.0, 0.0)), false, elsewhere);
+        let mut fns = Functions::new(&mut w);
+        fns.data = Some(&grid);
+        let (x, y) = ARRIVAL[0];
+        assert!(near(
+            place_in_party_formation(&fns, f[0], hero).unwrap(),
+            Vec3::new(x, y, 0.0)
+        ));
+        assert_eq!(grid.asked.get(), None);
+    }
+
+    /// The callers' gate (`SETPOSITION` at 0x006555F9, `JumpToLocation` at 0x007A426A): only a spot under 0.01 squared from
+    /// the controlled creature on the ground, for a creature whose party byte is set and that is not the controlled creature,
+    /// is replaced by its formation place; any other spot stays as asked.
+    #[test]
+    fn place_near_controlled_in_formation_replaces_only_a_spot_on_the_controlled_creature() {
+        let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        party_byte(&mut w, f[0]);
+        party_byte(&mut w, hero);
+        let fns = Functions::new(&mut w);
+        let on = Vec3::new(0.05, 0.0, 7.0);
+        let (x, y) = ARRIVAL[0];
+        assert!(near(
+            place_near_controlled_in_formation(&fns, f[0], on),
+            Vec3::new(x, y, 0.0)
+        ));
+        let off = Vec3::new(0.1, 0.0, 0.0);
+        assert_eq!(place_near_controlled_in_formation(&fns, f[0], off), off);
+        assert_eq!(
+            place_near_controlled_in_formation(&fns, f[1], on),
+            on,
+            "party byte clear"
+        );
+        assert_eq!(
+            place_near_controlled_in_formation(&fns, hero, on),
+            on,
+            "the controlled creature"
+        );
+    }
+
+    /// JumpToObject's creature branch (0x007A3E00..0x007A3E1C): a mover whose party byte is clear, sent to the controlled
+    /// creature, takes no formation place but the spot at both personal spaces about it.
+    #[test]
+    fn a_jump_to_the_leader_without_the_party_byte_lands_at_both_personal_spaces() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let mut fns = Functions::new(&mut w);
+        let spot = jump_spot(&mut fns, f[0], hero).unwrap();
+        let want = per_space(&fns, hero) + per_space(&fns, f[0]);
+        assert!((spot.x.hypot(spot.y) - want).abs() < 1e-3, "{spot:?}");
+    }
+
     #[test]
     fn a_jump_to_the_leader_lands_on_the_followers_arrival_slot() {
         let (mut w, f) = party(2, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
+        party_byte(&mut w, f[0]);
+        party_byte(&mut w, f[1]);
         let mut fns = Functions::new(&mut w);
         // Facing 0, standing: slot 0 is behind and to the left, slot 1 to the right (the arrival table).
         assert!(near(

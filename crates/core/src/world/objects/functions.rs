@@ -576,7 +576,7 @@ impl Functions<'_> {
                 };
                 if kind == ObjectType::Creature {
                     if safe {
-                        p = crate::party::follow::place_in_party_formation(self.world, o, p); // 0x006555F9
+                        p = crate::party::follow::place_near_controlled_in_formation(self, o, p); // 0x006555F9
                     }
                     let found = safe
                         .then(|| {

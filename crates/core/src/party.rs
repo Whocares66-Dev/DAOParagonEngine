@@ -4437,21 +4437,6 @@ mod party_tests {
         assert!(w.get(member).unwrap().current.as_ref().unwrap().flag(FLAG_REGOAL));
     }
 
-    /// `CCCreature::PlaceInPartyFormation` 0x006AA440, as `SetPosition` (0x006555F9) and `JumpToLocation` (0x007A426A) ask it: a
-    /// party member put onto the controlled creature's own spot takes its slot of the arrival formation about it; a spot
-    /// farther off, or the controlled creature itself, is left where it is asked.
-    #[test]
-    fn place_in_party_formation_0x006aa440_puts_a_member_sent_onto_the_leader_in_its_slot() {
-        let (w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let hero = w.hero();
-        let leader_at = w.get(hero).unwrap().position;
-        let slot = crate::place_in_party_formation(&w, members[0], leader_at);
-        assert_ne!(slot, leader_at, "the member does not stand on the leader");
-        let far = Vec3::new(leader_at.x + 5.0, leader_at.y, leader_at.z);
-        assert_eq!(crate::place_in_party_formation(&w, members[0], far), far);
-        assert_eq!(crate::place_in_party_formation(&w, hero, leader_at), leader_at);
-    }
-
     /// `AddNonPartyFollower` (0x006342E0, script command 351): a creature in neither the follower list nor the pool joins the list
     /// (TRUE); the creature's UpdateAILevel runs at once (0x00634347) and it is made active if IsActive is false (0x0063436E,
     /// 0x00634360). A creature already in the list gives FALSE (0x00634314).

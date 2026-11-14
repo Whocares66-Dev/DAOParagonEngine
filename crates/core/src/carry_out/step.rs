@@ -1641,7 +1641,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         .unwrap_or(target),
         // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot of the
         // arrival formation (0x007A426A, `PlaceInPartyFormation` 0x006AA440).
-        (JUMP_TO_LOCATION, _) => crate::place_in_party_formation(cx.f.world, object, target), // 0x007A426A in JumpToLocation (0x007A4100)
+        (JUMP_TO_LOCATION, _) => crate::place_near_controlled_in_formation(cx.f, object, target), // 0x007A426A in JumpToLocation (0x007A4100)
         _ => target,
     };
     let reach = super::jump_reach(kind);
