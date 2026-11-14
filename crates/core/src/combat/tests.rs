@@ -1361,6 +1361,107 @@ fn set_cooldown_replaces_what_was_left() {
     assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(8.0)]);
 }
 
+/// `CooldownManager::Find` 0x0071C250 matches the ability exactly (`CMP [ESI], ECX` at 0x0071C288): another ability under
+/// the same tag is not the cooling one.
+#[test]
+fn find_0x0071c250_matches_the_ability_exactly() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(11), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(11), s("")]), [F(0.0)]);
+}
+
+/// Find matches the tag without case (`EqualsNoCase` 0x004C0A50 at 0x0071C292): a cooldown set under one case of a tag
+/// is read under any other.
+#[test]
+fn find_0x0071c250_matches_the_tag_without_case() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    w.party_state.item_abilities.insert(
+        c,
+        vec![crate::party::item_abilities::ItemInstance {
+            ability: 10,
+            tag: "Ring".into(),
+            item: 1,
+        }],
+    );
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("RING")]);
+    for tag in ["ring", "Ring", "RING", "rInG"] {
+        assert_eq!(
+            call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s(tag)]),
+            [F(6.0)],
+            "{tag}"
+        );
+    }
+}
+
+/// Another tag is another entry: the ability's own entry (empty tag) and its item instance's (tag "ring") cool apart.
+#[test]
+fn find_0x0071c250_another_tag_is_another_entry() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    w.party_state.item_abilities.insert(
+        c,
+        vec![crate::party::item_abilities::ItemInstance {
+            ability: 10,
+            tag: "ring".into(),
+            item: 1,
+        }],
+    );
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
+        [F(0.0)]
+    );
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(3.0), s("ring")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
+        [F(3.0)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("amulet")]),
+        [F(0.0)]
+    );
+}
+
+/// Find walks the cooling list (+0x10, from 0x0071C2B3) after the abilities' list: an ability taken away while it cools
+/// (`Remove` 0x0071C7E0) is still found, its time running on.
+#[test]
+fn find_0x0071c250_reads_the_cooling_list() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
+    assert_eq!(call(&mut w, c, HAS_ABILITY, &[O(c), I(10)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
+    w.now = 2.0;
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(4.0)]);
+}
+
+/// Neither list holding the (ability, tag) gives null (0x0071C2F8): no cooldown, 0 left.
+#[test]
+fn find_0x0071c250_finds_nothing_without_an_entry() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
+        [F(0.0)]
+    );
+    assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
+}
+
 /// The cooldown under (ability, tag) of `c`.
 fn cooldown(w: &World, c: u32, ability: i32, tag: &str) -> Option<Cooldown> {
     w.get(c)
