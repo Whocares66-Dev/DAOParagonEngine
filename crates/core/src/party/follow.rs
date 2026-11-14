@@ -2104,6 +2104,27 @@ mod tests {
     }
 
     #[test]
+    fn a_replan_sets_the_follow_timer_to_its_period() {
+        // 0x0062EB90: +0x224 takes 0.5 (0x00B05774), whatever it held, a flip's put-off too.
+        for before in [-PERIOD, 0.0, 0.2] {
+            let mut w = World::default();
+            w.party_state.follow.timer = before;
+            replan(&mut w);
+            assert_eq!(w.party_state.follow.timer, PERIOD);
+        }
+    }
+
+    #[test]
+    fn a_replan_leaves_the_flip_timer_and_the_sides() {
+        let mut w = World::default();
+        w.party_state.follow.since_flip = 0.1;
+        w.party_state.follow.swapped = true;
+        replan(&mut w);
+        assert_eq!(w.party_state.follow.since_flip, 0.1);
+        assert!(w.party_state.follow.swapped);
+    }
+
+    #[test]
     fn a_slots_offset_takes_the_sides_the_party_has() {
         // PlaceParty's arrival (0x006C73C0 -> SlotLocation 0x007605B0): slot 0 on the left, slot 1 on the right; swapped
         // (the byte +0x450 being 0) they trade, as do 3 and 4; the middle slot stays; past the table the last slot.
