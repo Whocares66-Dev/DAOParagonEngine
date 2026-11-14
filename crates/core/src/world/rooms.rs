@@ -261,7 +261,8 @@ pub struct RoomVisibility {
     /// `ResumeAfterCutscene` 0x0067CAD0 writes 1 at 0x0067CADE; `CCArea::CCArea` 1 at 0x006891B9). While it is, the area's
     /// update skips the rooms (the test at 0x0068AF68).
     pub suspended: bool,
-    /// The objects not drawn: those in a never-seen room.
+    /// The objects not drawn: those other than creatures in a never-seen room (a creature goes by its shown-in-room flag,
+    /// [`crate::shown_in_room`]).
     pub hidden: HashSet<u32>,
 }
 

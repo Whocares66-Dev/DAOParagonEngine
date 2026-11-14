@@ -19,8 +19,14 @@
 //!   (0, 0, 0, d): the Ch1 and Static shaders give lit x (1 - d) (their tint maths, dao_static.wesl and
 //!   dao_character.wesl, already ported). A room fully dark (1.0, a never-seen room once its fade ends) is not drawn at all
 //!   (`CRoom::UpdateDarkness` 0x005D2DF0: Show(darkness != 1), `paragon_core::room_rules::room_shown`).
-//! - **Creatures and placeables** in a never-seen room are not drawn (the observed result; how the exe does it is not
-//!   read). Their scripts and AI run on.
+//! - **Creatures** are drawn, and their effects emit, by their shown-in-room flag (+0x23C): the creature's update makes it
+//!   on while its room's darkness is below 0.7 (`RefreshIsInParty` 0x006BD4D0, `paragon_core::refresh_shown_in_room`), and
+//!   `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) gives it, through `GetShownInRoom` (vtable +0x138), to the creature's
+//!   model, its wielded weapons and its effects (scripting/commands.rs `shown_in_its_room`, render/vfx/emitter.rs
+//!   `holder_emits`). So a creature in a room seen before is not drawn, as one in a room never seen is not. Their scripts
+//!   and AI run on.
+//! - **Other objects** (placeables) in a never-seen room are not drawn (the observed result; their own flag, a placeable's
+//!   `UpdateRoomVisibility` 0x0074D8C0, is not ported).
 //! - **A cut suspends the area** (CCArea::SuspendForCutscene 0x0067C980, from the cut player's step to state 2,
 //!   0x007E3F76, a script's cut and a line's alike: Start 0x007CD0D0 from 0x00692B63 and 0x0068E5A0): every room in view
 //!   at once (slots 0x58(1, 1), 0x7C(1), 0x5C(0)), the area's update, which runs RoomsSeen, stopped (+0x3FC cleared) and
@@ -30,8 +36,7 @@
 //!   the cause is not found, lib-agent-2's note section 4).
 //!
 //! Not ported: the darkness of families without a tint constant here (water, sky, clouds, lava, terrain, trees),
-//! the SpeedTree trees of a room, the emitters of a creature's attached effects (stopped at d >= 0.7), and the
-//! room effects' own particles (candles) in a dimmed room.
+//! the SpeedTree trees of a room, and the room effects' own particles (candles) in a dimmed room.
 
 use crate::render::material::{DaoCharacter, DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
@@ -235,17 +240,24 @@ pub(crate) fn update_rooms(
         }
     }
     vis.advance_fades(time.delta_secs());
-    // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`).
+    // The objects of a never-seen room are not drawn (`RoomVisibility::unseen`). A creature is not among them: it is drawn by
+    // its shown-in-room flag, which its update makes from its room's darkness (scripting/commands.rs, `shown_in_its_room`).
     let mut hidden = std::collections::HashSet::new();
-    // Once, not per object: each is a walk over every object of the world (#333).
-    let members = paragon_core::party_members(&script.0);
     for object in &objects {
-        let rooms = script
+        let Some(o) = script
             .0
             .get(object.0)
-            .and_then(|o| Some((*o.state.get(ROOM_1)?, *o.state.get(ROOM_2)?)))
+            .filter(|o| o.kind != paragon_core::ObjectType::Creature)
+        else {
+            continue;
+        };
+        let rooms = o
+            .state
+            .get(ROOM_1)
+            .zip(o.state.get(ROOM_2))
+            .map(|(&a, &b)| (a, b))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
-        if vis.unseen(rooms, || ground.room_of(&script.0, object.0)) && !members.contains(&object.0) {
+        if vis.unseen(rooms, || ground.room_of(&script.0, object.0)) {
             hidden.insert(object.0);
         }
     }

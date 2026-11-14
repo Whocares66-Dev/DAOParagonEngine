@@ -7777,7 +7777,7 @@ gog,decision,note
 0x0069a100,not-needed,`CCObject::GetModelObject`: the model object pointer: the host's.
 0x0069a6e0,not-needed,`CCObject::QueueAnimationRequest(uint)`: defers an animation until the model is ready: the host's.
 0x0069a740,not-needed,`CCObject::QueueAnimationRequest(int)`: the same for the other queue: the host's.
-0x0069a7a0,not-needed,`CCObject::ApplyShownInRoomFlag`: shows or hides each effect visual by the shown-in-room flag: the host's.
+0x0069a7a0,replaced,"`CCObject::ApplyShownInRoomFlag`: pushes GetShownInRoom (vtable +0x138) as flag 1 onto the object's graphics objects and its effects'. Replaced by reading the flag where it is used: a creature's entity is shown by it (scripting/commands.rs shown_in_its_room) and its effects' emit bit is it (render/vfx/emitter.rs holder_emits)."
 0x0069a920,not-needed,`CCObject::AppendModelObjects`: collects the model object for the scene: the host's.
 0x0069b3b0,not-needed,`CCObject::scalar deleting destructor`: ~CCObject then delete: memory.
 0x0069b640,not-needed,`CCObject::SetShownInRoom`: writes the shown-in-room byte at +0x23C and applies it to the effect visuals: the host's.
@@ -8078,7 +8078,7 @@ gog,decision,note
 0x006b3f80,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (core's interface/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006b3fc0,not-needed,"ChunkPool<8>::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006b5d00,not-needed,CCCreature::RemoveTemporaryAnimationTrees: removes the temporary animation trees; the animation host
-0x006b7330,not-needed,CCCreature::AppendModelObjects: collects the model objects; the renderer
+0x006b7330,replaced,"CCCreature::AppendModelObjects: lists the creature's model and its two wielded weapons for ApplyShownInRoomFlag. Replaced by Bevy's hierarchy: the weapons hang under the creature's entity, which scripting/commands.rs show_active hides as one."
 0x006b7530,replaced,"PhysX 5: PxControllerManager::createController + PxController::setPosition; ControllerScene::Move sets the position each move, native/physx_queries.cpp; create 0x006B1ED0 is ported"
 0x006b7590,not-needed,CCCreature::HandleMessage_PlaySoundSetEntryMessage: a message handler for PlaySoundSet; the host routes messages
 0x006b75b0,not-needed,"CCCreature::HandleMessage_HideAbilityHeaderMessage: puts a header into the collapsed set; nothing sends it and nothing reads the sets but the save (16471, 16472)."

@@ -642,7 +642,7 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             "room": room,
             "seen": seen,
             "dark": room.map(|r| rooms.dark_of(r)),
-            "shown": !rooms.hidden.contains(&id),
+            "shown": crate::scripting::commands::shown_in_its_room(script, rooms, id),
             "conversation": dialog,
             // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController` [+0x134]).
             "speed": speed,

@@ -274,7 +274,6 @@ pub(crate) fn simulate_emitters(
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
     cutoff: Res<crate::camera::cutoff::RoofFade>,
-    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     world: Res<ScriptWorld>,
     objects: Query<&ScriptObject>,
 ) {
@@ -298,15 +297,6 @@ pub(crate) fn simulate_emitters(
     let teleported: Vec<Entity> = teleports.read().map(|t| t.0).collect();
     budget.next_frame();
     let ground = ground.as_deref();
-    // The party's effects stop their births in a cut, but for the cut's own actors (SuspendForCutscene 0x0067C980: slot
-    // 0x134 with 0 and +0x23D = 0 for party members, 1 for the rest; then 1 for each of the cut's bound objects,
-    // 0x007E3FD9-0x007E4037), and go on when it is let go (ResumeAfterCutscene 0x0067CAD0): the emit bit, tested before
-    // the spawn count (0x005530DC; DAOLib EFFECTS.md, "The emit bit"). What is alive goes on ageing.
-    let silent = cutscenes
-        .playing
-        .as_ref()
-        .map(|p| silenced_in_cut(paragon_core::party_members(&world.0), &p.bound_objects()))
-        .unwrap_or_default();
     let real_step = real.delta_secs();
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
@@ -325,7 +315,7 @@ pub(crate) fn simulate_emitters(
             .key
             .map(|(holder, _)| holder)
             .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
-        let emit = !holder.is_some_and(|h| silent.contains(&h));
+        let emit = holder_emits(&world.0, holder);
         // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
         // A shape's turn's columns, its local x, y and z in the level.
         let axes =
@@ -565,9 +555,20 @@ fn effect_seen(effect: &VisualEffect, frustum: Option<&Frustum>, globals: &Query
     })
 }
 
-/// The party members whose effects a cut stops: those it has not bound.
-fn silenced_in_cut(party: impl IntoIterator<Item = u32>, bound: &[u32]) -> Vec<u32> {
-    party.into_iter().filter(|m| !bound.contains(m)).collect()
+/// The emit bit of the effects on `holder`, tested before the spawn count (0x005530DC; DAOLib EFFECTS.md, "The emit bit"): what
+/// `CCObject::ApplyShownInRoomFlag` (0x0069A7A0) puts on each effect of the object (`VfxManager::CollectEffectsOfObject`
+/// 0x0079E4C0, CALL at 0x0069A81C), set (slot +0x9C) or cleared (slot +0xA0) by its `GetShownInRoom` (vtable +0x138, CALL at
+/// 0x0069A7CF). For a creature that is `paragon_core::shown_in_room`: the client update makes it from the room's darkness
+/// (`RefreshIsInParty` 0x006BD4D0, below 0.7), so a creature's effects stop their births in a room seen before or never seen,
+/// and a stealthed creature's outside the party; a cut sets it on its own (`SuspendForCutscene` 0x0067C980: off for the party,
+/// on for the rest, then on for each object the cut binds; `ResumeAfterCutscene` 0x0067CAD0 on for all). What is alive goes
+/// on ageing. Not ported: any other object's flag, which the world does not keep (a placeable's is its rooms' state,
+/// `CCPlaceable::UpdateRoomVisibility` 0x0074D8C0 through slot +0x134, 0x0074BDC0), so the effects of one emit always.
+fn holder_emits(world: &paragon_core::World, holder: Option<u32>) -> bool {
+    match holder.and_then(|h| world.get(h).map(|o| (h, o.kind))) {
+        Some((h, paragon_core::ObjectType::Creature)) => paragon_core::shown_in_room(world, h),
+        _ => true,
+    }
 }
 
 #[cfg(test)]
@@ -687,9 +688,65 @@ mod tests {
         assert!(effect_seen(&two_sprites(object, vec![far, away]), None, &globals));
     }
 
+    /// `ApplyShownInRoomFlag` (0x0069A7A0) gives a creature's effects its `GetShownInRoom`: made from its room's darkness by the
+    /// client update (`RefreshIsInParty` 0x006BD4D0, below 0.7), so they stop their births in a room seen before (0.7) or never
+    /// seen (1.0) and go on in one in view or fading in. An effect with no creature for its holder emits.
+    #[test]
+    fn a_creatures_effects_stop_their_births_at_its_rooms_darkness_of_point_seven() {
+        use paragon_core::room_rules::{DARK_HIDDEN, DARK_SEEN_BEFORE};
+        let mut world = paragon_core::World::default();
+        let area = world.module();
+        let creature = world.add(
+            paragon_core::ObjectType::Creature,
+            "c",
+            "c",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let placeable = world.add(
+            paragon_core::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
+        for (darkness, emits) in [
+            (Some(0.0), true),
+            (Some(0.5), true),
+            (Some(DARK_SEEN_BEFORE), false),
+            (Some(DARK_HIDDEN), false),
+            (None, false),
+        ] {
+            paragon_core::refresh_shown_in_room(&mut world, creature, darkness);
+            assert_eq!(holder_emits(&world, Some(creature)), emits, "darkness {darkness:?}");
+        }
+        assert!(holder_emits(&world, Some(placeable)));
+        assert!(holder_emits(&world, None));
+    }
+
+    /// `SuspendForCutscene` (0x0067C980, with 1 from the cut player) turns the party's flag off and every other object's on,
+    /// then the cut turns on each object it binds (slot 0x134 with 1, 0x007E4089-0x007E409F): the party's effects stop their
+    /// births but for the cut's own actors.
     #[test]
     fn a_cut_silences_the_party_but_its_own_actors_and_a_silent_emitter_keeps_its_burst() {
-        assert_eq!(silenced_in_cut([1, 2, 3], &[2, 9]), vec![1, 3]);
+        let mut world = paragon_core::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        let other = world.add(
+            paragon_core::ObjectType::Creature,
+            "o",
+            "o",
+            area,
+            paragon_core::math::Vec3::ZERO,
+        );
+        paragon_core::suspend_for_cutscene(&mut world, area, true);
+        assert!(
+            !holder_emits(&world, Some(hero)),
+            "a party member the cut has not bound is silent"
+        );
+        assert!(holder_emits(&world, Some(other)), "every other object emits");
+        paragon_core::set_shown_in_room(&mut world, hero, true);
+        assert!(holder_emits(&world, Some(hero)), "the cut's own actor emits");
         let emitter = Emitter {
             kind: 1,
             life: 1.0,
