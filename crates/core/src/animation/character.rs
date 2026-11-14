@@ -568,6 +568,56 @@ mod tests {
         assert_eq!(seen, [1, 1, 1, 1, 2, 1, 1]);
     }
 
+    /// 0x00A66497..0x00A664AA: the lowest set bit of 0 to 19, tried from 0 upward.
+    #[test]
+    fn mask_to_slot_answers_the_lowest_set_bit() {
+        for bit in 0..20u8 {
+            assert_eq!(mask_to_slot(1 << bit), bit, "bit {bit}");
+        }
+        assert_eq!(mask_to_slot(0b1010), 1);
+        assert_eq!(mask_to_slot(0b1_0000_0100), 2);
+        assert_eq!(mask_to_slot(0xF_FFFF), 0);
+        assert_eq!(mask_to_slot((1 << 19) | (1 << 7)), 7);
+    }
+
+    /// 0x00A664AC: an empty mask has no slot.
+    #[test]
+    fn mask_to_slot_of_an_empty_mask_is_none() {
+        assert_eq!(mask_to_slot(0), NO_SLOT);
+        assert_eq!(NO_SLOT, 0xFF);
+    }
+
+    /// 0x00A664A7: bits 20 to 31 are never tested; a mask of those alone has no slot.
+    #[test]
+    fn mask_to_slot_ignores_bits_past_nineteen() {
+        for bit in 20..32 {
+            assert_eq!(mask_to_slot(1 << bit), NO_SLOT, "bit {bit}");
+        }
+        assert_eq!(mask_to_slot(0xFFF0_0000), NO_SLOT);
+        assert_eq!(mask_to_slot(0x8000_0000), NO_SLOT);
+    }
+
+    /// Bits 20 and up never change the answer for a mask with a set bit below 20.
+    #[test]
+    fn mask_to_slot_high_bits_do_not_change_a_low_answer() {
+        for bit in 0..20u8 {
+            assert_eq!(mask_to_slot(0xFFF0_0000 | (1 << bit)), bit, "bit {bit}");
+        }
+        assert_eq!(mask_to_slot(u32::MAX), 0);
+    }
+
+    /// As SETITEMHERALDRY (0x0065D7D0) uses it: the mask's slot is an inventory slot, mapped by SlotOfInventorySlot; a
+    /// mask with no slot, or one whose slot is not drawn (3, or past 8), maps to no appearance slot.
+    #[test]
+    fn mask_to_slot_feeds_slot_of_inventory_slot() {
+        assert_eq!(slot_of_inventory_slot(i32::from(mask_to_slot(1 << 4))), 0); // the chest
+        assert_eq!(slot_of_inventory_slot(i32::from(mask_to_slot((1 << 5) | (1 << 4)))), 0);
+        assert_eq!(slot_of_inventory_slot(i32::from(mask_to_slot(1 << 2))), 4); // ranged ammunition
+        assert_eq!(slot_of_inventory_slot(i32::from(mask_to_slot(1 << 3))), NO_SLOT);
+        assert_eq!(slot_of_inventory_slot(i32::from(mask_to_slot(1 << 9))), NO_SLOT);
+        assert_eq!(slot_of_inventory_slot(i32::from(mask_to_slot(0))), NO_SLOT);
+    }
+
     /// Every slot written from an item, as each drawn inventory slot's equip writes it.
     fn worn_looks() -> SlotLooks {
         let mut looks = SlotLooks::default();
