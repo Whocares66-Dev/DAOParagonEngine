@@ -150,11 +150,8 @@ pub fn game_mode(
     }
 }
 
-/// A creature's effects' groups, as `CCCreature::RefreshInputEffectGroups` (0x0069F200) sets them each time core asks
-/// ([`paragon_core::take_input_group_refreshes`]: `RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects
-/// changed, `SetSelection` 0x006368F0 for the creature selected): `Effect_DisableInput` and `Effect_DisableMovement` popped
-/// (0x0069F24A, 0x0069F281), then pushed for the effects' flag 0x80 and 0x01 (`paragon_core::effect_input_groups`, pushes at
-/// 0x0069F2C3, 0x0069F2FC). Between the asks the groups stay as they are.
+/// Runs `CCCreature::RefreshInputEffectGroups` (0x0069F200, [`paragon_core::refresh_input_effect_groups`]) on the input
+/// modes for each creature core asks it of ([`paragon_core::take_input_group_refreshes`]). Between the asks the groups stay.
 pub fn effect_groups(
     mut world: ResMut<ScriptWorld>,
     install: Option<Res<crate::world::level::Install>>,
@@ -166,16 +163,8 @@ pub fn effect_groups(
         .as_ref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     for id in refreshes {
-        let flags = paragon_core::effects_flags(w, data.as_ref().map(|d| d as &dyn paragon_core::Data), id);
-        let (input, movement) = paragon_core::effect_input_groups(flags);
-        modes.pop(Group::EffectDisableInput);
-        modes.pop(Group::EffectDisableMovement);
-        if input {
-            modes.push(Group::EffectDisableInput);
-        }
-        if movement {
-            modes.push(Group::EffectDisableMovement);
-        }
+        let data = data.as_ref().map(|d| d as &dyn paragon_core::Data);
+        paragon_core::refresh_input_effect_groups(w, data, id, &mut modes.0);
     }
 }
 

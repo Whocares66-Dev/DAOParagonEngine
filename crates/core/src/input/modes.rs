@@ -226,8 +226,7 @@ impl InputModes {
     }
 
     /// Whether the group is in the set.
-    #[cfg(test)]
-    fn is_pushed(&self, group: impl Into<GroupId>) -> bool {
+    pub fn is_pushed(&self, group: impl Into<GroupId>) -> bool {
         self.pushed.contains(&group.into())
     }
 

@@ -1249,9 +1249,8 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     found
 }
 
-/// The creatures whose input groups `RefreshInputEffectGroups` (0x0069F200) was run on since the host last asked, in order: the
-/// host pops `Effect_DisableInput` and `Effect_DisableMovement` and pushes them by [`crate::effect_input_groups`] of each one's
-/// effects' flags.
+/// The creatures `RefreshInputEffectGroups` (0x0069F200) was called on since the host last asked, in order: the host runs
+/// [`crate::refresh_input_effect_groups`] on its input modes for each.
 pub fn take_input_group_refreshes(world: &mut World) -> Vec<u32> {
     std::mem::take(&mut world.party_state.input_group_refreshes)
 }

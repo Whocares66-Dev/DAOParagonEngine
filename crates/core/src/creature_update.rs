@@ -15,7 +15,7 @@
 //! the animation events, the body tilt and look-at ([`crate::animation::tilt`], [`crate::animation::look_at`]), the corpse decay
 //! ([`crate::combat::decay`]), the melee rings' centres ([`crate::combat::melee_ring`]), and, for a Combatant of 0, the combat
 //! attribute (+0x508), the target (+0x518), the stats' cooldowns (`TickCooldowns`, properties.rs), the quickbar, the selection
-//! ring, the pool member's state ([`effect_input_groups`] is its controlled-creature part) and the hand items' stealth; and
+//! ring, the pool member's state ([`refresh_input_effect_groups`] is its controlled-creature part) and the hand items' stealth; and
 //! last the fade and the controller's extents. The attribute reads are the world's own state here; the rest are the host's.
 
 use crate::commands::Location;
@@ -101,7 +101,7 @@ pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn 
 /// `SummonedCreatureID` -1 where its object 0 is not the creature, else 0 and its object 1; with none or several, 0 and -1.
 /// The paralysis and poison marks (+0x5D4, +0x5E4, `HasParalyzeEffect`, `HasPoisonEffect`), the effect list's refresh and `RebuildBar`
 /// are read from the effects where they are used, not kept; the controlled creature's input groups
-/// (`RefreshInputEffectGroups`, [`effect_input_groups`]) are asked of the host by [`crate::take_input_group_refreshes`]. The flags are those of the effects alone
+/// ([`refresh_input_effect_groups`]) are asked of the host by [`crate::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
     let Some(o) = world.get_mut(id) else { return };
@@ -362,14 +362,30 @@ pub fn ambient(
     crate::vm::events::run_event_now(world, scripts, data, done, id, event);
 }
 
-/// The input groups a creature's effects switch on (`CCCreature::RefreshInputEffectGroups` 0x0069F200, run from
-/// `RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects changed, and from `CCParty::SetSelection`
-/// 0x006368F0 for the creature selected): it takes `Effect_DisableInput` and `Effect_DisableMovement` off the input modes,
-/// whoever is controlled, then puts back `Effect_DisableInput` for the effects' flag 0x80 and `Effect_DisableMovement` for
-/// flag 0x01 (`GetEffectsFlags`, 0x00A64740: [`crate::effects::effects_flags`]). Answers (disable input, disable movement);
-/// the host sets the two groups to these for each creature [`crate::take_input_group_refreshes`] gives.
-pub fn effect_input_groups(flags: i32) -> (bool, bool) {
-    (flags & 0x80 != 0, flags & 0x01 != 0)
+/// `CCCreature::RefreshInputEffectGroups` (0x0069F200), run on the creatures [`crate::take_input_group_refreshes`] gives
+/// (`RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects changed, `CCParty::SetSelection`
+/// 0x006368F0 for the creature selected): `Effect_DisableInput` and `Effect_DisableMovement` are popped from the input
+/// modes (`Pop` 0x0088F8B0 at 0x0069F24A and 0x0069F281), whatever the creature, then, by the creature's effects' flags
+/// (`GetEffectsFlags` 0x00A64740 at 0x0069F296, [`crate::effects::effects_flags`]), `Effect_DisableInput` is pushed for
+/// [`crate::effects::FLAG_DISABLE_INPUT`] (the low byte's sign bit, `TEST BL, BL; JNS` at 0x0069F29D; `Push` 0x00890D40 at
+/// 0x0069F2C3) and `Effect_DisableMovement` for [`crate::combat::attack::FLAG_MOVEMENT_DISABLED`] (`TEST BL, 0x1` at
+/// 0x0069F2D5, the push at 0x0069F2FC). The host's modes are handed in.
+pub fn refresh_input_effect_groups(
+    world: &World,
+    data: Option<&dyn crate::world::game::Data>,
+    id: u32,
+    modes: &mut crate::input::modes::InputModes,
+) {
+    use crate::input::tables::Group;
+    modes.pop(Group::EffectDisableInput);
+    modes.pop(Group::EffectDisableMovement);
+    let flags = crate::effects::effects_flags(world, data, id);
+    if flags & crate::effects::FLAG_DISABLE_INPUT != 0 {
+        modes.push(Group::EffectDisableInput);
+    }
+    if flags & crate::combat::attack::FLAG_MOVEMENT_DISABLED != 0 {
+        modes.push(Group::EffectDisableMovement);
+    }
 }
 
 /// The draw's modulus (`MOV ECX, 0x64` before the `IDIV` in 0x006A5510).
@@ -691,13 +707,104 @@ mod tests {
         assert!(should_play_movement_sound("Large", 3, Explore));
     }
 
+    use crate::combat::attack::FLAG_MOVEMENT_DISABLED;
+    use crate::effects::{EffectData, FLAG_DISABLE_INPUT};
+    use crate::input::modes::InputModes;
+    use crate::input::tables::Group;
+
+    /// The creature's effects: one valid effect with these flags.
+    fn with_flags(w: &mut World, id: u32, flags: i32) {
+        w.get_mut(id).unwrap().effects = vec![EffectData {
+            flags,
+            ..EffectData::default()
+        }];
+    }
+
+    /// The two effect groups after `RefreshInputEffectGroups` on the creature: (input, movement).
+    fn groups(w: &World, data: Option<&dyn crate::world::game::Data>, id: u32, modes: &mut InputModes) -> (bool, bool) {
+        refresh_input_effect_groups(w, data, id, modes);
+        (
+            modes.is_pushed(Group::EffectDisableInput),
+            modes.is_pushed(Group::EffectDisableMovement),
+        )
+    }
+
+    /// 0x0069F24A, 0x0069F281: both groups are popped before the flags are read; no flag leaves both off, though they
+    /// were pushed before.
     #[test]
-    fn the_effects_that_bar_the_controlled_creatures_input() {
-        // 0x0069F200: flag 0x80 is the input group, 0x01 the movement group.
-        assert_eq!(effect_input_groups(0), (false, false));
-        assert_eq!(effect_input_groups(0x80), (true, false));
-        assert_eq!(effect_input_groups(0x01), (false, true));
-        assert_eq!(effect_input_groups(0xFF), (true, true));
+    fn refresh_input_effect_groups_0x0069f200_with_no_flag_pops_both() {
+        let (mut w, c) = setup();
+        with_flags(&mut w, c, 0);
+        let mut modes = InputModes::default();
+        modes.push(Group::EffectDisableInput);
+        modes.push(Group::EffectDisableMovement);
+        assert_eq!(groups(&w, None, c, &mut modes), (false, false));
+    }
+
+    /// 0x0069F29D `TEST BL, BL; JNS`, the push at 0x0069F2C3: EFFECT_FLAG_DISABLE_INPUT pushes the input group alone.
+    #[test]
+    fn refresh_input_effect_groups_0x0069f200_disable_input_pushes_the_input_group() {
+        let (mut w, c) = setup();
+        with_flags(&mut w, c, FLAG_DISABLE_INPUT);
+        assert_eq!(groups(&w, None, c, &mut InputModes::default()), (true, false));
+    }
+
+    /// 0x0069F2D5 `TEST BL, 0x1`, the push at 0x0069F2FC: EFFECT_FLAG_DISABLE_MOVEMENT pushes the movement group alone.
+    #[test]
+    fn refresh_input_effect_groups_0x0069f200_disable_movement_pushes_the_movement_group() {
+        let (mut w, c) = setup();
+        with_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
+        assert_eq!(groups(&w, None, c, &mut InputModes::default()), (false, true));
+    }
+
+    /// Both flags push both groups; the other flags push neither.
+    #[test]
+    fn refresh_input_effect_groups_0x0069f200_both_flags_push_both_and_others_none() {
+        let (mut w, c) = setup();
+        with_flags(&mut w, c, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
+        assert_eq!(groups(&w, None, c, &mut InputModes::default()), (true, true));
+        with_flags(&mut w, c, !(FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED));
+        assert_eq!(groups(&w, None, c, &mut InputModes::default()), (false, false));
+    }
+
+    /// apr_base's `DefaultEffectFlags` for every appearance.
+    struct DefaultFlags(i32);
+
+    impl crate::world::game::Data for DefaultFlags {
+        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "DefaultEffectFlags").then_some(self.0)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x0069F296 `GetEffectsFlags` (0x00A64740): the appearance's default flags count with the effects' own, and an
+    /// invalid effect's do not.
+    #[test]
+    fn refresh_input_effect_groups_0x0069f200_reads_the_appearance_default_flags_and_valid_effects() {
+        let (mut w, c) = setup();
+        with_flags(&mut w, c, FLAG_MOVEMENT_DISABLED);
+        let data = DefaultFlags(FLAG_DISABLE_INPUT);
+        assert_eq!(groups(&w, Some(&data), c, &mut InputModes::default()), (true, true));
+        w.get_mut(c).unwrap().effects[0].invalid = true;
+        assert_eq!(groups(&w, None, c, &mut InputModes::default()), (false, false));
+    }
+
+    /// 0x0069F24A, 0x0069F281: a refresh for another creature replaces the groups by its flags: what the first pushed and
+    /// the second has not is taken off.
+    #[test]
+    fn refresh_input_effect_groups_0x0069f200_a_later_refresh_replaces_the_groups() {
+        let (mut w, c) = setup();
+        let hero = w.hero();
+        with_flags(&mut w, c, FLAG_DISABLE_INPUT | FLAG_MOVEMENT_DISABLED);
+        with_flags(&mut w, hero, FLAG_MOVEMENT_DISABLED);
+        let mut modes = InputModes::default();
+        assert_eq!(groups(&w, None, c, &mut modes), (true, true));
+        assert_eq!(groups(&w, None, hero, &mut modes), (false, true));
     }
 
     /// `CCCreature::RefreshInputEffectGroups` (0x0069F200) runs on events, not each frame: from `SetSelection` (0x006368F0) for the
