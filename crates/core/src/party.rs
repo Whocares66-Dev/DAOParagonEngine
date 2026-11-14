@@ -1881,13 +1881,17 @@ impl Functions<'_> {
         if !was_in_pool && in_pool(self.world, o) {
             crate::interface::quickbar::ensure_party_data(self.world, o); // CALL 0x0071CCD0 at 0x0063A11C
         }
-        // The join's end names the party's dog (`AddToPool` 0x0063A020): a creature whose tag (+0xB8) is gen00fl_dog (0x0063A172)
-        // gives the party's dog name (+0x48C) its own LocString text (+0xD4), here the object's "name" string where the host
-        // has given it one (core keeps no template LocString, so a dog with no name there leaves the name `SetHero` found).
-        // The hero's own branch (+0x7D4 = 1 at 0x0063A154, `SetHero`) has no join here: the hero is in the pool as the world
-        // makes it (`in_pool`), and the hero's names are set where it is made (`set_party_hero`: chargen and a load).
-        if !was_in_pool
-            && in_pool(self.world, o)
+        // The join's end (`AddToPool` 0x0063A020): a creature whose CharType (+0x7D4) is 1 is made the party's hero
+        // (`CMP byte ptr [EDI+0x7D4],0x1 / JNZ` at 0x0063A14D, `CALL 0x00630240` at 0x0063A159): its first name and the dog's
+        // by its background ([`names::set_hero`]). The world's own hero is in the pool as the world makes it (`in_pool`), so
+        // it never comes here; its names are set where it is made (`set_party_hero`: chargen and a load).
+        // Any other creature whose tag (+0xB8) is gen00fl_dog (0x0063A172) gives the party's dog name (+0x48C) its own
+        // LocString text (+0xD4), here the object's "name" string where the host has given it one (core keeps no template
+        // LocString, so a dog with no name there leaves the name `SetHero` found).
+        let joined_pool = !was_in_pool && in_pool(self.world, o);
+        if joined_pool && self.world.is_hero(o) {
+            names::set_hero(self.world, self.data, o); // CALL 0x00630240 at 0x0063A159
+        } else if joined_pool
             && let Some(name) = self
                 .world
                 .get(o)
@@ -5636,6 +5640,161 @@ mod add_to_pool_tests {
         w.get_mut(dog).unwrap().strings.insert("name", "Barkspawn".to_string());
         set_follower_state(&mut w, dog, 2);
         assert_eq!(w.party_state.names.dog, "Barkspawn");
+    }
+
+    /// A creature in the pool given another state only takes the state (the follower map's Find and store,
+    /// 0x0063A194-0x0063A1A8): its place in the pool, its tactics and its follower entry stay as they were.
+    #[test]
+    fn add_to_pool_0x0063a020_a_pool_member_only_takes_the_state() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        set_follower_state(&mut w, a, super::AVAILABLE);
+        set_follower_state(&mut w, b, super::AVAILABLE);
+        {
+            let c = w.get_mut(a).unwrap();
+            c.creature.num_tactics = 9;
+            c.state.insert("follower_substate", 3);
+        }
+        set_follower_state(&mut w, a, super::UNAVAILABLE);
+        assert_eq!(super::follower_state(&w, a), super::UNAVAILABLE);
+        assert_eq!(super::pool(&w), [hero, a, b]);
+        assert_eq!(w.party_state.pooled.iter().filter(|&&p| p == a).count(), 1);
+        let c = w.get(a).unwrap();
+        assert_eq!(c.creature.num_tactics, 9);
+        assert_eq!(c.state.get("follower_substate"), Some(&3));
+    }
+
+    /// A creature new to the pool is appended after those in it (push_back on +0x244 at 0x0063A08B) with the state given.
+    #[test]
+    fn add_to_pool_0x0063a020_a_newcomer_is_appended_with_its_state() {
+        let (mut w, area) = world();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        set_follower_state(&mut w, b, super::UNAVAILABLE);
+        set_follower_state(&mut w, a, super::AVAILABLE);
+        assert_eq!(w.party_state.pooled.last(), Some(&a));
+        let at = |o: u32| w.party_state.pooled.iter().position(|&p| p == o);
+        assert!(at(b) < at(a), "joined in that order");
+        assert_eq!(super::follower_state(&w, a), super::AVAILABLE);
+        assert_eq!(super::follower_state(&w, b), super::UNAVAILABLE);
+    }
+
+    /// A newcomer's follower entry and tactics are made anew (FUN_00636350 at 0x0063A0F9, EnsurePartyTactics at
+    /// 0x0063A100): what it had before is gone.
+    #[test]
+    fn add_to_pool_0x0063a020_a_newcomer_gets_a_new_entry_and_tactics() {
+        let (mut w, area) = world();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        {
+            let c = w.get_mut(a).unwrap();
+            c.creature.num_tactics = 9;
+            c.state.insert("follower_substate", 3);
+        }
+        set_follower_state(&mut w, a, super::AVAILABLE);
+        let c = w.get(a).unwrap();
+        assert_eq!(c.creature.num_tactics, crate::combat::tactics::TACTICS_AT_FIRST);
+        assert!(c.creature.tactics.is_empty());
+        assert_eq!(c.state.get("follower_substate"), None);
+    }
+
+    /// The party's AutoLevelDefault goes to a newcomer with party data whose auto level-up is not 2 (0x0063A0A4); one
+    /// with no party data takes nothing, its data made after (SetAutoLevelUp 0x00719B10 tests +0x1B4; EnsurePartyData at
+    /// 0x0063A11C); a 2 stays.
+    #[test]
+    fn add_to_pool_0x0063a020_the_auto_level_default_reaches_a_creature_with_party_data() {
+        let (mut w, area) = world();
+        w.party_state.auto_level_default = true;
+        let fresh = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let with_data = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        let forced = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for o in [with_data, forced] {
+            w.interface.quickbars.entry(o).or_default();
+        }
+        w.interface.auto_level_up.insert(with_data, 0);
+        w.interface.auto_level_up.insert(forced, 2);
+        for o in [fresh, with_data, forced] {
+            set_follower_state(&mut w, o, super::AVAILABLE);
+        }
+        assert_eq!(w.interface.auto_level_up.get(&fresh).copied().unwrap_or(0), 0);
+        assert_eq!(w.interface.auto_level_up.get(&with_data), Some(&1));
+        assert_eq!(w.interface.auto_level_up.get(&forced), Some(&2));
+    }
+
+    /// A newcomer without party data is given it (EnsurePartyData at 0x0063A11C).
+    #[test]
+    fn add_to_pool_0x0063a020_a_newcomer_gets_party_data() {
+        let (mut w, area) = world();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        assert!(!w.interface.quickbars.contains_key(&a));
+        set_follower_state(&mut w, a, super::AVAILABLE);
+        assert!(w.interface.quickbars.contains_key(&a));
+    }
+
+    /// A newcomer's own inventory joins the party's (JoinPartyInventory 0x006A8C10 at 0x0063A10E): its money goes to the
+    /// party's purse and it holds none of its own.
+    #[test]
+    fn add_to_pool_0x0063a020_a_newcomers_money_joins_the_party() {
+        let (mut w, area) = world();
+        let party = w.party();
+        w.set_money(party, 10);
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        w.get_mut(a).unwrap().state.insert(crate::world::MONEY, 50);
+        set_follower_state(&mut w, a, super::AVAILABLE);
+        assert_eq!(w.money(party), 60);
+        assert_eq!(w.get(a).unwrap().state.get(crate::world::MONEY), None);
+    }
+
+    /// A newcomer is given the hero's item-ability instances (GuiAbilitiesAddIfNotOwner(4, creature) on the hero's stats,
+    /// 0x0063A148): the ability and its item are its own after.
+    #[test]
+    fn add_to_pool_0x0063a020_a_newcomer_gets_the_heros_item_abilities() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let potion = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
+        w.party_state.item_abilities.insert(
+            hero,
+            vec![crate::ItemInstance {
+                ability: 5,
+                tag: "potion".into(),
+                item: potion,
+            }],
+        );
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        set_follower_state(&mut w, a, super::AVAILABLE);
+        let held = w.party_state.item_abilities.get(&a).cloned().unwrap_or_default();
+        assert!(held.iter().any(|i| i.ability == 5 && i.item == potion), "{held:?}");
+    }
+
+    /// A newcomer whose CharType (+0x7D4) is 1 is made the party's hero (0x0063A14D, SetHero at 0x0063A159): its name is
+    /// the party's first name. One of another CharType is not.
+    #[test]
+    fn add_to_pool_0x0063a020_a_char_type_1_newcomer_is_made_the_hero() {
+        let (mut w, area) = world();
+        let other = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        w.get_mut(other).unwrap().strings.insert("name", "Other".to_string());
+        w.get_mut(other).unwrap().state.insert(crate::world::CHAR_TYPE, 2);
+        set_follower_state(&mut w, other, super::AVAILABLE);
+        assert_eq!(w.party_state.names.first, "");
+        let star = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        w.get_mut(star).unwrap().strings.insert("name", "Star".to_string());
+        w.get_mut(star).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        set_follower_state(&mut w, star, super::AVAILABLE);
+        assert_eq!(w.party_state.names.first, "Star");
+    }
+
+    /// A CharType 1 newcomer tagged gen00fl_dog takes the hero's branch alone (the JMP at 0x0063A15E skips the tag test):
+    /// the dog's name is not its own name.
+    #[test]
+    fn add_to_pool_0x0063a020_a_char_type_1_dog_does_not_name_the_dog() {
+        let (mut w, area) = world();
+        let dog = w.add(ObjectType::Creature, "gen00fl_dog", "x", area, Vec3::ZERO);
+        w.get_mut(dog).unwrap().strings.insert("name", "Rex".to_string());
+        w.get_mut(dog).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        set_follower_state(&mut w, dog, super::AVAILABLE);
+        assert_eq!(w.party_state.names.first, "Rex");
+        assert_eq!(w.party_state.names.dog, "");
     }
 }
 
