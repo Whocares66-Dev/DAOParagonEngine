@@ -6844,6 +6844,19 @@ pub(crate) mod tests {
     #[test]
     fn super_block_cells_0x00a49cb0_is_twice_the_first_levels_block() {
         assert_eq!(super_cost_grid().super_block_cells(), 2 * SUPER_TEST_BLOCK_CELLS);
+        // A second level of another side changes nothing: the answer is read from the first level's (this+0) alone.
+        let mut g = super_cost_grid();
+        let first = g.levels[0].clone();
+        g.levels = Arc::new(vec![
+            first,
+            GridLevel {
+                block_cells: 5,
+                columns: 2,
+                rows: 2,
+                blocks: Vec::new(),
+            },
+        ]);
+        assert_eq!(g.super_block_cells(), 2 * SUPER_TEST_BLOCK_CELLS);
     }
 
     /// 0x00A45670: the octile distance, the diagonal steps times the double sqrt(2) at 0x00B55040 plus the straight ones,
