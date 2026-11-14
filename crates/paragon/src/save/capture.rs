@@ -3790,4 +3790,97 @@ mod tests {
         let region = saved_sounds_region(Vec::new());
         assert!(region.sounds.is_empty());
     }
+
+    /// A world at a timer with nothing queued.
+    fn event_world() -> World {
+        let mut w = World::default();
+        w.now = 50.0;
+        w.set_clocks(450_162, 2_000_000, 0.0);
+        w
+    }
+
+    /// An event with data a save would hold: `kind` from `creator` to `to`, due in 2 s, one of each array.
+    fn data_event(w: &World, kind: i32, creator: u32, to: u32) -> paragon_core::Queued {
+        let mut event = paragon_core::EventData::new(kind);
+        event.creator = creator;
+        event.target = to;
+        event.ints = vec![3];
+        event.floats = vec![1.0, 2.0, 3.0];
+        event.objects = vec![42];
+        event.strings = vec!["s".into()];
+        paragon_core::Queued {
+            at: w.now + 2.0,
+            event,
+            script: Some("gen00pt_test".into()),
+        }
+    }
+
+    /// A script event (type 10) is written with its data (`CAIEvent::WriteToSave` 0x0079BF10: case 10 jumps to
+    /// `WriteToSaveWithData` 0x0079BED0): its script record carries the event's kind, creator, target, script and arrays.
+    #[test]
+    fn write_to_save_0x0079bf10_a_script_event_is_written_with_its_data() {
+        let mut w = event_world();
+        let q = data_event(&w, 81, 7, 9);
+        w.queue_restored(9, q);
+        let written = events_of(&w);
+        assert_eq!(written.len(), 1);
+        let e = &written[0];
+        assert_eq!((e.id, e.target), (savegame::SCRIPT_EVENT, 9));
+        let s = e.script.as_ref().expect("written with its data");
+        assert_eq!(
+            (s.kind, s.creator, s.target, s.script.as_str()),
+            (81, 7, 9, "gen00pt_test")
+        );
+        assert_eq!(s.data.ints, vec![3]);
+        assert_eq!(s.data.floats, vec![1.0, 2.0, 3.0]);
+        assert_eq!(s.data.objects, vec![42]);
+        assert_eq!(s.data.strings, vec!["s".to_owned()]);
+    }
+
+    /// An engine event 24 (0x18) takes the same case as 10 (0x0079BF22 -> 0x0079BF2E): written with its data, its floats
+    /// and objects included.
+    #[test]
+    fn write_to_save_0x0079bf10_event_24_is_written_with_its_data() {
+        let mut w = event_world();
+        let q = data_event(&w, 1001, 7, 9);
+        w.restore_location_event(9, q);
+        let written = events_of(&w);
+        assert_eq!(written.len(), 1);
+        let s = written[0].script.as_ref().expect("written with its data");
+        assert_eq!((s.kind, s.creator, s.target), (1001, 7, 9));
+        assert_eq!(s.data.floats, vec![1.0, 2.0, 3.0]);
+        assert_eq!(s.data.objects, vec![42]);
+    }
+
+    /// Every other type takes the default case (0x0079BF19 / 0x0079BF29, `WriteBaseToSave` 0x0079BE40): its base fields
+    /// alone, no data record. The pending destroy (0xB) and the item's use (0x10) among them.
+    #[test]
+    fn write_to_save_0x0079bf10_any_other_type_is_written_without_data() {
+        let mut w = event_world();
+        let at = w.now + 2.0;
+        assert!(w.restore_plain_event(paragon_core::destroy::DESTROY_EVENT, 7, 9, at));
+        // 0x10: the item's use of its stack (`CCItem::EventHandler` 0x00753B10).
+        assert!(w.restore_plain_event(0x10, 11, 12, at));
+        let written = events_of(&w);
+        assert_eq!(written.len(), 2);
+        assert_eq!(
+            (written[0].id, written[0].caller, written[0].target),
+            (paragon_core::destroy::DESTROY_EVENT, 7, 9)
+        );
+        assert_eq!((written[1].id, written[1].caller, written[1].target), (0x10, 11, 12));
+        assert!(written.iter().all(|e| e.script.is_none()), "base fields only");
+    }
+
+    /// Event 24 is written under its own id (the type at +0x14 is not changed before the write), not as a script event's 10,
+    /// beside a script event that keeps 10.
+    #[test]
+    fn write_to_save_0x0079bf10_event_24_keeps_its_own_id() {
+        let mut w = event_world();
+        let script = data_event(&w, 81, 7, 9);
+        w.queue_restored(9, script);
+        let location = data_event(&w, 1001, 7, 9);
+        w.restore_location_event(9, location);
+        let ids: Vec<i32> = events_of(&w).iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![savegame::SCRIPT_EVENT, paragon_core::LOCATION_EVENT]);
+    }
 }
