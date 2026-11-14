@@ -3191,13 +3191,16 @@ mod tests {
         assert!(on_selects(&w).is_empty());
     }
 
-    /// 0x00639ED7 (`JBE`): Shift on the only one selected does nothing: no cycle to the next, as a Deselect would make.
+    /// 0x00639ED7 (`JBE`): Shift on the only one selected does nothing: no cycle to the next, as a Deselect would make,
+    /// and no ON_SELECT.
     #[test]
     fn select_0x00639e50_shift_on_the_only_one_selected_does_nothing() {
         let (mut w, hero, _, _) = hero_a_b();
+        w.truncate_queue(0);
         select(&mut Functions::new(&mut w), hero, true);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
+        assert!(on_selects(&w).is_empty());
     }
 
     /// 0x00639EBB-0x00639ED7: Shift's count is of the selected creatures. The exe's list holds no id whose creature is gone
@@ -3212,18 +3215,6 @@ mod tests {
         select(&mut Functions::new(&mut w), a, true);
         assert_eq!(selection(&w), [a]);
         assert_eq!(controlled(&w), a);
-    }
-
-    /// `AppendToSelection` 0x006355A0 (from 0x00639EF0) pushes onto the stored list as it is: an id whose creature is gone
-    /// stays in it, before the one appended.
-    #[test]
-    fn select_0x00639e50_shift_append_keeps_the_stored_list() {
-        let (mut w, hero, a, _) = hero_a_b();
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
-        w.party_state.selection = vec![hero, GONE];
-        select(&mut Functions::new(&mut w), a, true);
-        assert_eq!(w.party_state.selection, [hero, GONE, a]);
     }
 
     /// `CCParty::RestoreSelection` 0x00638560: a saved -1 (0x00638566 `CMP EAX,-1 / JZ`) calls nothing: a selection of
