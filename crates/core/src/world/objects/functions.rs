@@ -559,7 +559,7 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             // Place and facing.
-            // SetPosition (0x006554B0; lib-agent-2-jumpz.md). Anything not a creature is put where it
+            // SetPosition (0x006554B0; DAOLib dev/PATHFINDING.md, "A. SetPosition"). Anything not a creature is put where it
             // is asked, its z as given. A creature asked for a safe position takes GetSafeLocation's
             // within 5 m (reachable, on the ground), and stays where it is if there is none. Any other
             // move of a creature ends with its body on the ground (the snap 0x006B1790: z =

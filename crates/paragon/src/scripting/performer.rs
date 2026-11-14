@@ -945,7 +945,7 @@ pub(crate) fn state_zero(performer: &mut Performer, walker: &mut crate::world::l
 /// [`hard_stop`] on the performer and walker alone; the caller ends the clip's root motion (`RootMotion` taken off).
 pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
     performer.moving = false;
-    walker.stop_movement(false);
+    walker.clear_path();
     walker.set_state(paragon_core::movement::Motion::Idle);
     walker.held = None;
     walker.stop_row = 0;

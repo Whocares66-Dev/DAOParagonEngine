@@ -1597,9 +1597,7 @@ mod haven_walk_tests {
     /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300, 180) and to the
     /// chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes and the placeables',
     /// the waypoints passed as the path follower passes them ([`crate::movement::walk::follow`], AdvanceAlongPath 0x00A63F40). Both walks reach
-    /// their route's end. The legacy-controller negative control passes only once stood on: it holds against the shapes
-    /// at (321.0, 145.0), 0.09 m short of the 35th waypoint (#291). The modern SDK can slide past that old sticking point
-    /// (#310), so the negative control is checked only with PARAGON_CONTROLLER=dao. Route completion is checked in both.
+    /// their route's end.
     #[test]
     fn the_hero_walks_from_havens_arrival_to_the_chantry() {
         let Some((app, _, ids)) = area_on_grid("urn100ar_cultists_village") else {
@@ -1638,18 +1636,18 @@ mod haven_walk_tests {
                 false,
             );
         }
-        // A run's frames (6 m/s, a thirtieth of a second) along a route, the waypoints passed by `follow` or only once
-        // stood on; where the walk ends.
-        let walk = |points: &[Vec3], on_it: bool| {
+        // A run's frames (6 m/s, a thirtieth of a second) along a route, the waypoints passed by `follow`; where the walk
+        // ends.
+        let walk = |points: &[Vec3]| {
             let capsule = paragon_core::Controller::new(1.8, 0.35);
             let mut slide = paragon_core::movement::controller::Slide(0.0);
             let mut feet = points[0].to_array();
             let mut next = 1;
             let flat: Vec<paragon_core::math::Vec2> = points.iter().map(|p| p.truncate().core()).collect();
             for _ in 0..3000 {
-                let Some(waypoint) = points.get(next).map(|p| p.truncate()) else {
+                if next >= points.len() {
                     break;
-                };
+                }
                 let here = Vec2::new(feet[0], feet[1]);
                 let advance = paragon_core::movement::aim_along_path(
                     here.core(),
@@ -1659,13 +1657,18 @@ mod haven_walk_tests {
                     0.2,
                     Vec2::new(0.0, 0.0).core(),
                 );
-                let (target, passed) = (advance.position.glam(), advance.passed);
                 feet = ground
-                    .controller_step(feet, target.to_array(), capsule, &[], &mut slide, 1.0 / 30.0)
+                    .controller_step(
+                        feet,
+                        advance.position.glam().to_array(),
+                        capsule,
+                        &[],
+                        &mut slide,
+                        1.0 / 30.0,
+                    )
                     .feet
                     .to_array();
-                let stood = Vec2::new(feet[0], feet[1]).distance(waypoint) < 0.01;
-                if if on_it { stood } else { passed } {
+                if advance.passed {
                     next += 1;
                 }
             }
@@ -1681,15 +1684,8 @@ mod haven_walk_tests {
             let end = route.points.last().expect("an end").xy();
             assert!(end.distance(to.core()) < 1.5, "{end:?}");
             let points = route.points.clone().glam();
-            let walked = walk(&points, false);
+            let walked = walk(&points);
             assert!(walked.distance(end.glam()) < 0.05, "to {to:?}: {walked:?}");
-            if ground.controller_backend() == "dao" {
-                let held = walk(&points, true);
-                assert!(
-                    held.distance(Vec2::new(321.0, 145.0)) < 0.5,
-                    "to {to:?}, passed on it: {held:?}"
-                );
-            }
         }
     }
 }

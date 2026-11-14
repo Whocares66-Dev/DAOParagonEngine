@@ -167,11 +167,8 @@ fn status_of(world: &World, loading: bool) -> Value {
         .get_resource::<crate::conversation::dialogue::RepliesHeld>()
         .is_some_and(|h| h.0);
     let cutscene = cutscene_status(world.resource::<crate::conversation::cutscene::Cutscenes>(), held);
-    let controller = world
-        .get_resource::<crate::movement::ground::Ground>()
-        .map(|g| g.controller_backend());
     json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
-        "frozen": frozen, "cutscene": cutscene, "loading": loading, "controllerBackend": controller })
+        "frozen": frozen, "cutscene": cutscene, "loading": loading })
 }
 
 /// The remote control answering while an area load holds the main thread (#207: a status took over 20 s, and a quit sent

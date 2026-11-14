@@ -124,8 +124,6 @@ pub struct GroundScene {
     /// which `PhysicsScene::LoadStaticPhysics` 0x0082B990 sets at 0x0082BB6D once the collection is instantiated and nothing
     /// clears): so for the level's scene, not for the scene of the placeables alone.
     static_physics: bool,
-    /// SDK CCT by default; PARAGON_CONTROLLER=dao retains the comparison backend.
-    sdk_controller: bool,
     /// A chunked (terrain) area: GroundHeight's ray is mask 0x24, else 0x02000000 (above).
     chunked: bool,
     /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
@@ -150,31 +148,6 @@ pub struct GroundScene {
 /// The level's collision scene.
 #[derive(Resource, Clone)]
 pub struct Ground(pub Arc<GroundScene>);
-
-/// The level's shapes and the other controllers as a controller sweeps through them.
-struct Swept<'a> {
-    collision: &'a Collision,
-    others: &'a [[f32; 5]],
-}
-
-impl controller::Scene for Swept<'_> {
-    fn sweep(
-        &self,
-        p0: paragon_core::math::Vec3,
-        height: f32,
-        radius: f32,
-        motion: paragon_core::math::Vec3,
-    ) -> Option<controller::Touch> {
-        self.collision
-            .sweep_first(p0.to_array(), height, radius, motion.to_array(), WALK_MASK, self.others)
-            .map(|h| controller::Touch {
-                t: h.t,
-                normal: paragon_core::math::Vec3::from_array(h.normal),
-                point: paragon_core::math::Vec3::from_array(h.point),
-                controller: h.other.is_some(),
-            })
-    }
-}
 
 /// The scene of the area shown, for the script host (a `Data` is made in many places).
 static CURRENT: RwLock<Option<Ground>> = RwLock::new(None);
@@ -267,11 +240,6 @@ pub fn controller_geometry(placed: paragon_core::Placed) -> daolib_sys::Geometry
 }
 
 impl Ground {
-    #[cfg(any(test, feature = "remote"))]
-    pub fn controller_backend(&self) -> &'static str {
-        if self.0.sdk_controller { "physx" } else { "dao" }
-    }
-
     /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
     /// [`current`] either way.
     pub fn read(install: &Arc<Index>, level: &str) -> Option<Self> {
@@ -331,7 +299,6 @@ impl Ground {
                 chunked: layout.as_ref().is_some_and(|l| l.chunked),
                 collision: RwLock::new(collision),
                 static_physics,
-                sdk_controller: std::env::var("PARAGON_CONTROLLER").as_deref() != Ok("dao"),
                 sees: sees_connects.0,
                 index: layout
                     .iter()
@@ -354,11 +321,10 @@ impl Ground {
         }
     }
 
-    /// An empty scene for a test to put its own shapes in: no level, no rooms, no install, the SDK controller.
+    /// An empty scene for a test to put its own shapes in: no level, no rooms, no install.
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Ground(Arc::new(GroundScene {
-            sdk_controller: true,
             collision: RwLock::new(Collision::new()),
             chunked: false,
             static_physics: false,
@@ -447,8 +413,9 @@ impl Ground {
         z
     }
 
-    /// One frame of a walking creature's controller ([`controller::step`], 0x006B6880 then 0x006B2220): its capsule
-    /// (0x006B1ED0's, `capsule`) from the feet at `feet` toward `to`, through the level's shapes and the placeables' that
+    /// One frame of a walking creature's controller (0x006B6880 then 0x006B2220): its capsule (0x006B1ED0's, `capsule`)
+    /// from the feet at `feet` toward `to`, by [`controller::displacement`] and PhysX 5's `PxController::move` (the exe's
+    /// PhysX 2.8 controller's counterpart, native/physx_queries.cpp), through the level's shapes and the placeables' that
     /// are on under the move's groups 0x2011134, the other creatures' controllers (`others`: each one's feet and capsule)
     /// its obstacles (PhysX's `Controller::move` takes every other controller its filter keeps as a capsule of its own
     /// radius and height; the game's filter is the interaction flag, DAOLib dev/PATHFINDING.md). The ground's normal
@@ -468,80 +435,56 @@ impl Ground {
             .iter()
             .map(|(f, k)| [f.x, f.y, f.z + k.above - k.height * 0.5, k.height, k.radius])
             .collect();
-        if self.0.sdk_controller {
-            let way = controller::displacement(
-                paragon_core::math::Vec3::from_array(feet),
-                paragon_core::math::Vec2::from_array(to),
-                paragon_core::math::Vec3::from_array(normal),
-                slide,
-                dt,
-            );
-            let mut movement = daolib_sys::ControllerMove {
-                centre: [feet[0], feet[1], feet[2] + capsule.above],
-                radius: capsule.radius,
-                height: capsule.height,
-                motion: way.to_array(),
-                step_offset: controller::STEP_OFFSET,
-                contact_offset: controller::SKIN,
-                slope_limit: controller::SLOPE_LIMIT,
-                min_distance: controller::MIN_DIST,
-                elapsed: dt,
-                mask: WALK_MASK,
-            };
-            let moved = self.0.collision.write().ok().and_then(|mut c| {
-                let result = c.move_controller(movement, &others).and_then(|first| {
-                    // The game's outer wrapper retries from the start without stepping after an overhead hit
-                    // (0x006B6A98..0x006B6B05). The SDK handles all collide/slide/step passes inside each move.
-                    if first.flags & 2 != 0 {
-                        movement.step_offset = 0.0;
-                        c.move_controller(movement, &others)
-                    } else {
-                        Ok(first)
-                    }
-                });
-                result.inspect_err(|e| error!("PhysX controller move: {e}")).ok()
-            });
-            return moved.map_or(
-                controller::Stepped {
-                    feet: paragon_core::math::Vec3::from_array(feet),
-                    grounded: true,
-                    flags: controller::Flags::default(),
-                },
-                |m| {
-                    let flags = controller::Flags {
-                        sides: m.flags & 1 != 0,
-                        up: m.flags & 2 != 0,
-                        down: m.flags & 4 != 0,
-                    };
-                    controller::Stepped {
-                        feet: Vec3::new(m.centre[0], m.centre[1], m.centre[2] - capsule.above).core(),
-                        grounded: flags.down,
-                        flags,
-                    }
-                },
-            );
-        }
-        let Ok(c) = self.0.collision.read() else {
-            return controller::Stepped {
-                feet: paragon_core::math::Vec3::from_array(feet),
-                grounded: true,
-                flags: controller::Flags::default(),
-            };
-        };
-        let scene = Swept {
-            collision: &c,
-            others: &others,
-        };
-        controller::step(
-            &scene,
+        let way = controller::displacement(
             paragon_core::math::Vec3::from_array(feet),
             paragon_core::math::Vec2::from_array(to),
-            capsule.above,
-            capsule.radius,
-            capsule.height,
             paragon_core::math::Vec3::from_array(normal),
             slide,
             dt,
+        );
+        let mut movement = daolib_sys::ControllerMove {
+            centre: [feet[0], feet[1], feet[2] + capsule.above],
+            radius: capsule.radius,
+            height: capsule.height,
+            motion: way.to_array(),
+            step_offset: controller::STEP_OFFSET,
+            contact_offset: controller::SKIN,
+            slope_limit: controller::SLOPE_LIMIT,
+            min_distance: controller::MIN_DIST,
+            elapsed: dt,
+            mask: WALK_MASK,
+        };
+        let moved = self.0.collision.write().ok().and_then(|mut c| {
+            let result = c.move_controller(movement, &others).and_then(|first| {
+                // The game's outer wrapper retries from the start without stepping after an overhead hit
+                // (0x006B6A98..0x006B6B05). The SDK handles all collide/slide/step passes inside each move.
+                if first.flags & 2 != 0 {
+                    movement.step_offset = 0.0;
+                    c.move_controller(movement, &others)
+                } else {
+                    Ok(first)
+                }
+            });
+            result.inspect_err(|e| error!("PhysX controller move: {e}")).ok()
+        });
+        moved.map_or(
+            controller::Stepped {
+                feet: paragon_core::math::Vec3::from_array(feet),
+                grounded: true,
+                flags: controller::Flags::default(),
+            },
+            |m| {
+                let flags = controller::Flags {
+                    sides: m.flags & 1 != 0,
+                    up: m.flags & 2 != 0,
+                    down: m.flags & 4 != 0,
+                };
+                controller::Stepped {
+                    feet: Vec3::new(m.centre[0], m.centre[1], m.centre[2] - capsule.above).core(),
+                    grounded: flags.down,
+                    flags,
+                }
+            },
         )
     }
 
@@ -1364,7 +1307,6 @@ mod tests {
 
     fn scene_of(chunked: bool, sees: &[(i32, &[i32])]) -> Ground {
         Ground(Arc::new(GroundScene {
-            sdk_controller: true,
             collision: RwLock::new(Collision::new()),
             static_physics: false,
             chunked,

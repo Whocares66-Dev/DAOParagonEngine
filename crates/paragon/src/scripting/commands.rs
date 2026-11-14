@@ -25,7 +25,7 @@ use paragon_core::{
 
 /// The movement paths the script world cleared (`World::path_clears`: `MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea`
 /// 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search dropped where it stands, no stop asked
-/// (`Walker::stop_movement(false)`). A creature with no walker here (not drawn) has no path to clear.
+/// (`Walker::clear_path`). A creature with no walker here (not drawn) has no path to clear.
 pub(super) fn clear_paths(
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(&ScriptObject, &mut crate::world::level::Walker)>,
@@ -36,7 +36,7 @@ pub(super) fn clear_paths(
     let asked = std::mem::take(&mut world.0.path_clears);
     for (object, mut walker) in &mut creatures {
         if asked.contains(&object.0) {
-            walker.stop_movement(false);
+            walker.clear_path();
         }
     }
 }
@@ -1928,7 +1928,7 @@ pub(crate) fn carry_out(
                 continue;
             };
             // A jump (`Commands::JumpToObjectStart` 0x007426D0 adds sub-action 32, `JumpToLocationStart` 0x00742770 sub-action 33,
-            // and each answers 0 for no object; 0x007A4100 to a location, 20 m; JumpToObject's, 5 m; lib-agent-2-jumpz.md): to
+            // and each answers 0 for no object; their reach is `carry_out::jump_reach`; DAOLib dev/PATHFINDING.md, B): to
             // GetSafeLocation's point about the target, reachable, on the ground; with none the command
             // fails and the creature stays. Without a grid, the target as given. A jump to an object
             // aims at `jump_spot` (0x006AA440): a follower sent to the controlled creature takes its
@@ -2008,7 +2008,7 @@ pub(crate) fn carry_out(
                                 // GetSafeLocation answered other than 1 (`JNZ` 0x007A42A4 to 0x007A436C): the movement path is cleared
                                 // (`MovementPath::Clear` 0x00A62F30 on `Movement`, no stop requested) and the sub-action answers -1.
                                 if command.kind == JUMP_TO_LOCATION {
-                                    walker.stop_movement(false);
+                                    walker.clear_path();
                                 }
                                 world.0.complete(object.0, FAILED);
                                 continue;

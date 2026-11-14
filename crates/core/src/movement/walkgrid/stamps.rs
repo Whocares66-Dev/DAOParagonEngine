@@ -53,6 +53,23 @@ impl CreatureStamp {
     pub fn radius(&self) -> f32 {
         (RADIUS_FACTOR * self.personal_space).max(MIN_RADIUS)
     }
+
+    /// Whether a living, active creature's stamp is placed again now (`CCCreature::PlaceObstacle` 0x006A3BC0, which lifts
+    /// first), `placed` the stamp it has, `now` the one it would place (its place, ghost flag and movement state as they are),
+    /// `stopped` a `StopMovement` since the last placement. The callers of PlaceObstacle that are life events (DAOLib dev/
+    /// PATHFINDING.md section 12, "When"):
+    /// - `CCCreature::StopMovement` (0x006A9430, at 0x006A9455), with either argument: the stop that ends a walk places a hard
+    ///   stamp (its state then 3 or 0), a retarget's `StopMovement(false)` a soft one (its state still 1 or 2);
+    /// - a position change (`CCCreature::OnPositionChanged` 0x006B5EF0's tail, 0x006B60A3);
+    /// - the ghost flag (`SetGhost` 0x006BBFC0: lift, flip +0xC90, place);
+    /// - no stamp at all: `AddToArea` (0x006B3070), `SetActive` (0x006B5D90) on, a revive (0x006B3690).
+    ///
+    /// A change of the movement state alone places nothing (`MovementController::SetState` 0x00A63800 does no stamp work): a
+    /// walk cancelled mid-way (ClearAllCommands, `RequestStop` 0x00A63AC0 without StopMovement) keeps its soft stamp until the
+    /// creature next moves, and a creature that sets off keeps its hard one until its first step.
+    pub fn placed_again(placed: Option<&CreatureStamp>, now: &CreatureStamp, stopped: bool) -> bool {
+        stopped || placed.is_none_or(|p| p.position != now.position || p.ghost != now.ghost)
+    }
 }
 
 /// What one visited cell was given, to be taken back by Lift (the stamper's bit record, 0x00A469C0 with remove set).
@@ -252,6 +269,53 @@ mod tests {
 
     fn count(g: &WalkGrid, f: impl Fn(u8) -> bool) -> usize {
         g.bytes.iter().filter(|b| f(**b)).count()
+    }
+
+    /// Fixture: a human's PersonalSpace.
+    const PERSONAL_SPACE: f32 = 0.35;
+
+    /// `CCCreature::StopMovement` (0x006A9430) places at its end (0x006A9455) whatever else changed: a walk that ends in its
+    /// band where the creature already stands is placed again, hard, as the stop leaves its state.
+    #[test]
+    fn place_obstacle_0x006a3bc0_follows_a_stop_where_nothing_else_changed() {
+        let soft = CreatureStamp {
+            soft: true,
+            ..at(5.0, 5.0, PERSONAL_SPACE)
+        };
+        let hard = at(5.0, 5.0, PERSONAL_SPACE);
+        assert!(CreatureStamp::placed_again(Some(&soft), &hard, true));
+        assert!(!CreatureStamp::placed_again(Some(&soft), &hard, false));
+    }
+
+    /// `MovementController::SetState` (0x00A63800) does no stamp work: a walk cancelled where the creature stands (RequestStop
+    /// 0x00A63AC0 without StopMovement) keeps its soft stamp, and a creature setting off keeps its hard one, until it moves.
+    #[test]
+    fn place_obstacle_0x006a3bc0_is_not_called_by_a_change_of_state_alone() {
+        let soft = CreatureStamp {
+            soft: true,
+            ..at(5.0, 5.0, PERSONAL_SPACE)
+        };
+        let hard = at(5.0, 5.0, PERSONAL_SPACE);
+        assert!(!CreatureStamp::placed_again(Some(&soft), &hard, false));
+        assert!(!CreatureStamp::placed_again(Some(&hard), &soft, false));
+    }
+
+    /// `CCCreature::OnPositionChanged` (0x006B5EF0's tail), `SetGhost` (0x006BBFC0) and the placements of a creature with no
+    /// stamp (AddToArea 0x006B3070, SetActive 0x006B5D90, a revive 0x006B3690) each place; a new PersonalSpace alone does not
+    /// (`SetRadius` 0x006A2A40 is no PlaceObstacle).
+    #[test]
+    fn place_obstacle_0x006a3bc0_follows_a_move_the_ghost_flag_and_a_first_placement() {
+        let placed = at(5.0, 5.0, PERSONAL_SPACE);
+        assert!(CreatureStamp::placed_again(
+            Some(&placed),
+            &at(5.25, 5.0, PERSONAL_SPACE),
+            false
+        ));
+        let ghost = CreatureStamp { ghost: true, ..placed };
+        assert!(CreatureStamp::placed_again(Some(&placed), &ghost, false));
+        assert!(CreatureStamp::placed_again(None, &placed, false));
+        let bigger = at(5.0, 5.0, PERSONAL_SPACE * 2.0);
+        assert!(!CreatureStamp::placed_again(Some(&placed), &bigger, false));
     }
 
     /// `MovementPath::SetRadius` (0x00A62730): a bigger PersonalSpace on a placed stamp replaces its record with no lift

@@ -3,13 +3,14 @@
 //! its callers). What a stamp writes is `walkgrid::stamps` (the grid's bytes are written there alone); this is the one
 //! host system that says which creature has one, where and how.
 //!
-//! The engine places on each event: every position change (SetPosition's tail lifts and places), the stop that ends a walk
-//! (a hard stamp), AddToArea, SetActive, SetGhost, a revive, and lifts on a death (except DecayBehaviour 2), a
-//! deactivation. The state those events leave is what this system reads each frame, from the script world, and sets the
-//! stamp to: a creature that is alive and active has a stamp at its place, soft while it walks or runs (counters only),
-//! hard once it stands (kind 6, or 5 for a ghost); a creature that is dead or inactive has none. The result is the same
-//! as the events' (every event ends in "lift, then place if alive and active, at the place and in the state it has"),
-//! with the work done only for a creature whose place, state or ghost flag has changed since its stamp was made.
+//! The engine places on each event: every position change (OnPositionChanged's tail lifts and places), StopMovement (the
+//! stop that ends a walk, a hard stamp), AddToArea, SetActive, SetGhost, a revive, and lifts on a death (except
+//! DecayBehaviour 2), a deactivation. This system reads each frame what those events leave, from the script world and the
+//! walker (its place, its ghost flag, a StopMovement since the last frame: `MovementController::obstacle_due`), and places
+//! the stamp again where one of them happened (`CreatureStamp::placed_again`), soft where the creature's state then is
+//! walking or running (counters only), hard otherwise (kind 6, or 5 for a ghost); a creature that is dead or inactive has
+//! none. Every event ends in "lift, then place if alive and active, at the place and in the state it has", so the stamp
+//! is the events' own.
 //!
 //! Two faults of the engine's are deliberately not copied (DAOLib's dev/PATHFINDING.md section 12, :265 and :274, read
 //! in full by lib-agent-2): Destroy and RemoveFromArea never lift, so a destroyed living creature leaves its stamp in the
@@ -18,13 +19,13 @@
 //! placed stamp (`MovementPath::SetRadius` 0x00A62730, from SetupMovementPath) frees the record without a lift, so the next
 //! lift clears the whole circle of the stamp it has, other creatures' kind-6 cells included ([`WalkGrid::set_radius`]); the
 //! stamp keeps its old radius until the creature is next placed. Copied, being behaviour: a walk cancelled mid-way (ClearAllCommands sets the
-//! state to 3 without StopMovement, 0x00A63AC0) leaves the stamp soft until the creature next moves (:271); only a walk
-//! that arrives ends in the stop that places a hard one. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its
+//! state to 3 without StopMovement, 0x00A63AC0) leaves the stamp soft until the creature next moves (:271), as the state's
+//! change places nothing. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its
 //! stamp until it moves, as the engine's (the death handler does not lift it; the IsDead gate refuses the next).
 
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::vector::{ToCore, ToGlam};
+use crate::vector::ToCore;
 use crate::world::level::Walker;
 use bevy::prelude::*;
 use paragon_core::Data;
@@ -38,9 +39,6 @@ const DECAY_KEPT: i32 = 2;
 pub fn is_ghost(o: &paragon_core::Object) -> bool {
     o.state.get("ghost").is_some_and(|&g| g != 0)
 }
-
-/// How near a walk's last point a creature stands for the walk to have arrived, in metres.
-const ARRIVED: f32 = 0.25;
 
 /// A creature's apr_base row: its PerSpace (the stamp's size) and its DecayBehaviour.
 #[derive(Clone, Copy)]
@@ -65,10 +63,9 @@ pub fn sync(
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    creatures: Query<(&ScriptObject, Option<&Walker>)>,
+    mut creatures: Query<(&ScriptObject, Option<&mut Walker>)>,
     mut rows: Local<HashMap<i32, Row>>,
     mut seen: Local<HashSet<u32>>,
-    mut ends: Local<HashMap<u32, (Vec2, bool)>>,
 ) {
     let Some(mut grid) = grid else { return };
     let started = std::time::Instant::now();
@@ -78,7 +75,7 @@ pub fn sync(
     let grid = &mut grid.bypass_change_detection().0;
     let data = InstallData::new(&install.0, None);
     seen.clear();
-    for (object, walker) in &creatures {
+    for (object, mut walker) in &mut creatures {
         let id = object.0;
         let Some(o) = world.0.get(id) else { continue };
         if o.kind != paragon_core::ObjectType::Creature {
@@ -92,6 +89,11 @@ pub fn sync(
         let position = Vec2::new(o.position.x, o.position.y);
         let dead = world.0.creature_dead(id);
         let placed = grid.creature_stamp(id).copied();
+        // A stop since the last frame (`StopMovement` 0x006A9430's `PlaceObstacle`), taken whatever comes of it: the dead and
+        // the inactive are refused by its gates.
+        let stopped = walker
+            .as_mut()
+            .is_some_and(|w| std::mem::take(&mut w.bypass_change_detection().obstacle_due));
         // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath` 0x006B3620,
         // `LiftObstacle`); INFERRED (#169): that a later move of it places none, as a dead creature's.
         if dead || paragon_core::has_simulate_death(o) || !o.is_active() {
@@ -106,33 +108,17 @@ pub fn sync(
             }
             continue;
         }
-        // Soft while it walks or runs (state +0xB20 1 or 2, 0x006A3BDA): the walker has a path left to follow.
-        let mut soft = walker.is_some_and(|w| w.is_walking());
-        if soft {
-            if let Some(end) = walker.and_then(|w| w.path.last()) {
-                ends.insert(id, (end.xy().glam(), true));
-            }
-        } else if let Some((end, was_moving)) = ends.remove(&id)
-            && placed.is_some_and(|p| p.soft && (was_moving || p.position == position.core()))
-            && end.distance(position) > ARRIVED
-        {
-            // The walk was cut short (its command cleared before the path's end): the engine's state goes to 3 without the stop
-            // that places a hard stamp, so the soft one stays until the creature next moves (:271).
-            soft = true;
-            ends.insert(id, (end, false));
-        }
         // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the stamp not moved.
         grid.set_radius(id, row.personal_space); // CALL 0x006A2A89
+        // Soft while it walks or runs (state +0xB20 1 or 2, 0x006A3BDA), as the state is when it is placed.
         let want = CreatureStamp {
             position: position.core(),
             personal_space: row.personal_space,
             ghost: is_ghost(o),
-            soft,
+            soft: walker.as_ref().is_some_and(|w| w.stamps_soft()),
         };
-        // A new PersonalSpace alone places nothing: the stamp is placed again only by the life events (a position change, a stop,
-        // the ghost flag), at the radius it has then.
-        let same = |p: CreatureStamp| p.position == want.position && p.ghost == want.ghost && p.soft == want.soft;
-        if !placed.is_some_and(same) {
+        // Placed again only by the life events, at the radius it has then: see `CreatureStamp::placed_again`.
+        if CreatureStamp::placed_again(placed.as_ref(), &want, stopped) {
             grid.place_creature(id, want);
             placed_now += 1;
         }
@@ -140,7 +126,6 @@ pub fn sync(
     let gone: Vec<u32> = grid.stamped_creatures().filter(|id| !seen.contains(id)).collect();
     for id in gone {
         grid.lift_creature(id);
-        ends.remove(&id);
     }
     if let Ok(mut c) = COST.lock() {
         let ns = started.elapsed().as_nanos() as u64;

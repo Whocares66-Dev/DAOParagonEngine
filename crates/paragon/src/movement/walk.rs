@@ -114,7 +114,7 @@ fn keep_current(grid: Option<Res<Grid>>) {
 /// `toward` is NearestFree's direction, for the snap of a moving creature (placement.rs).
 /// `reachable` is GetSafeLocation's flag: a safe SetPosition and a jump ask 1, the snap's search (0x006B18E0) 0.
 /// GetSafeLocation (0x0073E370) as a creature placed at run time asks it (a safe SetPosition, a jump;
-/// lib-agent-2-jumpz.md, DAOLib dev/PATHFINDING.md): the point itself if it is safe, else the first
+/// DAOLib dev/PATHFINDING.md, "A. SetPosition" and "B. CommandJumpToObject"): the point itself if it is safe, else the first
 /// safe point of the rings about it within `max_radius`, reachable from it; none where nothing is.
 /// Safe is IsLocationSafe (0x0073DE70, `probe`): the grid's IsFree and the one ray across the creature's footprint
 /// (0x0073DEA1..0x0073DF06, 0x0067CFA0; `ray_clear`). Its z is the ground's: the centre's GroundHeight (0x00685430) of the
@@ -813,7 +813,7 @@ fn set_offsets(mut reached: MessageReader<SetOffset>, mut walkers: Query<&mut Wa
 ///   in;
 /// - its walk cycle plays at its speed over the speed the cycle covers at its own rate (Game_WalkSpeed over
 ///   Anim_WalkSpeed, 1 for the humanoids), and stops with it;
-/// - its place is its capsule controller's (0x006B6880, 0x006B2220: `Ground::controller_step`, ground/controller.rs):
+/// - its place is its capsule controller's (0x006B6880, 0x006B2220: `Ground::controller_step`, core's movement/controller.rs):
 ///   the step taken toward its way, stopped or turned by walls, placeables and other creatures, its z the floor the
 ///   capsule stands on; the grid's height only where the level has no collision; a creature standing with no move or
 ///   turn is not moved, its z kept (#177);

@@ -561,10 +561,21 @@ pub fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least
     !flees && !crate::within_band(here, there, range, least)
 }
 
-/// A jump's reach: 0x007A4100 to a location, 20 m; JumpToObject's, 5 m (lib-agent-2-jumpz.md).
+/// A jump's reach, GetSafeLocation's largest radius: `CSSubActionHandler::JumpToLocation` 0x007A4100's 20 m (the float at
+/// 0xAE72FC), JumpToObject's 5 m (0xAE7308, pushed at 0x007A3F29; DAOLib dev/PATHFINDING.md, "B. CommandJumpToObject").
 pub fn jump_reach(kind: i32) -> f32 {
-    if kind == JUMP_TO_LOCATION { 20.0 } else { 5.0 }
+    if kind == JUMP_TO_LOCATION {
+        JUMP_TO_LOCATION_REACH
+    } else {
+        JUMP_TO_OBJECT_REACH
+    }
 }
+
+/// JumpToLocation's GetSafeLocation radius, metres: the float at 0xAE72FC (0x007A4100).
+const JUMP_TO_LOCATION_REACH: f32 = 20.0;
+
+/// JumpToObject's GetSafeLocation radius, metres: the float at 0xAE7308 (pushed at 0x007A3F29).
+const JUMP_TO_OBJECT_REACH: f32 = 5.0;
 
 /// Whether a jump's safe spot must be reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178,
 /// pushed 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push 0` at

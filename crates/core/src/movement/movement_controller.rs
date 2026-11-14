@@ -137,6 +137,11 @@ pub struct MovementController<N = ()> {
     /// level a holder has until a band pass gives it one: a creature's first figure is built with its spawn, before the app's
     /// band pass has run for it. A figure built again takes the level its band draws then.
     pub model_lod: Option<i32>,
+    /// A stamp placement asked by [`Self::stop_movement`] (`CCCreature::StopMovement` 0x006A9430 calls
+    /// `CCCreature::PlaceObstacle` 0x006A3BC0 at its end) and not yet carried out. Paragon's own: the exe places at once, the
+    /// app's stamp system (movement/creature_stamps.rs) once a frame, in the state the stop left
+    /// ([`crate::movement::walkgrid::CreatureStamp::placed_again`]).
+    pub obstacle_due: bool,
 }
 
 impl<N> Default for MovementController<N> {
@@ -177,6 +182,7 @@ impl<N> Default for MovementController<N> {
             start_locked: false,
             search: None,
             model_lod: None,
+            obstacle_due: false,
         }
     }
 }
@@ -241,16 +247,23 @@ impl<N> MovementController<N> {
         }
     }
 
-    /// `CCCreature::StopMovement` (0x006A9430): the path dropped (`MovementPath::Reset`) and, with `request_stop`
-    /// (StopMovement(true)), `MovementController::RequestStop` (0x00A63AC0): a state 1 or 2 goes to 3, a 4 to 0. A
-    /// walk's stop clip is then played by the walk system (`stop_pending`), a standing turn simply ends. Every place that
-    /// drops a walk calls this one, so the controller never keeps a state with no path (`Motion::Moving` forever).
-    pub fn stop_movement(&mut self, request_stop: bool) {
+    /// `MovementPath::Clear` (0x00A62F30): the waypoints dropped and the search's record zeroed with them; the state, the
+    /// stamp and the clips as they are. With the path the drive's direction goes, which the path stands for while driven.
+    pub fn clear_path(&mut self) {
         self.path.clear();
-        // `MovementPath::Clear` (0x00A62F30) zeroes the search's record with the waypoints.
         self.search = None;
         self.next = 0;
         self.desired = None;
+    }
+
+    /// `CCCreature::StopMovement` (0x006A9430): the path dropped (`MovementPath::Clear` 0x00A62F30, [`Self::clear_path`]) and,
+    /// with `request_stop` (StopMovement(true)), `MovementController::RequestStop` (0x00A63AC0): a state 1 or 2 goes to 3, a 4
+    /// to 0. A walk's stop clip is then played by the walk system (`stop_pending`), a standing turn simply ends. Last, with
+    /// either argument, `CCCreature::PlaceObstacle` (0x006A3BC0, called at 0x006A9455) places the creature's stamp again in the
+    /// state the stop leaves: [`Self::obstacle_due`], which the app's stamp system carries out.
+    pub fn stop_movement(&mut self, request_stop: bool) {
+        self.clear_path();
+        self.obstacle_due = true;
         if !request_stop {
             return;
         }
@@ -271,16 +284,23 @@ impl<N> MovementController<N> {
     /// `CCCreature::DropWalk` (0x006A2A20): the path cleared (`MovementPath::Clear`) and `SetState(0)`, the speed zeroed with it
     /// (0x00A6383F). Unlike [`Self::stop_movement`] it asks for no stop clip: a stop asked before it (state 3, `stop_pending`)
     /// is gone, and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0). A clip
-    /// already begun is not cut. Its callers read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the
-    /// move commands' end handlers (0x00746D7D, 0x00746DED: a move that did not end in success; the turn's end, 0x00746E10;
-    /// `World::walk_drops` says which).
+    /// already begun is not cut. It places no stamp (no `PlaceObstacle` call; `SetState` does no stamp work). Its callers
+    /// read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end handlers (0x00746D7D,
+    /// 0x00746DED: a move that did not end in success; the turn's end, 0x00746E10; `World::walk_drops` says which).
     pub fn drop_walk(&mut self) {
-        self.stop_movement(false);
+        self.clear_path();
         // `SetState(0)` (CALL from 0x006A2A20) zeroes the speed and clears the move target only where the state changes
         // (0x00A6380D): a move target set while idle is kept.
         self.set_state(Motion::Idle);
         self.stop_pending = false;
         self.turning = None;
+    }
+
+    /// The soft flag `CCCreature::PlaceObstacle` (0x006A3BC0) gives the stamp it places: the creature's movement state (+0xB20)
+    /// 1 or 2, walking or running (`CMP [ESI+0xB20], 2` / `1`, 0x006A3BDA), as [`Self::mover`] reads it. Stopping (3), turning
+    /// (4) and standing (0) place a hard one.
+    pub fn stamps_soft(&self) -> bool {
+        self.mover() == crate::drive::Mover::Moving
     }
 
     /// Its facing, the engine's bearing in degrees (-180 to 180, 0 along +y, counter-clockwise): `Vector3::ToAngle`
@@ -823,6 +843,37 @@ mod steering_tests {
         assert_eq!(walker.motion, Motion::Stopping);
         assert_eq!(walker.speed, 0.0);
         assert!(walker.stop_pending);
+    }
+
+    /// `CCCreature::StopMovement` (0x006A9430) calls `PlaceObstacle` (0x006A3BC0, at 0x006A9455) with either argument: the stop
+    /// that ends a walk leaves state 3, so its stamp is hard; a retarget's `StopMovement(false)` leaves state 1, so its stamp is
+    /// soft. `DropWalk` (0x006A2A20) and `MovementPath::Clear` (0x00A62F30) place nothing.
+    #[test]
+    fn stop_movement_0x006a9430_asks_a_stamp_in_the_state_it_leaves() {
+        let walking = || MovementController::<()> {
+            motion: Motion::Moving,
+            speed: 4.0,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            ..Default::default()
+        };
+        let mut ended = walking();
+        assert!(ended.stamps_soft());
+        ended.stop_movement(true);
+        assert!(ended.obstacle_due);
+        assert!(!ended.stamps_soft(), "state 3 places a hard stamp");
+        let mut retarget = walking();
+        retarget.stop_movement(false);
+        assert!(retarget.obstacle_due);
+        assert!(retarget.stamps_soft(), "state 1 places a soft stamp");
+        let mut dropped = walking();
+        dropped.drop_walk();
+        assert!(!dropped.obstacle_due);
+        let mut cleared = walking();
+        cleared.clear_path();
+        assert!(!cleared.obstacle_due);
+        assert!(cleared.path.is_empty() && cleared.next == 0 && cleared.search.is_none());
+        assert_eq!(cleared.motion, Motion::Moving, "Clear leaves the state");
     }
 
     /// A walk a click gave the creature is not the keys': with the steering nothing it goes on.
