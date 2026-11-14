@@ -2249,6 +2249,181 @@ mod tests {
         );
     }
 
+    /// A base condition (139) row: for the follower AI, valid for `mask`.
+    fn base_row(id: i32, mask: i32) -> Row {
+        Row {
+            id,
+            follower_ai: 1,
+            mask,
+            ..Row::default()
+        }
+    }
+
+    /// A target type (140) row of Type `mask`, for the follower AI.
+    fn target_row(id: i32, mask: i32) -> Row {
+        Row {
+            id,
+            follower_ai: 1,
+            mask,
+            ..Row::default()
+        }
+    }
+
+    /// `PartyTactics::ListBaseConditions` (0x007AF570) over the tables, with the pool `pool` and the hero 1.
+    fn list_base_conditions_with(tables: &Tables, pool: &[u32], target: i32) -> Vec<i32> {
+        let ability = |a| ability_columns(a);
+        let pool: Vec<(u32, String)> = pool.iter().map(|&m| (m, String::new())).collect();
+        Lists {
+            ability: &ability,
+            tables,
+            members: &[],
+            pool: &pool,
+            hero: 1,
+            party_items: &[],
+        }
+        .base_conditions(target)
+    }
+
+    /// [`list_base_conditions_with`] with a pool of the hero (1) and 7.
+    fn list_base_conditions(tables: &Tables, target: i32) -> Vec<i32> {
+        list_base_conditions_with(tables, &[1, 7], target)
+    }
+
+    /// 0x007AF570: a target type with no 140 row, or Type 0 (0x007AF5D4, 0x007AF5DF), offers no base at all.
+    #[test]
+    fn party_tactics_list_base_conditions_needs_the_target_types_type() {
+        let tables = Tables {
+            bases: vec![base_row(10, -1)],
+            targets: vec![target_row(2, 0)],
+            conditions: vec![condition(1, 10)],
+            ..Tables::default()
+        };
+        assert_eq!(list_base_conditions(&tables, 2), Vec::<i32>::new(), "Type 0");
+        assert_eq!(list_base_conditions(&tables, 3), Vec::<i32>::new(), "no row");
+    }
+
+    /// 0x007AF570: a base whose FollowerAI is 0 (0x007AF652) is not offered.
+    #[test]
+    fn party_tactics_list_base_conditions_skips_bases_not_for_the_follower_ai() {
+        let tables = Tables {
+            bases: vec![
+                Row {
+                    follower_ai: 0,
+                    ..base_row(10, 1)
+                },
+                base_row(20, 1),
+            ],
+            targets: vec![target_row(2, 1)],
+            conditions: vec![condition(1, 10), condition(2, 20)],
+            ..Tables::default()
+        };
+        assert_eq!(list_base_conditions(&tables, 2), vec![20]);
+    }
+
+    /// 0x007AF570: a base only where its ValidForTarget shares a bit with the target type's Type (0x007AF65D).
+    #[test]
+    fn party_tactics_list_base_conditions_needs_a_shared_target_bit() {
+        let tables = Tables {
+            bases: vec![base_row(10, 1), base_row(20, 2), base_row(30, 6), base_row(40, 0)],
+            targets: vec![target_row(2, 2), target_row(3, 1), target_row(4, 8)],
+            conditions: [10, 20, 30, 40].iter().map(|&b| condition(b + 1, b)).collect(),
+            ..Tables::default()
+        };
+        assert_eq!(list_base_conditions(&tables, 2), vec![20, 30]);
+        assert_eq!(list_base_conditions(&tables, 3), vec![10]);
+        assert_eq!(list_base_conditions(&tables, 4), Vec::<i32>::new());
+    }
+
+    /// 0x007AF570 asks `ListConditions` (0x007AEB50) of the base with the same target type: a base with no condition, one whose
+    /// only condition is not shown on Self (on Self), or one whose only condition is per follower with no member but the hero,
+    /// is not offered.
+    #[test]
+    fn party_tactics_list_base_conditions_needs_a_condition_for_the_target() {
+        let tables = Tables {
+            bases: vec![base_row(10, 1), base_row(20, 1), base_row(30, 1), base_row(40, 1)],
+            targets: vec![target_row(TARGET_SELF, 1), target_row(2, 1)],
+            conditions: vec![
+                condition(1, 10),
+                Row {
+                    show_on_self: false,
+                    ..condition(2, 20)
+                },
+                Row {
+                    per_follower: true,
+                    ..condition(3, 30)
+                },
+            ],
+            ..Tables::default()
+        };
+        assert_eq!(list_base_conditions(&tables, 2), vec![10, 20, 30]);
+        assert_eq!(list_base_conditions(&tables, TARGET_SELF), vec![10, 30]);
+        assert_eq!(list_base_conditions_with(&tables, &[1], 2), vec![10, 20]);
+    }
+
+    /// 0x007AF570: the bases in table 139's row order, each once however many conditions it has.
+    #[test]
+    fn party_tactics_list_base_conditions_keeps_row_order_once_each() {
+        let tables = Tables {
+            bases: vec![base_row(30, 1), base_row(10, 1), base_row(20, 1)],
+            targets: vec![target_row(2, 1)],
+            conditions: vec![
+                condition(1, 10),
+                condition(2, 10),
+                Row {
+                    per_follower: true,
+                    ..condition(3, 30)
+                },
+                condition(4, 20),
+            ],
+            ..Tables::default()
+        };
+        assert_eq!(list_base_conditions(&tables, 2), vec![30, 10, 20]);
+    }
+
+    /// 0x007AF570 reads only the target type's Type from 140, not its FollowerAI: a target type not for the follower AI
+    /// still has its bases.
+    #[test]
+    fn party_tactics_list_base_conditions_ignores_the_target_types_follower_ai() {
+        let tables = Tables {
+            bases: vec![base_row(10, 1)],
+            targets: vec![Row {
+                follower_ai: 0,
+                ..target_row(2, 1)
+            }],
+            conditions: vec![condition(1, 10)],
+            ..Tables::default()
+        };
+        assert_eq!(list_base_conditions(&tables, 2), vec![10]);
+    }
+
+    /// 0x007AF570's answer is whether a base was offered (0x007AF6A1); `ListTacticBaseConditions` (0x00714A00) passes the list
+    /// on, empty where none is.
+    #[test]
+    fn party_tactics_list_base_conditions_answers_empty_when_none_is_offered() {
+        let tables = Tables {
+            bases: vec![base_row(10, 1)],
+            targets: vec![target_row(2, 1)],
+            conditions: vec![condition(1, 99)],
+            ..Tables::default()
+        };
+        assert_eq!(list_base_conditions(&tables, 2), Vec::<i32>::new());
+        let ability = |a| ability_columns(a);
+        let lists = Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &[],
+            hero: 1,
+            party_items: &[],
+        };
+        assert_eq!(lists.list_tactic_base_conditions("2"), Vec::<i32>::new());
+        let tables = Tables {
+            conditions: vec![condition(1, 10)],
+            ..tables
+        };
+        assert_eq!(list_base_conditions(&tables, 2), vec![10]);
+    }
+
     #[test]
     fn any_other_target_type_maps_to_bit_2() {
         for target in [0, 2, 4, 5, -1, i32::MIN, i32::MAX] {
