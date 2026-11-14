@@ -272,22 +272,22 @@ pub fn saved_property_vfx(effects: &[i32], properties: usize) -> Vec<i32> {
     ids
 }
 
-/// A saved tag is "" where it equals the template's resref (the loader maps "" back to it).
+/// A saved tag is "" where it equals the template's resref (the loader maps "" back to it): `CCObject::SaveToStruct`
+/// (0x00697EE0) compares the tag (+0xB8) with the resref (+0x1CC) by `std::operator==` (0x004C0DE0 at 0x00698197, an exact
+/// `wstring::compare`), so a tag differing from the resref only in case is written as it is.
 pub fn tag_of(tag: &str, template: &str) -> String {
-    if tag.eq_ignore_ascii_case(template) {
-        String::new()
-    } else {
-        tag.to_owned()
-    }
+    if tag == template { String::new() } else { tag.to_owned() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// `CCObject::SaveToStruct` (0x00697EE0): the tag equal to the resref (+0x1CC) is written as "" (0x006981A9), the
+    /// comparison exact (`std::operator==` 0x004C0DE0 at 0x00698197); any other tag is written as it is.
     #[test]
-    fn a_tag_equal_to_the_template_is_saved_empty() {
-        assert_eq!(tag_of("GEN00FL_Alistair", "gen00fl_alistair"), "");
+    fn save_to_struct_0x00697ee0_saves_a_tag_equal_to_the_resref_empty() {
+        assert_eq!(tag_of("gen00fl_alistair", "gen00fl_alistair"), "");
         assert_eq!(tag_of("alistair", "gen00fl_alistair"), "alistair");
     }
 
@@ -311,6 +311,13 @@ mod tests {
                 .iter()
                 .all(|(_, q)| q.event.kind != crate::items::EVENT_INVENTORY_ADDED)
         );
+    }
+
+    /// `CCObject::SaveToStruct` (0x00697EE0): `wstring::compare` minds case, so a tag differing from the resref only in
+    /// case is not equal to it and is written whole, its case kept through a load.
+    #[test]
+    fn save_to_struct_0x00697ee0_keeps_a_tag_differing_from_the_resref_in_case() {
+        assert_eq!(tag_of("GEN00FL_Alistair", "gen00fl_alistair"), "GEN00FL_Alistair");
     }
 }
 

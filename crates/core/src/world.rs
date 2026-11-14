@@ -8431,6 +8431,34 @@ mod object_rule_tests {
         assert!(saved.y.abs() < NO_ROLL, "no model: no roll, {saved:?}");
     }
 
+    /// `CCObject::SaveToStruct` (0x00697EE0): the Active byte (0x3F49) is 1 only for an object active (+0x2C5, 0x0069801D)
+    /// with no deactivation pending (+0x421, 0x00698026): one about to deactivate is saved inactive, one inactive stays so.
+    #[test]
+    fn save_to_struct_0x00697ee0_saves_a_deactivating_object_inactive() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.active = true;
+        assert!(o.is_active());
+        o.deactivating = true;
+        assert!(!o.is_active(), "a deactivation pending: saved inactive");
+        o.active = false;
+        o.deactivating = false;
+        assert!(!o.is_active());
+    }
+
+    /// `CCObject::SaveToStruct` (0x00697EE0): field 4 is the object's +0x120 as it stands (0x00697F24 to 0x00697F2F), and
+    /// a load of it (`LoadPlacementFromStruct` 0x00697B50) places the object there again.
+    #[test]
+    fn save_to_struct_0x00697ee0_writes_the_position_a_load_gives_back() {
+        let (mut w, area) = world();
+        let at = Vec3::new(4.0, -5.0, 6.0);
+        let first = crate::world::area::add_waypoint(&mut w, area, None, "a", "a", at, true, TILTED);
+        let saved = w.get(first).unwrap().position;
+        let back = crate::world::area::add_waypoint(&mut w, area, None, "b", "b", saved, true, TILTED);
+        assert_eq!(w.get(back).unwrap().position, at);
+    }
+
     /// Fixture: a quaternion with a yaw, a pitch and a roll, not of unit length (|q|² = 0.95).
     const TILTED: crate::math::Quat = crate::math::Quat::from_xyzw(0.1, 0.2, 0.3, 0.9);
 
