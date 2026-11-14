@@ -1487,6 +1487,55 @@ mod tests {
         assert_eq!((at.x, at.y), (4.0, 5.0));
     }
 
+    /// `RemoveAttachedObject` (0x006983D0), as `AttachToObject` (0x007E64D0) runs it on the old owner before attaching to a
+    /// new one: the id is off the old owner's list, so the old owner's move leaves it, and the new owner's takes it.
+    #[test]
+    fn remove_attached_object_0x006983d0_leaves_it_off_the_old_owner() {
+        let mut w = World::default();
+        let (owner, _, aoe) = linked(&mut w, true);
+        let area = w.get(owner).unwrap().area;
+        let other = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(-5.0, 0.0, 0.0));
+        w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = other;
+        assert!(owned_areas_of_effect(&w, owner).is_empty());
+        assert_eq!(owned_areas_of_effect(&w, other), [aoe]);
+        w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        move_linked_objects(&mut w, owner);
+        assert_eq!(
+            w.get(aoe).unwrap().position,
+            Vec3::ZERO,
+            "the old owner's move leaves it"
+        );
+        move_linked_objects(&mut w, other);
+        assert_eq!(
+            w.get(aoe).unwrap().position,
+            Vec3::new(-5.0, 0.0, 0.0),
+            "the new owner's takes it"
+        );
+    }
+
+    /// `RemoveAttachedObject` (0x006983D0) takes off only the id given (`VectorRemoveValue` 0x004E9640): the owner's other
+    /// area of effect stays attached and follows it.
+    #[test]
+    fn remove_attached_object_0x006983d0_keeps_the_others_attached() {
+        let mut w = World::default();
+        let (owner, _, first) = linked(&mut w, true);
+        let area = w.get(owner).unwrap().area;
+        let second = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+        w.get_mut(second).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 3.0,
+            heartbeat_pending: false,
+            owner,
+            ..AoeData::default()
+        });
+        w.get_mut(first).unwrap().aoe.as_mut().unwrap().owner = OBJECT_INVALID;
+        assert_eq!(owned_areas_of_effect(&w, owner), [second]);
+        w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        move_linked_objects(&mut w, owner);
+        assert_eq!(w.get(second).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(w.get(first).unwrap().position, Vec3::ZERO);
+    }
+
     fn walk(world: &mut World, creature: u32, to: Vec3) {
         world.get_mut(creature).unwrap().position = to;
     }
