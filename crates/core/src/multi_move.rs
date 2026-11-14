@@ -1092,14 +1092,37 @@ mod tests {
         assert_eq!(slots.primary().next, 1);
     }
 
-    /// Free of a slot with no path object does nothing: the primary is untouched and no alternate appears.
+    /// `MovementPath::Free` (0x00A625B0) of a slot with no path object (+0x14 null) does nothing (0x00A625B9): a slot never
+    /// given one, or one already freed, stays as it is, the primary untouched and no alternate appearing.
     #[test]
-    fn freeing_no_path_changes_nothing() {
+    fn movement_path_free_0x00a625b0_of_no_path_changes_nothing() {
         let mut slots = PathSlots::new(vec![1, 2]);
         slots.free_alternate();
         assert!(!slots.has_alternate_path());
         assert_eq!(slots.primary(), &vec![1, 2]);
         assert_eq!(slots.current(), &mut vec![1, 2]);
+        slots.create_alternate_path();
+        slots.current().push(3);
+        slots.free_alternate();
+        slots.free_alternate();
+        assert!(!slots.has_alternate_path());
+        assert_eq!(slots.primary(), &vec![1, 2]);
+        assert_eq!(slots.current(), &mut vec![1, 2]);
+    }
+
+    /// `MovementPath::Free` (0x00A625B0) destroys the slot's whole path object: none of the old route's waypoints is left,
+    /// so what the slot is given next is all it holds. Here the old primary, freed and `Reset` (0x00A62890) by
+    /// `AdoptAlternatePath` (0x00A63210) into the alternate slot.
+    #[test]
+    fn movement_path_free_0x00a625b0_leaves_none_of_the_old_route() {
+        let mut slots = two_slots(
+            vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(6.0, 0.0, 0.0)],
+        );
+        slots.adopt_alternate_path();
+        slots.create_alternate_path();
+        slots.current().path.push(Vec3::new(9.0, 0.0, 0.0));
+        assert_eq!(slots.current().path, vec![Vec3::new(9.0, 0.0, 0.0)]);
     }
 
     /// `MovementPath::NextWaypoint` (0x00A625E0): the index as last set, 1 for a path given, then as the walk advances it
