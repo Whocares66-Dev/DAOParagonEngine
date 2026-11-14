@@ -33,7 +33,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod stamps;
-use crate::movement::path_search::{EngineHeap, HeapItem, HeapState, corner_is_obtuse, pushed_g2, relaxed_g2};
+use crate::movement::path_search::{
+    EngineHeap, HeapItem, HeapState, corner_is_obtuse, get_cell_size, pushed_g2, relaxed_g2,
+};
 pub use crate::movement::path_search::{Mover, UseRing};
 pub use stamps::CreatureStamp;
 
@@ -1287,7 +1289,7 @@ impl WalkGrid {
     fn step_ok(&self, from: (i32, i32), to: (i32, i32), m: Mover, wide: bool) -> bool {
         let (dr, dc) = (to.0 - from.0, to.1 - from.1);
         self.can_step(from, to)
-            && !(wide && m.is_wide(self.cell) && self.crowd_counter(to.0, to.1) != 0)
+            && !(wide && m.is_wide(get_cell_size(Some(self))) && self.crowd_counter(to.0, to.1) != 0)
             && !(dr != 0
                 && dc != 0
                 && (self.kind(from.0 + dr, from.1) == 7
@@ -1635,7 +1637,7 @@ impl WalkGrid {
         // A wide mover (path +0x8D, [`Mover::is_wide`]) also minds any of the 8 neighbours being kind 8 or more
         // (0x00A45A3E, DAOLib's dev/PATHFINDING.md section 10), so a door leaf's cells beside an entrance turn it away.
         let beside = neighbours
-            && m.is_wide(self.cell)
+            && m.is_wide(get_cell_size(Some(self)))
             && (-1..=1).any(|dr| (-1..=1).any(|dc| (dr, dc) != (0, 0) && self.kind(at.0 + dr, at.1 + dc) >= 8));
         if kind > 7 || kind == 6 || self.crowd_counter(at.0, at.1) != 0 || beside {
             cost += side;

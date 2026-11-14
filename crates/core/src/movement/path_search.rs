@@ -253,6 +253,18 @@ pub fn get_stamp_record_size(grid: Option<&crate::movement::walkgrid::WalkGrid>,
     (side.wrapping_mul(side) as f32 / CELLS_PER_BYTE).ceil() as i32
 }
 
+/// The cell size, in metres, `GetCellSize` (0x00A46980) answers for an area without a usable walk grid (the float at
+/// 0x00AE7104).
+pub const DEFAULT_CELL_SIZE: f32 = 0.5;
+
+/// `Pathfinding::World::GetCellSize` (0x00A46980): the cell size (+0x30) of the area's walk grid. `grid` is the one
+/// `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46987) gives for the area: none, or one of no columns (+0x20) or no rows
+/// (+0x24), answers [`DEFAULT_CELL_SIZE`] (0x00A4698E to 0x00A469A0, 0x00A469A8).
+pub fn get_cell_size(grid: Option<&crate::movement::walkgrid::WalkGrid>) -> f32 {
+    grid.filter(|g| g.columns > 0 && g.rows > 0)
+        .map_or(DEFAULT_CELL_SIZE, |g| g.cell)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,5 +408,45 @@ mod tests {
     #[test]
     fn get_stamp_record_size_0x00a468f0_gives_no_bytes_for_no_radius() {
         assert_eq!(get_stamp_record_size(Some(&grid_of(10, 10, 0.5)), 0.0), 0);
+    }
+
+    /// `GetCellSize` (0x00A46980): no grid for the area (`AreaGridMap::Find` null) answers the float 0.5 (0x00A469A8).
+    #[test]
+    fn get_cell_size_0x00a46980_answers_half_a_metre_with_no_grid() {
+        assert_eq!(get_cell_size(None), DEFAULT_CELL_SIZE);
+        assert_eq!(DEFAULT_CELL_SIZE, 0.5);
+    }
+
+    /// `GetCellSize` (0x00A46980): a grid of no columns (+0x20 <= 0, 0x00A4699A) answers 0.5, not its own cell.
+    #[test]
+    fn get_cell_size_0x00a46980_answers_half_a_metre_with_no_columns() {
+        assert_eq!(get_cell_size(Some(&grid_of(0, 10, 2.0))), DEFAULT_CELL_SIZE);
+        assert_eq!(get_cell_size(Some(&grid_of(-1, 10, 2.0))), DEFAULT_CELL_SIZE);
+    }
+
+    /// `GetCellSize` (0x00A46980): a grid of no rows (+0x24 <= 0, 0x00A469A0) answers 0.5, not its own cell.
+    #[test]
+    fn get_cell_size_0x00a46980_answers_half_a_metre_with_no_rows() {
+        assert_eq!(get_cell_size(Some(&grid_of(10, 0, 2.0))), DEFAULT_CELL_SIZE);
+        assert_eq!(get_cell_size(Some(&grid_of(10, -1, 2.0))), DEFAULT_CELL_SIZE);
+    }
+
+    /// `GetCellSize` (0x00A46980): a grid of columns and rows answers its own cell (+0x30, 0x00A469A2).
+    #[test]
+    fn get_cell_size_0x00a46980_answers_the_grids_own_cell() {
+        assert_eq!(get_cell_size(Some(&grid_of(1, 1, 2.0))), 2.0);
+        assert_eq!(get_cell_size(Some(&grid_of(10, 10, 0.25))), 0.25);
+    }
+
+    /// `MovementPath::Step` (0x00A62640) sets the wide flag against `GetCellSize`: on a grid of no columns the cell is 0.5
+    /// whatever the grid's own, so a PersonalSpace of 1.0 (radius 0.6) is wide there though not under a 2 m cell.
+    #[test]
+    fn get_cell_size_0x00a46980_sets_the_wide_flag_against_half_a_metre_on_an_empty_grid() {
+        let m = Mover {
+            size: 1.0,
+            ..Default::default()
+        };
+        assert!(m.is_wide(get_cell_size(Some(&grid_of(0, 0, 2.0)))));
+        assert!(!m.is_wide(get_cell_size(Some(&grid_of(10, 10, 2.0)))));
     }
 }
