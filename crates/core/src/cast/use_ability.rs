@@ -1452,6 +1452,53 @@ mod tests {
         assert!(host.played.is_empty() && host.lines.is_empty());
     }
 
+    /// `UseAbility` (0x007A7440) links the draw or sheathe (48) in front of the list (`CCObject::LinkSubAction` 0x0073CF20 with
+    /// front set, 0x0073CCD0) and the cast clip (37) at its back: the stance runs first and the cast clip only after it.
+    #[test]
+    fn a_sub_action_linked_in_front_runs_before_the_ones_queued() {
+        /// Fixture: the direct cast's row.
+        const CAST_ROW: i32 = 246;
+        let mut world = World::default();
+        let (caster, _, mut state) = casting(&mut world, CastPhase::Stance { until: 2.0 });
+        state.row.cast_anim = CAST_ROW;
+        let mut host = Recorded {
+            now: 1.0,
+            clips: [(CAST_ROW, 1.0)].into_iter().collect(),
+            step_ms: 1000,
+            ..Recorded::default()
+        };
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        let left = left.expect("the stance goes on");
+        assert!(host.played.is_empty(), "the cast clip waits for the stance");
+        host.now = 2.0;
+        let (left, _) = left.carry_out(&mut f, &mut host, caster);
+        assert_eq!(host.played, [CAST_ROW]);
+        assert!(matches!(left.expect("the cast goes on").phase, CastPhase::Cast { .. }));
+    }
+
+    /// Sub-actions linked at the back (`LinkSubAction` 0x0073CF20 with front clear, `push_back` at 0x0073CF42) run in the
+    /// order they were added: the aim's loop, Fire and Withdraw (0x007A4DD0), all due in one frame, play in that order.
+    #[test]
+    fn sub_actions_linked_at_the_back_run_in_the_order_added() {
+        let phase = CastPhase::Aimed {
+            wait: (0.0, 0.0),
+            loop_at: Some(1.0),
+            fire_at: Some(2.0),
+            withdraw_at: Some(3.0),
+            impact_at: 10.0,
+            impacted: false,
+            until: 20.0,
+        };
+        let mut world = World::default();
+        let (caster, _, state) = casting(&mut world, phase);
+        let mut host = aim_host(5.0);
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        assert!(left.is_some());
+        assert_eq!(host.played, [AIM_LOOP, FIRE, WITHDRAW]);
+    }
+
     /// The trace reads a depletable's current value (PROPERTY_VALUE_CURRENT) and nothing where the scripts set none.
     #[test]
     fn the_current_value_is_the_scripts() {
