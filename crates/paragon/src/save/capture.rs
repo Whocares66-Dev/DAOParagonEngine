@@ -2221,6 +2221,61 @@ mod tests {
         assert_eq!(xs, indices);
     }
 
+    /// An event queued to object 9 a second on, of handler type `kind`, plain (an engine event) where `plain` is given.
+    fn queue_event(world: &mut World, kind: i32, plain: Option<i32>) {
+        let mut event = paragon_core::EventData::new(kind);
+        event.creator = 7;
+        event.target = 9;
+        event.plain = plain;
+        assert!(world.add_event_delta_time(9, 0, 1000, event, None));
+    }
+
+    fn saved_kinds(world: &World) -> Vec<(i32, String)> {
+        events_of(world).into_iter().map(|e| (e.id, e.kind)).collect()
+    }
+
+    /// `CAIEvent::GetSaveStructType` (0x0079BDF0): type 10, the script event, takes the script template, ESCR (0x0079BE09),
+    /// whether queued by a script or as a plain event of that type.
+    #[test]
+    fn a_type_10_event_is_saved_as_escr() {
+        let mut world = World::default();
+        queue_event(&mut world, 81, None);
+        queue_event(&mut world, savegame::SCRIPT_EVENT, Some(savegame::SCRIPT_EVENT));
+        let escr = (savegame::SCRIPT_EVENT, "ESCR".to_owned());
+        assert_eq!(saved_kinds(&world), [escr.clone(), escr]);
+    }
+
+    /// Every other type takes the base template, EBAS (0x0079BE0F): one in the jump table's range (11, a destroy) and ones
+    /// below and above it (3, 30: the JA at 0x0079BDF9).
+    #[test]
+    fn every_other_event_type_is_saved_as_ebas() {
+        let mut world = World::default();
+        for id in [11, 3, 30] {
+            queue_event(&mut world, id, Some(id));
+        }
+        // The queue's order is not this function's: the ids are compared sorted.
+        let mut got = saved_kinds(&world);
+        got.sort();
+        assert_eq!(
+            got,
+            [3, 11, 30].map(|id| (id, "EBAS".to_owned())),
+            "all base, whatever the range"
+        );
+    }
+
+    /// The location event (24) carries data yet takes EBAS: only type 10 is ESCR.
+    #[test]
+    fn the_location_event_is_saved_as_ebas_with_its_data() {
+        let mut world = World::default();
+        queue_event(&mut world, 1001, Some(paragon_core::LOCATION_EVENT));
+        let written = events_of(&world);
+        assert_eq!(
+            (written[0].id, written[0].kind.as_str()),
+            (paragon_core::LOCATION_EVENT, "EBAS")
+        );
+        assert!(written[0].script.is_some(), "its data kept");
+    }
+
     /// Items for a list location, each (made, stacking group), in the order given.
     fn list_items(world: &mut World, items: &[(bool, f32)]) -> Vec<u32> {
         use paragon_core::{ItemData, ItemTemplate, ObjectType};
