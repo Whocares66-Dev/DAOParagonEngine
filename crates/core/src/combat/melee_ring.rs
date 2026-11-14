@@ -187,13 +187,10 @@ impl Ring {
         self.claimants.retain(|(h, _)| *h != attacker);
     }
 
-    /// Free to `attacker` (`MeleeRing::PlaceFree` `0x007CAED0`): not near-only unless `near_ok` (the claim's `dist < den`, the
-    /// attacker inside the stand radius, `MeleeRing::Claim` `0x007CC2B0`), and nobody else's claim, margin or body.
-    fn free(&self, p: usize, attacker: u32, near_ok: bool) -> bool {
-        (!self.near[p] || near_ok)
-            && [self.claim[p], self.margin[p], self.guard[p], self.body[p]]
-                .iter()
-                .all(|h| *h == OBJECT_INVALID || *h == attacker)
+    /// Place `p` as [`place_free`] reads it: disabled from [`disabled_places`], its near-only mark and its four holders.
+    fn place_free(&self, p: usize, disabled: &[bool; PLACES], attacker: u32, near_ok: bool) -> bool {
+        let holders = [self.body[p], self.guard[p], self.margin[p], self.claim[p]];
+        place_free(disabled[p], self.near[p], holders, attacker, near_ok)
     }
 
     /// A perceived body on place `p` at `distance` from the centre: the nearer keeps the place, and
@@ -549,6 +546,14 @@ pub fn floor_to_place(degrees: f32) -> u32 {
     (degrees / STEP).floor() as i64 as u32
 }
 
+/// `MeleeRing::PlaceFree` (0x007CAED0): a place is free to `attacker` when it is not in the disabled arc (+8, 0x007CAED4),
+/// not near-only (+9) unless `near_ok` (the claim's `dist < den`, the attacker inside the stand radius, `MeleeRing::Claim`
+/// 0x007CC2B0), and each of its `holders` — the perceived body (+0xC), guard (+0x14), margin (+0x1C) and claim (+0x18) — is
+/// nobody or the attacker itself.
+pub fn place_free(disabled: bool, near: bool, holders: [u32; 4], attacker: u32, near_ok: bool) -> bool {
+    !disabled && (!near || near_ok) && holders.iter().all(|&h| h == OBJECT_INVALID || h == attacker)
+}
+
 /// `MeleeRing::CeilToPlace` (0x007CAE80): the places an arc of `degrees` reaches into, `ceil(degrees / 9)` (the ring's degrees
 /// per place, +0x14), the quotient a float (0x007CAE8D), ceiled (`ceil` 0x008E51D0) and stored to a float again (0x007CAE9D, a
 /// whole number already, so unchanged), then truncated to 64 bits (`FISTP` under the control word set to truncate,
@@ -739,7 +744,7 @@ fn claim_in_ring(
         };
         let c = (c0 + off).rem_euclid(n_places);
         let run: Vec<usize> = (-m..=m).map(|k| (c + k).rem_euclid(n_places) as usize).collect();
-        if !run.iter().all(|&p| !disabled[p] && ring.free(p, attacker, den > dist)) {
+        if !run.iter().all(|&p| ring.place_free(p, &disabled, attacker, den > dist)) {
             continue;
         }
         // `MeleeRing::PlaceDirection` `0x007CB6B0`: the unit vector from the centre to the middle of place c.
@@ -2650,6 +2655,96 @@ mod tests {
     fn floor_to_place_of_nan_is_place_0() {
         assert_eq!(floor_to_place(f32::NAN), 0);
         assert_eq!(floor_to_place(wrap_angle(f32::NAN)), 0);
+    }
+
+    const NOBODY: [u32; 4] = [OBJECT_INVALID; 4];
+
+    /// `MeleeRing::PlaceFree` 0x007CAED4: a disabled place is never free, near or not, held or not.
+    #[test]
+    fn place_free_a_disabled_place_is_never_free() {
+        assert!(!place_free(true, false, NOBODY, 7, false));
+        assert!(!place_free(true, false, NOBODY, 7, true));
+        assert!(!place_free(true, false, [7; 4], 7, true));
+    }
+
+    /// 0x007CAEDF..0x007CAEEA: a near-only place is refused to an attacker outside the stand radius.
+    #[test]
+    fn place_free_a_near_only_place_is_not_free_from_outside_the_stand_radius() {
+        assert!(!place_free(false, true, NOBODY, 7, false));
+    }
+
+    /// 0x007CAEE5: a near-only place is free to an attacker inside the stand radius.
+    #[test]
+    fn place_free_a_near_only_place_is_free_from_inside_the_stand_radius() {
+        assert!(place_free(false, true, NOBODY, 7, true));
+    }
+
+    /// 0x007CAEEC..0x007CAEFA: another's perceived body on the place holds it.
+    #[test]
+    fn place_free_another_body_holds_the_place() {
+        assert!(!place_free(
+            false,
+            false,
+            [8, OBJECT_INVALID, OBJECT_INVALID, OBJECT_INVALID],
+            7,
+            true
+        ));
+    }
+
+    /// 0x007CAEFC..0x007CAF06: another's guard mark holds the place.
+    #[test]
+    fn place_free_another_guard_holds_the_place() {
+        assert!(!place_free(
+            false,
+            false,
+            [OBJECT_INVALID, 8, OBJECT_INVALID, OBJECT_INVALID],
+            7,
+            true
+        ));
+    }
+
+    /// 0x007CAF08..0x007CAF12: another's margin holds the place.
+    #[test]
+    fn place_free_another_margin_holds_the_place() {
+        assert!(!place_free(
+            false,
+            false,
+            [OBJECT_INVALID, OBJECT_INVALID, 8, OBJECT_INVALID],
+            7,
+            true
+        ));
+    }
+
+    /// 0x007CAF14..0x007CAF1E: another's claim holds the place.
+    #[test]
+    fn place_free_another_claim_holds_the_place() {
+        assert!(!place_free(
+            false,
+            false,
+            [OBJECT_INVALID, OBJECT_INVALID, OBJECT_INVALID, 8],
+            7,
+            true
+        ));
+    }
+
+    /// 0x007CAEF8, 0x007CAF04, 0x007CAF10, 0x007CAF1C: each holder may be the attacker itself.
+    #[test]
+    fn place_free_the_attackers_own_holds_leave_the_place_free_to_it() {
+        assert!(place_free(false, false, [7; 4], 7, false));
+        assert!(place_free(
+            false,
+            false,
+            [7, OBJECT_INVALID, 7, OBJECT_INVALID],
+            7,
+            false
+        ));
+        assert!(!place_free(false, false, [7; 4], 8, false));
+    }
+
+    /// 0x007CAF20: an open place nobody holds is free.
+    #[test]
+    fn place_free_an_open_unheld_place_is_free() {
+        assert!(place_free(false, false, NOBODY, 7, false));
     }
 
     /// `MeleeRing::CeilToPlace` 0x007CAE80: an arc of whole places, divided by the ring's 9 degrees, is that many places.
