@@ -3517,9 +3517,13 @@ mod tests {
         assert!(applied.apply_camera_shake(&shake_effect(1000, &[2.0, 3.0, 0.5, 0.25])));
         assert!(started.start([2.0, 3.0], [0.5, 0.25], 1.0));
         assert_eq!(applied, started);
+        // The second update reads the progress 0.1 of the 1 s: x is float 0 as frequency and float 2 as amplitude, y floats
+        // 1 and 3, each faded by 0.9 (`CameraRigShake::Update` 0x006C2440).
         applied.update(0.1);
-        started.update(0.1);
-        assert_eq!(applied.offset(), started.offset());
+        applied.update(0.1);
+        let at = applied.offset();
+        assert!((at.x - (2.0f32 * 0.1).sin() * 0.5 * 0.9).abs() < 1e-5, "{at:?}");
+        assert!((at.y - (3.0f32 * 0.1).cos() * 0.25 * 0.9).abs() < 1e-5, "{at:?}");
     }
 
     /// The shake lasts the effect's +0x2C milliseconds over 1000 (`StartCameraShake` 0x0079D4E8): 1500 ms runs 1.5 s.
