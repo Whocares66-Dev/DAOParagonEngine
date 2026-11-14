@@ -462,8 +462,13 @@ impl Smoother {
         let length: f32 = (self.tail + 1..n)
             .map(|i| distance_2d(self.waypoint(i - 1), self.waypoint(i)))
             .sum();
-        let o = octile(self.waypoint(self.tail), self.waypoint(n - 1));
-        if o > length + TOLERANCE || o < length - TOLERANCE {
+        let o = f64::from(octile(self.waypoint(self.tail), self.waypoint(n - 1)));
+        // The bounds kept on the x87 stack (0x00A4CFA7 to 0x00A4CFC4). Over the upper one bends only when ordered
+        // (`TEST AH, 0x41; JZ` at 0x00A4CFBF); under the lower one bends when unordered too (`TEST AH, 0x1; JNZ` at
+        // 0x00A4CFCA), so a NaN bends.
+        let length = f64::from(length);
+        let (over, under) = (length + f64::from(TOLERANCE), length - f64::from(TOLERANCE));
+        if o > over || o < under || o.is_nan() || under.is_nan() {
             true
         } else {
             self.run_end = n - 1;
@@ -510,6 +515,104 @@ mod tests {
         s.tail = 0;
         assert!(!s.tail_collapsible(false));
         assert_eq!(s.run_end, 2);
+    }
+
+    /// 0x00A4CEE5 to 0x00A4CF53: a done path with its tail short of the last point is collapsible at once, its run's end
+    /// the last index, whatever the tail's shape.
+    #[test]
+    fn tail_collapsible_of_a_done_path_short_of_the_end_sets_the_run_end_to_the_last_point() {
+        let mut s = small_mover();
+        s.points = pts(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]);
+        s.run_end = 0;
+        assert!(s.tail_collapsible(true));
+        assert_eq!(s.run_end, 2);
+    }
+
+    /// 0x00A4CF18 `JGE`: a done path with its tail at the last point takes the length test, which a lone point passes.
+    #[test]
+    fn tail_collapsible_of_a_done_path_at_the_end_takes_the_length_test() {
+        let mut s = small_mover();
+        s.points = pts(&[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]);
+        s.tail = 2;
+        s.run_end = 7;
+        assert!(!s.tail_collapsible(true));
+        assert_eq!(s.run_end, 2);
+    }
+
+    /// 0x00A4CFCF to 0x00A4D00F: a diagonal then a straight leg is one octile chain: not collapsible, the run's end the
+    /// last index.
+    #[test]
+    fn tail_collapsible_answers_false_for_an_octile_chain_and_sets_the_run_end() {
+        let mut s = small_mover();
+        s.points = pts(&[(0.0, 0.0), (1.0, 1.0), (3.0, 1.0)]);
+        s.run_end = 0;
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, 2);
+    }
+
+    /// 0x00A4CFBF: an octile distance over the length by more than TOLERANCE bends; the run's end is left.
+    #[test]
+    fn tail_collapsible_answers_true_for_an_octile_distance_over_the_length() {
+        let mut s = small_mover();
+        // One leg (0, 0) to (4, 2): the length sqrt(20), about 4.47; the octile distance 2 + 2 sqrt(2), about 4.83.
+        s.points = pts(&[(0.0, 0.0), (4.0, 2.0)]);
+        s.run_end = 5;
+        assert!(octile(s.points[0], s.points[1]) > distance_2d(s.points[0], s.points[1]) + TOLERANCE);
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 5);
+    }
+
+    /// 0x00A4CFCA: an octile distance under the length by more than TOLERANCE bends; the run's end is left.
+    #[test]
+    fn tail_collapsible_answers_true_for_an_octile_distance_under_the_length() {
+        let mut s = small_mover();
+        // Three 2 m legs round a square: the length 6, the octile distance 2.
+        s.points = pts(&[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)]);
+        s.run_end = 5;
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 5);
+    }
+
+    /// 0x00A4CFCA: the lower bound is inclusive: an octile distance exactly TOLERANCE under the length is one chain.
+    #[test]
+    fn tail_collapsible_takes_an_octile_distance_exactly_the_tolerance_off_as_a_chain() {
+        let mut s = small_mover();
+        // Out 1 and back TOLERANCE / 2: the length 1 + TOLERANCE / 2, the octile distance 1 - TOLERANCE / 2, exactly
+        // TOLERANCE under it.
+        s.points = pts(&[(0.0, 0.0), (1.0, 0.0), (1.0 - TOLERANCE / 2.0, 0.0)]);
+        let length = 1.0 + TOLERANCE / 2.0;
+        assert_eq!(octile(s.points[0], s.points[2]), length - TOLERANCE);
+        assert!(!s.tail_collapsible(false));
+        assert_eq!(s.run_end, 2);
+    }
+
+    /// 0x00A4CFCA: an unordered compare sets C0, so a NaN length bends the tail.
+    #[test]
+    fn tail_collapsible_answers_true_for_a_nan_length() {
+        let mut s = small_mover();
+        s.points = pts(&[(0.0, 0.0), (f32::NAN, 0.0), (1.0, 0.0)]);
+        s.run_end = 5;
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 5);
+    }
+
+    /// 0x00A4CFAD to 0x00A4CFC4: the bounds are the length less and plus the double 0.25 on the x87 stack, not rounded
+    /// to a float: a length of 2^22 + 0.5 and an octile distance of 2^22 is under the lower bound 2^22 + 0.25, which a
+    /// float would round to 2^22.
+    #[test]
+    fn tail_collapsible_keeps_its_bounds_wide() {
+        let mut s = small_mover();
+        let big = 4_194_304.0_f32;
+        s.points = pts(&[(0.0, 0.0), (big, 0.0), (big, 0.5)]);
+        assert_eq!(
+            distance_2d(s.points[0], s.points[1]) + distance_2d(s.points[1], s.points[2]),
+            big + 0.5
+        );
+        assert_eq!(octile(s.points[0], s.points[2]), big);
+        assert_eq!(big + 0.5 - TOLERANCE, big);
+        s.run_end = 5;
+        assert!(s.tail_collapsible(false));
+        assert_eq!(s.run_end, 5);
     }
 
     /// ComputeTailLength 0x00A4C8D2 to 0x00A4C909: the length is the Distance2D legs from W.30 + 1 to the last point,
