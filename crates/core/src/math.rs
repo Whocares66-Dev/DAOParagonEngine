@@ -20,10 +20,12 @@
 
 pub mod angle;
 pub mod legacy;
+mod mat4;
 mod quat;
 mod vec2;
 mod vec3;
 
+pub use mat4::Mat4;
 pub use quat::{
     FROM_TO_DOT_OFFSET, FROM_TO_HALF, FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, QUAT_NORMALIZE_MIN_SQUARED,
     Quat, SLERP_NEAR,
