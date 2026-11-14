@@ -136,10 +136,10 @@ pub(super) fn stance(
                     play_overlay_animation(&world.0, &mut performer, &mut player, object.0, draw, now); // CALL 0x006ABC89
                 }
                 carry_out::Draw::Sheathing => {
-                    let random = performer.random();
-                    world
-                        .0
-                        .add_command(object.0, carry_out::sheathing_command(fighting, random));
+                    // The delay's `rand()` (0x006ABAB2) is the C runtime's shared stream; the queue at the back with override 0
+                    // clears nothing (0x006ABB0F).
+                    let command = carry_out::sheathing_command(fighting, || world.0.random.crt_rand());
+                    world.0.add_command(object.0, command);
                 }
                 carry_out::Draw::None => {}
             }

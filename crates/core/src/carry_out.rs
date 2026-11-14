@@ -187,14 +187,42 @@ fn play_row_command(row: i32) -> CommandData {
     }
 }
 
-/// The Sheathing command of a draw or a sheathe, with its delay (`random` the creature's next number).
-pub fn sheathing_command(fighting: bool, random: u32) -> CommandData {
-    // The command's delay: a draw's 0 to 99 ms, a sheathing's 1000 to 2999 ms (0x006ABA40,
-    // 0x006ABBF0).
-    let delay = if fighting { random % 100 } else { 1000 + random % 2000 };
+/// The least delay of a humanoid's draw, ms (`EnterCombat::s_weaponDrawDelayMinMs`, the int at 0x00C353B8 read at 0x006ABA95).
+pub const WEAPON_DRAW_DELAY_MIN_MS: i32 = 0;
+/// The bound of a humanoid's draw delay, ms, never reached (`EnterCombat::s_weaponDrawDelayMaxMs`, the int at 0x00C021F0 read at
+/// 0x006ABA9A).
+pub const WEAPON_DRAW_DELAY_MAX_MS: i32 = 100;
+/// The least delay of a humanoid's sheathe, ms (`LeaveCombat::s_weaponSheatheDelayMinMs`, the int at 0x00C021F4).
+pub const WEAPON_SHEATHE_DELAY_MIN_MS: i32 = 1000;
+/// The bound of a humanoid's sheathe delay, ms, never reached (`LeaveCombat::s_weaponSheatheDelayMaxMs`, the int at 0x00C021F8).
+pub const WEAPON_SHEATHE_DELAY_MAX_MS: i32 = 3000;
+
+/// A draw's or a sheathe's delay from its bounds, as `EnterCombat` (0x006ABA95..0x006ABABA) and `LeaveCombat` work it out: the least
+/// where it is above 0, else 0 (`SETLE; SUB 1; AND`), plus `rand() % (max - min)` (`CDQ; IDIV`) where `max - min` is above 0, the
+/// C runtime's `rand()` (0x008E6A8E) drawn then alone (`JLE` at 0x006ABAB0 passes the call).
+fn weapon_delay(min: i32, max: i32, mut rand: impl FnMut() -> u32) -> i32 {
+    let span = max.wrapping_sub(min);
+    let least = if min > 0 { min } else { 0 };
+    if span > 0 {
+        // rand() is 0..=0x7FFF, so the signed remainder is the plain one.
+        least.wrapping_add(rand() as i32 % span)
+    } else {
+        least
+    }
+}
+
+/// The Sheathing command of a draw or a sheathe (`QueueNewCommand(0x27, data, 0, 0, 0, 0, 0)`, 0x006ABB0F): int 0 whether it
+/// draws (`SetInteger(0, 1)` at 0x006ABAF1), int 1 its delay (`SetInteger(1, delay)` at 0x006ABAFB, [`weapon_delay`] over the
+/// draw's or the sheathe's bounds), `rand` the C runtime's shared stream (`Randoms::crt_rand`).
+pub fn sheathing_command(fighting: bool, rand: impl FnMut() -> u32) -> CommandData {
+    let delay = if fighting {
+        weapon_delay(WEAPON_DRAW_DELAY_MIN_MS, WEAPON_DRAW_DELAY_MAX_MS, rand)
+    } else {
+        weapon_delay(WEAPON_SHEATHE_DELAY_MIN_MS, WEAPON_SHEATHE_DELAY_MAX_MS, rand)
+    };
     CommandData {
         kind: SHEATHING,
-        ints: vec![i32::from(fighting), delay as i32],
+        ints: vec![i32::from(fighting), delay],
         ..CommandData::default()
     }
 }
@@ -1536,65 +1564,200 @@ mod subaction_tests {
         false
     }
 
-    /// 0x006ABA40: a non-humanoid with no command queues row 100 and returns without the trees (0x006ABBC9); with one, trees only.
+    const TREES_ONLY: CombatChange = CombatChange {
+        draw: Draw::None,
+        trees: Some(true),
+    };
+
+    /// 0x006ABB75..0x006ABBE0: a non-humanoid with no command queues row 100 and returns without SetCombatTrees.
     #[test]
-    fn enter_combat_non_humanoid() {
-        let c = enter_combat(seen(false), none);
+    fn enter_combat_idle_non_humanoid_queues_enter_without_trees() {
         assert_eq!(
-            c,
+            enter_combat(seen(false), none),
             CombatChange {
                 draw: Draw::Animation(ENTER),
                 trees: None
             }
         );
+        // Weapons drawn or moving change nothing for a non-humanoid (no WeaponsDrawn read on its path).
+        let drawn = CombatSeen {
+            weapons_drawn: true,
+            moving: true,
+            ..seen(false)
+        };
+        assert_eq!(enter_combat(drawn, none).draw, Draw::Animation(ENTER));
+    }
+
+    /// 0x006ABB9C..0x006ABBC9: SetInteger(0, 100), SetInteger(3, 1), QueueNewCommand(0xE, data, front 1, static 1, player 0, -1).
+    #[test]
+    fn enter_command_is_a_static_play_animation_of_row_100() {
+        let c = enter_command();
+        assert_eq!(c.kind, PLAY_ANIMATION);
+        assert_eq!(c.ints, vec![ENTER, 1, 0, 1]);
+        assert!(c.is_static);
+        assert!(!c.player_issued);
+        // In front with commands.gda's add behaviour (override -1): queued through queue_new_command, which puts it first.
+        let mut w = World::default();
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.add_command(
+            cr,
+            CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            },
+        );
+        assert!(crate::queue_new_command(
+            &mut crate::Functions::new(&mut w),
+            cr,
+            enter_command(),
+            -1,
+            true
+        ));
+        assert_eq!(
+            w.get(cr).unwrap().commands.front().map(|c| c.kind),
+            Some(PLAY_ANIMATION)
+        );
+    }
+
+    /// 0x006ABB73: a non-humanoid with a command current queues nothing and calls SetCombatTrees(1).
+    #[test]
+    fn enter_combat_busy_non_humanoid_only_sets_trees() {
         let busy = CombatSeen {
             has_current: true,
             ..seen(false)
         };
+        assert_eq!(enter_combat(busy, none), TREES_ONLY);
+    }
+
+    /// 0x006ABA80: a humanoid with weapons drawn goes straight to SetCombatTrees(1), whatever its command or movement.
+    #[test]
+    fn enter_combat_drawn_humanoid_only_sets_trees() {
+        for (has_current, moving) in [(false, false), (true, true)] {
+            let drawn = CombatSeen {
+                weapons_drawn: true,
+                has_current,
+                moving,
+                ..seen(true)
+            };
+            assert_eq!(enter_combat(drawn, none), TREES_ONLY);
+        }
+    }
+
+    /// 0x006ABA8F..0x006ABB14: undrawn with no command, the Sheathing queued and then SetCombatTrees(1).
+    #[test]
+    fn enter_combat_idle_undrawn_humanoid_queues_draw_and_sets_trees() {
         assert_eq!(
-            enter_combat(busy, none),
+            enter_combat(seen(true), none),
             CombatChange {
-                draw: Draw::None,
+                draw: Draw::Sheathing,
                 trees: Some(true)
             }
         );
     }
 
-    /// 0x006ABA40: a drawn humanoid (0x006ABA80) only asks the trees; undrawn with no command queues the draw (0x006ABA8F); with
-    /// one and the mover going, the overlay 0x6C unless 100 or 0x6D is active (0x006ABB30).
+    /// 0x006ABAE3..0x006ABB0F: SetInteger(0, 1), SetInteger(1, delay), QueueNewCommand(0x27, data, 0, 0, 0, 0, 0): at the back, not
+    /// static, not the player's, override 0 (clears nothing).
     #[test]
-    fn enter_combat_humanoid() {
-        let drawn = CombatSeen {
-            weapons_drawn: true,
-            ..seen(true)
-        };
-        assert_eq!(
-            enter_combat(drawn, none),
-            CombatChange {
-                draw: Draw::None,
-                trees: Some(true)
-            }
+    fn draw_command_is_a_sheathing_with_draw_flag_queued_at_the_back() {
+        let c = sheathing_command(true, || 7);
+        assert_eq!(c.kind, SHEATHING);
+        assert_eq!(c.ints, vec![1, 7]);
+        assert!(!c.is_static);
+        assert!(!c.player_issued);
+        let mut w = World::default();
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.add_command(
+            cr,
+            CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            },
         );
-        assert_eq!(enter_combat(seen(true), none).draw, Draw::Sheathing);
+        assert!(crate::queue_new_command(
+            &mut crate::Functions::new(&mut w),
+            cr,
+            c,
+            0,
+            false
+        ));
+        let kinds: Vec<i32> = w.get(cr).unwrap().commands.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![WAIT, SHEATHING],
+            "override 0 clears nothing; the draw goes behind"
+        );
+    }
+
+    /// 0x006ABA95..0x006ABABA: delay = max(min, 0) + rand() % (max - min), the draw's bounds 0 and 100.
+    #[test]
+    fn draw_delay_is_min_plus_rand_modulo_the_span() {
+        let span = (WEAPON_DRAW_DELAY_MAX_MS - WEAPON_DRAW_DELAY_MIN_MS) as u32;
+        for r in [0u32, 1, 99, 100, 12345, 0x7FFF] {
+            let c = sheathing_command(true, || r);
+            assert_eq!(c.ints[1], WEAPON_DRAW_DELAY_MIN_MS.max(0) + (r % span) as i32);
+        }
+        assert_eq!(sheathing_command(true, || 12345).ints[1], 45);
+        assert_eq!(sheathing_command(true, || 0x7FFF).ints[1], 67);
+    }
+
+    /// 0x006ABAB2: one rand() from the C runtime's shared stream (0x008E6A8E) per draw, and none else.
+    #[test]
+    fn draw_delay_draws_once_from_the_crt_stream() {
+        let mut stream = crate::random::Randoms::default();
+        let mut other = stream;
+        let want = other.crt_rand();
+        let mut calls = 0;
+        let c = sheathing_command(true, || {
+            calls += 1;
+            stream.crt_rand()
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(c.ints[1], (want % 100) as i32);
+        assert_eq!(stream, other, "the stream stepped exactly once");
+        // The first draw of an unseeded runtime is 41.
+        assert_eq!(
+            sheathing_command(true, || crate::random::Randoms::default().crt_rand()).ints[1],
+            41
+        );
+    }
+
+    /// 0x006ABB30: undrawn, a command current and moving, rows 100 and 0x6D inactive: the 0x6C overlay, then SetCombatTrees(1).
+    #[test]
+    fn enter_combat_moving_busy_humanoid_plays_draw_overlay() {
         let going = CombatSeen {
             has_current: true,
             moving: true,
             ..seen(true)
         };
-        assert_eq!(enter_combat(going, none).draw, Draw::Overlay(OVERLAY_DRAW));
-        assert_eq!(enter_combat(going, |r| r == 100).draw, Draw::None);
-        assert_eq!(enter_combat(going, |r| r == 0x6D).draw, Draw::None);
+        assert_eq!(
+            enter_combat(going, none),
+            CombatChange {
+                draw: Draw::Overlay(OVERLAY_DRAW),
+                trees: Some(true)
+            }
+        );
+        assert_eq!(OVERLAY_DRAW, 0x6C);
+        // Other rows active do not stop it.
+        assert_eq!(
+            enter_combat(going, |r| r == EXIT || r == OVERLAY_DRAW).draw,
+            Draw::Overlay(OVERLAY_DRAW)
+        );
+    }
+
+    /// 0x006ABB30: not moving, or row 100 or 0x6D active: nothing played, SetCombatTrees(1) still called.
+    #[test]
+    fn enter_combat_busy_humanoid_without_overlay_only_sets_trees() {
         let still = CombatSeen {
             has_current: true,
             ..seen(true)
         };
-        assert_eq!(
-            enter_combat(still, none),
-            CombatChange {
-                draw: Draw::None,
-                trees: Some(true)
-            }
-        );
+        assert_eq!(enter_combat(still, none), TREES_ONLY);
+        let going = CombatSeen { moving: true, ..still };
+        assert_eq!(enter_combat(going, |r| r == ENTER), TREES_ONLY);
+        assert_eq!(enter_combat(going, |r| r == OVERLAY_SHEATHE), TREES_ONLY);
+        assert_eq!(OVERLAY_SHEATHE, 0x6D);
     }
 
     /// 0x006ABBF0: a non-humanoid with no command queues row 0x65 and leaves the trees (0x006ABD36); with one, trees off.
