@@ -219,34 +219,51 @@ pub fn movie_record_step_dt(dt: f32, time_scale: f32) -> f32 {
     time_scale * dt
 }
 
-/// The creature `IsModalAbilityActive` asks for before its stream gives one (`OR ESI, 0xffffffff` at 0x007162F1, stored at
-/// 0x007162F9), so an argument with no number asks for no creature there is.
-const IS_MODAL_ABILITY_ACTIVE_NO_CREATURE: u32 = u32::MAX;
+/// The creature `IsModalAbilityActive` and `HasAbility` ask for before their stream gives one (`OR ESI, 0xffffffff`
+/// at 0x007162F1 and 0x00715D43), so an argument with no number asks for no creature there is.
+const FS_COMMAND_NO_CREATURE: u32 = u32::MAX;
 
-/// The ability `IsModalAbilityActive` asks about before its stream gives one (EBX, 0, stored at 0x0071630B).
-const IS_MODAL_ABILITY_ACTIVE_NO_ABILITY: u32 = 0;
+/// The ability `IsModalAbilityActive` and `HasAbility` ask about before their stream gives one (0, stored at 0x0071630B
+/// and 0x00715D5D).
+const FS_COMMAND_NO_ABILITY: u32 = 0;
 
-/// `GuiFSCommand::IsModalAbilityActive` 0x00716250, a movie's "<creature> <ability>": both read in turn from one wide
-/// stringstream as unsigned ints ([`crate::read_unsigned`], 0x007162FD and 0x0071630F), each left as preset where the
-/// stream gives none ([`IS_MODAL_ABILITY_ACTIVE_NO_CREATURE`], [`IS_MODAL_ABILITY_ACTIVE_NO_ABILITY`]; after a failed
-/// first read the stream reads nothing more). The creature is looked up (`CClientExoApp::GetCreatureById` 0x005D58C0):
-/// `active` answers whether the ability is in its stats' (+0x7C4, `Attribute::Get` 0x0053CC40) active modal list (+0xF8, 0x0071633C; `Core::VectorContains` 0x008663A0), `None`
-/// for no such creature. The command answers `None` there, which the movie gets as the bool false (type 2, its byte 0:
-/// 0x0071636D, 0x00716375), and otherwise whether it is active, which the movie gets as the number 1 or 0 (type 3, the
-/// byte widened by `FILD`, 0x0071634B to 0x00716363).
+/// A movie's "<creature> <ability>" as `IsModalAbilityActive` (0x00716250) and `HasAbility` (0x00715CA0) read it: both
+/// in turn from one wide stringstream as unsigned ints ([`crate::read_unsigned`]: 0x007162FD and 0x0071630F, 0x00715D4F
+/// and 0x00715D65), each left as preset where the stream gives none ([`FS_COMMAND_NO_CREATURE`],
+/// [`FS_COMMAND_NO_ABILITY`]); after a failed first read the stream reads nothing more.
+fn creature_and_ability(args: &str) -> (u32, u32) {
+    let mut rest = args;
+    match crate::read_unsigned(&mut rest) {
+        Some(creature) => (
+            creature,
+            crate::read_unsigned(&mut rest).unwrap_or(FS_COMMAND_NO_ABILITY),
+        ),
+        None => (FS_COMMAND_NO_CREATURE, FS_COMMAND_NO_ABILITY),
+    }
+}
+
+/// `GuiFSCommand::IsModalAbilityActive` 0x00716250, a movie's "<creature> <ability>" ([`creature_and_ability`]). The
+/// creature is looked up (`CClientExoApp::GetCreatureById` 0x005D58C0): `active` answers whether the ability is in its
+/// stats' (+0x7C4, `Attribute::Get` 0x0053CC40) active modal list (+0xF8, 0x0071633C; `Core::VectorContains`
+/// 0x008663A0), `None` for no such creature. The command answers `None` there, which the movie gets as the bool false
+/// (type 2, its byte 0: 0x0071636D, 0x00716375), and otherwise whether it is active, which the movie gets as the number
+/// 1 or 0 (type 3, the byte widened by `FILD`, 0x0071634B to 0x00716363).
 pub fn gui_fs_command_is_modal_ability_active(
     args: &str,
     active: impl FnOnce(u32, u32) -> Option<bool>,
 ) -> Option<bool> {
-    let mut rest = args;
-    let (creature, ability) = match crate::read_unsigned(&mut rest) {
-        Some(creature) => (
-            creature,
-            crate::read_unsigned(&mut rest).unwrap_or(IS_MODAL_ABILITY_ACTIVE_NO_ABILITY),
-        ),
-        None => (IS_MODAL_ABILITY_ACTIVE_NO_CREATURE, IS_MODAL_ABILITY_ACTIVE_NO_ABILITY),
-    };
+    let (creature, ability) = creature_and_ability(args);
     active(creature, ability)
+}
+
+/// `GuiFSCommand::HasAbility` 0x00715CA0, a movie's "<creature> <ability>" ([`creature_and_ability`]). The creature is
+/// looked up (`GetCreatureById` 0x005D58C0) and its stats (+0x7C4, `Attribute::Get` 0x0053CC40) asked
+/// `CCCreatureStats::HasAbility(ability, 0)` (0x0071BEC0, called at 0x00715D96): `has` answers that, `None` for no such
+/// creature or none with stats (0x00715D7C, 0x00715D8B), where the command sets no value at all. Answered, the movie gets
+/// it as the number 1 or 0 (type 3, `FILD` at 0x00715DA7, 0x00715DAD).
+pub fn gui_fs_command_has_ability(args: &str, has: impl FnOnce(u32, u32) -> Option<bool>) -> Option<bool> {
+    let (creature, ability) = creature_and_ability(args);
+    has(creature, ability)
 }
 
 #[cfg(test)]
@@ -297,6 +314,20 @@ mod tests {
         );
     }
 
+    /// 0x00715CA0: the creature and the ability are the argument's two unsigned ints, the ability asked of that
+    /// creature; no creature (or none with stats) answers nothing.
+    #[test]
+    fn has_ability_0x00715ca0_asks_the_creature_of_its_ability() {
+        let asked = std::cell::Cell::new(None);
+        let answer = gui_fs_command_has_ability("12 300", |c, a| {
+            asked.set(Some((c, a)));
+            Some(false)
+        });
+        assert_eq!(answer, Some(false));
+        assert_eq!(asked.get(), Some((12, 300)));
+        assert_eq!(gui_fs_command_has_ability("12 300", |_, _| None), None);
+    }
+
     /// 0x00716250: the creature and the ability are the argument's two unsigned ints, the ability asked of that creature.
     #[test]
     fn is_modal_ability_active_0x00716250_asks_the_creature_of_its_ability() {
@@ -324,15 +355,12 @@ mod tests {
             asked.set(Some((c, a)));
             Some(false)
         });
-        assert_eq!(asked.get(), Some((7, IS_MODAL_ABILITY_ACTIVE_NO_ABILITY)));
+        assert_eq!(asked.get(), Some((7, FS_COMMAND_NO_ABILITY)));
         gui_fs_command_is_modal_ability_active("x 5", |c, a| {
             asked.set(Some((c, a)));
             Some(false)
         });
-        assert_eq!(
-            asked.get(),
-            Some((IS_MODAL_ABILITY_ACTIVE_NO_CREATURE, IS_MODAL_ABILITY_ACTIVE_NO_ABILITY))
-        );
+        assert_eq!(asked.get(), Some((FS_COMMAND_NO_CREATURE, FS_COMMAND_NO_ABILITY)));
     }
 
     /// A talk table of plain strings: id 7 is "Seven", id 0 is "Zero", id 255 is "Hex", id u32::MAX is "Max".

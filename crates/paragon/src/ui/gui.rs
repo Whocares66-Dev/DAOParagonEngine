@@ -2412,17 +2412,19 @@ impl Host for Hook {
                 }))
                 .into(),
             ),
-            // `GuiFSCommand::HasAbility` 0x00715CA0 (`CCCreatureStats::HasAbility`; no such creature, no answer).
+            // `GuiFSCommand::HasAbility` 0x00715CA0, "<creature> <ability>" (core's `gui_fs_command_has_ability`): whether
+            // the world's creature of that id has the ability (`CCCreatureStats::HasAbility` 0x0071BEC0, its own list), the
+            // number 1 or 0; no such creature, or nothing lent, no answer.
             "HasAbility" => {
-                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-                let [creature, ability] = n.as_slice() else { return None };
-                let tree = self.tree.lock().unwrap();
-                let has = tree
-                    .members
-                    .iter()
-                    .find(|m| i64::from(m.id) == *creature)
-                    .is_some_and(|m| m.abilities.contains(&(*ability as i32)));
-                Some(ExternalValue::Bool(has).into())
+                let has = self.lend.with(|lent| {
+                    paragon_core::gui_fs_command_has_ability(args, |creature, ability| {
+                        lent.world
+                            .0
+                            .get(creature)
+                            .map(|o| o.abilities.contains(&(ability as i32)))
+                    })
+                })??;
+                Some(ExternalValue::Number(f64::from(u8::from(has))).into())
             }
             // `GuiFSCommand::IsModalAbilityActive` 0x00716250, "<creature> <ability>" (core's
             // `gui_fs_command_is_modal_ability_active`): whether the ability is in the creature's active modal list, the number
