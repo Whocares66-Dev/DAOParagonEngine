@@ -1128,7 +1128,7 @@ mod tests {
     /// `MovementPath::NextWaypoint` (0x00A625E0): the index as last set, 1 for a path given, then as the walk advances it
     /// (`AdvanceWaypoint` 0x00A63E10).
     #[test]
-    fn the_next_waypoint_is_the_index_as_set() {
+    fn next_waypoint_0x00a625e0_is_the_index_as_set() {
         let mut walker = MovementController::<()> {
             path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
             next: 1,
@@ -1139,9 +1139,10 @@ mod tests {
         assert_eq!(walker.next, 2);
     }
 
-    /// With no path object, the next waypoint is 0: a new controller's, a cleared path's, a stopped walker's.
+    /// `MovementPath::NextWaypoint` (0x00A625E0) with no path object (+0x14 null) is 0 (0x00A625E3): a new controller's, a
+    /// cleared path's, a stopped walker's, and a fresh path's that `Reset` (0x00A62890) made.
     #[test]
-    fn no_path_has_next_waypoint_zero() {
+    fn next_waypoint_0x00a625e0_of_no_path_is_zero() {
         let mut walker = MovementController::<()>::default();
         assert_eq!(walker.next, 0);
         walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
@@ -1166,9 +1167,10 @@ mod tests {
         );
     }
 
-    /// Reading the next waypoint changes nothing: a reader of it (`HoldAtWaypoint` 0x00A62BC0) leaves the path and index.
+    /// `MovementPath::NextWaypoint` (0x00A625E0) only reads: a reader of it (`HoldAtWaypoint` 0x00A62BC0) leaves the path and
+    /// the index as they were.
     #[test]
-    fn reading_the_next_waypoint_changes_nothing() {
+    fn next_waypoint_0x00a625e0_changes_nothing() {
         let walker = MovementController::<()> {
             path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
             next: 1,
