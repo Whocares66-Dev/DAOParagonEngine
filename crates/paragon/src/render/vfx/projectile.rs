@@ -126,3 +126,57 @@ pub fn hold_point(
     let at = globals.get(node).ok()?.translation();
     Some(to_level.transform_point3(at))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use std::time::Duration;
+
+    /// A frame's step that adds up exactly in binary, under [`MOST_STEP`].
+    const STEP: f32 = 1.0 / 16.0;
+
+    /// `count` frames of `seconds` of the world's clock through [`land_projectiles`]; a paused world's frame is 0.
+    fn run(ecs: &mut World, seconds: f32, count: usize) {
+        for _ in 0..count {
+            ecs.resource_mut::<Time>().advance_by(Duration::from_secs_f32(seconds));
+            ecs.run_system_once(land_projectiles).expect("the update");
+        }
+    }
+
+    /// The per-frame pass that ends a projectile (`CProjectileManager::Update` 0x00679D20, from `ClientAIMaster::Update`
+    /// 0x0064A2D0 only unpaused, with the world timer's frame) is the entity's own: an arrived one stays its ImpactTimeout,
+    /// then fades over AlphaFade's length and is gone (states 3 and 4, 0x007E6C60, 0x007E6CB0), and a paused world's frames
+    /// move neither.
+    #[test]
+    fn an_arrived_projectile_stays_fades_and_goes_on_the_world_clock_and_a_pause_holds_it() {
+        let mut ecs = World::new();
+        ecs.insert_resource(Time::<()>::default());
+        let arrow = ecs
+            .spawn(Landed {
+                timeout: 1.0,
+                alpha_fade: true,
+                t: 0.0,
+                ceasing: None,
+            })
+            .id();
+        run(&mut ecs, STEP, 15);
+        assert_eq!(ecs.get::<Landed>(arrow).expect("staying").ceasing, None);
+        // Paused: the stay does not run out however long the pause.
+        run(&mut ecs, 0.0, 100);
+        assert_eq!(ecs.get::<Landed>(arrow).expect("held").ceasing, None);
+        run(&mut ecs, STEP, 1);
+        assert_eq!(ecs.get::<Landed>(arrow).expect("ceasing").ceasing, Some(ALPHA_FADE));
+        run(&mut ecs, 0.0, 100);
+        assert!(ecs.get_entity(arrow).is_ok(), "a pause holds the fade too");
+        run(&mut ecs, STEP, 11);
+        assert!(
+            ecs.get::<Landed>(arrow)
+                .expect("fading")
+                .alpha()
+                .is_some_and(|a| a > 0.0)
+        );
+        run(&mut ecs, STEP, 1);
+        assert!(ecs.get_entity(arrow).is_err(), "gone at the fade's end");
+    }
+}

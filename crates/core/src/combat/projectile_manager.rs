@@ -1,7 +1,15 @@
 //! `CProjectileManager`'s rules (vtable 0x00B0D928), as functions over what the host keeps of its projectiles: which hook of a
-//! target an arrow sticks to, which projectiles a pass removes, and which are removed with the target they stick in. The exe
-//! keeps the active ids in a list (+0x1C) and a set of those still loading (+0x2C); here the world owns the projectile objects
-//! and the host builds the small views these functions read.
+//! target an arrow sticks to, and which are removed with the target they stick in. The exe keeps the active ids in a list
+//! (+0x1C) and a set of those still loading (+0x2C); here the world owns the projectile objects and the host builds the small
+//! views these functions read.
+//!
+//! The manager's per-frame pass, `CProjectileManager::Update` (0x00679D20, called by `ClientAIMaster::Update` 0x0064A2D0
+//! with the world timer's frame when positive, never while paused), flies each loaded projectile (its slot 0x1C4) and drops
+//! the ids whose object is gone or whose flight has ended (+0x444 2). Paragon keeps no list of ids to sweep: each projectile
+//! drawn is an entity that ends itself. An arrived one is despawned at the end of its stay and fade (the app's
+//! `land_projectiles`, `CProjectile`'s states 3 and 4), a script's whose object has gone lands where it was (the app's
+//! `fired_frame`), and the flights and the stay run on the world's clock, which a pause stops, as the exe's pass does not run
+//! then.
 
 /// The hooks a hit's arrow may stick to, by the attack's result (`InitTargetHookTables`, 0x00679840): the node ids of the
 /// target's model. Most results choose among ten; result 3 has the one, 5; result 4 has 5 and 6.
@@ -33,26 +41,6 @@ pub struct Managed {
     pub stuck: bool,
     /// `+0x4C0`: the target's id (-1, `OBJECT_INVALID`, for a place).
     pub target: u32,
-}
-
-/// `CProjectileManager::Update` (0x00679D20): what one pass over the active ids removes after the others have flown. An id no
-/// object answers to is removed; a projectile in a phase other than 0 is flown (`flown` is told, for the host to call its
-/// update with dt), and one whose phase is 2 afterwards (the flight ended) is removed in the same pass. `view` answers
-/// None for an id with no projectile; `fly` runs the projectile's update (vtable slot 113) and answers its phase after.
-pub fn update_pass(ids: &[u32], mut view: impl FnMut(u32) -> Option<u32>, mut fly: impl FnMut(u32) -> u32) -> Vec<u32> {
-    let mut remove = Vec::new();
-    for &id in ids {
-        match view(id) {
-            None => remove.push(id),
-            Some(phase) => {
-                let phase = if phase != 0 { fly(id) } else { phase };
-                if phase == 2 {
-                    remove.push(id);
-                }
-            }
-        }
-    }
-    remove
 }
 
 /// `CProjectileManager::RemoveProjectilesStuckInTarget` (0x00679A00): the projectiles that are stuck in `target`, which go
@@ -99,19 +87,8 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_removes_what_is_gone_or_finished_and_arrows_stuck_in_a_target_go_with_it() {
-        // 0x00679D20 and 0x00679A00: nothing flies that is not loaded; a flight that ends is removed in the same pass.
-        let removed = update_pass(
-            &[1, 2, 3, 4],
-            |id| match id {
-                1 => Some(0),
-                2 => Some(1),
-                3 => Some(1),
-                _ => None,
-            },
-            |id| if id == 3 { 2 } else { 1 },
-        );
-        assert_eq!(removed, [3, 4]);
+    fn only_the_arrows_stuck_in_a_target_go_with_it() {
+        // 0x00679A00: stuck (+0x441) and that target (+0x4C0), not one loose beside it nor one stuck in another.
         let all = [
             Managed {
                 id: 1,
