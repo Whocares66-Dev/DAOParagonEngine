@@ -1101,10 +1101,17 @@ pub fn set_visibility_target(world: &mut World, o: u32, shown: bool) {
 
 /// `CCObject::SetVisibilityImmediate` (0x00695C20): the state to the target at once, no fade, the alpha
 /// `GetFadeTargetAlpha`'s (CALL 0x00695C53): whole or none, but whole for a creature hidden while nobody is controlled, as
-/// [`set_visible`] has it in a mode that does not fade.
+/// [`set_visible`] has it in a mode that does not fade. The target is written with the state (+0x18D, 0x00695C42 and
+/// 0x00695C4A: [`Scene::shown`]), so the fade steps that follow hold the alpha where it was put. A show stores the whole
+/// alpha through `SetFade` (0x00695060, CALL at 0x00695C6E), which a creature's stored fade goes back to none for, as in
+/// [`set_visible`].
 pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
     let alpha = fade_target_of(world, o, shown); // CALL 0x00695C53
     let Some(c) = world.get_mut(o) else { return };
+    c.scene.shown = shown;
+    if shown {
+        c.creature.decay.fade = None;
+    }
     c.scene.alpha = alpha;
     c.scene.settled = !shown;
     world.track_visible(o);
@@ -5223,6 +5230,72 @@ mod tests {
         w.get_mut(c).unwrap().creature.decay.fade = Some(0.5);
         set_visibility_target(&mut w, c, true);
         assert_eq!(crate::corpse_fade(&w, c), Some(0.5));
+        assert_eq!(scene_alpha(&w, c), 1.0);
+    }
+
+    /// `SetVisibilityImmediate` (0x00695C20) of shown puts a faded-out object at alpha 1 in the call (`GetFadeTargetAlpha`
+    /// then `SetFade`, 0x00695C51-0x00695C6E), with no fade.
+    #[test]
+    fn set_visibility_immediate_0x00695c20_shows_at_once() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        tick_scene(&mut w, 0.0, 0.0);
+        assert_eq!(scene_alpha(&w, p), 0.0, "fixture: faded out");
+        set_visibility_immediate(&mut w, p, true);
+        assert_eq!(scene_alpha(&w, p), 1.0);
+        assert!(in_scene(&w, p));
+    }
+
+    /// `SetVisibilityImmediate` (0x00695C20) of hidden puts a placeable, and a creature while someone is controlled, at
+    /// alpha 0 in the call, the fade settled (state and target both 0).
+    #[test]
+    fn set_visibility_immediate_0x00695c20_hides_at_once() {
+        let (mut w, p) = fading_world();
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        assert!(w.get(controlled(&w)).is_some(), "fixture: someone controlled");
+        for o in [p, c] {
+            set_visibility_immediate(&mut w, o, false);
+            assert_eq!(scene_alpha(&w, o), 0.0);
+            assert!(w.get(o).unwrap().scene.settled);
+            assert!(!in_scene(&w, o));
+        }
+    }
+
+    /// `SetVisibilityImmediate` (0x00695C20) writes the target with the state (0x00695C3A-0x00695C4A): the fade steps after
+    /// it hold the alpha where it was put, whatever target was held before, a hidden object at 0 and a shown one at 1.
+    #[test]
+    fn set_visibility_immediate_0x00695c20_writes_the_target_too() {
+        // Shown, its target shown: hidden at once, it stays at 0.
+        let (mut w, p) = fading_world();
+        set_visibility_immediate(&mut w, p, false);
+        assert_eq!(get_fade_target_alpha(&w, p), 0.0);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        assert_eq!(scene_alpha(&w, p), 0.0);
+        // Its target hidden, partway through the fade: shown at once, it stays at 1.
+        let (mut w, p) = fading_world();
+        set_visibility_target(&mut w, p, false);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        set_visibility_immediate(&mut w, p, true);
+        assert_eq!(get_fade_target_alpha(&w, p), 1.0);
+        for _ in 0..3 {
+            tick_scene(&mut w, frame_of(100), frame_of(100));
+            assert_eq!(scene_alpha(&w, p), 1.0);
+        }
+        assert!(in_scene(&w, p) && client_listed(&w, p));
+    }
+
+    /// `SetVisibilityImmediate` (0x00695C20) of shown stores the whole alpha as the object's fade (`SetFade` 0x00695060, CALL
+    /// at 0x00695C6E): a creature whose corpse fade ended at 0 is drawn whole again.
+    #[test]
+    fn set_visibility_immediate_0x00695c20_a_show_stores_the_whole_alpha() {
+        let (mut w, _) = fading_world();
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.decay.fade = Some(0.0);
+        set_visibility_immediate(&mut w, c, true);
+        assert_eq!(crate::corpse_fade(&w, c), None, "drawn whole");
         assert_eq!(scene_alpha(&w, c), 1.0);
     }
 
