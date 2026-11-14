@@ -520,6 +520,40 @@ mod tests {
         assert_eq!(g.kind(10, 11), 3);
     }
 
+    /// `AddRingCounter` (0x00A491A0): each step adds one to the ring counter while it is under 3 (`CMP EAX,3; JGE` at
+    /// 0x00A491D3), and a step at 3 leaves it 3.
+    #[test]
+    fn add_ring_counter_0x00a491a0_steps_by_one_and_stays_at_3() {
+        let mut g = open(20);
+        let soft = CreatureStamp {
+            soft: true,
+            ..at(5.25, 5.25, 0.0)
+        };
+        for (id, counter) in [(1, 1), (2, 2), (3, RING_MAX), (4, RING_MAX)] {
+            g.place_creature(id, soft);
+            assert_eq!(g.ring_of(10, 11), counter, "stamp {id}");
+        }
+    }
+
+    /// `AddRingCounter` (0x00A491A0): the step keeps the byte's low six bits, the kind and the placeable counter (bits 4 and 5)
+    /// alike (`AND DL,0x3f; OR` at 0x00A491E1).
+    #[test]
+    fn add_ring_counter_0x00a491a0_keeps_the_low_six_bits() {
+        let mut g = open(20);
+        let i = cell(20, 10, 11);
+        let low = (2 << 4) | 3;
+        g.bytes[i] = low;
+        let soft = CreatureStamp {
+            soft: true,
+            ..at(5.25, 5.25, 0.0)
+        };
+        for id in 1..=4 {
+            g.place_creature(id, soft);
+            assert_eq!(g.bytes[i] & 0x3F, low, "stamp {id}");
+        }
+        assert_eq!(g.bytes[i] >> RING_SHIFT, RING_MAX);
+    }
+
     /// `StampCreature` (0x00A469C0) lifting: a recorded hard core cell goes to kind 1 only while it is still 5 or 6
     /// (0x00A46C74), and a ring cell's counter steps down with a floor at 0 (`RemoveRingCounter` 0x00A491F0).
     #[test]
