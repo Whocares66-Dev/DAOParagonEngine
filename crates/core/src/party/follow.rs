@@ -905,6 +905,97 @@ mod tests {
         (a - b).to_array().iter().all(|d| d.abs() < 1e-4)
     }
 
+    /// `CCParty::GetFollowerWouldBeLocation` (0x00632640): the leader asked about itself answers false (0x00632652 `CMP EDI,
+    /// EBX` / `JZ 0x006326AA`).
+    #[test]
+    fn get_follower_would_be_location_0x00632640_the_leader_itself_answers_none() {
+        let (mut w, _) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
+        assert_eq!(get_follower_would_be_location(&w, hero, hero, None), None);
+    }
+
+    /// 0x00632640: the slot is GetFollowerSlot's (0x00631D90): an active member's index less one, the head member taking the
+    /// leader's; the place is that walking slot about the leader.
+    #[test]
+    fn get_follower_would_be_location_0x00632640_takes_the_follower_slot_about_the_leader() {
+        let (w, f) = party(2, Vec3::ZERO);
+        let hero = w.hero();
+        // The hero heads the party: f[0] slot 0, f[1] slot 1.
+        assert_eq!(
+            get_follower_would_be_location(&w, f[0], hero, None),
+            would_be(&w, hero, 0, false, None)
+        );
+        assert_eq!(
+            get_follower_would_be_location(&w, f[1], hero, None),
+            would_be(&w, hero, 1, false, None)
+        );
+        let spot = get_follower_would_be_location(&w, f[0], hero, None).unwrap();
+        assert!(near(spot, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{spot:?}");
+        // The head member (the hero) about f[1], index 2 in the party: it takes f[1]'s slot, 2 - 1.
+        assert_eq!(
+            get_follower_would_be_location(&w, hero, f[1], None),
+            would_be(&w, f[1], 1, false, None)
+        );
+    }
+
+    /// 0x00632640 passes arrival 0 (`PUSH 0x0` at 0x00632681): the walking formation (0x00C0D240), not the arrival one.
+    #[test]
+    fn get_follower_would_be_location_0x00632640_uses_the_walking_formation() {
+        let slot = (0..SLOTS)
+            .find(|&s| WALKING[s] != ARRIVAL[s])
+            .expect("the two tables differ");
+        let (w, f) = party(slot + 1, Vec3::ZERO);
+        let hero = w.hero();
+        let spot = get_follower_would_be_location(&w, f[slot], hero, None).unwrap();
+        assert!(near(spot, would_be(&w, hero, slot, false, None).unwrap()), "{spot:?}");
+        assert!(!near(spot, would_be(&w, hero, slot, true, None).unwrap()), "{spot:?}");
+    }
+
+    /// 0x00632640 on a non-party follower: GetFollowerSlot gives it the slots after the active party's (count - 1 + j).
+    #[test]
+    fn get_follower_would_be_location_0x00632640_a_non_party_follower_follows_the_party() {
+        let (mut w, _) = party(2, Vec3::ZERO);
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
+        assert!(crate::party::add_non_party_follower(&mut w, dog));
+        // The party is the hero and two: the dog's slot is 3 - 1 + 0.
+        assert_eq!(
+            get_follower_would_be_location(&w, dog, hero, None),
+            would_be(&w, hero, 2, false, None)
+        );
+    }
+
+    /// 0x00632640 on a creature in neither list: slot -1, past the table by WouldBeLocation's unsigned compare (0x00760819),
+    /// the out-of-table place near the leader (here the leader's own), and still an answer.
+    #[test]
+    fn get_follower_would_be_location_0x00632640_a_stranger_is_placed_at_the_leader() {
+        let (mut w, _) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 0.0);
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        assert_eq!(
+            get_follower_would_be_location(&w, stranger, hero, None),
+            Some(Vec3::new(2.0, 5.0, 0.0))
+        );
+    }
+
+    /// 0x00632640 answers the place WouldBeLocation gives after SlotLocation's free-ground cleanup (true, `MOV AL,0x1` at
+    /// 0x0063269F).
+    #[test]
+    fn get_follower_would_be_location_0x00632640_answers_the_free_ground_spot() {
+        let (w, f) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        let free = Vec3::new(7.0, -2.0, 0.0);
+        let ground = |_: Vec3, _: Vec3| Some(free);
+        assert_eq!(
+            get_follower_would_be_location(&w, f[0], hero, Some(&ground)),
+            Some(free)
+        );
+    }
+
     /// The creature's party byte (+0xC95, `InPartyByte` 0x0069F140) set, as its update sets it for a party member.
     fn party_byte(w: &mut World, o: u32) {
         w.get_mut(o).unwrap().creature.timers.party_byte = true;
