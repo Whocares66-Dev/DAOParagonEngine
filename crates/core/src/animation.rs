@@ -344,34 +344,87 @@ mod tests {
         assert_eq!(animation_step_length(&step_rows(&missing), 10), 1000 + 300);
     }
 
-    /// `SkipToStateLoop` (0x00696060): a one-shot of the effect's state is skipped to its state's loop, a loop or another
-    /// state's row is left as it is, and a chain that never loops ends after five steps.
-    #[test]
-    fn an_effect_row_skips_to_its_states_loop() {
-        let state = |r: i32| match r {
-            10..=12 => 4,
+    /// The rows of the state-loop tests: 10 to 13 are of state 4, 20 of state 5, 30 and 31 of none (0), -1 of a row with no
+    /// State; 12 loops, and each row's TransitionTo is the next row.
+    fn skip_state(r: i32) -> i32 {
+        match r {
+            10..=13 => 4,
             20 => 5,
+            40..=41 => -1,
             _ => 0,
-        };
-        let loops = |r: i32| r == 12;
-        let transition = |r: i32| if r < 100 { r + 1 } else { r };
+        }
+    }
+    fn skip_loops(r: i32) -> bool {
+        r == 12 || r == 42
+    }
+    fn skip_next(r: i32) -> i32 {
+        r + 1
+    }
+    fn skip_rows() -> StateRows<'static> {
+        StateRows {
+            state: &skip_state,
+            loops: &skip_loops,
+            transition_to: &skip_next,
+        }
+    }
+
+    /// 0x00696080: an effect row of another state than the current row's is returned as it is.
+    #[test]
+    fn skip_to_state_loop_0x00696060_another_state_is_left() {
+        assert_eq!(skip_to_state_loop(&skip_rows(), 10, 20), 20);
+        assert_eq!(skip_to_state_loop(&skip_rows(), 20, 10), 10);
+        assert_eq!(skip_to_state_loop(&skip_rows(), 30, 10), 10);
+    }
+
+    /// 0x00696084: two rows of state 0 are not skipped; a shared state of -1 is non-zero and is.
+    #[test]
+    fn skip_to_state_loop_0x00696060_state_zero_is_left_and_minus_one_skips() {
+        assert_eq!(skip_to_state_loop(&skip_rows(), 30, 31), 31);
+        assert_eq!(skip_to_state_loop(&skip_rows(), 41, 40), 42);
+    }
+
+    /// 0x00696089 to 0x00696090: an effect row that loops is returned as it is, whatever its TransitionTo.
+    #[test]
+    fn skip_to_state_loop_0x00696060_a_looping_row_is_left() {
+        assert_eq!(skip_to_state_loop(&skip_rows(), 10, 12), 12);
+    }
+
+    /// 0x00696094 to 0x006960A9: a one-shot of the current row's state goes on to the first looping row along TransitionTo,
+    /// whichever row of the state is current.
+    #[test]
+    fn skip_to_state_loop_0x00696060_a_one_shot_goes_on_to_its_loop() {
+        assert_eq!(skip_to_state_loop(&skip_rows(), 10, 10), 12);
+        assert_eq!(skip_to_state_loop(&skip_rows(), 13, 11), 12);
+    }
+
+    /// 0x006960AB to 0x006960B1: a chain that never loops ends at the row reached by the fifth step.
+    #[test]
+    fn skip_to_state_loop_0x00696060_a_chain_with_no_loop_ends_after_five_steps() {
         let rows = StateRows {
-            state: &state,
-            loops: &loops,
-            transition_to: &transition,
+            state: &|_| 4,
+            loops: &|_| false,
+            transition_to: &skip_next,
         };
-        assert_eq!(
-            skip_to_state_loop(&rows, 10, 10),
-            12,
-            "the one-shot goes on to the loop"
-        );
-        assert_eq!(skip_to_state_loop(&rows, 10, 12), 12, "a loop stays");
-        assert_eq!(skip_to_state_loop(&rows, 10, 20), 20, "another state stays");
-        assert_eq!(skip_to_state_loop(&rows, 30, 31), 31, "no state, no skip");
-        // A chain with no loop ends at the fifth step.
-        let never = |_: i32| false;
-        let rows = StateRows { loops: &never, ..rows };
-        assert_eq!(skip_to_state_loop(&rows, 10, 10), 15);
+        assert_eq!(skip_to_state_loop(&rows, 100, 100), 105);
+        // A loop one step further is not reached; one at the fourth step is.
+        let rows = StateRows {
+            loops: &|r| r == 106 || r == 204,
+            ..rows
+        };
+        assert_eq!(skip_to_state_loop(&rows, 100, 100), 105);
+        assert_eq!(skip_to_state_loop(&rows, 200, 200), 204);
+    }
+
+    /// `ChooseAmbientIdle`'s walk (0x006A2750): a looping row is itself, else the first loop along TransitionTo, five steps
+    /// at most.
+    #[test]
+    fn first_looping_row_walks_at_most_five_steps() {
+        assert_eq!(first_looping_row(&skip_rows(), 12), 12);
+        assert_eq!(first_looping_row(&skip_rows(), 10), 12);
+        let rows = StateRows {
+            loops: &|_| false,
+            ..skip_rows()
+        };
         assert_eq!(first_looping_row(&rows, 10), 15);
     }
 
