@@ -508,10 +508,9 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
 
 /// Each creature's gait from its movement state (`CCCreature::UpdateMovementSoundState` 0x006AD8F0,
 /// [`paragon_core::movement_sound_gait`]: the walk/run parameter ramps over a second), and the vegetation's rustle as it goes
-/// through it (`CCCreature::PlayVegetationSound` 0x006A5510, called from `OnPositionChanged` 0x006B5EF0 and
-/// `UpdateSoundEmitters`, so for every creature at every update with no test of speed or distance to the listener):
-/// a one-shot where the creature is past its threshold from its last rustle (`paragon_core::Rustle`) and the ground's high
-/// nibble is above 0.
+/// through it (`CCCreature::UpdateVegetationSound` 0x006A5510, [`paragon_core::update_vegetation_sound`], called from
+/// `OnPositionChanged` 0x006B5EF0 and `UpdateSoundEmitters`, so for every creature at every update with no test of speed or
+/// distance to the listener): the one-shot it answers is played at the creature's place.
 fn gait_and_vegetation(
     time: Res<Time>,
     install: Res<Install>,
@@ -545,20 +544,15 @@ fn gait_and_vegetation(
         let v = voices.0.entry(entity).or_default();
         let veg = sound_tables::vegetation_of(surface_byte(grid.as_deref(), at)); // 0x006A5510
         let rustle = v.rustle.get_or_insert_with(paragon_core::Rustle::default);
-        if !rustle.due(at.core(), veg) {
-            continue;
-        }
         let Some(m) = materials(&data, &world.0, so.0) else {
             continue;
         };
-        if !movement_sound_allowed(&world.0, so.0, &m) {
-            continue;
-        }
-        // 0x006A5655: the place and the threshold are renewed whether or not the table has a sound for the row.
-        rustle.rustled(at.core(), world.0.random.crt_rand());
-        if let Some(path) = sound_tables::vegetation(&data, &m, veg) {
-            let controlled = so.0 == world.0.hero();
-            play_event(&mut mixer, &listener, &path, at, !controlled, &[], "vegetation");
+        let allowed = movement_sound_allowed(&world.0, so.0, &m);
+        let sound = |row| sound_tables::vegetation(&data, &m, row);
+        let random = &mut world.0.random;
+        if let Some(path) = paragon_core::update_vegetation_sound(rustle, at.core(), veg, random, allowed, sound) {
+            // 0x006A5644: played at the creature's place, whoever it is.
+            play_event(&mut mixer, &listener, &path, at, true, &[], "vegetation");
         }
     }
 }

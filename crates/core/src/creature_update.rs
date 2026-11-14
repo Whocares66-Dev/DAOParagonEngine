@@ -436,6 +436,29 @@ impl Rustle {
     }
 }
 
+/// `CCCreature::UpdateVegetationSound` (0x006A5510) for a creature at `position` (its own place: both callers pass none,
+/// 0x006A557D) over ground whose vegetation row is `row` (`GetVegetationSoundRow` 0x006A05A0, the high nibble of +0xB6C).
+/// It needs `Audio::ShouldPlayMovementSound` (0x006A554D, `allowed`), then the squared distance past the threshold and a
+/// row above 0 ([`Rustle::due`]). Then it looks the row up in
+/// sound_vegetation_type under the creature's sound size (`sound`, the table's slot 0x20 at 0x006A5629) and renews the place
+/// and the threshold whether or not a sound was found (0x006A5649, one `rand()` of `random`'s C runtime stream). The answer is
+/// the event to play at `position` (`ForScript_PlaySound(name, &position, 0, 0)` 0x006A5644), none for no sound.
+pub fn update_vegetation_sound(
+    rustle: &mut Rustle,
+    position: Vec3,
+    row: i32,
+    random: &mut crate::random::Randoms,
+    allowed: bool,
+    sound: impl FnOnce(i32) -> Option<String>,
+) -> Option<String> {
+    if !allowed || !rustle.due(position, row) {
+        return None;
+    }
+    let path = sound(row);
+    rustle.rustled(position, random.crt_rand());
+    path
+}
+
 /// Whether a creature's footsteps, foley and vegetation sounds play (`Audio::ShouldPlayMovementSound` 0x007C4A80, called by
 /// `PlayMovementSoundInstance`-side callers 0x0069E818, 0x006A554D and 0x006AAADD): never refused for a creature whose
 /// `Sound_Monster_Size` (+0x934) is not Medium or Small (the hashes 0x0D0ED12A and 0xCE0A5368, DAOLib dev/AUDIO.md 8.3), nor for
@@ -816,6 +839,119 @@ mod tests {
         let own = w.update_ms(hero, FRAME);
         assert_ne!(own, FRAME);
         assert_eq!(roam_timers(&w, hero).0, own);
+    }
+
+    /// A rustle last at the origin with a threshold of 1.0, as a creature begins.
+    fn fresh_rustle() -> Rustle {
+        Rustle {
+            last: Vec3::ZERO,
+            threshold: 1.0,
+        }
+    }
+
+    /// The table's answer in these tests: row 2 has a sound, others none.
+    fn vegetation_sound(row: i32) -> Option<String> {
+        (row == 2).then(|| format!("veg/{row}"))
+    }
+
+    /// `UpdateVegetationSound` (0x006A5510): a refused movement sound (0x006A5557 `JZ`) ends the call with nothing renewed
+    /// and no `rand()` drawn.
+    #[test]
+    fn update_vegetation_sound_0x006a5510_a_refused_movement_sound_does_nothing() {
+        let mut r = fresh_rustle();
+        let mut random = crate::random::Randoms::default();
+        let before = random;
+        let at = Vec3::new(5.0, 0.0, 0.0);
+        assert_eq!(
+            update_vegetation_sound(&mut r, at, 2, &mut random, false, vegetation_sound),
+            None
+        );
+        assert_eq!(r, fresh_rustle());
+        assert_eq!(random, before);
+    }
+
+    /// The squared 3-D distance must be strictly above the threshold (0x006A55C9): equal, under or unordered ends the call;
+    /// a height alone counts.
+    #[test]
+    fn update_vegetation_sound_0x006a5510_needs_the_squared_3d_distance_past_the_threshold() {
+        let mut random = crate::random::Randoms::default();
+        let before = random;
+        for at in [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.5, 0.5, 0.0),
+            Vec3::new(f32::NAN, 0.0, 0.0),
+        ] {
+            let mut r = fresh_rustle();
+            assert_eq!(
+                update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound),
+                None
+            );
+            assert_eq!(r, fresh_rustle());
+        }
+        assert_eq!(random, before);
+        // 0.9 m along and 0.5 m up: 1.06 squared, past 1.0.
+        let mut r = fresh_rustle();
+        let at = Vec3::new(0.9, 0.0, 0.5);
+        assert_eq!(
+            update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound).as_deref(),
+            Some("veg/2")
+        );
+    }
+
+    /// A row of 0 or less (0x006A55DA `JLE`) ends the call with nothing renewed and no draw; the next step into vegetation
+    /// rustles.
+    #[test]
+    fn update_vegetation_sound_0x006a5510_a_row_of_0_or_less_renews_nothing() {
+        let mut r = fresh_rustle();
+        let mut random = crate::random::Randoms::default();
+        let before = random;
+        let at = Vec3::new(5.0, 0.0, 0.0);
+        for row in [0, -1] {
+            assert_eq!(
+                update_vegetation_sound(&mut r, at, row, &mut random, true, vegetation_sound),
+                None
+            );
+        }
+        assert_eq!(r, fresh_rustle());
+        assert_eq!(random, before);
+        assert_eq!(
+            update_vegetation_sound(&mut r, at, 2, &mut random, true, vegetation_sound).as_deref(),
+            Some("veg/2")
+        );
+    }
+
+    /// Past the gates the row is looked up (0x006A5629) and its event answered to be played at the creature (0x006A5644).
+    #[test]
+    fn update_vegetation_sound_0x006a5510_looks_the_row_up_and_answers_its_sound() {
+        let mut r = fresh_rustle();
+        let mut random = crate::random::Randoms::default();
+        let mut asked = None;
+        let path = update_vegetation_sound(&mut r, Vec3::new(5.0, 0.0, 0.0), 3, &mut random, true, |row| {
+            asked = Some(row);
+            Some("veg/three".to_owned())
+        });
+        assert_eq!(asked, Some(3));
+        assert_eq!(path.as_deref(), Some("veg/three"));
+    }
+
+    /// Past the gates the place and the threshold are renewed with one `rand()` (0x006A5655), `0.8 + 0.004 * (rand() % 100)`,
+    /// whether or not the table had a sound for the row.
+    #[test]
+    fn update_vegetation_sound_0x006a5510_renews_with_one_draw_sound_or_not() {
+        for row in [2, 3] {
+            let mut r = fresh_rustle();
+            let mut random = crate::random::Randoms::default();
+            let mut expected = random;
+            let draw = expected.crt_rand();
+            let at = Vec3::new(5.0, 0.0, 1.0);
+            let path = update_vegetation_sound(&mut r, at, row, &mut random, true, vegetation_sound);
+            assert_eq!(path.is_some(), row == 2);
+            assert_eq!(random, expected, "exactly one draw");
+            assert_eq!(r.last, at);
+            let threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;
+            assert_eq!(r.threshold, threshold);
+            assert!((0.8..1.2).contains(&r.threshold));
+        }
     }
 
     #[test]
