@@ -46,6 +46,40 @@ pub struct ChanterBoard {
     pub entries: Vec<ChanterEntry>,
 }
 
+impl ChanterBoard {
+    /// `ChanterBoard::AddEntry` (0x006F3370): the plot found by its resref exactly (`ForScript_GetPlotGUID` 0x0075CB30, at
+    /// 0x006F33DA) and its visible flag set (`PlotManager::GetPlotFlag` 0x0075EA60, no script call, owner -1, at 0x006F33F6),
+    /// else no entry. The entry: PlotName the plot's name (`GetPlotName` 0x0075ED50), JournalText the visible flag's
+    /// journal text (`GetFlagJournalText` 0x0075F520), PlotResRef the reference as given (0x006F34AB), Accepted as the
+    /// caller gives it (0x006F34C4) and the AcceptedFlag (+0xF8, 0x006F34CA), put at the end of the entries.
+    pub fn add_entry(
+        &mut self,
+        f: &mut Functions<'_>,
+        plot_ref: &str,
+        visible_flag: i32,
+        accepted_flag: i32,
+        accepted: bool,
+    ) {
+        let Some(guid) = f.for_script_get_plot_guid(plot_ref) else {
+            return;
+        };
+        if !f.plot_flag(&guid, visible_flag, OBJECT_INVALID, false) {
+            return;
+        }
+        let journal = f
+            .plot(&guid)
+            .and_then(|p| p.flag(visible_flag).map(|flag| flag.journal))
+            .unwrap_or(u32::MAX);
+        self.entries.push(ChanterEntry {
+            plot_name: f.text_of(f.plot_name(&guid)),
+            journal_text: f.text_of(journal),
+            plot_res_ref: plot_ref.to_owned(),
+            accepted,
+            accepted_flag,
+        });
+    }
+}
+
 impl Functions<'_> {
     pub(crate) fn text_of(&self, strref: u32) -> String {
         if strref == u32::MAX {
@@ -97,19 +131,8 @@ impl Functions<'_> {
             if self.world.journal.completed.iter().any(|e| e.resref == plot_ref) {
                 continue;
             }
-            let Some(plot) = self.plot(&plot_ref) else { continue };
-            if !self.plot_flag(&plot_ref, visible, OBJECT_INVALID, false) {
-                continue;
-            }
-            // `ChanterBoard::AddEntry` (0x006F3370): the entry of a plot whose visible flag is set, its name, the flag's journal text and
-            // the accepted state (from the journal's list).
-            board.entries.push(ChanterEntry {
-                plot_name: self.text_of(plot.name),
-                journal_text: self.text_of(plot.flag(visible).map_or(u32::MAX, |f| f.journal)),
-                accepted: named(&self.world.journal.active),
-                plot_res_ref: plot_ref,
-                accepted_flag,
-            });
+            let accepted = named(&self.world.journal.active);
+            board.add_entry(self, &plot_ref, visible, accepted_flag, accepted);
         }
         board
     }
@@ -423,6 +446,121 @@ mod tests {
         );
     }
 
+    /// `ChanterBoard::AddEntry` on an empty board; its PlotRefs and Accepted.
+    fn added(f: &mut Functions<'_>, rows: &[(&str, i32, i32, bool)]) -> ChanterBoard {
+        let mut board = ChanterBoard::default();
+        for &(plot, visible, accepted_flag, accepted) in rows {
+            board.add_entry(f, plot, visible, accepted_flag, accepted);
+        }
+        board
+    }
+
+    /// 0x006F33E1: a PlotRef `ForScript_GetPlotGUID` does not find (none such, or the resref in another case) adds nothing.
+    #[test]
+    fn add_entry_of_an_unresolved_plot_adds_nothing() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        let board = added(&mut f, &[("LOT100PT_BEARS", 3, 2, false), ("nowhere", 3, 2, false)]);
+        assert!(board.entries.is_empty());
+    }
+
+    /// 0x006F33FD: a plot whose visible flag is not set adds nothing.
+    #[test]
+    fn add_entry_of_a_plot_whose_visible_flag_is_clear_adds_nothing() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        // south_threat's flag 6 is clear; bears' flag 4 too (its 3 is set).
+        let board = added(
+            &mut f,
+            &[("wrd100pt_south_threat", 6, 0, false), ("lot100pt_bears", 4, 2, false)],
+        );
+        assert!(board.entries.is_empty());
+    }
+
+    /// 0x006F33EB/0x006F33ED: the visible flag is read with no script call: a stored flag's plot script is not asked, though
+    /// it has one and a creature is controlled.
+    #[test]
+    fn add_entry_reads_the_visible_flag_without_the_plot_script() {
+        let (mut w, _) = board_world();
+        let mut scripts = scripts();
+        let mut f = functions(&mut w);
+        f.scripts = Some(&mut scripts);
+        let board = added(&mut f, &[("lot100pt_bears", 3, 2, false)]);
+        assert_eq!(board.entries.len(), 1);
+        assert!(f.log.is_empty(), "{:?}", f.log);
+    }
+
+    /// PlotName is the plot's name (`GetPlotName`), JournalText the visible flag's journal text (`GetFlagJournalText`).
+    #[test]
+    fn add_entry_takes_the_plot_name_and_the_visible_flags_journal_text() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        let board = added(&mut f, &[("wrd100pt_far_afield", 6, 2, false)]);
+        let e = &board.entries[0];
+        assert_eq!(
+            (e.plot_name.as_str(), e.journal_text.as_str()),
+            ("text 500", "text 606")
+        );
+    }
+
+    /// 0x006F34AB..0x006F34CA: PlotResRef the reference as given (not the GUID), Accepted and AcceptedFlag the caller's.
+    #[test]
+    fn add_entry_keeps_the_reference_and_the_callers_accepted_values() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        let board = added(
+            &mut f,
+            &[("lot100pt_bears", 3, 7, true), ("wrd100pt_far_afield", 6, 9, false)],
+        );
+        assert_eq!(
+            board.entries,
+            [
+                ChanterEntry {
+                    plot_name: "text 500".into(),
+                    journal_text: "text 603".into(),
+                    plot_res_ref: "lot100pt_bears".into(),
+                    accepted: true,
+                    accepted_flag: 7,
+                },
+                ChanterEntry {
+                    plot_name: "text 500".into(),
+                    journal_text: "text 606".into(),
+                    plot_res_ref: "wrd100pt_far_afield".into(),
+                    accepted: false,
+                    accepted_flag: 9,
+                },
+            ]
+        );
+    }
+
+    /// 0x006F34E5: each entry is pushed at the end, in the order added, the same plot again included.
+    #[test]
+    fn add_entry_appends_in_the_order_added() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        let board = added(
+            &mut f,
+            &[
+                ("wrd100pt_far_afield", 6, 2, false),
+                ("lot100pt_bears", 3, 2, false),
+                ("wrd100pt_far_afield", 6, 2, true),
+            ],
+        );
+        let refs: Vec<_> = board
+            .entries
+            .iter()
+            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
+            .collect();
+        assert_eq!(
+            refs,
+            [
+                ("wrd100pt_far_afield", false),
+                ("lot100pt_bears", false),
+                ("wrd100pt_far_afield", true)
+            ]
+        );
+    }
+
     /// 0x006EB8B1: an index at or past the entry count answers false and touches nothing; no board answers false.
     #[test]
     fn accept_past_the_entries_is_refused_and_changes_nothing() {
@@ -591,7 +729,8 @@ mod tests {
             let row = ROWS.iter().find(|r| r.0.eq_ignore_ascii_case(plot))?;
             let (visible, accepted) = (row.2, row.3);
             Some(Arc::new(PlotData {
-                guid: row.0.into(),
+                // A GUID unlike the resref, so what is keyed by which shows.
+                guid: row.0.to_ascii_uppercase(),
                 resref: row.0.into(),
                 name: 500,
                 script: PLOT_SCRIPT.into(),
