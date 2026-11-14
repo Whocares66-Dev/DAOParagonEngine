@@ -1132,6 +1132,63 @@ mod tests {
         assert_eq!(slots.primary(), &vec![1]);
     }
 
+    /// `MovementPath::MovementPath` (0x00A62B20) ends in `Reset` (0x00A62890), which puts a new empty `Pathfinding::Path` at
+    /// +0x14: a new path has no waypoints.
+    #[test]
+    fn movement_path_0x00a62b20_a_new_path_has_no_waypoints() {
+        assert!(SlotPath::default().path.is_empty());
+    }
+
+    /// `NextWaypoint` (0x00A625E0) reads +0x88 of the new `Path` `Reset` made: 0.
+    #[test]
+    fn movement_path_0x00a62b20_a_new_paths_next_waypoint_is_zero() {
+        assert_eq!(SlotPath::default().next, 0);
+    }
+
+    /// `Reset` zeroes +0 (the in-the-way state) and +4 (its ms): nothing pending.
+    #[test]
+    fn movement_path_0x00a62b20_a_new_paths_in_the_way_state_is_clear() {
+        assert_eq!(SlotPath::default().blocked, Blocked::Clear);
+    }
+
+    /// `Reset` zeroes the +8 byte, the +0x94 count and the +0x9D found byte: no search under way, nothing found.
+    #[test]
+    fn movement_path_0x00a62b20_a_new_path_has_no_search() {
+        assert!(SlotPath::default().search.is_none());
+    }
+
+    /// `CreateAlternatePath` (0x00A63240) constructs its alternate (0x00A62B20) where there is none: an empty path, in use and
+    /// current, the primary's waypoints left; one already there keeps what it holds.
+    #[test]
+    fn create_alternate_path_constructs_an_empty_movement_path_0x00a62b20_where_there_is_none() {
+        let primary = SlotPath {
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            blocked: Blocked::Repath,
+            ..Default::default()
+        };
+        let mut slots = PathSlots::new(primary);
+        assert!(!slots.has_alternate_path());
+        slots.create_alternate_path();
+        assert!(slots.has_alternate_path());
+        let made = slots.current();
+        assert!(made.path.is_empty());
+        assert_eq!((made.next, made.blocked), (0, Blocked::Clear));
+        assert!(made.search.is_none());
+        made.path.push(Vec3::Y);
+        made.next = 2;
+        slots.select_primary_path();
+        assert_eq!(slots.primary().path, vec![Vec3::ZERO, Vec3::X]);
+        assert_eq!(slots.primary().next, 1);
+        slots.create_alternate_path();
+        assert_eq!(
+            slots.current().path,
+            vec![Vec3::Y],
+            "an alternate already there is not made again"
+        );
+        assert_eq!(slots.current().next, 2);
+    }
+
     /// The arrival radius is the band's most less its least, never below 0.
     #[test]
     fn the_radius_is_the_bands_width() {
