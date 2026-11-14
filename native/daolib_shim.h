@@ -400,7 +400,8 @@ extern "C"
     // The render state a pass draws under: DefaultState.sta's values with the named state file's over them
     // (core's sta::Effective, DAOLib #295). `device` and `device_set` take the 51 render states in the engine's order
     // (core's DeviceState), the values its own codes (DeviceValue); `sampler` and `sampler_set` the 16 stages' 12 sampler
-    // states each (stage * 12 + type; SamplerType, SamplerValue). Samplers named by a texture parameter are not given.
+    // states each (stage * 12 + type; SamplerType, SamplerValue). Samplers named by a texture parameter are not given
+    // here, as no shader is bound: dl_pass_parameter_sampler gives each texture's.
     // Returns 0 where the file or the defaults are not there.
     int dl_materials_state(const dl_materials *materials, const char *name, uint32_t *device, uint8_t *device_set,
                            uint32_t *sampler, uint8_t *sampler_set);
@@ -457,6 +458,12 @@ extern "C"
     // parameter holds"): the numbers separated by spaces, a texture's default name; "" for an internal parameter.
     const char *dl_pass_parameter_unset(const dl_pass *pass, uint32_t at);
     int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at);
+    // A texture parameter's sampler: the unit the pass's pixel shader binds it to (its Stage, else the register of its
+    // SamplerName in the shader's constant table: MaterialPass::ResolveParameters 0x00505150), returned, and that unit's
+    // 12 sampler states as the pass's state sets them (core's sta::Effective, the state's sampler entries by name placed
+    // at the shader's units) into `values` and `set` (by core's SamplerType; `set` 0 where nothing sets one). -1, with
+    // nothing written, for a parameter that is not a texture of the pass or that its shader does not sample.
+    int dl_pass_parameter_sampler(const dl_pass *pass, uint32_t at, uint32_t *values, uint8_t *set);
 
     // -- A level's layout (<level>.arl, core's level::LevelLayoutOf): its sun, sky, frame buffer
     // effects and atmosphere, fields as written.

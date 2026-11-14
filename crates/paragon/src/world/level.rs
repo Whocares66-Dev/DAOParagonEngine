@@ -13,6 +13,7 @@ use crate::creature::anim::{ClipKinds, Sampling};
 use crate::render::lamp_flicker::{LampFlicker, LampSlot};
 use crate::render::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, vector};
 use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
+use crate::render::state::Sampler;
 use crate::vector::{ToCore, ToGlam};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
@@ -278,11 +279,20 @@ struct MaterialObject {
     texture_requests: Vec<TextureRequest>,
     textures: HashMap<String, String>,
     parameters: HashMap<String, String>,
+    /// The sampler its pass gives each texture its pixel shader samples, by the parameter's name in lower case (the shim's
+    /// `TextureSampler`: the unit `MaterialPass::ResolveParameters` 0x00505150 binds it to, set by the pass's state).
+    samplers: HashMap<String, Sampler>,
 }
 
 impl MaterialObject {
     fn texture(&self, slot: &str) -> Option<&str> {
         self.textures.get(slot).map(String::as_str)
+    }
+
+    /// The sampler its pass draws the texture of a parameter (`slot`, in lower case) with: DefaultState.sta's stage
+    /// sampler for a texture its pixel shader does not sample, which Paragon's port of the family may still bind.
+    fn sampler(&self, slot: &str) -> Sampler {
+        self.samplers.get(slot).copied().unwrap_or(Sampler::LINEAR_WRAP)
     }
 
     /// Its texture request for `mml_tLightmap` (`LM.dds` in the shipped objects), if it has one.
@@ -478,7 +488,7 @@ struct Cache {
     gore_coordinates: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
     unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
-    images: HashMap<(String, bool, Addressing), Option<Handle<Image>>>,
+    images: HashMap<(String, bool, Sampler), Option<Handle<Image>>>,
     definitions: HashMap<String, usize>,
     /// How many material objects of the level each of the game's pixel shaders draws.
     pixel_shaders: HashMap<String, usize>,
@@ -937,49 +947,55 @@ impl Loader<'_> {
     /// TextureManager::Load (GOG 0x00845D80, ID 22934) answers a name it does not find (0x008461AE-0x008461FB: it
     /// loads again under "default_missing", the global 0x00C39DA0; DAOLib dev/GUI.md); a material object instance
     /// takes its textures through it (the call at 0x004F5D30). dirtrocks.mao names ter_dirtrock_*.dds, which no
-    /// source of the install has: the game draws them so, a flat grey.
+    /// source of the install has: the game draws them so, a flat grey. Read with DefaultState.sta's sampler, for a picture
+    /// no pass of the game's samples ([`Self::object_image`] takes a pass's).
     fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
-        self.image_addressed(name, srgb, Addressing::Wrap)
+        self.image_sampled(name, srgb, Sampler::LINEAR_WRAP)
     }
 
-    /// [`Self::image`] with the sampler's addressing its pass's state names (`SamplerName`'s ADDRESSU and ADDRESSV): the
-    /// Image holds the sampler in Bevy, so the addressing is part of the cache's key.
-    fn image_addressed(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
-        self.find_image(name, srgb, addressing)
+    /// The texture `name` a material object binds to its parameter `slot`, as stored, with the sampler its pass gives that
+    /// parameter ([`MaterialObject::sampler`]).
+    fn object_image(&mut self, object: &MaterialObject, slot: &str, name: &str) -> Option<Handle<Image>> {
+        self.image_sampled(name, false, object.sampler(slot))
     }
 
-    fn find_image(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
+    /// [`Self::image`] with a sampler: the Image holds the sampler in Bevy, so it is part of the cache's key.
+    fn image_sampled(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        self.find_image(name, srgb, sampler)
+    }
+
+    fn find_image(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
         let file = Self::dds(name);
-        if let Some(found) = self.cache.images.get(&(file.clone(), srgb, addressing)) {
+        if let Some(found) = self.cache.images.get(&(file.clone(), srgb, sampler)) {
             return found.clone();
         }
         if file != MISSING_TEXTURE && !self.install.has(&file) {
             self.cache
                 .missing
                 .push(format!("{file}: no resource {file} (default_missing.dds drawn)"));
-            let fallback = self.find_image(MISSING_TEXTURE, srgb, addressing);
-            self.cache.images.insert((file, srgb, addressing), fallback.clone());
+            let fallback = self.find_image(MISSING_TEXTURE, srgb, sampler);
+            self.cache.images.insert((file, srgb, sampler), fallback.clone());
             return fallback;
         }
-        self.find_image_or_none(&file, srgb, addressing)
+        self.find_image_or_none(&file, srgb, sampler)
     }
 
     /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
     /// whose absence it answers with its own default.
-    fn image_or_none(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
-        self.find_image_or_none(name, srgb, addressing)
+    fn image_or_none(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        self.find_image_or_none(name, srgb, sampler)
     }
 
-    fn find_image_or_none(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
-        let key = (Self::dds(name), srgb, addressing);
+    fn find_image_or_none(&mut self, name: &str, srgb: bool, sampler: Sampler) -> Option<Handle<Image>> {
+        let key = (Self::dds(name), srgb, sampler);
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
         // Read and decoded on the pool; a texture the install has no copy of is missing now, as it was.
         let image = if self.install.has(&key.0) {
-            let (file, srgb, addressing) = key.clone();
+            let (file, srgb, sampler) = key.clone();
             self.later(1, move |install| {
-                read_image_addressed(install, &file, srgb, addressing).map(|i| vec![i])
+                read_image_sampled(install, &file, srgb, sampler).map(|i| vec![i])
             })
             .pop()
         } else {
@@ -1079,14 +1095,23 @@ impl Loader<'_> {
                     .as_ref()
                     .map_or(String::new(), |p| p.vertex_shader.to_ascii_lowercase());
                 let state = pass.as_ref().map_or(String::new(), |p| p.state.to_ascii_lowercase());
-                let distortion_pass = pass.is_some()
-                    && self
-                        .definitions
-                        .pass_loaded(&mao.material(), &semantic, 1, loads)
-                        .is_ok_and(|p| {
-                            p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
-                                && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
-                        });
+                let second = if pass.is_some() {
+                    self.definitions.pass_loaded(&mao.material(), &semantic, 1, loads).ok()
+                } else {
+                    None
+                };
+                let distortion_pass = second.as_ref().is_some_and(|p| {
+                    p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
+                        && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
+                });
+                // Each texture's sampler in the pass that samples it: the first pass's, and for a distortion drawn over
+                // the surface, its own pass's for the textures the first does not sample (mml_tDistortion).
+                let mut samplers = texture_samplers(pass.as_ref());
+                if distortion_pass {
+                    for (name, sampler) in texture_samplers(second.as_ref()) {
+                        samplers.entry(name).or_insert(sampler);
+                    }
+                }
                 let parameters = crate::render::material::parameter_values(
                     pass.as_ref().map_or(&[], |p| &p.parameters),
                     &mao.parameters(),
@@ -1136,6 +1161,7 @@ impl Loader<'_> {
                         .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
                         .collect(),
                     parameters,
+                    samplers,
                 }))
             }
             Err(e) => {
@@ -1153,6 +1179,17 @@ impl Loader<'_> {
         };
         self.cache.objects.insert(key.to_owned(), object.clone());
         object
+    }
+
+    /// A texture `name` bound to a material object's (`material`, a .mao's name) parameter `slot`, under the sampler its
+    /// pass gives that parameter ([`Self::object_image`]); DefaultState.sta's where the object does not load.
+    fn material_texture(&mut self, material: &str, slot: &str, name: &str) -> Option<Handle<Image>> {
+        let lower = material.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        match self.object(&key) {
+            Some(object) => self.object_image(&object, slot, name),
+            None => self.image(name, false),
+        }
     }
 
     /// The states of a hair card's passes 2 to 4 (`MaterialObject::later_passes`); none for another material.
@@ -1446,7 +1483,7 @@ impl Loader<'_> {
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
             object
                 .texture(slot)
-                .and_then(|name| self.image(name, false))
+                .and_then(|name| self.object_image(object, slot, name))
                 .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
         let decal = texture("mml_tdiffuse", &defaults.missing);
@@ -1456,11 +1493,12 @@ impl Loader<'_> {
         // static.mat's default for smpReliefMap is Default_Gray50.
         let relief_map = texture("mml_treliefmap", &defaults.gray50);
         // A lightmap file in no archive binds default_missing (TextureManager::Load 0x00845D80 retries and caches it
-        // under the missing name); an empty one is a node with no lightmap, the material's default (black).
+        // under the missing name); an empty one is a node with no lightmap, the material's default (black). The atlas
+        // is the object's mml_tLightmap, under its pass's smpLightmap (CLAMP in DAMshOpqe1S.sta and its kin).
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image_addressed(&atlas, false, Addressing::Clamp)
+            self.object_image(object, "mml_tlightmap", &atlas)
         }
         .unwrap_or_else(|| self.defaults.black.clone());
 
@@ -1527,7 +1565,7 @@ impl Loader<'_> {
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
             object
                 .texture(slot)
-                .and_then(|name| self.image(name, false))
+                .and_then(|name| self.object_image(object, slot, name))
                 .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
         let decal = texture("mml_tdiffuse", &defaults.missing);
@@ -1547,7 +1585,7 @@ impl Loader<'_> {
         if (params.variant.x == f32::from(paragon_core::material_instance::CLOTH_VARIANT)
             || object.pixel_shader == "weapon1.psh")
             && let Some(name) = object.texture("mml_theraldrymap")
-            && let Some(map) = self.image(name, false)
+            && let Some(map) = self.object_image(object, "mml_theraldrymap", name)
         {
             noise = map;
         }
@@ -1629,7 +1667,7 @@ impl Loader<'_> {
                 .find(|(n, _)| n.eq_ignore_ascii_case(slot))
                 .map(|(_, t)| t.as_str())
                 .or_else(|| object.texture(slot))
-                .and_then(|name| self.image(name, false))
+                .and_then(|name| self.object_image(object, slot, name))
                 .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
         let decal = texture("mml_tdiffuse", &defaults.missing);
@@ -1674,7 +1712,8 @@ impl Loader<'_> {
     /// `smpGore`: gore_default.dds, the volume the blood is read from (`creature/gore.rs`), as stored; the white volume where
     /// the install has none.
     fn gore_map(&mut self) -> Handle<Image> {
-        self.image_or_none("gore_default", false, Addressing::Wrap)
+        // The volume holds its own sampler (`read_volume`: smpGore's states), whatever the key's.
+        self.image_or_none("gore_default", false, Sampler::LINEAR_WRAP)
             .unwrap_or_else(|| self.defaults.gore.clone())
     }
 
@@ -1865,7 +1904,7 @@ impl Loader<'_> {
             .find(|(n, _)| n.eq_ignore_ascii_case("mml_tnormalmap"))
             .map(|(_, t)| t.as_str())
             .or_else(|| object.texture("mml_tnormalmap"))
-            .and_then(|t| self.image(t, false))
+            .and_then(|t| self.object_image(&object, "mml_tnormalmap", t))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let mut params = self.character_params(&object, lighting);
         // Face.mat's skin is drawn by Face0.psh's lighting (variant 4), and a lower head's by Face2.psh's, which is
@@ -1912,7 +1951,7 @@ impl Loader<'_> {
                 ("mml_tbrowstubble", &mut maps.brow_stubble),
                 ("mml_tbrowstubblenormal", &mut maps.brow_stubble_normal),
             ] {
-                if let Some(image) = own(slot).and_then(|t| self.image(&t, false)) {
+                if let Some(image) = own(slot).and_then(|t| self.object_image(&object, slot, &t)) {
                     *map = image;
                 }
             }
@@ -1925,7 +1964,8 @@ impl Loader<'_> {
                 }
             }
             // Face0.psh's smpBeckmann in the noise slot, and the tint mask (its red sets the roughness).
-            if let Some(beckmann) = self.image(object.texture("mml_tbeckmann").unwrap_or("beckmann"), false) {
+            let beckmann = object.texture("mml_tbeckmann").unwrap_or("beckmann");
+            if let Some(beckmann) = self.object_image(&object, "mml_tbeckmann", beckmann) {
                 noise = beckmann;
             }
             if let Some(mask) = textures
@@ -1933,7 +1973,7 @@ impl Loader<'_> {
                 .find(|(n, _)| n.eq_ignore_ascii_case("mml_ttintmask"))
                 .map(|(_, t)| t.as_str())
                 .or_else(|| object.texture("mml_ttintmask"))
-                .and_then(|t| self.image(t, false))
+                .and_then(|t| self.object_image(&object, "mml_ttintmask", t))
             {
                 tint_mask = mask;
             }
@@ -1964,10 +2004,10 @@ impl Loader<'_> {
             // .mao lacks (`MaterialObject::ApplyParamDefaults` 0x005028C0: `HasTextureParameter` 0x00502955, then
             // `SetTextureParameterByName` 0x0050297C with the declared default's name; run by `ApplyMaterialDefaults` 0x00502BB0).
             decal = own("mml_tpackedtexture")
-                .and_then(|t| self.image(&t, false))
+                .and_then(|t| self.object_image(&object, "mml_tpackedtexture", &t))
                 .unwrap_or_else(|| self.defaults.missing.clone());
             noise = own("mml_ttintnoise")
-                .and_then(|t| self.image(&t, false))
+                .and_then(|t| self.object_image(&object, "mml_ttintnoise", &t))
                 .unwrap_or_else(|| self.defaults.missing.clone());
         }
         let gore = self.gore_map();
@@ -2014,25 +2054,25 @@ impl Loader<'_> {
             return found.clone();
         }
         let defaults = self.defaults;
-        // DATerrain.sta: the normal palette, the three masks and the lightmap are CLAMP (smpNormalMapPalette, smpMaskA,
-        // smpMaskA2, smpMaskV); smpPalette is not named there, and an unnamed sampler starts wrapped (0x0086F550).
-        let mut texture = |slot: &str, fallback: &Handle<Image>, addressing: Addressing| {
+        // Each under its pass's sampler (DATerrain.sta: the normal palette, the three masks and the lightmap CLAMP).
+        let mut texture = |slot: &str, fallback: &Handle<Image>| {
             object
                 .texture(slot)
-                .and_then(|name| self.image_addressed(name, false, addressing))
+                .and_then(|name| self.object_image(object, slot, name))
                 .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
         // Terrain.mat's smpPalette is Default_Missing; its three masks name no default (inferred: black).
-        let palette = texture("palette", &defaults.missing, Addressing::Wrap);
-        let normal_palette = texture("normal", &defaults.flat_normal, Addressing::Clamp);
-        let mask_v = texture("maskv", &defaults.black, Addressing::Clamp);
-        let mask_a = texture("maska", &defaults.black, Addressing::Clamp);
-        let mask_a2 = texture("maska2", &defaults.black, Addressing::Clamp);
-        // A lightmap file in no archive binds default_missing (TextureManager::Load 0x00845D80).
+        let palette = texture("palette", &defaults.missing);
+        let normal_palette = texture("normal", &defaults.flat_normal);
+        let mask_v = texture("maskv", &defaults.black);
+        let mask_a = texture("maska", &defaults.black);
+        let mask_a2 = texture("maska2", &defaults.black);
+        // A lightmap file in no archive binds default_missing (TextureManager::Load 0x00845D80); the atlas is the
+        // object's mml_tLightmap.
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image_addressed(&atlas, false, Addressing::Clamp)
+            self.object_image(object, "mml_tlightmap", &atlas)
         }
         // Terrain.mat's HighLod smpLightmap default is Default_White.
         .unwrap_or_else(|| self.defaults.white.clone());
@@ -2116,20 +2156,20 @@ impl Loader<'_> {
         let missing = self.defaults.missing.clone();
         // Vista.mat's sampler for it is smpLowLodDiffuse, the parameter mml_tDiffuse (Default_Missing), as its
         // mml_tLightmap's default is.
-        let diffuse = object
-            .texture("mml_tdiffuse")
-            .or_else(|| object.texture("lowlodmap"))
-            .and_then(|name| self.image(name, false))
+        let diffuse = ["mml_tdiffuse", "lowlodmap"]
+            .into_iter()
+            .find_map(|slot| Some((slot, object.texture(slot)?)))
+            .and_then(|(slot, name)| self.object_image(object, slot, name))
             .unwrap_or_else(|| missing.clone());
         // Vista3.vsh passes the UV unchanged to both maps and reads no mml_vLightmapOffsetAndScale: the lightmap is the
         // object's own whole texture (mml_tLightmap, `lm<level>_v_0`, as lgt603d_v_0.mao names it, read 2026-10-23);
-        // the part's atlas only where an object names none.
+        // the part's atlas only where an object names none. Either is the parameter mml_tLightmap, under its sampler.
         let lightmap = if let Some(name) = object.texture("mml_tlightmap") {
-            self.image(name, false)
+            self.object_image(object, "mml_tlightmap", name)
         } else if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, false, Addressing::Clamp)
+            self.image_or_none(&atlas, false, object.sampler("mml_tlightmap"))
         }
         .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
@@ -2189,11 +2229,11 @@ impl Loader<'_> {
         let missing = self.defaults.missing.clone();
         let normal = object
             .texture("mml_tdistortion")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mml_tdistortion", name))
             .unwrap_or(missing);
         let modifiers = object
             .texture("mml_tdistortionmodifiers")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mml_tdistortionmodifiers", name))
             .unwrap_or_else(|| self.defaults.white.clone());
         let handle = self.distortions.add(crate::render::material::DaoDistortion {
             params: crate::render::material::DaoDistortionParams {
@@ -2228,13 +2268,13 @@ impl Loader<'_> {
         if let Some(found) = self.cache.skies.get(key) {
             return found.clone();
         }
+        // Sky.sta: smpCelestialBody is TEXADD_BORDER, border colour 0 (transparent black), so nothing of the disc lies past
+        // its picture (main.rs asks the device for wgpu's border addressing).
         let disc = object
             .texture("celestialbody")
-            // Sky.sta: smpCelestialBody is TEXADD_BORDER, border colour 0 (transparent black); the shader leaves out what
-            // lies past the picture, and the edge is clamped here (Bevy's border needs a wgpu feature it does not ask for).
-            .and_then(|name| self.image_addressed(name, false, Addressing::Clamp))
+            .and_then(|name| self.object_image(object, "celestialbody", name))
             // Sky.mat's CelestialBody default is DefaultMoon (defaultmoon.dds, textures.erf).
-            .or_else(|| self.image_addressed("defaultmoon", false, Addressing::Clamp))
+            .or_else(|| self.object_image(object, "celestialbody", "defaultmoon"))
             .unwrap_or_else(|| self.defaults.black.clone());
         let params = self.look.sky.unwrap_or_default();
         let handle = self.skies.add(crate::render::material::DaoSky {
@@ -2255,7 +2295,7 @@ impl Loader<'_> {
         let texture = |slot: &str, this: &mut Self| {
             object
                 .texture(slot)
-                .and_then(|name| this.image(name, false))
+                .and_then(|name| this.object_image(object, slot, name))
                 .unwrap_or_else(|| this.defaults.black.clone())
         };
         let texture_a = texture("skytexturea", self);
@@ -2355,7 +2395,7 @@ impl Loader<'_> {
         }
         let normal_map = object
             .texture("mat_tnormalmap")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mat_tnormalmap", name))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let reflection = self.probe_cube(lighting);
         let order = self.order(object);
@@ -2422,16 +2462,16 @@ impl Loader<'_> {
         }
         let normal_map = object
             .texture("mat_tnormalmap")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mat_tnormalmap", name))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let decal = object
             .texture("mml_tdecal")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mml_tdecal", name))
             .unwrap_or_else(|| self.defaults.missing.clone());
         // Water.mat's mml_tWaterMask default is Default_White.
         let water_mask = object
             .texture("mml_twatermask")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mml_twatermask", name))
             .unwrap_or_else(|| self.defaults.white.clone());
         let reflection = self.probe_cube(lighting);
         let order = self.order(object);
@@ -2474,11 +2514,11 @@ impl Loader<'_> {
         };
         let decal = object
             .texture("mml_tdiffuse")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mml_tdiffuse", name))
             .unwrap_or_else(|| self.defaults.missing.clone());
         let noise = object
             .texture("mml_tnoise")
-            .and_then(|name| self.image(name, false))
+            .and_then(|name| self.object_image(object, "mml_tnoise", name))
             .unwrap_or_else(|| self.defaults.missing.clone());
         let handle = self.lavas.add(crate::render::material::DaoLava {
             params,
@@ -2556,8 +2596,11 @@ impl Loader<'_> {
                 if object.is_cut_out() {
                     material.alpha_mode = AlphaMode::Mask(0.5);
                 }
-                if let Some(diffuse) = object.texture("mml_tdiffuse").or_else(|| object.texture("lowlodmap")) {
-                    material.base_color_texture = self.image(diffuse, false);
+                let diffuse = ["mml_tdiffuse", "lowlodmap"]
+                    .into_iter()
+                    .find_map(|slot| Some((slot, object.texture(slot)?)));
+                if let Some((slot, diffuse)) = diffuse {
+                    material.base_color_texture = self.object_image(object, slot, diffuse);
                 }
             }
             None => material.base_color = Color::srgb(1.0, 0.0, 1.0),
@@ -2583,41 +2626,30 @@ const ENV_MODEL_CUT_AWAY_NONE: u8 = 1;
 /// The EnvModelCutAwayOverride for which it calls it with true (0x0053A745): all of the model's meshes cut away.
 const ENV_MODEL_CUT_AWAY_ALL: u8 = 2;
 
-/// How a texture's sampler addresses outside 0 to 1: the unnamed sampler's wrap (0x0086F550), or the CLAMP the lightmaps and
-/// masks have in their pass states. It is part of the image's key (in Bevy the sampler belongs to the `Image`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum Addressing {
-    #[default]
-    Wrap,
-    Clamp,
+/// The sampler a pass gives each texture its pixel shader samples, by the parameter's name in lower case (the shim's
+/// `TextureSampler`); none for a pass that is not there.
+fn texture_samplers(pass: Option<&daolib_sys::Pass>) -> HashMap<String, Sampler> {
+    pass.into_iter()
+        .flat_map(|p| &p.parameters)
+        .filter_map(|p| Some((p.name.to_ascii_lowercase(), p.sampler?)))
+        .map(|(name, sampler)| (name, Sampler::of(&sampler.states)))
+        .collect()
 }
 
-/// The sampler of a picture: linear, mipmapped (every level state names LINEAR for min, mag and mip), addressed as asked. No
-/// anisotropy: the engine refuses SAMP_MAXANISOTROPY from a file (0x004F9EB8), the device starts every sampler at the
-/// driver's +0x10c (set to 1 by D3DGraphicsDriver's constructor, 0x0086BAD5; slot 94, 0x0086B510, sets it, and slot 95,
-/// 0x0086B520, gives it, as the reset at 0x0086FD5E reads it), and Direct3D 9 takes MAXANISOTROPY only under
-/// TEXFILT_ANISOTROPIC, which only the tool, GUI and debug states name (cookiestate, guimaterialstate, hnstate,
-/// normalmapstate, parallaxstate, simplematerialstate, tsmshadowstate, normalmapshadowstate), none a level's or a figure's.
-fn picture_sampler(addressing: Addressing) -> ImageSampler {
-    let mode = match addressing {
-        Addressing::Wrap => ImageAddressMode::Repeat,
-        Addressing::Clamp => ImageAddressMode::ClampToEdge,
-    };
-    ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: mode,
-        address_mode_v: mode,
-        ..ImageSamplerDescriptor::linear()
-    })
+/// The sampler of a picture as Bevy's `Image` holds it (render/state.rs's [`Sampler`]: in Bevy the sampler belongs to
+/// the `Image`, so it is part of the loader's key for a picture).
+fn picture_sampler(sampler: Sampler) -> ImageSampler {
+    ImageSampler::Descriptor(sampler.descriptor())
 }
 
 /// A texture of the game's (`<name>.dds`), decoded as sRGB for Bevy's own materials, or as stored
-/// for the game's shaders, which work in gamma space; tiling.
+/// for the game's shaders, which work in gamma space; tiling, linear (DefaultState.sta's stages).
 pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
-    read_image_addressed(install, file, srgb, Addressing::Wrap)
+    read_image_sampled(install, file, srgb, Sampler::LINEAR_WRAP)
 }
 
-/// [`read_image`] with the addressing its sampler has.
-fn read_image_addressed(install: &Index, file: &str, srgb: bool, addressing: Addressing) -> Result<Image, String> {
+/// [`read_image`] with the sampler its pass gives it.
+fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler) -> Result<Image, String> {
     let _phase = daolib_sys::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
     if let Some(volume) = read_volume(&bytes) {
@@ -2639,7 +2671,7 @@ fn read_image_addressed(install: &Index, file: &str, srgb: bool, addressing: Add
             TextureFormat::Rgba8Unorm
         };
         let mut image = convert::with_mips(&picture, format, |_| {});
-        image.sampler = picture_sampler(addressing);
+        image.sampler = picture_sampler(sampler);
         return Ok(image);
     }
     Image::from_buffer(
@@ -2647,9 +2679,9 @@ fn read_image_addressed(install: &Index, file: &str, srgb: bool, addressing: Add
         ImageType::Extension("dds"),
         CompressedImageFormats::BC,
         srgb,
-        // The game's textures tile (a wall's coordinates run from -4.9 to 3.75), as an unnamed sampler wraps; Bevy's
-        // linear sampler clamps at the edge, which smears the last texel across.
-        picture_sampler(addressing),
+        // The pass's sampler: most of the game's textures tile (a wall's coordinates run from -4.9 to 3.75), as its
+        // states' samplers wrap; Bevy's linear sampler clamps at the edge, which smears the last texel across.
+        picture_sampler(sampler),
         RenderAssetUsages::RENDER_WORLD,
     )
     .map_err(|e| e.to_string())
@@ -3481,7 +3513,7 @@ pub fn spawn_level(
                     // Bevy's lightmap, for the stand-ins; the ported shader reads its own.
                     let _phase = daolib_sys::profile::phase("mesh node lightmap");
                     if let Some(part) = &part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Sampler::LINEAR_CLAMP)
                     {
                         let [u, v, su, sv] = part.offset_scale;
                         entity.insert(crate::render::render_path::PathLightmap(Lightmap {
@@ -3874,7 +3906,7 @@ pub(crate) fn spawn_stage_set(
                         }
                     }
                     if let Some(part) = &part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Sampler::LINEAR_CLAMP)
                     {
                         let [u, v, su, sv] = part.offset_scale;
                         entity.insert(crate::render::render_path::PathLightmap(Lightmap {
@@ -4266,7 +4298,9 @@ fn spawn_model_tree(
             }
             tinted.params.tint_mask = tint;
             // Read by Weapon1.psh alone (`character_material`); a heraldry row with no texture leaves the material's.
-            if let Some(map) = assembly.heraldry.as_deref().and_then(|name| loader.image(name, false)) {
+            if let Some(name) = assembly.heraldry.as_deref()
+                && let Some(map) = loader.material_texture(&mesh.material, "mml_theraldrymap", name)
+            {
                 tinted.noise = map;
             }
             materials.vanilla = Vanilla::Character(loader.characters.add(tinted));
@@ -8108,7 +8142,7 @@ mod volume_sampler_tests {
 
 #[cfg(test)]
 mod set_max_anisotropy_tests {
-    use super::{Addressing, picture_sampler};
+    use super::{Sampler, picture_sampler};
     use bevy::image::{ImageAddressMode, ImageSampler};
 
     /// D3DGraphicsDriver::SetMaxAnisotropy (slot 94, 0x0086B510) has no caller, so the driver's +0x10C stays at the 1 of
@@ -8117,17 +8151,62 @@ mod set_max_anisotropy_tests {
     /// +0x10C as it stands, unclamped, so the 1 is the one value every sampler carries.
     #[test]
     fn every_picture_sampler_keeps_the_constructors_anisotropy_of_one() {
-        for (addressing, mode) in [
-            (Addressing::Wrap, ImageAddressMode::Repeat),
-            (Addressing::Clamp, ImageAddressMode::ClampToEdge),
+        for (sampler, mode) in [
+            (Sampler::LINEAR_WRAP, ImageAddressMode::Repeat),
+            (Sampler::LINEAR_CLAMP, ImageAddressMode::ClampToEdge),
         ] {
-            let ImageSampler::Descriptor(sampler) = picture_sampler(addressing) else {
+            let ImageSampler::Descriptor(sampler) = picture_sampler(sampler) else {
                 panic!("a picture has its own sampler");
             };
             assert_eq!(sampler.anisotropy_clamp, 1);
             assert_eq!(sampler.address_mode_u, mode);
             assert_eq!(sampler.address_mode_v, mode);
         }
+    }
+}
+
+#[cfg(test)]
+mod texture_sampler_tests {
+    use super::{Sampler, texture_samplers};
+    use daolib_sys::{Pass, PassParameter, SAMPLER_STATE_COUNT, TextureSampler};
+
+    fn parameter(name: &str, sampler: Option<TextureSampler>) -> PassParameter {
+        PassParameter {
+            name: name.into(),
+            kind: "Texture".into(),
+            default: String::new(),
+            unset: String::new(),
+            internal: false,
+            sampler,
+        }
+    }
+
+    /// DAMshOpqe1S.sta's smpFresnelMask (point, no mip filter, CLAMP) on the texture its pixel shader binds to it: the
+    /// texture takes that sampler by its parameter's name, and a texture the shader does not sample (no unit) has none, so
+    /// the object gives it DefaultState.sta's.
+    #[test]
+    fn a_texture_takes_the_sampler_its_pass_gives_its_unit() {
+        // By sta::SamplerType (0 ADDRESSU, 1 ADDRESSV, 3 MAGFILTER, 4 MINFILTER, 5 MIPFILTER) the sta::SamplerValue codes
+        // (2 TEXADD_CLAMP, 6 TEXFILT_POINT, 5 TEXFILT_NONE) DAMshOpqe1S.sta gives smpFresnelMask.
+        let mut states = [None; SAMPLER_STATE_COUNT];
+        for (at, value) in [(0, 2), (1, 2), (3, 6), (4, 6), (5, 5)] {
+            states[at] = Some(value);
+        }
+        let pass = Pass {
+            vertex_shader: "Static1.vsh".into(),
+            pixel_shader: "Static1.psh".into(),
+            state: "DAMshOpqe1S.sta".into(),
+            render_class: "Opaque,Static1".into(),
+            parameters: vec![
+                parameter("mml_tFresnelMask", Some(TextureSampler { unit: 5, states })),
+                parameter("mml_tReliefMap", None),
+            ],
+        };
+        let samplers = texture_samplers(Some(&pass));
+        assert_eq!(samplers.get("mml_tfresnelmask"), Some(&Sampler::of(&states)));
+        assert_ne!(samplers["mml_tfresnelmask"], Sampler::LINEAR_WRAP);
+        assert!(!samplers.contains_key("mml_treliefmap"));
+        assert!(texture_samplers(None).is_empty());
     }
 }
 

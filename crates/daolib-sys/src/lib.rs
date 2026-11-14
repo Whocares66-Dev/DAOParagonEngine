@@ -671,6 +671,7 @@ pub mod ffi {
         pub fn dl_pass_parameter_default(pass: *const Pass, at: u32) -> *const c_char;
         pub fn dl_pass_parameter_unset(pass: *const Pass, at: u32) -> *const c_char;
         pub fn dl_pass_parameter_internal(pass: *const Pass, at: u32) -> i32;
+        pub fn dl_pass_parameter_sampler(pass: *const Pass, at: u32, values: *mut u32, set: *mut u8) -> i32;
 
         pub fn dl_level_parse(data: *const u8, len: usize) -> *mut Level;
         pub fn dl_level_room_count(level: *const Level) -> u32;
@@ -2895,6 +2896,19 @@ pub struct PassParameter {
     pub unset: String,
     /// Filled by the engine (a matrix, a shadow map), not by the material.
     pub internal: bool,
+    /// For a texture its pass's pixel shader samples, its sampler there; `None` for any other parameter.
+    pub sampler: Option<TextureSampler>,
+}
+
+/// A texture's sampler in a pass: the unit its pixel shader binds it to (its Stage, else the register its SamplerName
+/// has in the shader: `MaterialPass::ResolveParameters` 0x00505150) and that unit's sampler states as the pass's state
+/// sets them (core's `sta::Effective`, the state's entries by sampler name placed at the shader's units).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureSampler {
+    pub unit: u8,
+    /// By `sta::SamplerType` (0 AddressU, 1 AddressV, 2 AddressW, 3 MagFilter, 4 MinFilter, 5 MipFilter, 11
+    /// BorderColor), each in the engine's code (`sta::SamplerValue`); `None` where nothing sets it.
+    pub states: [Option<u32>; SAMPLER_STATE_COUNT],
 }
 
 /// The pass a material object draws with: its shaders, render state and parameters.
@@ -3029,6 +3043,7 @@ impl Materials {
                 default: text(unsafe { ffi::dl_pass_parameter_default(raw, i) }),
                 unset: text(unsafe { ffi::dl_pass_parameter_unset(raw, i) }),
                 internal: unsafe { ffi::dl_pass_parameter_internal(raw, i) } != 0,
+                sampler: pass_parameter_sampler(raw, i),
             })
             .collect();
         let pass = Pass {
@@ -3041,6 +3056,17 @@ impl Materials {
         unsafe { ffi::dl_pass_free(raw) };
         Ok(pass)
     }
+}
+
+/// The sampler of a pass's parameter `at` as the shim gives it (`dl_pass_parameter_sampler`); `None` for one that is not a
+/// texture its pixel shader samples.
+fn pass_parameter_sampler(raw: *const ffi::Pass, at: u32) -> Option<TextureSampler> {
+    let (mut values, mut set) = ([0u32; SAMPLER_STATE_COUNT], [0u8; SAMPLER_STATE_COUNT]);
+    let unit = unsafe { ffi::dl_pass_parameter_sampler(raw, at, values.as_mut_ptr(), set.as_mut_ptr()) };
+    u8::try_from(unit).ok().map(|unit| TextureSampler {
+        unit,
+        states: std::array::from_fn(|t| (set[t] != 0).then_some(values[t])),
+    })
 }
 
 /// A resource lookup as the shim's callback takes it: the function and its user pointer, which live for `body`.

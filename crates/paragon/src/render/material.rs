@@ -1941,6 +1941,7 @@ mod parameter_tests {
             default: String::new(),
             unset: unset.into(),
             internal: false,
+            sampler: None,
         }
     }
 

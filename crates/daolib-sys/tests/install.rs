@@ -1429,6 +1429,31 @@ fn a_pass_states_values_are_its_file_over_the_defaults() {
     assert!(materials.state("NoSuchState.sta").is_none());
 }
 
+/// Each texture's sampler in its pass (MaterialPass::ResolveParameters 0x00505150, MaterialState::ApplyState 0x004FBFF0):
+/// Static.mat's normal map at its written Stage 2, its lightmap at the register Static1.psh gives smpLightmap, which the
+/// pass's state clamps by that name; Sky.mat's CelestialBody bordered by Sky.sta's smpCelestialBody in transparent black.
+/// A parameter that is not a texture has no sampler.
+#[test]
+fn a_texture_takes_its_passs_sampler_at_the_unit_its_shader_binds() {
+    let Some(game) = game() else { return };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    // sta::SamplerType: 0 AddressU, 1 AddressV, 11 BorderColor; sta::SamplerValue: 2 TEXADD_CLAMP, 3 TEXADD_BORDER.
+    let sampler = |pass: &daolib_sys::Pass, name: &str| {
+        let found = pass.parameters.iter().find(|p| p.name.eq_ignore_ascii_case(name));
+        found.unwrap_or_else(|| panic!("{name} in {pass:?}")).sampler
+    };
+    let statics = materials.pass("Static.mat", "").expect("Static.mat's default pass");
+    println!("{} {}", statics.pixel_shader, statics.state);
+    assert_eq!(sampler(&statics, "mml_tNormalMap").expect("sampled").unit, 2);
+    let lightmap = sampler(&statics, "mml_tLightmap").expect("the lightmap is sampled");
+    assert_eq!((lightmap.states[0], lightmap.states[1]), (Some(2), Some(2)));
+    assert_eq!(sampler(&statics, "mml_vTintColor"), None);
+    let sky = materials.pass("Sky.mat", "").expect("Sky.mat's pass");
+    let disc = sampler(&sky, "CelestialBody").expect("the disc is sampled");
+    assert_eq!((disc.states[0], disc.states[1]), (Some(3), Some(3)));
+    assert_eq!(disc.states[11], Some(0));
+}
+
 /// ApplyMaterialDefaults fills a name from every pass of every semantic: HairAlpha.mat's first pass has no
 /// mml_vHairParameters, a later one does, and an object leaving it out holds that value.
 #[test]

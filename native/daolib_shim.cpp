@@ -20,6 +20,7 @@
 #include "dao/core/Campaign.h"
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
+#include "dao/core/Ctab.h"
 #include "dao/core/FrameEffect.h"
 #include "dao/core/Gad.h"
 #include "dao/core/Collision.h"
@@ -414,11 +415,15 @@ struct dl_materials
     core::sub::Program program;
     // states.erf, which holds the render states a pass names (<name>.sta.xml).
     std::optional<core::erf::Archive> states;
-    // The definitions and states read so far, by lower-case name (the nullopt for a name that was not there or not
-    // parsed), kept so an object's pass, group and state share one read. std::map nodes do not move.
+    // shaders.erf, which holds the compiled shaders a pass names (<name>.fxo): their constant tables say which sampler
+    // register each texture is bound to.
+    std::optional<core::erf::Archive> shaders;
+    // The definitions, states and shader tables read so far, by lower-case name (the nullopt for a name that was not
+    // there or not parsed), kept so an object's pass, group and state share one read. std::map nodes do not move.
     mutable std::mutex lock;
     mutable std::map<std::string, std::optional<core::mat::Definition>> definitions;
     mutable std::map<std::string, std::optional<core::sta::State>> stateFiles;
+    mutable std::map<std::string, std::optional<core::ctab::Table>> shaderTables;
 };
 
 struct dl_pass
@@ -430,6 +435,12 @@ struct dl_pass
         // numbers separated by spaces; a texture's default name; empty where nothing is set.
         std::string unset;
         bool internal = false;
+        // A texture's sampler unit in the pass's pixel shader (-1 where the shader samples no such texture), and the
+        // sampler states the pass draws it under there (core's sta::Effective over that unit; `samplerSet` 0 where
+        // nothing sets a type).
+        int unit = -1;
+        std::array<uint32_t, core::sta::kSamplerTypes> sampler{};
+        std::array<uint8_t, core::sta::kSamplerTypes> samplerSet{};
     };
     std::string vertexShader, pixelShader, state, renderClass;
     std::vector<Param> parameters;
@@ -2199,6 +2210,9 @@ extern "C"
             if (auto states = core::erf::Archive::Open(PathOf(game) / "packages" / "core" / "data" / "states.erf");
                 states && states->Readable())
                 made->states = std::move(*states);
+            if (auto shaders = core::erf::Archive::Open(PathOf(game) / "packages" / "core" / "data" / "shaders.erf");
+                shaders && shaders->Readable())
+                made->shaders = std::move(*shaders);
             made->program = core::sub::ReadOrFallback(text ? std::optional<std::string_view>(*text) : std::nullopt).program;
             return made;
         });
@@ -2246,6 +2260,42 @@ extern "C"
             found = materials->stateFiles.emplace(key, std::move(read)).first;
         }
         return found->second ? &*found->second : nullptr;
+    };
+
+    // The constant table of a shader a pass names ("Static1.psh"), read from its compiled file in shaders.erf by the name
+    // the loader gives it (the name and ".fxo", as LoadsOf below); nullptr where there is none or it has no table.
+    static const auto ShaderTable = [](const dl_materials *materials, const std::string &shader) -> const core::ctab::Table *
+    {
+        if (!materials->shaders || shader.empty())
+            return nullptr;
+        std::string file = shader + ".fxo";
+        if (file.size() > 0x20 || !core::sta::ValidResourceName(file))
+            return nullptr;
+        std::ranges::transform(file, file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::lock_guard guard(materials->lock);
+        auto found = materials->shaderTables.find(file);
+        if (found == materials->shaderTables.end())
+        {
+            std::optional<core::ctab::Table> read;
+            if (const auto bytes = materials->shaders->Read(std::wstring(file.begin(), file.end())))
+                read = core::ctab::Read(std::span<const std::byte>(*bytes));
+            found = materials->shaderTables.emplace(file, std::move(read)).first;
+        }
+        return found->second ? &*found->second : nullptr;
+    };
+
+    // The sampler register a shader binds a texture to by its sampler's name ("smpDecal"), matched with case as the
+    // shader's constant table is searched (core's sta::TextureUnits); nothing where the shader has no such sampler.
+    static const auto SamplerUnits = [](const core::ctab::Table *table) -> core::sta::TextureUnits
+    {
+        return [table](std::string_view name) -> std::optional<int> {
+            if (!table)
+                return std::nullopt;
+            for (const auto &constant : table->constants)
+                if (constant.set == core::ctab::RegisterSet::Sampler && constant.name == name)
+                    return static_cast<int>(constant.index);
+            return std::nullopt;
+        };
     };
 
     int dl_materials_has_definition(const dl_materials *materials, const char *definition)
@@ -2541,6 +2591,34 @@ extern "C"
             // (core's Defaults is that walk: one parameter of each kind and name, the last semantic's last pass's first.)
             for (const auto *p : core::mat::Defaults(*def, materials->detail, true, loads))
                 out->parameters.push_back({p->name, typeOf(*p), p->defaultValue.value_or(""), UnsetValue(*p), false});
+            // Each texture's sampler. MaterialPass::ResolveParameters (0x00505150) binds a texture parameter of the pass to
+            // a unit of its pixel shader: its Stage where one is written, else the register the shader gives its
+            // SamplerName (0x005056A5), and drops it where the shader has none. The pass's state then sets that unit's
+            // sampler: the defaults' stage entries with the pass's own over them, an entry naming a sampler placed at the
+            // unit the shader gives the name (MaterialState::ApplyState 0x004FBFF0, 0x004FC113-0x004FC19C).
+            const auto units = SamplerUnits(ShaderTable(materials, pass.pixelShader));
+            const auto *defaults = ReadState(materials, "DefaultState.sta");
+            const auto *state = ReadState(materials, pass.state);
+            const auto values = defaults && state ? std::optional(core::sta::Effective(*defaults, *state, units))
+                                                  : std::nullopt;
+            for (auto &param : out->parameters)
+            {
+                const auto *own = core::mat::Definition::ParameterIn(pass, param.name);
+                if (!own || own->KindOf() != core::mat::Kind::Texture)
+                    continue;
+                const auto unit = own->StageNumber() ? own->StageNumber() : units(own->sampler);
+                if (!unit || *unit < 0 || *unit >= static_cast<int>(core::sta::kSamplerStages))
+                    continue;
+                param.unit = *unit;
+                if (!values)
+                    continue;
+                const auto &stage = values->sampler[static_cast<std::size_t>(*unit)];
+                for (std::size_t type = 0; type < core::sta::kSamplerTypes; ++type)
+                {
+                    param.samplerSet[type] = stage[type].has_value() ? 1 : 0;
+                    param.sampler[type] = stage[type].value_or(0);
+                }
+            }
             return out.release();
         });
     }
@@ -2598,6 +2676,16 @@ extern "C"
     int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at)
     {
         return at < pass->parameters.size() && pass->parameters[at].internal ? 1 : 0;
+    }
+
+    int dl_pass_parameter_sampler(const dl_pass *pass, uint32_t at, uint32_t *values, uint8_t *set)
+    {
+        if (at >= pass->parameters.size() || pass->parameters[at].unit < 0)
+            return -1;
+        const auto &param = pass->parameters[at];
+        std::ranges::copy(param.sampler, values);
+        std::ranges::copy(param.samplerSet, set);
+        return param.unit;
     }
 
     // -- Level layouts

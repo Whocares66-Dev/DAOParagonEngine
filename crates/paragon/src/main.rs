@@ -353,6 +353,9 @@ fn main() -> AppExit {
                         bevy::render::settings::Backends::from_env()
                             .unwrap_or(bevy::render::settings::Backends::VULKAN),
                     ),
+                    // TEXADD_BORDER, which the game's states name (Sky.sta's smpCelestialBody, the shadow maps'): the
+                    // pictures' samplers take it from their pass (render/state.rs's Sampler).
+                    features: bevy::render::settings::WgpuFeatures::ADDRESS_MODE_CLAMP_TO_BORDER,
                     ..default()
                 }
                 .into(),
