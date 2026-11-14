@@ -3053,6 +3053,191 @@ mod tests {
         assert_eq!(at([row(1.0), none, row(2.0), row(2.0), row(2.0)], 0.3), 1);
     }
 
+    /// A sync row of Percentage 1 whose spot is `distance` along the target's orientation turned by `angle_targ`.
+    fn sync_row(distance: f32, angle_targ: f32) -> Option<SyncRow> {
+        Some(SyncRow {
+            percentage: 1.0,
+            distance,
+            angle_targ,
+        })
+    }
+
+    /// [`deathblow_position`] of an attacker at `attacker` of `radius`, the target at the origin looking along +y.
+    fn spot_of(attacker: Vec3, radius: f32, rows: [Option<SyncRow>; 5]) -> u8 {
+        deathblow_position(attacker, radius, Vec3::ZERO, Vec3::Y, rows)
+    }
+
+    /// `FindDeathblowSyncPlacement` 0x006A3780: the answer is the 1-based index of the table the chosen spot is from (tables
+    /// 118 to 122, `GetSyncPlacement(i + 0x75)` at 0x006A37D3).
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_answers_the_tables_one_based_index() {
+        let at = Vec3::new(0.0, 2.0, 0.0);
+        let far = sync_row(-2.0, 0.0);
+        assert_eq!(spot_of(at, 0.1, [far, far, sync_row(2.0, 0.0), None, None]), 3);
+        assert_eq!(spot_of(at, 0.1, [far, far, far, far, sync_row(2.0, 0.0)]), 5);
+        assert_eq!(spot_of(at, 0.1, [sync_row(2.0, 0.0), far, far, far, far]), 1);
+    }
+
+    /// `FindDeathblowSyncPlacement` 0x006A3780: a table whose row is missing or whose Percentage is 0 or less
+    /// (`GetSyncPlacement` false) ends the search at once (0x006A37E1) with the best so far, a later nearer spot unread.
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_a_row_without_percentage_ends_the_search() {
+        let at = Vec3::new(0.0, 2.0, 0.0);
+        let with = |percentage| {
+            Some(SyncRow {
+                percentage,
+                distance: 2.0,
+                angle_targ: 0.0,
+            })
+        };
+        let first = sync_row(1.5, 0.0);
+        for stop in [None, with(0.0), with(-1.0)] {
+            assert_eq!(
+                spot_of(at, 0.1, [first, stop, sync_row(2.0, 0.0), None, None]),
+                1,
+                "{stop:?}"
+            );
+            assert_eq!(
+                spot_of(at, 0.1, [stop, sync_row(2.0, 0.0), None, None, None]),
+                0,
+                "{stop:?}"
+            );
+        }
+    }
+
+    /// `FindDeathblowSyncPlacement` 0x006A3780: the spot is the target's position plus its orientation turned by
+    /// `FromYawPitchRoll(-AngleTarg, 0, 0)` times `Distance`: AngleTarg -90 puts a target looking along +y's spot along -x,
+    /// and the target's own position is added.
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_the_spot_is_from_the_target_along_its_turned_orientation() {
+        let rows = [sync_row(1.0, -90.0), None, None, None, None];
+        assert_eq!(spot_of(Vec3::new(-1.0, 0.0, 0.0), 0.1, rows), 1);
+        assert_eq!(spot_of(Vec3::new(1.0, 0.0, 0.0), 0.1, rows), 0);
+        let target = Vec3::new(10.0, 20.0, 0.0);
+        let straight = [sync_row(1.0, 0.0), None, None, None, None];
+        assert_eq!(
+            deathblow_position(Vec3::new(10.0, 21.0, 0.0), 0.1, target, Vec3::Y, straight),
+            1
+        );
+        assert_eq!(
+            deathblow_position(Vec3::new(0.0, 1.0, 0.0), 0.1, target, Vec3::Y, straight),
+            0
+        );
+    }
+
+    /// `FindDeathblowSyncPlacement` 0x006A3780: a spot counts only strictly within `s_deathblowSyncMaxDistance` (0x00C02208) of
+    /// the attacker, its squared distance over x, y and z (0x006A3865-0x006A38A4).
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_a_spot_counts_only_within_the_max_distance() {
+        let rows = [sync_row(0.0, 0.0), None, None, None, None];
+        let max = DEATHBLOW_SYNC_MAX_DISTANCE;
+        assert_eq!(spot_of(Vec3::new(0.0, max, 0.0), 0.1, rows), 0);
+        assert_eq!(spot_of(Vec3::new(0.0, max - 0.1, 0.0), 0.1, rows), 1);
+        // Height counts.
+        assert_eq!(spot_of(Vec3::new(0.0, 0.0, max), 0.1, rows), 0);
+        assert_eq!(spot_of(Vec3::new(0.0, 0.0, max - 0.1), 0.1, rows), 1);
+    }
+
+    /// `FindDeathblowSyncPlacement` 0x006A3780: of the spots that count the strictly nearest wins (0x006A38A6), so on a tie
+    /// the earlier table keeps it.
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_the_nearest_wins_and_a_tie_keeps_the_earlier() {
+        let at = Vec3::new(0.0, 2.0, 0.0);
+        // Spots 0.5 m short and 0.5 m past the attacker: a tie.
+        assert_eq!(
+            spot_of(at, 0.1, [sync_row(1.5, 0.0), sync_row(2.5, 0.0), None, None, None]),
+            1
+        );
+        // 0.5 m, then 0.25 m: the later and nearer.
+        assert_eq!(
+            spot_of(at, 0.1, [sync_row(1.5, 0.0), sync_row(1.75, 0.0), None, None, None]),
+            2
+        );
+        // 0.25 m, then 0.5 m: the earlier and nearer.
+        assert_eq!(
+            spot_of(at, 0.1, [sync_row(1.75, 0.0), sync_row(1.5, 0.0), None, None, None]),
+            1
+        );
+    }
+
+    /// `FindDeathblowSyncPlacement` 0x006A3780: a counting spot strictly within the attacker's personal space squared (slot
+    /// 0x9C, `PersonalSpace` 0x006A21A0, called twice and multiplied, 0x006A38C5-0x006A38F4) is taken at once, a later nearer
+    /// spot unread.
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_a_spot_within_personal_space_is_taken_at_once() {
+        let at = Vec3::new(0.0, 2.0, 0.0);
+        let rows = [sync_row(1.5, 0.0), sync_row(2.0, 0.0), None, None, None];
+        // 0.5 m out: inside a 0.6 personal space, taken.
+        assert_eq!(spot_of(at, 0.6, rows), 1);
+        // On a 0.5 personal space's edge: not within, the search goes on to the exact spot.
+        assert_eq!(spot_of(at, 0.5, rows), 2);
+    }
+
+    /// `FindDeathblowSyncPlacement` 0x006A3780: 0 when no spot counts (`local_7c` 0 at 0x006A379B, returned at 0x006A3909).
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_answers_zero_when_no_spot_counts() {
+        let at = Vec3::new(0.0, 2.0, 0.0);
+        assert_eq!(spot_of(at, 0.1, [None; 5]), 0);
+        let far = sync_row(-2.0, 0.0);
+        assert_eq!(spot_of(at, 0.1, [far; 5]), 0);
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10) asks `FindDeathblowSyncPlacement` 0x006A3780 for a large creature (ValidDeathBlows
+    /// 2): the rows read are the target's appearance row (+0x7B0 +0x58) of tables 118 to 122, and the radius is the attacker's
+    /// PerSpace (`PersonalSpace` 0x006A21A0), not the target's.
+    #[test]
+    fn find_deathblow_sync_placement_0x006a3780_reads_the_targets_row_and_the_attackers_personal_space() {
+        /// Fixture: the target's apr_base row, the one the sync tables hold.
+        const LARGE: i32 = 7;
+        /// Fixture: another large creature's row, with no sync rows.
+        const OTHER: i32 = 8;
+        /// Fixture: the attacker's apr_base row.
+        const ATTACKER_ROW: i32 = 2;
+        struct Large;
+        impl crate::world::game::Data for Large {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == TABLE_APPEARANCE && column == "ValidDeathBlows" && (row == LARGE || row == OTHER))
+                    .then_some(2)
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                if table == TABLE_APPEARANCE && column == "PerSpace" {
+                    // The attacker's and the target's 0.6, any other row 0.35.
+                    return Some(if row == ATTACKER_ROW || row == LARGE { 0.6 } else { 0.35 });
+                }
+                if row != LARGE || !(TABLE_SYNC_PLACEMENT..TABLE_SYNC_PLACEMENT + 5).contains(&table) {
+                    return None;
+                }
+                match column {
+                    "Percentage" => Some(1.0),
+                    "AngleTarg" => Some(0.0),
+                    // Table 118's spot 1.5 m out, 119's 2.0: the attacker 2 m out is 0.5 m from the first.
+                    "Distance" => Some(1.5 + 0.5 * (table - TABLE_SYNC_PLACEMENT) as f32),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let placement = |target_row: i32, attacker_row: i32| {
+            let mut w = World::default();
+            let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::new(0.0, 2.0, 0.0));
+            w.get_mut(a).unwrap().appearance = attacker_row;
+            let t = w.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
+            w.get_mut(t).unwrap().appearance = target_row;
+            w.get_mut(t).unwrap().set_facing(0.0);
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Large);
+            deathblow_choice(&f, a, t, 0, false, Some((1, 1)), None, None, &mut || 0).placement
+        };
+        // Within the attacker's 0.6: the first spot at once.
+        assert_eq!(placement(LARGE, ATTACKER_ROW), 1);
+        // An attacker of 0.35 (the target still 0.6): the search goes on to the exact second spot.
+        assert_eq!(placement(LARGE, ATTACKER_ROW + 1), 2);
+        // A target row with no sync rows: none, which the start makes the first.
+        assert_eq!(placement(OTHER, ATTACKER_ROW), 1);
+    }
+
     /// The two hands' results are animated as one (`Combat::MergeAttackResults` 0x0069F530): a critical is a hit, a lone
     /// backstab stays a backstab (its own row, 2006), a hit with a miss is a hit, and a mix the table has no row for is 0: no
     /// clip at all (`Swing` 0x007A8991 `JZ 0x007a8a7f`). Branches covered: 0x0069F555 (b 0), 0x0069F54C (a 0), 0x0069F563/
