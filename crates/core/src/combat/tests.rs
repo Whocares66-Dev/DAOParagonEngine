@@ -416,7 +416,7 @@ fn rank_needed(ability: i32) -> Option<i32> {
 }
 
 /// Fixture: an abi_base (table 1) read in the order given, for `AbilityChains::Build` (0x0062E050). Each row is (ID,
-/// AbilityType, UseType, GUIType, PrereqAbility); a `None` cell is one that does not read. guitypes (111) as
+/// AbilityType, UseType, GUIType, PrereqAbility); a `None` cell is one the table's read (slot +0x38) answers false for. guitypes (111) as
 /// [`ChainRows`]'.
 struct Scan(&'static [(i32, i32, Option<i32>, Option<i32>, i32)]);
 
@@ -501,7 +501,7 @@ fn build_leaves_out_a_row_of_another_ability_type() {
     }
 }
 
-/// The scan stops at the first row whose UseType or GUIType does not read (0x0062E1B4, 0x0062E120): that row and every one
+/// The scan stops at the first row whose UseType or GUIType read answers false (0x0062E1B4, 0x0062E120): that row and every one
 /// after it are in no tree, though they qualify; the rows before it are built.
 #[test]
 fn build_stops_at_the_first_row_that_does_not_read() {

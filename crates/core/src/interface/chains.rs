@@ -46,7 +46,7 @@ struct Row {
 /// `AbilityChains::Build` (0x0062E050): the records it lists for its three trees, as abilities' ids in abi_base's order:
 /// talents (AbilityType 1), spells (2), skills (3). It reads abi_base (table 1) row by row in the table's order
 /// (0x0062E120..0x0062E1D6), each row's ID (hash 0x66FBC936), GUIType (0xDE32796D) and UseType (0xACEFC4C2) cells
-/// (0x0062E13A, 0x0062E152, 0x0062E16A), and stops at the first row where one of them does not read (`XOR BL, BL` at
+/// (0x0062E13A, 0x0062E152, 0x0062E16A), and stops at the first row where one of the reads answers false (`XOR BL, BL` at
 /// 0x0062E1B4, tested at 0x0062E120), the rows after it in no list. A row read is listed when its ID is above 0
 /// (0x0062E178), its UseType is not 0 (0x0062E17F) and it has a GUI record (`GuiAbilityRecords::Find` 0x0062C730 at
 /// 0x0062E182, [`crate::combat::gui_ability_record_exists`]); the record's AbilityType (+0x68) picks the list, any other
@@ -291,7 +291,7 @@ mod tests {
     use crate::world::{ObjectType, World};
 
     /// Fixture: an abi_base read in the order given, for `AbilityChains::Build` (0x0062E050). A row is (ID, AbilityType,
-    /// UseType, GUIType, PrereqAbility); a `None` cell is one that does not read. guitypes has a row for [`TRAINED`], with
+    /// UseType, GUIType, PrereqAbility); a `None` cell is one the table's read (slot +0x38) answers false for. guitypes has a row for [`TRAINED`], with
     /// CombatTraining, and none for [`NO_RECORD`], so a row of that GUIType has no record (`GuiAbilityRecords::Find`
     /// 0x0062C730).
     struct Abi(&'static [(i32, i32, Option<i32>, Option<i32>, i32)]);
@@ -444,7 +444,7 @@ mod tests {
     }
 
     /// 0x0062E13E, 0x0062E156, 0x0062E16E to `XOR BL, BL` at 0x0062E1B4, the loop left at 0x0062E120: the scan stops at
-    /// the first row whose UseType or GUIType does not read. The rows before it are listed; it and the rows after it are
+    /// the first row whose UseType or GUIType read answers false. The rows before it are listed; it and the rows after it are
     /// not, though they qualify.
     #[test]
     fn build_0x0062e050_stops_at_the_first_row_that_does_not_read() {
