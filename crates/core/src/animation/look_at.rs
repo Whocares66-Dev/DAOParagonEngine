@@ -2130,16 +2130,45 @@ mod tests {
     }
 
     /// `CCCreature::UpdateLookAt` (0x0069EAF0) tests the updating byte (+0x76C) before anything `LookAt::Update` does (the JZ at
-    /// 0x0069EAFA): with it off, a far, aimed or returning look-at is left as it is, where before the far one snapped and the
-    /// returning one eased to neutral.
+    /// 0x0069EAFA jumps past the call at 0x0069EB16): with it clear the look-at holds whatever its death, distance, aim or
+    /// mode, a far aimed one not snapped and a returning one not eased to neutral.
     #[test]
-    fn update_look_at_0x0069eaf0_tests_the_updating_byte_first() {
-        assert_eq!(update_look_at(false, false, true, true, false), LookStep::Hold);
-        assert_eq!(update_look_at(false, false, false, false, true), LookStep::Hold);
+    fn update_look_at_0x0069eaf0_with_the_byte_clear_runs_nothing() {
+        for dead in [false, true] {
+            for far in [false, true] {
+                for aimed in [false, true] {
+                    for returning in [false, true] {
+                        assert_eq!(
+                            update_look_at(false, dead, far, aimed, returning),
+                            LookStep::Hold,
+                            "dead {dead} far {far} aimed {aimed} returning {returning}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// `CCCreature::UpdateLookAt` (0x0069EAF0) with the byte set runs `LookAt::Update` (0x006CAD80, the CALL at 0x0069EB16),
+    /// whose head decides: a dead owner holds (0x006CADD3), a far one snaps when automatic and aimed and holds otherwise
+    /// (0x006CADE8), a returning one goes toward neutral, and the rest runs.
+    #[test]
+    fn update_look_at_0x0069eaf0_with_the_byte_set_runs_the_look_at_update() {
+        assert_eq!(update_look_at(true, true, false, false, true), LookStep::Hold, "dead");
+        assert_eq!(
+            update_look_at(true, true, true, true, false),
+            LookStep::Hold,
+            "dead before far"
+        );
         assert_eq!(update_look_at(true, false, true, true, false), LookStep::Snap);
         assert_eq!(update_look_at(true, false, true, false, false), LookStep::Hold);
-        assert_eq!(update_look_at(true, true, false, false, true), LookStep::Hold);
+        assert_eq!(
+            update_look_at(true, false, true, false, true),
+            LookStep::Hold,
+            "far before returning"
+        );
         assert_eq!(update_look_at(true, false, false, false, true), LookStep::Neutral);
+        assert_eq!(update_look_at(true, false, false, true, false), LookStep::Run);
         assert_eq!(update_look_at(true, false, false, false, false), LookStep::Run);
     }
 }
