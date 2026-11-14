@@ -240,10 +240,11 @@ impl Approach {
         }
     }
 
-    /// `TickApproachTimer` (0x006A2D10), `ms` the creature's update's milliseconds: the countdown runs while its flag is set.
+    /// `TickApproachTimer` (0x006A2D10), `ms` the creature's update's milliseconds: the countdown runs while its flag is set,
+    /// a plain 32-bit `SUB` (0x006A2D22) that wraps rather than stops.
     pub fn tick_approach_timer(&mut self, ms: i32) {
         if self.ticking {
-            self.countdown_ms -= ms;
+            self.countdown_ms = self.countdown_ms.wrapping_sub(ms);
         }
     }
 
@@ -518,6 +519,71 @@ mod tests {
         a.ticking = true;
         assert!(!a.timed_out());
         assert!(a.ticking, "the flag is left as it was");
+    }
+
+    /// `TickApproachTimer` (0x006A2D10, SUB at 0x006A2D22): with the flag set the countdown loses the update's milliseconds.
+    #[test]
+    fn tick_approach_timer_takes_the_milliseconds_off_while_ticking() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        assert!(a.ticking);
+        a.tick_approach_timer(16);
+        assert_eq!(a.countdown_ms, 984);
+        a.tick_approach_timer(100);
+        assert_eq!(a.countdown_ms, 884);
+    }
+
+    /// `TickApproachTimer` (0x006A2D10, JZ 0x006A2D28): with the flag clear nothing changes.
+    #[test]
+    fn tick_approach_timer_does_nothing_with_the_flag_clear() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        a.ticking = false;
+        a.tick_approach_timer(16);
+        a.tick_approach_timer(5000);
+        assert_eq!(a.countdown_ms, 1000);
+        assert!(!a.ticking);
+    }
+
+    /// `TickApproachTimer` (0x006A2D10): no clamp at 0, a tick larger than what is left takes the countdown below it.
+    #[test]
+    fn tick_approach_timer_runs_below_zero() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        a.countdown_ms = 5;
+        a.tick_approach_timer(16);
+        assert_eq!(a.countdown_ms, -11);
+    }
+
+    /// `TickApproachTimer` (0x006A2D10) never stores the flag: it keeps counting past 0 until `UpdateApproachTimeout`
+    /// (0x0069F150) drops it, which then stops the count.
+    #[test]
+    fn tick_approach_timer_leaves_the_flag_to_update_approach_timeout() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        a.countdown_ms = 10;
+        a.tick_approach_timer(10);
+        assert!(a.ticking, "0 left, but the tick does not drop the flag");
+        a.tick_approach_timer(10);
+        assert_eq!(a.countdown_ms, -10, "still counting");
+        assert!(a.ticking);
+        assert!(a.timed_out());
+        assert!(!a.ticking);
+        a.tick_approach_timer(10);
+        assert_eq!(a.countdown_ms, -10, "the flag dropped, the count stops");
+    }
+
+    /// `TickApproachTimer` (0x006A2D10, SUB dword at 0x006A2D22): 32-bit two's complement, wrapping past the least int.
+    #[test]
+    fn tick_approach_timer_wraps_as_a_32_bit_sub() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        a.countdown_ms = i32::MIN;
+        a.tick_approach_timer(1);
+        assert_eq!(a.countdown_ms, i32::MAX);
+    }
+
+    /// The tick's milliseconds are the `ObjectTimer`'s int (+8): the update's milliseconds truncated, not rounded.
+    #[test]
+    fn tick_in_update_ticks_by_the_truncated_milliseconds() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        a.tick_in_update(16.9);
+        assert_eq!(a.countdown_ms, 984);
     }
 
     #[test]
