@@ -41,7 +41,8 @@ CHECK_RUNS = 3  # the batch's checks at most: principle 6, rerun until it compil
 POLL = 120  # seconds between looks at origin/master while gated batches wait for their train
 MASTER_LOOKBACK = 2000  # origin/master's commits searched for a gated item's subject
 SUBJECT = 100  # characters of an agent's commit subject, at most
-UNKNOWN = "?"  # the file an item with no files named stands in: such items wait for one another
+UNKNOWN = "?"  # what an item naming no file stands in: such items batch together, but a batch of them waits on no
+# other batch at work (each item stands in "?<its id>" there), since only a fix writes and the train catches a clash
 VERDICTS = ("next", "close", "keep", "user", "fixed")
 DONE = ("recorded", "failed")
 SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "summary", "question", "commit"],
@@ -187,7 +188,7 @@ def gather(it, k):
 
 def batches(todo, size):
     """`todo`'s items [(id, files)] in batches of at most `size`: items that name a file in common go together (an item
-    that names none counts as naming UNKNOWN), each group in the queue's order and cut where it is full."""
+    that names none counts as naming UNKNOWN, so they batch together too), each group in the queue's order and cut where it is full."""
     groups = []  # [(files, ids)], each item in one
     for i, files in todo:
         fs = set(files) or {UNKNOWN}
@@ -200,6 +201,11 @@ def batches(todo, size):
         ids.sort(key=order.get)
         out += [ids[n:n + size] for n in range(0, len(ids), size)]
     return out
+
+
+def batch_files(b):
+    """The files a batch at work holds: those its items name, and for one naming none a stand-in of its own."""
+    return {f for i in b["items"] for f in load(i).get("files") or [UNKNOWN + i]}
 
 
 def take(waiting, working, files):
@@ -503,9 +509,6 @@ def cmd_run(a):
         todo = [(it["id"], r.get("files", [])) for it, r in zip(mine, recs) if r["state"] == "gathered"]
         waiting += [{"kind": name, "items": b} for b in batches(todo, int(k.get("batch", 1)))]
 
-    def files(b):
-        return {"%s%s" % (f, b["kind"] if f == UNKNOWN else "") for i in b["items"] for f in load(i).get("files") or [UNKNOWN]}
-
     slots = sorted(set(range(1, a.slots + 1)) | {b["slot"] for b in resumed})
     free, running, broke = list(slots), {}, []
     with concurrent.futures.ThreadPoolExecutor(len(slots)) as pool:
@@ -517,7 +520,7 @@ def cmd_run(a):
                 if b:
                     resumed.remove(b)
                 elif not any(r["slot"] in free for r in resumed):
-                    b = take(waiting, set().union(*(files(x) for x in running.values())), files)
+                    b = take(waiting, set().union(*(batch_files(x) for x in running.values())), batch_files)
                     if not b:
                         break
                     b.update(name="%s-%s-%d" % (b["kind"], time.strftime("%m%d-%H%M%S"), n), slot=n, state="working")

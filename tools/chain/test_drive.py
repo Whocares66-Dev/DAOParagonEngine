@@ -85,13 +85,21 @@ class Kinds(unittest.TestCase):
         self.assertNotIn("# The driver", p)
 
 
-class Batching(unittest.TestCase):
+class Batching(Records):
     def test_items_naming_a_file_in_common_go_together_cut_at_the_batch_size(self):
         todo = [("a", ["x.rs"]), ("b", []), ("c", ["y.rs"]), ("d", ["x.rs", "y.rs"]), ("e", [])]
         self.assertEqual(drive.batches(todo, 2), [["a", "c"], ["d"], ["b", "e"]])
 
     def test_items_with_no_file_in_common_are_batched_apart(self):
         self.assertEqual(drive.batches([("a", ["x.rs"]), ("b", ["y.rs"])], 4), [["a"], ["b"]])
+
+    def test_batches_of_items_naming_no_file_do_not_wait_on_each_other(self):
+        for i in ("issue-1", "issue-2"):
+            drive.save(i, {"state": "gathered", "files": []})
+        drive.save("issue-3", {"state": "gathered", "files": ["x.rs"]})
+        one, two = drive.batch_files({"items": ["issue-1"]}), drive.batch_files({"items": ["issue-2", "issue-3"]})
+        self.assertFalse(one & two)
+        self.assertIn("x.rs", two)
 
     def test_a_batch_waits_while_a_running_batch_has_one_of_its_files(self):
         waiting = [["a"], ["b"]]
