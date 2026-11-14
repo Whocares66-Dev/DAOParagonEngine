@@ -5321,6 +5321,62 @@ pub(crate) mod tests {
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0)]);
     }
 
+    /// `SetRouteMask` (0x00A464D0): each node sets `1 << entrance` in its block's word (0x00A46560-0x00A4656F).
+    #[test]
+    fn set_route_mask_0x00a464d0_sets_the_entrance_bit_in_the_blocks_word() {
+        assert_eq!(WalkGrid::set_route_mask(&[(3, 0)]), HashMap::from([(3, 1)]));
+        assert_eq!(WalkGrid::set_route_mask(&[(1, 5)]), HashMap::from([(1, 1 << 5)]));
+        assert_eq!(WalkGrid::set_route_mask(&[(0, 31)]), HashMap::from([(0, 1 << 31)]));
+    }
+
+    /// 0x00A46568: `SHL EAX, CL` takes the count mod 32, so entrance 32 is bit 0, 33 bit 1 and 255 bit 31.
+    #[test]
+    fn set_route_mask_0x00a464d0_takes_the_entrance_mod_32() {
+        assert_eq!(WalkGrid::set_route_mask(&[(0, 32)]), HashMap::from([(0, 1)]));
+        assert_eq!(WalkGrid::set_route_mask(&[(0, 33)]), HashMap::from([(0, 1 << 1)]));
+        assert_eq!(WalkGrid::set_route_mask(&[(0, 255)]), HashMap::from([(0, 1 << 31)]));
+    }
+
+    /// 0x00A4656F ORs: the nodes of one block gather in its word, a repeated bit stays one bit, other blocks keep their own.
+    #[test]
+    fn set_route_mask_0x00a464d0_gathers_a_blocks_nodes_in_one_word() {
+        assert_eq!(
+            WalkGrid::set_route_mask(&[(0, 0), (2, 3), (0, 4), (0, 4), (2, 1)]),
+            HashMap::from([(0, 0b1_0001), (2, 0b1010)])
+        );
+    }
+
+    /// 0x00A464DE and 0x00A464F0: the mask is cleared and zero-filled, so a block off the route has no bit, and the first
+    /// level's successors (0x00A45F20) let in no neighbour under it.
+    #[test]
+    fn set_route_mask_0x00a464d0_leaves_a_block_off_the_route_empty() {
+        let mask = WalkGrid::set_route_mask(&[(0, 0)]);
+        assert_eq!(mask.get(&1).copied().unwrap_or(0), 0);
+        // Block 1 is under super block 0, block 2 under super block 1; both neighbours have parent entrance 0.
+        let g = successors_grid(vec![(1, 0), (2, 0)], [&[], &[0], &[0], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(1, 0)]);
+    }
+
+    /// 0x00A464DE: each call starts from a cleared mask; a bit of an earlier route is not in a later one's.
+    #[test]
+    fn set_route_mask_0x00a464d0_replaces_the_earlier_mask() {
+        let g = successors_grid(vec![(1, 0), (2, 0)], [&[], &[0], &[0], &[], &[], &[], &[], &[]]);
+        let first = WalkGrid::set_route_mask(&[(0, 0), (1, 0)]);
+        assert_eq!(g.get_successors((0, 0), Some(&first)), vec![(1, 0), (2, 0)]);
+        let second = WalkGrid::set_route_mask(&[(1, 0)]);
+        assert_eq!(second, HashMap::from([(1, 1)]));
+        assert_eq!(g.get_successors((0, 0), Some(&second)), vec![(2, 0)]);
+    }
+
+    /// 0x00A46504: an empty route skips the loop, a mask with no bits, which on two levels lets in no neighbour.
+    #[test]
+    fn set_route_mask_0x00a464d0_of_an_empty_route_has_no_bits() {
+        let mask = WalkGrid::set_route_mask(&[]);
+        assert!(mask.values().all(|w| *w == 0));
+        let g = successors_grid(vec![(1, 0), (2, 0)], [&[], &[0], &[0], &[], &[], &[], &[], &[]]);
+        assert_eq!(g.get_successors((0, 0), Some(&mask)), Vec::<(u32, u8)>::new());
+    }
+
     #[test]
     fn an_entrances_parent_is_the_second_level_block_over_it_and_its_entrance_there() {
         let g = strip(4);
