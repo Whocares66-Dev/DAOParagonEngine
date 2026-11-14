@@ -14,8 +14,8 @@
 //! and the install; the questions an attack's carrier asks too are [`CarrierHost`]'s.
 
 use super::{
-    CAST_SECONDS, CONJURE_CLIP_SECONDS, Impacts, PROJECTILE_HEIGHT, cast_end_row, cast_impacts, conjure_loop_from,
-    plan_aimed, sub_action_begin, sub_action_end, sub_action_pending_done,
+    CAST_SECONDS, Impacts, PROJECTILE_HEIGHT, cast_end_row, cast_impacts, conjure_loop_from, plan_aimed,
+    sub_action_begin, sub_action_end, sub_action_pending_done,
 };
 use crate::ai_slice::MS_PER_SECOND;
 use crate::approach::{Approach, Ranged, approach_timeout};
@@ -67,6 +67,10 @@ pub trait UseHost: CarrierHost {
     /// creature's own trees. The exe always has that length (`CCCreature::AnimationStepLength` 0x006957A0, called from
     /// `PlayAnimation` 0x007A4390): 0 for a creature with no model (the test at 0x006957A6), so the host always answers.
     fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32;
+    /// `CCCreature::AnimationLength` (0x00694E50) of a row on the creature, in seconds:
+    /// [`crate::animation::animation_length`] over its own nodes. The exe always has that length, 0 for a creature with no
+    /// model (the test at 0x00694E56), so the host always answers.
+    fn animation_length(&self, world: &World, object: u32, row: i32) -> f32;
 }
 
 /// A creature's use-ability command under way.
@@ -385,9 +389,12 @@ impl Casting {
         let melee = target != object && row.range == 0 && f.world.get(target).is_some();
         // The conjure's length, its clip's speed and its visual effect, all made by the builder before the approach
         // (`Commands::UseAbilityStart` 0x00743F50: 0x007445D6..0x0074479A): the start clip's length, the loop clip's where it
-        // loops, `loops` of it, or the command's time.
-        let start = host.clip(row.conjure_anim).unwrap_or(CONJURE_CLIP_SECONDS);
-        let looped = looping.then(|| loop_anim.and_then(|r| host.clip(r)).unwrap_or(CONJURE_CLIP_SECONDS));
+        // loops, `loops` of it, or the command's time. Each clip is measured by `CCCreature::AnimationLength` (0x00694E50,
+        // called at 0x007445F8 and 0x0074460B).
+        let start = host.animation_length(f.world, object, row.conjure_anim);
+        let looped = loop_anim
+            .filter(|_| looping)
+            .map(|r| host.animation_length(f.world, object, r));
         let command_time = command.floats.first().copied().unwrap_or(-1.0);
         let (conjure, effect) = if row.conjure_anim > 0 {
             let seconds = crate::conjure_seconds(start, looped, loops, command_time);
@@ -1160,6 +1167,9 @@ mod tests {
         }
         fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
             crate::cast::cast_command_seconds(self.step_ms)
+        }
+        fn animation_length(&self, _world: &World, _object: u32, row: i32) -> f32 {
+            self.clip(row).unwrap_or(0.0)
         }
     }
 

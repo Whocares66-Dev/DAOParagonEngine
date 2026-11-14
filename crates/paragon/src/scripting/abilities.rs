@@ -616,6 +616,28 @@ impl UseHost for Host<'_, '_, ()> {
             trees,
         )
     }
+
+    fn animation_length(&self, world: &World, object: u32, row: i32) -> f32 {
+        // As `cast_command_seconds`: a body with clips answers for the rows it was given them for, any other row is read
+        // from its trees in the install.
+        let loaded = |r: i32| self.body.clip(r).map(|(_, length)| length);
+        let loaded: Option<&dyn Fn(i32) -> Option<f32>> = if self.body.performer.is_some() {
+            Some(&loaded)
+        } else {
+            None
+        };
+        let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
+        animation_seconds_of(
+            self.install,
+            self.talks,
+            world,
+            object,
+            row,
+            loaded,
+            self.body.tree,
+            trees,
+        )
+    }
 }
 
 /// How long the use command of a cast row a creature has no loaded clip for lasts, and the cast clip's events, from
@@ -693,28 +715,11 @@ fn cast_command_seconds_of(
     };
     let in_trees = |r: i32| trees.ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), r));
     let data = InstallData::new(install, talks);
-    let own_length = |r: i32| -> Option<f32> {
-        if r == 0 {
-            return None;
-        }
-        match loaded.filter(|_| CASTS.contains(&r)) {
-            Some(loaded) => loaded(r),
-            // The first tree of the creature's animation set that has the node (#304: the weapon set's among them).
-            None => in_trees(r).map(|file| {
-                crate::creature::anim::read_clip(install, &file)
-                    .ok()
-                    .map_or(0.0, |clip| clip.length)
-            }),
-        }
-    };
+    let own_length = |r: i32| own_node_seconds(install, trees, loaded, r);
     // No node of its own in the creature's trees: the row's AnimName is asked of the model (0x005CB720, 0x00A5EE50; core's
     // `get_node_length_by_id`).
-    let node = |r: i32| -> i32 {
-        let named = data
-            .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
-            .is_some_and(|n| !n.is_empty());
-        paragon_core::animation::get_node_length_by_id(r, own_length(r), named)
-    };
+    let node =
+        |r: i32| -> i32 { paragon_core::animation::get_node_length_by_id(r, own_length(r), has_anim_name(&data, r)) };
     let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
     let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
     // The row's clip, where its events are read (the weapon set's node first, then apr_base's trees').
@@ -731,6 +736,70 @@ fn cast_command_seconds_of(
         row,
     );
     cast_command_seconds(step)
+}
+
+/// The length in seconds of the node a creature's own trees have for `row` (`AnimBase::GetNodeById` 0x00A5E390), none
+/// where they have none or for row 0: `loaded`'s clip for a cast row it was given one for, else the first tree of the set
+/// that has the node (#304: the weapon set's among them), read from the install.
+fn own_node_seconds(
+    install: &daolib_sys::Index,
+    trees: &paragon_core::animation::trees::TreeSet,
+    loaded: Option<&dyn Fn(i32) -> Option<f32>>,
+    row: i32,
+) -> Option<f32> {
+    if row == 0 {
+        return None;
+    }
+    match loaded.filter(|_| CASTS.contains(&row)) {
+        Some(loaded) => loaded(row),
+        None => trees
+            .ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
+            .map(|file| {
+                crate::creature::anim::read_clip(install, &file)
+                    .ok()
+                    .map_or(0.0, |clip| clip.length)
+            }),
+    }
+}
+
+/// Whether the animation table's `row` names a clip (`GdaTables::GetAnimName` 0x005CB720's found flag, as 0x00A5F7FB
+/// tests it): a non-empty AnimName.
+fn has_anim_name(data: &InstallData<'_>, row: i32) -> bool {
+    use paragon_core::Data;
+    data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")
+        .is_some_and(|n| !n.is_empty())
+}
+
+/// `CCCreature::AnimationLength` (0x00694E50) of a creature's row, in seconds (core's
+/// [`paragon_core::animation::animation_length`]): 0 for an object with no model (no clip tree: the animation object the
+/// exe tests at 0x00694E56); else the row's node over the creature's own trees, as [`cast_command_seconds_of`] reads them.
+fn animation_seconds_of(
+    install: &daolib_sys::Index,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    world: &World,
+    object: u32,
+    row: i32,
+    loaded: Option<&dyn Fn(i32) -> Option<f32>>,
+    tree: Option<crate::world::level::ClipTree>,
+    trees: Option<&paragon_core::animation::trees::TreeSet>,
+) -> f32 {
+    let ms = match tree.or_else(|| super::approach::clip_tree_of(world, object)) {
+        None => paragon_core::animation::animation_length(false, row, None, false),
+        Some(tree) => {
+            let fallback;
+            let trees = match trees {
+                Some(trees) => trees,
+                None => {
+                    fallback = crate::creature::trees::appearance_set(install, tree.appearance, tree.gender);
+                    &fallback
+                }
+            };
+            let data = InstallData::new(install, talks);
+            let own = own_node_seconds(install, trees, loaded, row);
+            paragon_core::animation::animation_length(true, row, own, has_anim_name(&data, row))
+        }
+    };
+    paragon_core::movement::ms_seconds(ms)
 }
 
 /// The parts of `use_abilities` that are not a creature's update, each frame before the creatures' updates: the melee

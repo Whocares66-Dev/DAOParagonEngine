@@ -10,10 +10,8 @@ use crate::math::Vec3;
 use crate::swing::IMPACT_AT;
 
 /// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
-/// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md); a conjure clip's taken as a second (not
-/// read).
+/// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md).
 pub const CAST_SECONDS: f32 = 1.707;
-pub const CONJURE_CLIP_SECONDS: f32 = 1.0;
 /// A node's length, in ms, where the creature's trees have none for a named animation row: 0x00A5F7A0 falls to
 /// 0x00A5EE50, which asks the model (`GraphicsStructures::Object` slot 27, 0x00547210) by the row's AnimName with an
 /// empty root tree's name, so each of its trees is asked (`ModelAnimationTree` 0x00813E60, which starts at -1.0 and

@@ -48,6 +48,17 @@ pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: 
     }
 }
 
+/// `CCCreature::AnimationLength` (0x00694E50): the length in ms of the clip a creature plays for an animation row. 0 for a
+/// creature with no animation object (`animated` false: its +0x154 null, the test at 0x00694E56), whatever the row; else
+/// the object's [`get_node_length_by_id`] (the tail jump at 0x00694E5A) of the row, with its own node's length in seconds
+/// and whether the row has an AnimName.
+pub fn animation_length(animated: bool, row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
+    if !animated {
+        return 0;
+    }
+    get_node_length_by_id(row, own_seconds, has_anim_name)
+}
+
 /// `AnimBase::GetAnimationTimeById` (0x00A5F980) through `AnimBase::GetAnimationTime` (0x00A5F1E0): how far a clip has played,
 /// whole milliseconds (the seconds the animation's slot 0x3C answers, the getter of the time its slot 0x38 sets for
 /// `AnimBase::SetAnimationTime` 0x00A5F100, times 1000.0 at 0x00A5F21A and truncated by 0x008E34F0); 0 for a clip not
@@ -203,29 +214,68 @@ mod tests {
         assert_eq!(animation_time_ms(None), 0);
     }
 
-    /// `CCCreature::AnimationLength` 0x00694E50 through `AnimBase::GetNodeLengthById` 0x00A5F7A0: row 0 is 0 (0x00A5F7AD),
-    /// whatever clip or name there is.
+    /// `AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for row 0 (0x00A5F7AD); a node's own length in whole ms; no node and an
+    /// AnimName is `MISSING_NODE_MS` (0x00A5F7FB not taken); no node and no AnimName is 0.
     #[test]
-    fn animation_length_0x00694e50_row_0_is_0() {
-        assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
-        assert_eq!(get_node_length_by_id(NO_ROW, None, true), 0);
-    }
-
-    /// `CCCreature::AnimationLength` 0x00694E50: a row the creature's own trees have is its clip's length in whole
-    /// milliseconds, truncated (`AnimClip::GetLengthMs` 0x00A38ED0 via 0x00A5F7BF), its AnimName not asked.
-    #[test]
-    fn animation_length_0x00694e50_an_own_node_is_its_clip_in_whole_ms() {
-        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
-        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), false), CLIP_MS);
-    }
-
-    /// `CCCreature::AnimationLength` 0x00694E50: a row with no node of the creature's own is `MISSING_NODE_MS` where it has an
-    /// AnimName (`GetNodeLengthByName` 0x00A5EE50, reached at 0x00A5F7FB), else 0.
-    #[test]
-    fn animation_length_0x00694e50_no_own_node_is_the_missing_length_or_0() {
+    fn get_node_length_by_id_0x00a5f7a0() {
         use crate::cast::MISSING_NODE_MS;
+        assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
+        assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
         assert_eq!(get_node_length_by_id(ROW, None, true), MISSING_NODE_MS);
         assert_eq!(get_node_length_by_id(ROW, None, false), 0);
+    }
+
+    /// `CCCreature::AnimationLength` 0x00694E50: a creature with no animation object (+0x154 null, the JZ at 0x00694E58)
+    /// is 0 for any row: one with a clip of its own, a named row with no node and row 0 alike.
+    #[test]
+    fn animation_length_0x00694e50_no_animation_object_is_0() {
+        assert_eq!(animation_length(false, ROW, Some(CLIP_SECONDS), true), 0);
+        assert_eq!(animation_length(false, ROW, None, true), 0, "not MISSING_NODE_MS");
+        assert_eq!(animation_length(false, ROW, None, false), 0);
+        assert_eq!(animation_length(false, NO_ROW, None, false), 0);
+    }
+
+    /// `CCCreature::AnimationLength` 0x00694E50 with an animation object: `GetNodeLengthById` (the jump at 0x00694E5A), the
+    /// node's own length truncated to whole milliseconds (`AnimClip::GetLengthMs` 0x00A38ED0), its AnimName not asked.
+    #[test]
+    fn animation_length_0x00694e50_an_own_node_is_its_whole_milliseconds() {
+        assert_eq!(animation_length(true, ROW, Some(CLIP_SECONDS), true), CLIP_MS);
+        assert_eq!(animation_length(true, ROW, Some(CLIP_SECONDS), false), CLIP_MS);
+        assert_eq!(animation_length(true, ROW, Some(0.0), true), 0);
+    }
+
+    /// `CCCreature::AnimationLength` 0x00694E50 with an animation object and no node of the row's own: `MISSING_NODE_MS`
+    /// where the row has an AnimName (`GetNodeLengthByName` 0x00A5EE50, past 0x00A5F7FB), else 0.
+    #[test]
+    fn animation_length_0x00694e50_a_missing_node_is_missing_node_ms_where_named() {
+        use crate::cast::MISSING_NODE_MS;
+        assert_eq!(animation_length(true, ROW, None, true), MISSING_NODE_MS);
+        assert_eq!(animation_length(true, ROW, None, false), 0);
+    }
+
+    /// `CCCreature::AnimationLength` 0x00694E50 with an animation object: row 0 is 0 (0x00A5F7AD), whatever its node or name.
+    #[test]
+    fn animation_length_0x00694e50_row_0_is_0() {
+        assert_eq!(animation_length(true, NO_ROW, Some(CLIP_SECONDS), true), 0);
+        assert_eq!(animation_length(true, NO_ROW, None, true), 0);
+    }
+
+    /// The conjure of `Commands::UseAbilityStart` (0x00743F50) over `AnimationLength` (0x00694E50, called at 0x007445F8 and
+    /// 0x0074460B): a creature with no model measures its start and loop clips at 0, so its conjure with loops and no
+    /// command time is 0 s (no guessed second each) and with a command time only that time; a conjure clip named but
+    /// missing from the trees counts −1000 ms; a clip of its own counts its length.
+    #[test]
+    fn animation_length_0x00694e50_measures_the_conjures_clips() {
+        use crate::cast::MISSING_NODE_MS;
+        let seconds = |ms: i32| crate::movement::ms_seconds(ms);
+        let none = seconds(animation_length(false, ROW, None, true));
+        assert_eq!(crate::conjure_seconds(none, Some(none), 2, -1.0), 0.0);
+        assert_eq!(crate::conjure_seconds(none, Some(none), 2, 0.5), 0.5);
+        let missing = seconds(animation_length(true, ROW, None, true));
+        assert_eq!(missing, MISSING_NODE_MS as f32 / 1000.0);
+        assert_eq!(crate::conjure_seconds(missing, Some(missing), 2, -1.0), -3.0);
+        let own = seconds(animation_length(true, ROW, Some(1.5), true));
+        assert_eq!(crate::conjure_seconds(own, Some(own), 2, -1.0), 4.5);
     }
 
     /// The rows of the step-length tests: 10 runs on into 11 and then the loop 12; 20 is the deathblow attack row, 21 the
