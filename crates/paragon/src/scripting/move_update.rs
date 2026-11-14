@@ -7,7 +7,6 @@ use super::ScriptWorld;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 
-pub(super) use paragon_core::approach::{clamp_range, target_gone};
 
 /// A walk's band: its goal (vector 1) and float 2 ([`paragon_core::approach::Band`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,9 +41,9 @@ impl Band {
 /// NearestFree toward the creature where it is nearer the place than `least`, away from it where it is farther than
 /// `most`, else the point as it is.
 pub(super) fn plain_goal(
-    grid: &crate::movement::walkgrid::WalkGrid,
+    grid: &paragon_core::movement::walkgrid::WalkGrid,
     probe: &paragon_core::SafeProbe,
-    mover: crate::movement::walkgrid::Mover,
+    mover: paragon_core::movement::walkgrid::Mover,
     place: Vec3,
     creature: Vec2,
     most: f32,

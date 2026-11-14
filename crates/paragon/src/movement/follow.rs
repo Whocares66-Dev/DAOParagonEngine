@@ -29,16 +29,16 @@ use bevy::prelude::*;
 /// `WalkGrid::find_route_on` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
 /// the grid's height.
 pub fn free_toward(
-    grid: &crate::movement::walkgrid::WalkGrid,
+    grid: &paragon_core::movement::walkgrid::WalkGrid,
     spot: paragon_core::math::Vec3,
     toward: paragon_core::math::Vec3,
 ) -> Option<paragon_core::math::Vec3> {
     let (from, to) = (spot.xy(), toward.xy());
-    let mover = crate::movement::walkgrid::Mover::default();
+    let mover = paragon_core::movement::walkgrid::Mover::default();
     let at = if grid.is_free(from, mover.stamp_radius()) {
         from
     } else {
-        grid.nearest_free(from, to - from, crate::movement::walkgrid::GOAL_REACH, mover)?
+        grid.nearest_free(from, to - from, paragon_core::movement::walkgrid::GOAL_REACH, mover)?
     };
     // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
     // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone

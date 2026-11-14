@@ -13,7 +13,8 @@ use paragon_core::approach::fighting;
 use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND};
 use paragon_core::performing::{run_flag, runs};
-use super::route::{PathAnswer, request_path};
+use super::route::request_path;
+use paragon_core::movement::walkgrid::Answer as PathAnswer;
 use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::creature::clipset::PAUSE_ROW;
 use crate::vector::{ToCore, ToGlam};
@@ -33,8 +34,8 @@ const FROM_LOOK_AHEAD: u32 = 8;
 pub(super) struct SlotPath {
     path: Vec<paragon_core::math::Vec3>,
     next: usize,
-    /// The slot's search ([`crate::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
-    search: Option<crate::movement::walkgrid::PathSearch>,
+    /// The slot's search ([`paragon_core::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
+    search: Option<paragon_core::movement::walkgrid::PathSearch>,
     blocked: Blocked,
 }
 

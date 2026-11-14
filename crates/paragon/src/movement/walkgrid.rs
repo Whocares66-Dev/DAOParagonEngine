@@ -7,7 +7,7 @@ use crate::movement::ground::Ground;
 use crate::vector::ToGlam;
 use paragon_core::SafeProbe;
 use paragon_core::math::{Vec2, Vec3};
-pub use paragon_core::movement::walkgrid::*;
+use paragon_core::movement::walkgrid::*;
 use std::sync::OnceLock;
 use std::time::Instant;
 

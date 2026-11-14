@@ -9,7 +9,7 @@ use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
     ClipMotions, MvmtLock, SetOffset, SetTransition, stop_clip_travel_left, stop_trigger_guard,
 };
-use crate::movement::walkgrid::WalkGrid;
+use paragon_core::movement::walkgrid::WalkGrid;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
@@ -134,7 +134,7 @@ pub fn safe_spot(
         reachable,
         toward,
         probe,
-        crate::movement::walkgrid::Mover::default(),
+        paragon_core::movement::walkgrid::Mover::default(),
     )
 }
 
@@ -147,7 +147,7 @@ pub fn safe_spot_of(
     reachable: bool,
     toward: Option<Vec2>,
     probe: &paragon_core::SafeProbe,
-    mover: crate::movement::walkgrid::Mover,
+    mover: paragon_core::movement::walkgrid::Mover,
 ) -> Option<[f32; 3]> {
     // The snap's search for a moving creature is NearestFree (0x006B18A9), which has no reachable flag (it ends in
     // GetSafeLocation with 0).
@@ -1922,7 +1922,7 @@ mod physics_tests {
         );
         assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
         assert!(
-            placed.z > -0.01 && placed.z < crate::movement::ground::controller::SKIN + 0.01,
+            placed.z > -0.01 && placed.z < paragon_core::movement::controller::SKIN + 0.01,
             "on the floor: {placed:?}"
         );
         assert!(walker.capsule.is_none());

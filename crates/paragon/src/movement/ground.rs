@@ -44,12 +44,12 @@
 //! ([`sight`], [`PlaceablesOnly`]): a placeable blocks them there, nothing else does.
 
 use crate::vector::ToCore;
-pub mod controller;
+use paragon_core::movement::controller;
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Collision, Index};
-pub use paragon_core::{Shapes, shapes_of};
+use paragon_core::{Shapes, shapes_of};
 use std::sync::{Arc, Mutex, RwLock};
 
 use paragon_core::room_rules::room_from_hits as core_room_from_hits;
@@ -69,7 +69,7 @@ pub const SIGHT_MASK: u32 = 0x24;
 /// its selection-volume flag, which ORs in 0x20000 (0x00649841) before the scene's `RaycastAllRay` (0x0082E830, the
 /// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
 pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
-pub use paragon_core::input::pick::{NONWALKABLE, SELECTION};
+use paragon_core::input::pick::{NONWALKABLE, SELECTION};
 /// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets few).
 const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
 /// The most hits the cursor's ray keeps (CastCursorRay's 0x20).

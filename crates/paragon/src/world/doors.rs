@@ -200,7 +200,7 @@ fn placeable_looks(
 }
 
 /// A placeable's patches by its appearance (placeable_types' row), read once.
-fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>> {
+fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>> {
     let model = install
         .table_cell("placeable_types.gda", appearance, "ModelName")
         .ok()?
@@ -247,7 +247,7 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
 fn grid_patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
-) -> Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>> {
+) -> Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>> {
     patches_of(install, appearance).filter(|_| stamps(install, appearance))
 }
 
@@ -266,7 +266,7 @@ fn trap_counts(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     let mut patch_of = |appearance: i32, state: i32| {
@@ -312,7 +312,7 @@ fn placeable_patches(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::movement::walk::Grid>>,
     placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
-    mut files: Local<HashMap<i32, Option<Arc<Vec<crate::movement::walkgrid::WalkPatch>>>>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<paragon_core::movement::walkgrid::WalkPatch>>>>>,
 ) {
     let Some(mut grid) = grid else { return };
     let mut patch_of = |appearance: i32, state: i32| {
@@ -365,7 +365,7 @@ fn placeable_patches(
                 .table_number("placeable_types.gda", o.appearance, "RemoveWhenDead")
                 .is_ok_and(|n| n != 0.0)
         });
-        let wanted = (o.active && !dead).then_some(crate::movement::walkgrid::PlaceableStamp {
+        let wanted = (o.active && !dead).then_some(paragon_core::movement::walkgrid::PlaceableStamp {
             appearance: o.appearance,
             state,
             at: at.core(),
@@ -406,7 +406,7 @@ fn placeable_patches(
 /// found (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
 pub fn use_spot(
     install: &daolib_sys::Index,
-    grid: &crate::movement::walkgrid::WalkGrid,
+    grid: &paragon_core::movement::walkgrid::WalkGrid,
     target: &paragon_core::Object,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
@@ -421,7 +421,7 @@ pub fn use_spot(
     let door = install
         .table_number("placeable_types.gda", target.appearance, "BaseType")
         .is_ok_and(|b| b as i32 == 1);
-    let ring = crate::movement::walkgrid::UseRing {
+    let ring = paragon_core::movement::walkgrid::UseRing {
         personal_space,
         interact,
         door,
@@ -431,7 +431,7 @@ pub fn use_spot(
     let at = Vec2::new(target.position.x, target.position.y);
     let facing = facing_direction(target.facing()).glam();
     let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
-    let mover = crate::movement::walkgrid::Mover::default();
+    let mover = paragon_core::movement::walkgrid::Mover::default();
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
     // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::head_height`) to the placeable's slot 29 point
@@ -570,7 +570,7 @@ pub(crate) fn fade_placeables(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::movement::walkgrid::{Mover, WalkGrid};
+    use paragon_core::movement::walkgrid::{Mover, WalkGrid};
 
     /// On the real grid: the Circle tower basement's shut door (#213), killed, leaves the grid where its type is removed when
     /// dead; detected as a trap, its cells are counted, and undetected they are not.
@@ -748,7 +748,7 @@ mod tests {
                     .map_or(0, |a| a as i32);
                 grid.place_creature(
                     1_000_000 + id as u32,
-                    crate::movement::walkgrid::CreatureStamp {
+                    paragon_core::movement::walkgrid::CreatureStamp {
                         position: c.at.truncate().core(),
                         personal_space: paragon_core::per_space_of(Some(&data), appearance),
                         ghost: false,
@@ -1437,7 +1437,7 @@ mod haven_doorway_tests {
                 false,
             );
             let capsule = paragon_core::Controller::new(1.8, 0.35);
-            let mut slide = crate::movement::ground::controller::Slide(0.0);
+            let mut slide = paragon_core::movement::controller::Slide(0.0);
             let mut feet = [-9.75f32, 6.5697, 0.0];
             // The walker passes a waypoint only on it (walk.rs's ARRIVED), so one the controller holds short of is walked
             // toward again, frame after frame.
@@ -1476,7 +1476,7 @@ mod haven_doorway_tests {
 #[cfg(test)]
 mod open_doorway_tests {
     use super::*;
-    use crate::movement::walkgrid::Mover;
+    use paragon_core::movement::walkgrid::Mover;
 
     /// Issue #284: Haven chantry's bricked doorway opened (state 1). Its Open idle (plc_bdoor01_0.mvd.ani) holds the
     /// wall's node, PLC_BDoor01_M, 2.85 m along the placeable's x, as its Open walk patch is the closed one moved so. The
@@ -1546,7 +1546,7 @@ mod open_doorway_tests {
                 "the wall's box is kinematic"
             );
             let capsule = paragon_core::Controller::new(1.8, 0.35);
-            let mut slide = crate::movement::ground::controller::Slide(0.0);
+            let mut slide = paragon_core::movement::controller::Slide(0.0);
             // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
             // in it, as the node's update does in the game, not a scene built again.
             ground.controller_step(
@@ -1593,7 +1593,7 @@ mod open_doorway_tests {
 mod haven_walk_tests {
     use super::tests::area_on_grid;
     use super::*;
-    use crate::movement::walkgrid::Mover;
+    use paragon_core::movement::walkgrid::Mover;
 
     /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300, 180) and to the
     /// chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes and the placeables',
@@ -1643,7 +1643,7 @@ mod haven_walk_tests {
         // stood on; where the walk ends.
         let walk = |points: &[Vec3], on_it: bool| {
             let capsule = paragon_core::Controller::new(1.8, 0.35);
-            let mut slide = crate::movement::ground::controller::Slide(0.0);
+            let mut slide = paragon_core::movement::controller::Slide(0.0);
             let mut feet = points[0].to_array();
             let mut next = 1;
             let flat: Vec<paragon_core::math::Vec2> = points.iter().map(|p| p.truncate().core()).collect();

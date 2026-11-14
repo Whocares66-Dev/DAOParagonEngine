@@ -8,15 +8,16 @@
 //! The state and its rules are paragon-core's (`paragon_core::approach`); this is the step over the walker and the walk grid.
 
 use paragon_core::approach::{fighting, is_in_combat, quick_stall};
-use super::move_update::clamp_range;
+use paragon_core::approach::clamp_range;
 use paragon_core::performing::runs;
-use super::route::{PathAnswer, mover_of, request_path};
+use super::route::{mover_of, request_path};
+use paragon_core::movement::walkgrid::Answer as PathAnswer;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::approach::{TIMEOUT, decides_run_or_walk};
 use paragon_core::movement::search_block;
 
-pub(super) use paragon_core::approach::Approach;
+use paragon_core::approach::Approach;
 
 /// What the creature offers a step of the walk.
 pub(super) struct Cx<'a> {

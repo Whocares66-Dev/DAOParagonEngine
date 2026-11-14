@@ -22,7 +22,7 @@
 //! that arrives ends in the stop that places a hard one. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its
 //! stamp until it moves, as the engine's (the death handler does not lift it; the IsDead gate refuses the next).
 
-use crate::movement::walkgrid::CreatureStamp;
+use paragon_core::movement::walkgrid::CreatureStamp;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};

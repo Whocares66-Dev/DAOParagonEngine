@@ -17,7 +17,8 @@
 //! dev/ANIMATION.md:1132, dev/COMBAT.md:161 and dev/ABILITIES.md:91). An aimed ability (abi_base Flags
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
-use super::approach::{Approach, Cx, Walk, ranged_goal_in, walk};
+use super::approach::{Cx, Walk, ranged_goal_in, walk};
+use paragon_core::approach::Approach;
 use super::attack::shot_sight;
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
@@ -485,7 +486,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         self.body.walker.turning = None;
     }
 
-    fn grid(&mut self) -> Option<&mut crate::movement::walkgrid::WalkGrid> {
+    fn grid(&mut self) -> Option<&mut paragon_core::movement::walkgrid::WalkGrid> {
         self.grid.as_deref_mut().map(|g| &mut g.0)
     }
 

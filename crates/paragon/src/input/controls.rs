@@ -277,7 +277,7 @@ fn can_move_to(
     mover_exists: bool,
     at: [f32; 3],
     probe: &paragon_core::SafeProbe,
-    grid: Option<&crate::movement::walkgrid::WalkGrid>,
+    grid: Option<&paragon_core::movement::walkgrid::WalkGrid>,
 ) -> bool {
     walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::is_location_safe(g, at, probe))
 }
@@ -571,7 +571,7 @@ impl CreatureShapes<'_, '_> {
                     .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)?;
                 let (ps, height) = body_size(install, c);
                 // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
-                let selection = (mask & crate::movement::ground::SELECTION != 0 && !w.creature_dead(o.0))
+                let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(o.0))
                     .then(|| selection_capsule(at.translation(), ps, height)); // posed by 0x006A6FF0 at 0x006AA8CE
                 let bodies = if mask & BODY_GROUP != 0 {
                     self.figures

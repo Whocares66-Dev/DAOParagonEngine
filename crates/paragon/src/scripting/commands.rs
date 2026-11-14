@@ -587,7 +587,7 @@ pub(crate) fn carry_out(
         {
             let target = world.0.get(follow.target).map(|t| t.position.glam());
             let gone = target.is_none()
-                || move_update::target_gone(
+                || paragon_core::approach::target_gone(
                     world.0.is_dead(follow.target),
                     follow.allow_dead,
                     world.0.get(follow.target).map(|t| t.area) != world.0.get(object.0).map(|o| o.area),
@@ -1714,7 +1714,7 @@ pub(crate) fn carry_out(
             let here = at.translation.truncate();
             // ApproachRanged (0x007AA200) clamps floats 0 and 1 first (ClampRangeFloats 0x007A2270), tests the band
             // (WithinBand 0x007A3090) and walks to a goal float 1 from the target (`move_update::plain_goal`).
-            let (range, least) = move_update::clamp_range(
+            let (range, least) = paragon_core::approach::clamp_range(
                 command.floats.first().copied().unwrap_or(0.0),
                 command.floats.get(1).copied().unwrap_or(0.0),
             );
@@ -1723,7 +1723,7 @@ pub(crate) fn carry_out(
             // creature itself with no away distance, is a target gone. (Tested at the start only; the engine tests it on
             // every update of the approach.)
             if !placeable
-                && (move_update::target_gone(
+                && (paragon_core::approach::target_gone(
                     world.0.is_dead(target.id),
                     command.flag(13),
                     world.0.get(target.id).map(|t| t.area) != world.0.get(object.0).map(|o| o.area),

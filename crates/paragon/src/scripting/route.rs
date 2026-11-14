@@ -20,10 +20,10 @@ pub(crate) fn mover_of(
     install: &daolib_sys::Index,
     world: &paragon_core::World,
     object: u32,
-) -> crate::movement::walkgrid::Mover {
+) -> paragon_core::movement::walkgrid::Mover {
     let data = InstallData::new(install, None);
     let o = world.get(object);
-    crate::movement::walkgrid::Mover {
+    paragon_core::movement::walkgrid::Mover {
         size: paragon_core::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
         class: u8::from(o.is_some_and(crate::movement::creature_stamps::is_ghost)),
         budget: Some(search_limit(paragon_core::ai_level(world, object))),
@@ -33,7 +33,7 @@ pub(crate) fn mover_of(
 /// What a walker's path search answers on a call ([`request_path`]): 4 still searching, a path as the call leaves it
 /// (done, the 1; or growing, the 2, 3 and 7), the 1 of a search found before, no path (5, 8) or a shut door (6, the
 /// creature's PathBlocker noted).
-pub(super) use crate::movement::walkgrid::Answer as PathAnswer;
+use paragon_core::movement::walkgrid::Answer as PathAnswer;
 use paragon_core::approach::search_limit;
 
 /// What a walk is for, done once its search answers ([`step_search`]): the sub-action's own end of the move update's
@@ -564,7 +564,7 @@ pub(super) fn grow_path(
     }
 }
 
-/// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`crate::movement::walkgrid::WalkGrid::request`]) for a
+/// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`paragon_core::movement::walkgrid::WalkGrid::request`]) for a
 /// creature, its search kept in `search` (the walker's, or a path slot's) between calls: the mover's own stamp lifted in
 /// place before the call and put back after, whatever the answer (`LiftObstacle` 0x00A627D0 at 0x0073ED63, `PlaceObstacle`
 /// 0x006A3BC0 at 0x0073EF7B), so the search reads the live grid without it. A start that was not free and was moved by
@@ -591,7 +591,7 @@ pub(super) fn request_path(
     world: &mut paragon_core::World,
     install: &daolib_sys::Index,
     grid: &mut crate::movement::walk::Grid,
-    search: &mut Option<crate::movement::walkgrid::PathSearch>,
+    search: &mut Option<paragon_core::movement::walkgrid::PathSearch>,
     object: u32,
     follower: usize,
     level: Option<i32>,
@@ -615,7 +615,7 @@ pub(super) fn request_path(
                     .is_some_and(|t| t.kind == paragon_core::ObjectType::Creature)
         });
     let lift = world.slice.time_part(object, "lift");
-    let lifted: Vec<(u32, crate::movement::walkgrid::CreatureStamp)> = std::iter::once(object)
+    let lifted: Vec<(u32, paragon_core::movement::walkgrid::CreatureStamp)> = std::iter::once(object)
         .chain(target)
         .filter_map(|id| grid.0.creature_stamp(id).copied().map(|stamp| (id, stamp)))
         .collect();
@@ -680,7 +680,7 @@ pub(super) fn request_path(
 mod search_tests {
     use super::PathAnswer;
     use crate::movement::walkgrid::tests::row_of_blocks;
-    use crate::movement::walkgrid::{CreatureStamp, Mover, PathSearch, WalkGrid};
+    use paragon_core::movement::walkgrid::{CreatureStamp, Mover, PathSearch, WalkGrid};
     use paragon_core::math::Vec2;
 
     /// One RequestPath call over `grid` as the host makes it ([`super::request_path`]): the mover's stamp lifted in place
