@@ -120,16 +120,21 @@ impl Functions<'_> {
         self.world.chanter_board = Some(board);
     }
 
-    /// AcceptChantersQuestMessage: the entry `index` accepted, its plot flag set (the plot's script run). False for an
-    /// index past the entries or no board.
+    /// `Journal::HandleMessage_AcceptChantersQuestMessage` (0x006EB850): the entry `index` accepted (its Accepted set to 1,
+    /// 0x006EB909), then its plot found by the PlotResRef (`ForScript_GetPlotGUID` 0x0075CB30, at 0x006EB948) and, where it
+    /// is, its AcceptedFlag set TRUE with the script called, the owner the controlled creature (`GetControlledCreatureId`
+    /// 0x005D5CA0, at 0x006EB957; `PlotManager::SetPlotFlag` 0x0075F7E0). An unresolved plot still answers true. False for
+    /// an index past the entries (0x006EB8B3) or no board.
     pub fn accept_chanters_quest(&mut self, index: usize) -> bool {
-        let hero = self.world.hero();
         let Some(entry) = self.world.chanter_board.as_mut().and_then(|b| b.entries.get_mut(index)) else {
             return false;
         };
         entry.accepted = true;
         let (plot, flag) = (entry.plot_res_ref.clone(), entry.accepted_flag);
-        self.set_plot_flag(&plot, flag, true, hero, true);
+        if let Some(guid) = self.for_script_get_plot_guid(&plot) {
+            let owner = crate::party::controlled(self.world);
+            self.set_plot_flag(&guid, flag, true, owner, true);
+        }
         true
     }
 
@@ -142,10 +147,204 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Vec3;
+    use crate::vm::commands::{
+        GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
+    };
+    use crate::vm::events::Scripts;
+    use crate::vm::machine::{Op, Script};
+    use crate::vm::value::Value;
     use crate::world::game::Data;
     use crate::world::plots::{PlotData, PlotFlagData};
-    use crate::world::{JournalEntry, World};
+    use crate::world::{JournalEntry, ObjectType, World};
+    use std::collections::HashMap;
     use std::sync::Arc;
+
+    /// Every plot's script in these tests.
+    const PLOT_SCRIPT: &str = "chanter_plot";
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// chanter_plot: prints its event's flag (int 1), new value (int 2) and owner (object 0).
+    fn chanter_plot() -> Script {
+        let int = |i| Op::Const(Value::Int(i));
+        let action = |command, args| Op::Action { command, args };
+        let mut ops = Vec::new();
+        for index in [1, 2] {
+            ops.extend([
+                int(0),
+                int(index),
+                action(GET_CURRENT_EVENT, 0),
+                action(GET_EVENT_INTEGER, 2),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+            ]);
+        }
+        ops.extend([
+            int(0),
+            int(0),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_OBJECT, 2),
+            action(OBJECT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            Op::Retn,
+        ]);
+        Script::assemble(PLOT_SCRIPT, ops)
+    }
+
+    fn scripts() -> Table {
+        Table(
+            [(PLOT_SCRIPT.to_owned(), Arc::new(chanter_plot()))]
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    /// Bears' flag 3 and far_afield's flag 6 set, and a companion, not the hero, the controlled creature.
+    fn board_world() -> (World, u32) {
+        let mut w = World::default();
+        w.set_plot_words("lot100pt_bears", [1 << 3, 0, 0, 0]);
+        w.set_plot_words("wrd100pt_far_afield", [1 << 6, 0, 0, 0]);
+        let companion = w.add(
+            ObjectType::Creature,
+            "companion",
+            "companion",
+            OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        w.party_state.selection = vec![companion];
+        (w, companion)
+    }
+
+    /// What the plot script printed: (flag, value, owner) for each run.
+    fn script_runs(log: &[String]) -> Vec<(String, String, String)> {
+        log.chunks(3)
+            .filter(|c| c.len() == 3)
+            .map(|c| (c[0].clone(), c[1].clone(), c[2].clone()))
+            .collect()
+    }
+
+    fn entry(plot: &str, accepted_flag: i32) -> ChanterEntry {
+        ChanterEntry {
+            plot_res_ref: plot.into(),
+            accepted_flag,
+            ..ChanterEntry::default()
+        }
+    }
+
+    /// 0x006EB8B1: an index at or past the entry count answers false and touches nothing; no board answers false.
+    #[test]
+    fn accept_past_the_entries_is_refused_and_changes_nothing() {
+        let (mut w, _) = board_world();
+        let mut scripts = scripts();
+        let mut f = functions(&mut w);
+        f.scripts = Some(&mut scripts);
+        assert!(!f.accept_chanters_quest(0));
+        f.show_chanters(3);
+        let before = f.world.chanter_board.clone();
+        assert!(!f.accept_chanters_quest(2));
+        assert!(!f.accept_chanters_quest(usize::MAX));
+        assert_eq!(f.world.chanter_board, before);
+        assert!(!f.plot_flag("lot100pt_bears", 2, OBJECT_INVALID, false));
+        assert!(f.log.is_empty(), "{:?}", f.log);
+    }
+
+    /// 0x006EB909: Accepted set on that entry alone; the board is not rebuilt (a quest made visible since stays off it).
+    #[test]
+    fn accept_marks_only_that_entry_and_does_not_rebuild_the_board() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        f.show_chanters(3);
+        // south_threat's visible flag 6 set after the board was built.
+        f.world.set_plot_words("wrd100pt_south_threat", [1 << 6, 0, 0, 0]);
+        assert!(f.accept_chanters_quest(1));
+        let board = f.world.chanter_board.as_ref().unwrap();
+        let entries: Vec<_> = board
+            .entries
+            .iter()
+            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
+            .collect();
+        assert_eq!(entries, [("lot100pt_bears", false), ("wrd100pt_far_afield", true)]);
+    }
+
+    /// 0x006EB963..0x006EB96F: SetPlotFlag(plot, AcceptedFlag, TRUE, callScript TRUE): the plot's script hears the flag set
+    /// to 1 and the flag is kept.
+    #[test]
+    fn accept_sets_the_accepted_flag_with_the_plot_script_told() {
+        let (mut w, _) = board_world();
+        let mut scripts = scripts();
+        let mut f = functions(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.show_chanters(3);
+        assert!(f.accept_chanters_quest(0));
+        let runs = script_runs(&f.log);
+        assert_eq!(runs.len(), 1, "{:?}", f.log);
+        assert_eq!((runs[0].0.as_str(), runs[0].1.as_str()), ("2", "1"));
+        f.scripts = None;
+        assert!(f.plot_flag("lot100pt_bears", 2, OBJECT_INVALID, false));
+        assert!(!f.plot_flag("wrd100pt_far_afield", 2, OBJECT_INVALID, false));
+    }
+
+    /// 0x006EB957: the owner SetPlotFlag is given is the controlled creature (`GetControlledCreatureId`), not the hero.
+    #[test]
+    fn accept_gives_the_controlled_creature_as_the_owner() {
+        let (mut w, companion) = board_world();
+        let hero = w.hero();
+        assert_ne!(companion, hero);
+        let mut scripts = scripts();
+        let mut f = functions(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.show_chanters(3);
+        assert!(f.accept_chanters_quest(0));
+        let runs = script_runs(&f.log);
+        assert_eq!(runs.len(), 1, "{:?}", f.log);
+        assert_eq!(runs[0].2, (companion as i32).to_string());
+    }
+
+    /// 0x006EB94F: a PlotResRef `ForScript_GetPlotGUID` does not find (another case, or no such plot) sets no flag and runs
+    /// no script, but the entry is accepted and the answer is true.
+    #[test]
+    fn accept_of_an_unresolved_plot_sets_nothing_and_answers_true() {
+        let (mut w, _) = board_world();
+        w.chanter_board = Some(ChanterBoard {
+            entries: vec![entry("LOT100PT_BEARS", 2), entry("nowhere", 2)],
+            ..ChanterBoard::default()
+        });
+        let mut scripts = scripts();
+        let mut f = functions(&mut w);
+        f.scripts = Some(&mut scripts);
+        assert!(f.accept_chanters_quest(0));
+        assert!(f.accept_chanters_quest(1));
+        assert!(f.log.is_empty(), "{:?}", f.log);
+        f.scripts = None;
+        assert!(!f.plot_flag("lot100pt_bears", 2, OBJECT_INVALID, false));
+        let board = f.world.chanter_board.as_ref().unwrap();
+        assert!(board.entries.iter().all(|e| e.accepted));
+    }
+
+    /// Nothing in 0x006EB850 reads Accepted: accepting an accepted entry sets the flag again, the script told again.
+    #[test]
+    fn accepting_an_accepted_entry_is_not_refused() {
+        let (mut w, _) = board_world();
+        w.journal.active.push(JournalEntry {
+            resref: "wrd100pt_far_afield".into(),
+            ..Default::default()
+        });
+        let mut scripts = scripts();
+        let mut f = functions(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.show_chanters(3);
+        assert!(f.world.chanter_board.as_ref().unwrap().entries[1].accepted);
+        assert!(f.accept_chanters_quest(1));
+        assert!(f.accept_chanters_quest(1));
+        assert_eq!(script_runs(&f.log).len(), 2, "{:?}", f.log);
+    }
 
     /// jobboards: row 3 "Lothering" (header 337587); jobboardplots: four rows of board 3 and one of board 5.
     struct Tables;
@@ -202,13 +401,15 @@ mod tests {
         fn string(&self, id: i32) -> Option<String> {
             Some(format!("text {id}"))
         }
+        /// A plot by its resref in any case, as a resource lookup finds it; `ForScript_GetPlotGUID` is the exact one.
         fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
-            let row = ROWS.iter().find(|r| r.0 == plot)?;
+            let row = ROWS.iter().find(|r| r.0.eq_ignore_ascii_case(plot))?;
             let (visible, accepted) = (row.2, row.3);
             Some(Arc::new(PlotData {
-                guid: plot.into(),
-                resref: plot.into(),
+                guid: row.0.into(),
+                resref: row.0.into(),
                 name: 500,
+                script: PLOT_SCRIPT.into(),
                 // The visible and the accepted flags: SetPlotFlag sets only a flag its plot defines (0x0075F7E0).
                 flags: vec![
                     PlotFlagData {

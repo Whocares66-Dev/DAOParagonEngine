@@ -158,6 +158,12 @@ impl Functions<'_> {
         self.data.and_then(|d| d.plot(plot))
     }
 
+    /// `ScriptBackend::ForScript_GetPlotGUID` (0x0075CB30): the GUID of the plot whose resref (plot field 3) is `resref`
+    /// exactly, case included; none for a GUID, a resref in another case, or no such plot.
+    pub(crate) fn for_script_get_plot_guid(&self, resref: &str) -> Option<String> {
+        self.plot(resref).filter(|p| p.resref == resref).map(|p| p.guid.clone())
+    }
+
     /// The four words a plot's stored flags are in, the file's until a flag is set.
     fn words(&mut self, plot: &str) -> (Option<Arc<PlotData>>, String, [u32; 4]) {
         let data = self.plot(plot);

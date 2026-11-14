@@ -1046,13 +1046,8 @@ impl Functions<'_> {
             GET_PLOT_GUID => {
                 // GetPlotGUID: the plot's GUID by its resref; "" for none.
                 let plot = m.pop_string()?;
-                // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FEFF) compares the resref (plot field 3) exactly, case
-                // included: a GUID, or a resref in another case, finds nothing and answers "".
-                let guid = self
-                    .plot(&plot)
-                    .filter(|p| p.resref == *plot)
-                    .map(|p| p.guid.clone())
-                    .unwrap_or_default();
+                // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FEFF): a GUID, or a resref in another case, answers "".
+                let guid = self.for_script_get_plot_guid(&plot).unwrap_or_default();
                 m.push(Value::String(Arc::from(guid)));
             }
             // GetPlotFlagRewardId 0x00660100 (ForScript_GetPlotFlagRewardId 0x0075F710 over FindPlot 0x0075E850)
