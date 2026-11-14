@@ -140,8 +140,9 @@ pub struct Projectile {
 /// re-read, its step swept by the host's `ray(from, to, mask)` (the level's, 0x007E8C10; a script projectile has no caster,
 /// so no space of one to skip: `CProjectile::New` 0x00679670 takes none, the constructor stores -1 at +0x4BC, 0x007E8574, and
 /// `FireProjectile` 0x00661C70 writes none), and its flight ended on a stop or an arrival, the projectile left where it is to
-/// land ([`land_projectiles`]). One flown past 1000 m is removed with no impact (0x007E9630). The host runs this each frame
-/// before the world's events are taken; a frame of no time moves nothing. `objects` is the host's `World::RaycastObjectIds`
+/// land ([`land_projectiles`]). One flown past 1000 m is removed with no impact (0x007E9630). The host runs this before the
+/// world's events are taken, in each frame the projectile manager is updated ([`World::projectile_update_secs`]: not paused,
+/// and game time passed). `objects` is the host's `World::RaycastObjectIds`
 /// (0x00648FC0) for the dynamic part: the ids of the objects whose shapes the mask meets along a segment, given the world as it
 /// stands.
 pub fn fly_projectiles(

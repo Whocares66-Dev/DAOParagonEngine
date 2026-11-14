@@ -3263,6 +3263,23 @@ impl World {
         !self.interface.game_mode.runs_world() || self.held || self.paused
     }
 
+    /// The seconds `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with this frame (app +0x104, slot
+    /// +0xC, `CProjectileManager::Update` 0x00679D20, last in the update, after the objects, the effects and the animation
+    /// events): the world timer's frame delta (app +0xD4, slot 8), `frame_secs` here, and none unless it is above 0 (`FCOM`
+    /// against 0 and `TEST AH, 0x41` at 0x0064A4D2-0x0064A4DB, which a NaN fails too). None either where the update does not
+    /// come that far: its paused branch returns before it (0x0064A307-0x0064A314), and a mode that does not run the world
+    /// runs none of it ([`World::client_update_held`]). A frame with none flies no projectile, lands none and takes none
+    /// away, one marked for removal included: the host runs [`crate::effects::projectiles::fly_projectiles`] and its own
+    /// projectiles' flight only with this.
+    ///
+    /// Left of the update, with the reason: the drain of the client master's own delayed events (0x0064A31C-0x0064A413,
+    /// `IsFrontEventDue` 0x006499D0, `PopFrontEvent` 0x00649A20) has nothing to take in play, since only the client
+    /// implementer's WaitFor and WaitUntil queue to it (`AddEventDeltaTime` 0x0064A230) and Paragon's host fails both
+    /// (vm/machine.rs, `wait_for`).
+    pub fn projectile_update_secs(&self, frame_secs: f32) -> Option<f32> {
+        (!self.client_update_held() && frame_secs > 0.0).then_some(frame_secs)
+    }
+
     /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's time
     /// slice (`World_Update` 0x0064B010) left it out of the pass ([`crate::ai_slice::begin_frame`]). What `CCCreature::Update`
     /// (0x006BE4B0) does, its perception, threat, regeneration, heartbeat, corpse decay and the commands' step, waits for the
@@ -4326,6 +4343,43 @@ mod id_pool_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager with the world timer's frame delta only when it
+    /// is above 0 (`FCOM` against 0, `TEST AH, 0x41` / `JNZ` at 0x0064A4D2-0x0064A4DB): the delta itself is handed on, and a
+    /// delta of 0, a negative one or a NaN gives no update.
+    #[test]
+    fn client_update_0x0064a2d0_updates_the_projectile_manager_only_with_game_time_above_0() {
+        let world = World::default();
+        assert!(world.interface.game_mode.runs_world());
+        assert_eq!(world.projectile_update_secs(0.05), Some(0.05));
+        assert_eq!(world.projectile_update_secs(f32::MIN_POSITIVE), Some(f32::MIN_POSITIVE));
+        assert_eq!(world.projectile_update_secs(0.0), None);
+        assert_eq!(world.projectile_update_secs(-0.05), None);
+        assert_eq!(world.projectile_update_secs(f32::NAN), None);
+    }
+
+    /// `ClientAIMaster::Update` (0x0064A2D0) does not come to the projectile manager in a pause (the paused branch returns at
+    /// 0x0064A314, before 0x0064A4AD), and `GameModeController::Update` (0x00641F90) runs none of it in a mode that does not
+    /// run the world or while the world is held: no update then, whatever the frame's time, and one again after.
+    #[test]
+    fn client_update_0x0064a2d0_updates_no_projectile_manager_paused_held_or_in_a_mode_without_the_world() {
+        let mut world = World::default();
+        assert!(world.set_paused(true));
+        assert_eq!(world.projectile_update_secs(0.05), None, "paused");
+        assert!(world.set_paused(false));
+        assert_eq!(world.projectile_update_secs(0.05), Some(0.05));
+        world.set_held(true);
+        assert_eq!(world.projectile_update_secs(0.05), None, "held");
+        world.set_held(false);
+        assert_eq!(world.projectile_update_secs(0.05), Some(0.05));
+        world.interface.game_mode = crate::interface::GameMode::Cutscene;
+        assert!(!world.interface.game_mode.runs_world());
+        assert_eq!(
+            world.projectile_update_secs(0.05),
+            None,
+            "a mode that does not run the world"
+        );
+    }
 
     /// `CCModule::CCModule` (0x00604410): a loaded game's module takes the save's campaign ObjectID as its id (0x0060478C),
     /// and the world's module handle and the object under it follow.

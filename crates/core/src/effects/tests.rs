@@ -1956,17 +1956,13 @@ fn compute_stuck_position_draws_the_c_runtimes_rand_and_no_other_stream() {
 
 /// `ClientAIMaster::Update` (0x0064A2D0) updates the projectile manager (app +0x104, slot +0xC, `CProjectileManager::Update`
 /// 0x00679D20) only when the world timer's frame delta (app +0xD4 slot 8) is above 0 (`FCOM`/`TEST AH, 0x41` at
-/// 0x0064A4D2-0x0064A4DB): a frame of no game time flies nothing, stops nothing and takes away nothing, a projectile marked
-/// for removal included; the next frame with time does.
+/// 0x0064A4D2-0x0064A4DB), and not in a pause (the return at 0x0064A314): a projectile marked for removal waits through a
+/// frame of no game time and through a paused frame, and is taken away at the next frame with time.
 #[test]
-fn client_update_0x0064a2d0_updates_no_projectile_in_a_frame_of_no_game_time() {
-    use crate::combat::attack::Struck;
+fn client_update_0x0064a2d0_takes_no_marked_projectile_away_until_a_frame_with_game_time() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
-    let mut f = Functions::new(&mut world);
-    f.data = Some(&Projectiles);
-    let p = f.fire_projectile(5, Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID, 0, false, me);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Projectiles);
     let broken = f.fire_projectile(
@@ -1978,26 +1974,23 @@ fn client_update_0x0064a2d0_updates_no_projectile_in_a_frame_of_no_game_time() {
         false,
         me,
     );
-    let state = |w: &World| {
-        let o = w.get(p).unwrap();
-        (o.position, o.projectile.as_ref().unwrap().landed)
+    // The update's last step, as the host runs it with the frame's game seconds.
+    let frame = |world: &mut World, secs: f32| {
+        world.now += f64::from(secs);
+        if world.projectile_update_secs(secs).is_some() {
+            crate::effects::projectiles::fly_projectiles(world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        }
     };
-    let before = state(&world);
-    // A frame of no game time: nothing is updated, the wall that would stop it is never asked.
-    crate::effects::projectiles::fly_projectiles(
-        &mut world,
-        &mut |_, to, _| Some((to, Struck::Wall { surface: None })),
-        &mut |_, _, _, _| Vec::new(),
-    );
+    frame(&mut world, 0.0);
+    assert!(world.get(broken).is_some(), "no game time: the manager is not updated");
+    assert!(world.set_paused(true));
+    frame(&mut world, 0.05);
     assert!(
         world.get(broken).is_some(),
-        "the marked one waits for a frame with time"
+        "paused: the paused branch returns before it"
     );
-    assert_eq!(state(&world), before, "not flown, not stopped");
-    assert!(!before.1);
-    // A frame with time: the manager's update runs.
-    world.now += 0.05;
-    crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+    assert!(world.set_paused(false));
+    frame(&mut world, 0.05);
     assert!(world.get(broken).is_none(), "taken away at the update");
 }
 
