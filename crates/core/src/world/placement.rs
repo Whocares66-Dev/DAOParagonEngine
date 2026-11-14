@@ -11,9 +11,9 @@
 //! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) [C]: h = min(the creature's
 //!   height, 1.7) (slot 0x1B0 through 0x0069EE10: apr_base Height), r = apr_base PerSpace; a member of the active party
 //!   (the "big kind" 0x006A2CE0 is IsFollower 0x00631830 == 1 on the party's +0x234 map) has the floors h >= 1.426 and
-//!   r >= 0.35 (0x00B0F280, 0x00B0F284). With s = 0.6 r: cr = max(s, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch = max(h - 2 s
-//!   - 0.2, cr + 0.1) (+0x780), the centre above the feet s + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's radius is cr
-//!   and its height ch.
+//!   r >= 0.35 (0x00B0F280, 0x00B0F284). With s = 0.6 r: cr = max(s, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch =
+//!   max(h - 2 s - 0.2, cr + 0.1) (+0x780), the centre above the feet s + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's
+//!   radius is cr and its height ch.
 //! - **The mover is excluded by id** [C] (PATHFINDING.md:361, COLLISION.md section 5 :247, :263, :291): 0x006B1600 pushes the creature's own id (0x006F1340, 0x006B16AF..0x006B16C8)
 //!   into the exclusion list given to OverlapCapsule, whose report (0x00827690, callback 0x008276B0) skips any shape whose
 //!   GetActorObjectId (0x0081C970) is in it. The mover's own controller never counts, wherever it still stands; only other
