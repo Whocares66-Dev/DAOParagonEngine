@@ -1893,12 +1893,13 @@ impl Functions<'_> {
             crate::interface::quickbar::ensure_party_data(self.world, o); // CALL 0x0071CCD0 at 0x0063A11C
         }
         // The join's end (`AddToPool` 0x0063A020): a creature whose CharType (+0x7D4) is 1 is made the party's hero
-        // (`CMP byte ptr [EDI+0x7D4],0x1 / JNZ` at 0x0063A14D, `CALL 0x00630240` at 0x0063A159): its first name and the dog's
-        // by its background ([`names::set_hero`]). The world's own hero is in the pool as the world makes it (`in_pool`), so
-        // it never comes here; its names are set where it is made (`set_party_hero`: chargen and a load).
+        // (`CMP byte ptr [EDI+0x7D4],0x1 / JNZ` at 0x0063A14D, `CALL 0x00630240` at 0x0063A159), which names the party
+        // after it ([`names::set_hero`]), and its tag is not looked at (`JMP 0x0063A1AA` at 0x0063A15E). The world's own
+        // hero is in the pool as the world makes it (`in_pool`), so it never comes here; its names are set where it is made
+        // (`set_party_hero`: chargen and a load).
         // Any other creature whose tag (+0xB8) is gen00fl_dog (0x0063A172) gives the party's dog name (+0x48C) its own
         // LocString text (+0xD4), here the object's "name" string where the host has given it one (core keeps no template
-        // LocString, so a dog with no name there leaves the name `SetHero` found).
+        // LocString, so a dog with no name there leaves the dog's name as it was).
         let joined_pool = !was_in_pool && in_pool(self.world, o);
         if joined_pool && self.world.is_hero(o) {
             names::set_hero(self.world, self.data, o); // CALL 0x00630240 at 0x0063A159
@@ -5660,7 +5661,7 @@ mod tests {
     }
 }
 
-/// `CCParty::AddToPool` (0x0063A020): what joining the pool does to the party's names.
+/// `CCParty::AddToPool` (0x0063A020): what joining the pool does to the creature and to the party.
 #[cfg(test)]
 mod add_to_pool_tests {
     use crate::math::Vec3;
@@ -5720,22 +5721,35 @@ mod add_to_pool_tests {
         assert_eq!(super::follower_state(&w, b), super::UNAVAILABLE);
     }
 
-    /// A newcomer's follower entry and tactics are made anew (FUN_00636350 at 0x0063A0F9, EnsurePartyTactics at
-    /// 0x0063A100): what it had before is gone.
+    /// A newcomer's follower-map entry starts with sub-state 0, locked 0 and follow-the-leader 1 (the record built at
+    /// 0x0063A0CC-0x0063A0DE and inserted by FUN_00636350 at 0x0063A0F9), whatever was kept of an entry it had before.
     #[test]
-    fn add_to_pool_0x0063a020_a_newcomer_gets_a_new_entry_and_tactics() {
+    fn add_to_pool_0x0063a020_a_newcomers_entry_starts_unlocked_following_with_no_sub_state() {
         let (mut w, area) = world();
         let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
         {
             let c = w.get_mut(a).unwrap();
-            c.creature.num_tactics = 9;
             c.state.insert("follower_substate", 3);
+            c.state.insert("follower_locked", 1);
+            c.state.insert("follow_party_leader", 0);
         }
+        set_follower_state(&mut w, a, super::AVAILABLE);
+        let c = w.get(a).unwrap();
+        assert_eq!(c.state.get("follower_substate").copied().unwrap_or(0), 0);
+        assert_eq!(c.state.get("follower_locked").copied().unwrap_or(0), 0);
+        assert_eq!(c.state.get("follow_party_leader").copied().unwrap_or(1), 1);
+    }
+
+    /// A newcomer has party tactics after the join (EnsurePartyTactics 0x006A9030 at 0x0063A100): a new PartyTactics'
+    /// (0x007B1120), its first rows and none set.
+    #[test]
+    fn add_to_pool_0x0063a020_a_newcomer_has_new_party_tactics() {
+        let (mut w, area) = world();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
         set_follower_state(&mut w, a, super::AVAILABLE);
         let c = w.get(a).unwrap();
         assert_eq!(c.creature.num_tactics, crate::combat::tactics::TACTICS_AT_FIRST);
         assert!(c.creature.tactics.is_empty());
-        assert_eq!(c.state.get("follower_substate"), None);
     }
 
     /// The party's AutoLevelDefault goes to a newcomer with party data whose auto level-up is not 2 (0x0063A0A4); one
