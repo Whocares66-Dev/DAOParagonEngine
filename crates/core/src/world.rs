@@ -4946,6 +4946,56 @@ mod tests {
         assert!(w.listeners_of(3, 5).is_empty());
     }
 
+    /// `CCObject::UnregisterEventListener` (0x006983A0): `VectorRemoveValue` (0x004E9640, `std::remove` then `erase`) takes
+    /// every copy of the id out of the record, so a listener registered twice hears the type no more.
+    #[test]
+    fn unregister_event_listener_0x006983a0_removes_every_copy() {
+        let mut w = World::default();
+        w.listen(1, 10, 5);
+        w.listen(1, 10, 5);
+        w.unlisten(1, 10, 5);
+        assert!(w.listeners_of(1, 5).is_empty());
+    }
+
+    /// `CCObject::UnregisterEventListener` (0x006983A0): `std::remove` keeps the order of what it leaves, so the type's other
+    /// listeners stay in the order they registered.
+    #[test]
+    fn unregister_event_listener_0x006983a0_keeps_the_others_in_order() {
+        let mut w = World::default();
+        for listener in [30, 10, 20, 10, 40] {
+            w.listen(1, listener, 5);
+        }
+        w.unlisten(1, 10, 5);
+        assert_eq!(w.listeners_of(1, 5), vec![30, 20, 40]);
+    }
+
+    /// `CCObject::UnregisterEventListener` (0x006983A0): only the record `FindEventEntry` (0x00697350) finds for the type on
+    /// the target is touched: the listener on another type of that target, or on another target, still hears.
+    #[test]
+    fn unregister_event_listener_0x006983a0_touches_only_the_types_record() {
+        let mut w = World::default();
+        w.listen(1, 10, 5);
+        w.listen(1, 10, 6);
+        w.listen(2, 10, 5);
+        w.unlisten(1, 10, 5);
+        assert!(w.listeners_of(1, 5).is_empty());
+        assert_eq!(w.listeners_of(1, 6), vec![10]);
+        assert_eq!(w.listeners_of(2, 5), vec![10]);
+    }
+
+    /// `CCObject::UnregisterEventListener` (0x006983A0): no record of the type (the null test at 0x006983AC) or no such
+    /// listener in it changes nothing.
+    #[test]
+    fn unregister_event_listener_0x006983a0_without_a_record_or_listener_does_nothing() {
+        let mut w = World::default();
+        w.unlisten(1, 10, 5);
+        assert!(w.listeners_of(1, 5).is_empty());
+        w.listen(1, 20, 5);
+        w.unlisten(1, 10, 5);
+        w.unlisten(1, 20, 9);
+        assert_eq!(w.listeners_of(1, 5), vec![20]);
+    }
+
     /// `RegisterEventListener` (0x0069B270) appends to the record it finds with no check for the id, so registering twice
     /// hears twice; `UnregisterEventListener` (0x006983A0) removes every copy from the found record, leaving the other
     /// listeners in order and other types untouched, and does nothing where no record or no such listener is.
