@@ -1679,6 +1679,15 @@ mod tests {
         assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
         assert!(!perceives(&w, me, foe));
         assert!(events(&mut w).is_empty());
+        // An area id that names an object which is no area is no area either (`CCObject::Area` 0x00695180, the
+        // handler's call at 0x0065A80C: such an object's slot 8 answers 0).
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [me, foe] {
+            w.get_mut(o).unwrap().area = chest;
+        }
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(0)]);
+        assert!(!perceives(&w, me, foe));
+        assert!(events(&mut w).is_empty());
         for o in [me, foe] {
             w.get_mut(o).unwrap().area = area;
         }
