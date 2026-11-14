@@ -1176,6 +1176,10 @@ pub fn drawn(world: &World, o: u32) -> bool {
 /// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).
 const FADE_SECONDS: f32 = 0.5;
 
+/// The double 500.0 at 0x00B03AA8, which `CCObject::UpdateFade` (0x00695A90, `FDIV` at 0x00695B0F and 0x00695B9F) divides
+/// the frame's milliseconds by: a fade's length in milliseconds.
+const FADE_MILLISECONDS: f64 = 500.0;
+
 /// The double 1000.0 at 0x00AEBC00, by which `EC::ITimer::GetDeltaMilliseconds` (0x004CB240, at 0x004CB243) makes the
 /// timer's seconds milliseconds.
 pub const MS_PER_SECOND: f64 = 1000.0;
@@ -1193,8 +1197,15 @@ pub fn get_delta_milliseconds(delta: f32) -> i32 {
 /// spent out of the scene, and `game_dt` of it is counted for [`Scene::away`]. A frame of no whole millisecond still steps:
 /// past the state test the exe runs the branches whatever the delta (0x00695B45), so a fade whose target is reached settles
 /// on it, the alpha moving by nothing.
+///
+/// The step is the exe's x87 arithmetic: the milliseconds, read unsigned (`FILD` with 2^32 added to a negative, 0x00695B03-0x00695B09),
+/// over the double 500 ([`FADE_MILLISECONDS`]), added to or taken from the alpha in double precision and rounded to a float
+/// once (`FSTP float` at 0x00695BAE). Whatever the branch, the alpha handed to `SetFade` is then held to 0..1, 0 for one
+/// at or below 0 (0x00695BB2-0x00695BD7).
 fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
-    let dt = get_delta_milliseconds(dt) as f32 / MS_PER_SECOND as f32;
+    let ms = get_delta_milliseconds(dt) as u32;
+    let step = f64::from(ms) / FADE_MILLISECONDS;
+    let dt = ms as f32 / MS_PER_SECOND as f32;
     if scene.settled {
         // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
         if scene.alpha <= 0.0 {
@@ -1202,29 +1213,32 @@ fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
         }
         return;
     }
-    if scene.shown {
-        // Toward the target while it is above the alpha, else the alpha is the target (UpdateFade's shown branch).
-        scene.alpha = if target > scene.alpha {
-            (scene.alpha + dt / FADE_SECONDS).min(1.0)
+    let alpha = if scene.shown {
+        // Toward the target while it is above the alpha (`JP` at 0x00695AE8), else the alpha is the target (UpdateFade's
+        // shown branch, 0x00695AEC).
+        if target > scene.alpha {
+            (f64::from(scene.alpha) + step) as f32
         } else {
             target
-        };
+        }
     } else if target < scene.alpha {
+        // Below the alpha (`TEST AH, 0x1` at 0x00695B42): the alpha falls by the step (0x00695BAC).
         let fading = (scene.alpha - target) * FADE_SECONDS;
-        scene.alpha = (scene.alpha - dt / FADE_SECONDS).max(target);
         if dt > 0.0 {
             // The part of the frame past the fade's end, in the frame's game time (none in a frame of no millisecond).
             scene.away += f64::from(game_dt * (dt - fading).max(0.0) / dt);
         }
+        (f64::from(scene.alpha) - step) as f32
     } else {
         // The hidden branch's end: the alpha is the target, and the object is unregistered and out of the scene
-        // (0x00695A90, `UnregisterObject` and slot 67). Only a target above the alpha reaches it before the alpha is 0.
-        scene.alpha = target;
+        // (0x00695B47-0x00695B85, `UnregisterObject` and slot 67). Only a target above the alpha reaches it before the alpha is 0.
         scene.settled = true;
         if target <= 0.0 {
             scene.away += f64::from(game_dt);
         }
-    }
+        target
+    };
+    scene.alpha = if alpha > 0.0 { alpha.min(1.0) } else { 0.0 };
 }
 
 /// `CCObject::GetFadeTargetAlpha` (0x00695A60): the alpha a fade goes toward. A creature, with nobody controlled
@@ -5014,6 +5028,126 @@ mod tests {
         set_visible(&mut w, p, true, 0.05, 0.05);
         let up = scene_alpha(&w, p);
         assert!((up - (down + 50.0 / 500.0)).abs() < 1e-6, "{down} then {up}");
+    }
+
+    /// A delta of seconds that `GetDeltaMilliseconds` (0x004CB240) reads as `ms` whole milliseconds: half a millisecond
+    /// over, so the float's rounding cannot take it below.
+    fn frame_of(ms: u32) -> f32 {
+        ((f64::from(ms) + 0.5) / MS_PER_SECOND) as f32
+    }
+
+    /// `UpdateFade` (0x00695A90) does nothing to an object whose fade has settled (the state +0x18C equal to the target
+    /// +0x18D, `JZ` at 0x00695AA2): one faded out stays at 0 and unlisted, one shown and whole stays at 1.
+    #[test]
+    fn update_fade_0x00695a90_leaves_a_settled_fade_alone() {
+        let (mut w, p) = fading_world();
+        let here = w.get(w.hero()).unwrap().area;
+        let q = w.add(ObjectType::Placeable, "q", "", here, Vec3::ZERO);
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        tick_scene(&mut w, 0.0, 0.0);
+        assert!(w.get(p).unwrap().scene.settled, "fixture: settled hidden");
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        assert_eq!(scene_alpha(&w, p), 0.0);
+        assert!(!client_listed(&w, p) && !in_scene(&w, p));
+        assert_eq!(scene_alpha(&w, q), 1.0, "shown and whole: unchanged");
+        assert!(client_listed(&w, q));
+    }
+
+    /// `UpdateFade` (0x00695A90) on an object asked shown whose alpha is below the target adds the frame's whole
+    /// milliseconds over 500 ([`FADE_MILLISECONDS`], 0x00695AFD-0x00695B1C), in double precision and rounded to a float once
+    /// (`FSTP float` at 0x00695BAE): 0.6 goes to 0.8 in a 100 ms frame.
+    #[test]
+    fn update_fade_0x00695a90_shown_below_the_target_steps_up() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, frame_of(200), frame_of(200));
+        let from = scene_alpha(&w, p);
+        set_visible(&mut w, p, true, 0.0, 0.0);
+        assert_eq!(scene_alpha(&w, p), from, "a frame of no millisecond moves nothing");
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        let expected = (f64::from(from) + 100.0 / FADE_MILLISECONDS) as f32;
+        assert_eq!(scene_alpha(&w, p), expected);
+    }
+
+    /// `UpdateFade` (0x00695A90) on an object asked shown whose alpha is at or above the target sets the alpha to the target
+    /// (0x00695AEA-0x00695AF1): a shown object at 1 stays at 1 frame after frame, never stepping past it.
+    #[test]
+    fn update_fade_0x00695a90_shown_at_the_target_takes_the_target() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        set_visible(&mut w, p, true, 0.0, 0.0);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        assert_eq!(scene_alpha(&w, p), 1.0);
+        for _ in 0..3 {
+            tick_scene(&mut w, frame_of(100), frame_of(100));
+            assert_eq!(scene_alpha(&w, p), get_fade_target_alpha(&w, p));
+            assert_eq!(scene_alpha(&w, p), 1.0);
+        }
+        assert!(client_listed(&w, p) && in_scene(&w, p));
+    }
+
+    /// `UpdateFade` (0x00695A90) on an object asked hidden whose alpha is above the target takes the frame's whole
+    /// milliseconds over 500 off it (0x00695B89-0x00695BAC): 1 goes to 0.8 in a 100 ms frame, and the object is still on the
+    /// client list and in the scene.
+    #[test]
+    fn update_fade_0x00695a90_hidden_above_the_target_steps_down_and_stays_listed() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        assert_eq!(scene_alpha(&w, p), (1.0 - 100.0 / FADE_MILLISECONDS) as f32);
+        assert!(client_listed(&w, p) && in_scene(&w, p));
+        assert!(!w.get(p).unwrap().scene.settled);
+    }
+
+    /// `UpdateFade` (0x00695A90) rounds each step to a float once, from the double sum (0x00695B8B-0x00695BAE): every
+    /// millisecond count from 0.8 gives the double difference rounded, not a sum of floats.
+    #[test]
+    fn update_fade_0x00695a90_rounds_the_double_step_once() {
+        for ms in 1..=300 {
+            let (mut w, p) = fading_world();
+            set_visible(&mut w, p, false, 0.0, 0.0);
+            tick_scene(&mut w, frame_of(100), frame_of(100));
+            let from = scene_alpha(&w, p);
+            tick_scene(&mut w, frame_of(ms), frame_of(ms));
+            let expected = (f64::from(from) - f64::from(ms) / FADE_MILLISECONDS) as f32;
+            assert_eq!(scene_alpha(&w, p), expected.max(0.0), "{ms} ms");
+        }
+    }
+
+    /// `UpdateFade` (0x00695A90) on an object asked hidden whose alpha is not above the target sets it to the target, and
+    /// the object is taken off the client list (`UnregisterObject` 0x00649C30, 0x00695B52-0x00695B74) and out of the scene
+    /// (slot 0x108, 0x00695B85). The step that brings the alpha to 0 does not do it: the next one does.
+    #[test]
+    fn update_fade_0x00695a90_hidden_at_the_target_ends_the_fade() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        assert_eq!(scene_alpha(&w, p), 0.0);
+        assert!(!w.get(p).unwrap().scene.settled, "the step to 0 is a step, not the end");
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        assert!(w.get(p).unwrap().scene.settled);
+        assert_eq!(scene_alpha(&w, p), get_fade_target_alpha(&w, p));
+        assert!(!client_listed(&w, p) && !in_scene(&w, p));
+        assert!(!w.visible_order().contains(&p));
+    }
+
+    /// `UpdateFade` (0x00695A90) holds the alpha to 0..1 whatever the branch (0x00695BB2-0x00695BD7): a show step past 1
+    /// gives 1, a hide step past 0 gives 0.
+    #[test]
+    fn update_fade_0x00695a90_holds_the_alpha_to_zero_and_one() {
+        let (mut w, p) = fading_world();
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, frame_of(100), frame_of(100));
+        set_visible(&mut w, p, true, 0.0, 0.0);
+        tick_scene(&mut w, frame_of(300), frame_of(300));
+        assert_eq!(scene_alpha(&w, p), 1.0, "0.8 + 0.6 held to 1");
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, frame_of(450), frame_of(450));
+        assert!(scene_alpha(&w, p) > 0.0);
+        tick_scene(&mut w, frame_of(200), frame_of(200));
+        assert_eq!(scene_alpha(&w, p), 0.0, "0.1 - 0.4 held to 0");
     }
 
     /// `CameraRig::GetObjectFade` (0x006C2550) answers 1 for an id with no object (`FLD1` at 0x006C2555, the `JZ` at
