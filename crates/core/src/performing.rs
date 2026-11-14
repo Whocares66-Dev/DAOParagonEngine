@@ -678,6 +678,15 @@ impl BandCountdown {
 /// `_s_viewerJumpDistanceSquared` (0x00AFFDF0), the double compared at 0x005CA329.
 const JUMP_DISTANCE_SQUARED: f64 = 900.0;
 
+/// The ChunkManager's stream point (+0x550) as its viewer feeds it. The game has one viewer: the explore controller's (+0xB0,
+/// its record built only by `CameraControllerExplore::CameraControllerExplore` 0x0076F890, which
+/// `GameModeController::Initialize` 0x00641870 makes once). `SyncZoomToScene` 0x0076FD70 and `SnapToTarget`
+/// 0x0076FCE0 register it with the current area's manager (`ChunkManager::SetViewer` 0x005C97F0), the former marking it
+/// active (ctl+0xD0, the viewer's +0x20, 0x0076FDB8), and `ChunkManager::Update` 0x005CA1B0 copies the first active
+/// viewer's point (its +0x10, ctl+0xC0, the focus): [`ChunkOrigin::copy_focus`] is that copy, so the registration has no
+/// state of its own here. SetViewer's own jump test (0x005C9877, the same 30 m as Update's) never fires: the list is emptied
+/// (0x005C98DB) before the viewer is pushed (0x005C98E6), so it only ever holds that one viewer, and the test measures it
+/// against itself, or is skipped on a new area's empty list.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ChunkOrigin(Option<Vec3>);
 
@@ -2165,6 +2174,25 @@ mod lod_tests {
             "game mode 0 only"
         );
         assert!(!origin.copy_focus(Vec3::new(95.0, 0.0, 30.5), true), "a short step");
+    }
+
+    /// ChunkManager::SetViewer 0x005C97F0 from SnapToTarget 0x0076FCE0: the snap writes the viewer's point (ctl+0xC0) to the
+    /// new focus before registering it, and the one viewer is measured against itself, so a snap is no jump of its own; the
+    /// jump is Update's, from the last copy (0x005CA329), at the next copy of the moved focus.
+    #[test]
+    fn set_viewer_snap_far_away_jumps_once_at_the_update_copy() {
+        let mut origin = ChunkOrigin::default();
+        let here = Vec3::new(10.0, 10.0, 0.0);
+        let far = Vec3::new(100.0, 10.0, 0.0);
+        assert!(!origin.copy_focus(here, true), "the area's first copy");
+        assert!(
+            origin.copy_focus(far, true),
+            "the update's copy after a 90 m snap is the jump"
+        );
+        assert!(
+            !origin.copy_focus(far, true),
+            "the next frames' copies of the same point are not"
+        );
     }
 
     /// LodManager::UpdateObjectBand 0x00618A90: beyond band 2's outer edge (29.5) an object is put in band 3 at once; a class 0
