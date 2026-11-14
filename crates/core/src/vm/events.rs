@@ -1466,6 +1466,122 @@ mod events_tests {
         assert_eq!(w.get(area).unwrap().kind, ObjectType::Area);
     }
 
+    /// `AIMaster::Update` (0x0064AF00) reads the world timer (`WorldTime` 0x00A35AF0, CALL at 0x0064AF26) and drains each
+    /// event due by it (`EventPending` 0x0064A850, `CompareTimes` <= 0): one past, one due at that very time; one due later
+    /// stays queued.
+    #[test]
+    fn update_0x0064af00_delivers_the_events_the_world_timer_has_reached() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        assert!(w.add_event_delta_time(me, 0, 1000, EventData::new(3), None));
+        assert!(w.add_event_delta_time(me, 0, 0, EventData::new(2), None));
+        assert!(w.add_event_delta_time(me, 0, -1000, EventData::new(1), None));
+        dispatch(&mut w, &mut Table::default(), None);
+        assert_eq!(queued_kinds(&w), [3]);
+        w.now += 1.0;
+        dispatch(&mut w, &mut Table::default(), None);
+        assert!(queued_kinds(&w).is_empty(), "due once the timer reaches it");
+    }
+
+    /// The time is read once, before the drain (0x0064AF26), and `EventPending` is asked again with it after each event
+    /// (0x0064AEE7): an event a handler queues for that same time (`SignalEvent` without bProcessImmediate, AddEventDeltaTime(0,
+    /// 0) at 0x00657EDE) is delivered by the same drain.
+    #[test]
+    fn update_0x0064af00_delivers_an_event_queued_for_now_in_the_same_drain() {
+        let (mut w, area) = world();
+        let first = creature(&mut w, area, 0, Vec3::ZERO);
+        let second = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(first).unwrap().script = "a".into();
+        w.get_mut(second).unwrap().script = "b".into();
+        let signal = vec![
+            Op::Const(I(0)),
+            Op::Const(I(1002)),
+            Op::Action {
+                command: EVENT_COMMAND,
+                args: 1,
+            },
+            Op::Const(O(second)),
+            Op::Action {
+                command: SIGNAL_EVENT,
+                args: 3,
+            },
+        ];
+        let mut scripts = Table::default()
+            .with("a", signal)
+            .with("b", set_int(second, "heard", 1));
+        assert!(w.add_event_delta_time(first, 0, 0, EventData::new(1001), None));
+        dispatch(&mut w, &mut scripts, None);
+        assert_eq!(local(&w, second, "heard"), 1);
+        assert!(queued_kinds(&w).is_empty());
+    }
+
+    /// Only the front is looked at (`EventPending` 0x0064A850): a due event behind one not yet due waits for it, as in a
+    /// queue a save left out of time order (`AIMaster::Load` 0x0064AAD0 appends as read).
+    #[test]
+    fn update_0x0064af00_stops_at_a_front_event_not_yet_due() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let now = w.now;
+        let queued = |kind: i32, at: f64| {
+            let mut event = EventData::new(kind);
+            event.target = me;
+            crate::Queued {
+                at,
+                event,
+                script: None,
+            }
+        };
+        w.queue_restored(me, queued(1, now + 1.0));
+        w.queue_restored(me, queued(2, now));
+        dispatch(&mut w, &mut Table::default(), None);
+        assert_eq!(queued_kinds(&w), [1, 2], "the due one waits behind the front");
+        w.now = now + 1.0;
+        dispatch(&mut w, &mut Table::default(), None);
+        assert!(queued_kinds(&w).is_empty());
+    }
+
+    /// While the world is held the world timer is frozen (`WorldTimer::Freeze` 0x00A35DE0) and `WorldTime` gives the frozen
+    /// reading (+0x58, 0x00A35AFF): an event due after the moment it froze stays queued however long the hold, and falls
+    /// due as far on from the thaw as it was from the freeze.
+    #[test]
+    fn update_0x0064af00_reads_the_frozen_timer_while_the_world_is_held() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        w.tick(10.0);
+        assert!(w.add_event_delta_time(me, 0, 1000, EventData::new(1), None));
+        w.set_held(true);
+        let frozen = w.world_timer();
+        w.tick(20.0);
+        assert_eq!(w.world_timer(), frozen);
+        dispatch(&mut w, &mut Table::default(), None);
+        assert_eq!(queued_kinds(&w), [1], "the timer stood at the freeze");
+        w.set_held(false);
+        w.tick(20.5);
+        dispatch(&mut w, &mut Table::default(), None);
+        assert_eq!(queued_kinds(&w), [1], "half a second after the thaw");
+        w.tick(21.0);
+        dispatch(&mut w, &mut Table::default(), None);
+        assert!(queued_kinds(&w).is_empty(), "a second after the thaw");
+    }
+
+    /// `Update(0)` (the chargen end at 0x007FCD26, the loading mode) is unbudgeted (0x0064AE33 `JZ` 0x0064AE57): every due
+    /// event runs, however long the clock says the drain took.
+    #[test]
+    fn update_0x0064af00_with_the_flag_clear_drains_every_due_event() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let t = Arc::new(std::sync::atomic::AtomicI64::new(0));
+        let c = t.clone();
+        w.slice
+            .set_clock(move || c.fetch_add(100_000, std::sync::atomic::Ordering::Relaxed) + 100_000);
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        for kind in 0..20 {
+            assert!(w.add_event_delta_time(me, 0, 0, EventData::new(kind), None));
+        }
+        dispatch(&mut w, &mut Table::default(), None);
+        assert!(queued_kinds(&w).is_empty());
+    }
+
     /// `CCArea::RemoveObject` 0x0068B050: the controlled creature leaving sends EXIT to the area, unless it is dead
     /// (0x0068B0DC jumps over it when `IsDead` answers nonzero).
     #[test]
