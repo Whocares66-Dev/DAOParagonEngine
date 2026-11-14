@@ -520,7 +520,8 @@ impl<N> MultiMoveWalker<'_, N> {
                     walk.searching = !done;
                     if points.len() > 1 {
                         // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
-                        if decides_run_or_walk(false, self.walker.motion) {
+                        let moving = self.walker.is_moving(crate::drawn(self.world, self.object));
+                        if decides_run_or_walk(false, moving) {
                             self.walker.running =
                                 runs(flag, fighting(self.world, self.object), points[0], goal, &points);
                         }
@@ -536,7 +537,8 @@ impl<N> MultiMoveWalker<'_, N> {
                     // path starts at), so run or walk is decided on every fresh path (#277, `crate::performing::runs`).
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
                     // `RequestPath` 0x0073EA80), the goal the search's.
-                    if decides_run_or_walk(true, self.walker.motion) {
+                    let moving = self.walker.is_moving(crate::drawn(self.world, self.object));
+                    if decides_run_or_walk(true, moving) {
                         self.walker.running = runs(flag, fighting(self.world, self.object), points[0], goal, &points);
                     }
                     slot.next = 1.min(points.len());

@@ -154,6 +154,11 @@ pub struct MovementController<N = ()> {
     /// app's stamp system (movement/creature_stamps.rs) once a frame, in the state the stop left
     /// ([`crate::movement::walkgrid::CreatureStamp::placed_again`]).
     pub obstacle_due: bool,
+    /// The anim controller's active byte (`MovementAnimController` +0x70): set by its `SetState` (0x00A69C90, at 0x00A69CAA)
+    /// for any state but 0, which the controller's `SetState` calls on each change (0x00A63820); cleared once its movement
+    /// tree has faded (`DeactivateWhenFaded` 0x00A69DF0, at 0x00A69E1F). The constructor's is 0 (0x00A69F5B). It keeps a
+    /// creature gone idle moving for [`Self::is_moving`] until its tree has faded.
+    pub anim_active: bool,
 }
 
 impl<N> Default for MovementController<N> {
@@ -196,6 +201,7 @@ impl<N> Default for MovementController<N> {
             search: None,
             model_lod: None,
             obstacle_due: false,
+            anim_active: false,
         }
     }
 }
@@ -211,6 +217,10 @@ impl<N> MovementController<N> {
             return false; // CMP state,[+0xF0] / JZ at 0x00A6380D
         }
         self.motion = to;
+        // The anim controller told the state (`MovementAnimController::SetState` 0x00A69C90, called at 0x00A63820).
+        if to != Motion::Idle {
+            self.anim_active = true;
+        }
         match to {
             Motion::Idle => {
                 self.driven = false;
@@ -382,6 +392,8 @@ impl<N> MovementController<N> {
         if !walking {
             if self.motion == Motion::Idle && self.held.is_none() {
                 self.weights = None;
+                // `DeactivateWhenFaded` clears the active byte with the weights (0x00A69E1F).
+                self.anim_active = false;
             }
             return;
         }
@@ -546,6 +558,10 @@ impl<N> MovementController<N> {
     /// (`UpdateMotionWeights` 0x00A6B7A0 for the run's lean, `ComputeRunLean` 0x00A6A9A0): those are run by the walk with
     /// the input answered here and the same time ([`super::motion::update_motion_weights`]), so no time is taken here.
     pub fn update_anim_controller(&mut self, animated: bool, z: f32, combat: bool) -> Option<super::MoveInput> {
+        // With no anim controller there is no active byte (+0x70 null, so `SetState` tells none, 0x00A6381D): none is kept.
+        if !animated {
+            self.anim_active = false;
+        }
         let input = self.push_anim_input(animated, z, combat)?;
         self.update_anim_flags(super::anim_move_flags(self.motion, &input));
         Some(input)
@@ -635,6 +651,14 @@ impl<N> MovementController<N> {
     /// by an index past the path.
     pub fn hold_at_waypoint(&self) -> Option<Vec3> {
         self.path.get(self.next.min(self.path.len().saturating_sub(1))).copied()
+    }
+
+    /// `MovementController::IsMoving` (0x00A630E0): the state not 0 (the byte +0x76 `SetState` 0x00A63800 keeps, 0x00A6382D),
+    /// or, with an anim controller (+0x70) and the byte +0x74 set (`drawn`, `CCCreature::SetVisible`), the anim controller
+    /// still active ([`Self::anim_active`], its +0x70, 0x00A630F9): a creature gone idle whose movement tree has not yet
+    /// faded. The byte +0x75 it tests first is set by the constructor alone (0x00A63322), so it never answers false there.
+    pub fn is_moving(&self, drawn: bool) -> bool {
+        self.motion != Motion::Idle || (drawn && self.anim_active)
     }
 
     /// Whether `MovementController::Update` (0x00A644E0) answers true this frame (its `local_11`: the state not 0), so that the
@@ -2659,5 +2683,122 @@ mod update_anim_controller_tests {
         w.motion = Motion::Idle;
         w.update_anim_controller(true, 0.0, false).unwrap();
         assert_eq!(w.stop_row, STOP_ROW);
+    }
+}
+
+#[cfg(test)]
+mod is_moving_tests {
+    //! `MovementController::IsMoving` (0x00A630E0): the state not idle (+0x76), or, drawn (+0x74) with an anim controller
+    //! (+0x70), the anim controller still active (its +0x70).
+    use super::*;
+    use crate::movement::transition::Kind;
+
+    const NOT_IDLE: [Motion; 3] = [Motion::Moving, Motion::Stopping, Motion::Turning];
+
+    fn idle(anim_active: bool) -> MovementController {
+        MovementController {
+            motion: Motion::Idle,
+            anim_active,
+            ..Default::default()
+        }
+    }
+
+    /// 0x00A630EE: the state byte +0x76 is the answer's base, so any state but idle answers moving, drawn or not, the anim
+    /// controller active or not.
+    #[test]
+    fn is_moving_0x00a630e0_any_state_but_idle_is_moving() {
+        for motion in NOT_IDLE {
+            for anim_active in [false, true] {
+                for drawn in [false, true] {
+                    let w = MovementController::<()> {
+                        motion,
+                        anim_active,
+                        ..Default::default()
+                    };
+                    assert!(w.is_moving(drawn), "{motion:?}, active {anim_active}, drawn {drawn}");
+                }
+            }
+        }
+    }
+
+    /// 0x00A630F9: idle, drawn, its anim controller still active: the anim controller's byte is ORed in, moving.
+    #[test]
+    fn is_moving_0x00a630e0_idle_drawn_with_the_anim_controller_active_is_moving() {
+        assert!(idle(true).is_moving(true));
+    }
+
+    /// 0x00A630F7: idle and not drawn (+0x74 clear): the anim controller is not asked, not moving.
+    #[test]
+    fn is_moving_0x00a630e0_idle_not_drawn_is_not_moving() {
+        assert!(!idle(true).is_moving(false));
+        assert!(!idle(false).is_moving(false));
+    }
+
+    /// 0x00A630F1: with no anim controller (+0x70 null) `SetState` tells none (0x00A6381D), so a creature that walked and
+    /// stopped, drawn, answers not moving once idle.
+    #[test]
+    fn is_moving_0x00a630e0_idle_with_no_anim_controller_is_not_moving() {
+        let mut w = MovementController::<()>::default();
+        w.set_state(Motion::Moving);
+        w.set_state(Motion::Idle);
+        w.update_anim_controller(false, 0.0, false);
+        assert!(!w.is_moving(true));
+    }
+
+    /// Idle with the anim controller not active: never made so (the constructor's 0, 0x00A69F5B), or deactivated once its
+    /// tree faded (`DeactivateWhenFaded` 0x00A69DF0, 0x00A69E1F): not moving, drawn or not.
+    #[test]
+    fn is_moving_0x00a630e0_idle_with_the_anim_controller_faded_is_not_moving() {
+        let fresh = MovementController::<()>::default();
+        assert!(!fresh.anim_active);
+        assert!(!fresh.is_moving(true) && !fresh.is_moving(false));
+
+        let mut w = idle(true);
+        // Not walking, idle, no transition held: the tree has faded and is deactivated.
+        w.set_move_weights(false, 0.0, None, None);
+        assert!(!w.anim_active);
+        assert!(!w.is_moving(true) && !w.is_moving(false));
+    }
+
+    /// `SetState` (0x00A63800) tells the anim controller each change (0x00A63820), whose `SetState` (0x00A69C90) sets its
+    /// active byte for a state not 0 (0x00A69CAA) and does not clear it for 0: a drawn creature just gone idle still moves.
+    #[test]
+    fn is_moving_0x00a630e0_a_creature_just_gone_idle_still_moves_while_drawn() {
+        for motion in NOT_IDLE {
+            let mut w = MovementController::<()>::default();
+            w.set_state(motion);
+            assert!(w.anim_active, "{motion:?}");
+            w.set_state(Motion::Idle);
+            assert!(w.anim_active, "{motion:?}: idle does not clear it");
+            assert!(w.is_moving(true), "{motion:?}");
+            assert!(!w.is_moving(false), "{motion:?}");
+        }
+    }
+
+    /// A stop clip still held keeps the tree from fading (`DeactivateWhenFaded` runs in the idle mode alone, 0x00A6BCC0):
+    /// the anim controller stays active and the drawn creature moving.
+    #[test]
+    fn is_moving_0x00a630e0_a_held_stop_clip_keeps_the_anim_controller_active() {
+        let mut w = MovementController::<()>::default();
+        w.set_state(Motion::Stopping);
+        w.set_state(Motion::Idle);
+        w.held = Some(Held {
+            kind: Kind::Stop,
+            row: 0,
+            node: (),
+        });
+        w.set_move_weights(false, 0.0, None, None);
+        assert!(w.is_moving(true));
+    }
+
+    /// `HardStop` (0x00A63AF0) zeroes the tree's weights (`ZeroTreeWeights` 0x00A69CF0) but not the active byte, which only
+    /// `DeactivateWhenFaded` clears (0x00A69E1F): a drawn creature hard-stopped from a walk is still moving.
+    #[test]
+    fn is_moving_0x00a630e0_hard_stop_leaves_the_anim_controller_active() {
+        let mut w = MovementController::<()>::default();
+        w.set_state(Motion::Moving);
+        w.hard_stop();
+        assert_eq!(w.motion, Motion::Idle);
+        assert!(w.is_moving(true));
     }
 }

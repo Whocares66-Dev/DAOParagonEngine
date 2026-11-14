@@ -19,7 +19,6 @@
 use crate::CommandData;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::movement::Motion;
 use crate::world::{ObjectType, World};
 
 /// `COMMAND_FAILED_TIMEOUT`.
@@ -409,10 +408,10 @@ pub fn goal_far_from_camera_focus(level: i32, goal: Vec3, focus: Option<Vec3>) -
 pub const FAR_FROM_FOCUS: f32 = 29.0;
 
 /// Whether the move update decides run or walk again (`SetMoving`, 0x007A935F): where the path's next waypoint index is 0, as on
-/// a path given afresh (`fresh_path`), or the controller is not moving (`MovementController::IsMoving` 0x00A630E0: its state
-/// is not [`Motion::Idle`]).
-pub fn decides_run_or_walk(fresh_path: bool, motion: Motion) -> bool {
-    fresh_path || motion == Motion::Idle
+/// a path given afresh (`fresh_path`), or the controller is not `moving` (`MovementController::IsMoving` 0x00A630E0,
+/// [`crate::movement::movement_controller::MovementController::is_moving`]).
+pub fn decides_run_or_walk(fresh_path: bool, moving: bool) -> bool {
+    fresh_path || !moving
 }
 
 /// RequestPath's time limit for each A* call of its slice, in seconds (0x0073EDEA-0x0073EE44): a factor of 1, or over AI
@@ -435,18 +434,37 @@ pub fn search_limit(level: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::movement::Motion;
 
     /// `SetMoving` is asked again (0x007A935F) for a path given afresh whatever the controller does, and for a path that
     /// grows only when the controller is not moving: its state is 0 (Idle), not walking, running, stopping or turning.
     #[test]
     fn a_fresh_path_decides_run_or_walk_and_a_grown_one_only_when_idle() {
         for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
-            assert!(decides_run_or_walk(true, motion), "a fresh path, {motion:?}");
+            assert!(
+                decides_run_or_walk(true, motion != Motion::Idle),
+                "a fresh path, {motion:?}"
+            );
         }
-        assert!(decides_run_or_walk(false, Motion::Idle));
+        assert!(decides_run_or_walk(false, false));
         for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
-            assert!(!decides_run_or_walk(false, motion), "a grown path, {motion:?}");
+            assert!(
+                !decides_run_or_walk(false, motion != Motion::Idle),
+                "a grown path, {motion:?}"
+            );
         }
+    }
+
+    /// 0x007A935F asks `IsMoving` (0x00A630E0), not the state: a drawn creature just gone idle, its anim controller not yet
+    /// faded (+0x70 set by `SetState` 0x00A69C90), is moving, so a growing path keeps its run or walk; not drawn, it decides.
+    #[test]
+    fn a_grown_path_keeps_run_or_walk_while_the_anim_controller_has_not_faded() {
+        let mut walker = crate::movement::movement_controller::MovementController::<()>::default();
+        walker.set_state(Motion::Moving);
+        walker.set_state(Motion::Idle);
+        assert!(!decides_run_or_walk(false, walker.is_moving(true)));
+        assert!(decides_run_or_walk(false, walker.is_moving(false)));
+        assert!(decides_run_or_walk(true, walker.is_moving(true)));
     }
 
     /// The approach's timeout is a countdown in whole milliseconds, ticked by the creature's update (0x006A2D10), out at 1 ms
