@@ -96,27 +96,28 @@ pub fn sync(
             .is_some_and(|w| std::mem::take(&mut w.bypass_change_detection().obstacle_due));
         // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath` 0x006B3620,
         // `LiftObstacle`); INFERRED (#169): that a later move of it places none, as a dead creature's.
-        if dead || paragon_core::has_simulate_death(o) || !o.is_active() {
+        let lying = dead || paragon_core::has_simulate_death(o);
+        // The stamp `PlaceObstacle` (0x006A3BC0) would place now: its place, its ghost flag, soft while it walks or runs.
+        let stands = CreatureStamp {
+            position: position.core(),
+            personal_space: row.personal_space,
+            ghost: is_ghost(o),
+            soft: walker.as_ref().is_some_and(|w| w.stamps_soft()),
+        };
+        let Some(want) = CreatureStamp::place_obstacle(lying, o.is_active(), stands) else {
             // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts anyway
             // and the IsDead gate refuses the new stamp. SetActive off lifts.
             // The hook's DecayBehaviour test (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.
-            let kept = (dead || paragon_core::has_simulate_death(o)) // CALL 0x007A1284
+            let kept = lying // CALL 0x007A1284
                 && row.decay == DECAY_KEPT
                 && placed.is_some_and(|p| p.position == position.core());
             if placed.is_some() && !kept {
                 grid.lift_creature(id);
             }
             continue;
-        }
+        };
         // SetupMovementPath's SetRadius (CALL at 0x006A2A89): the record grows with a bigger PersonalSpace, the stamp not moved.
         grid.set_radius(id, row.personal_space); // CALL 0x006A2A89
-        // Soft while it walks or runs (state +0xB20 1 or 2, 0x006A3BDA), as the state is when it is placed.
-        let want = CreatureStamp {
-            position: position.core(),
-            personal_space: row.personal_space,
-            ghost: is_ghost(o),
-            soft: walker.as_ref().is_some_and(|w| w.stamps_soft()),
-        };
         // Placed again only by the life events, at the radius it has then: see `CreatureStamp::placed_again`.
         if CreatureStamp::placed_again(placed.as_ref(), &want, stopped) {
             grid.place_creature(id, want);

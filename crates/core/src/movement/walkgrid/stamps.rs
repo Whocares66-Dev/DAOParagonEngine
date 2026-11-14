@@ -54,6 +54,16 @@ impl CreatureStamp {
         (RADIUS_FACTOR * self.personal_space).max(MIN_RADIUS)
     }
 
+    /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`, its
+    /// ghost flag `+0xC90` and soft where its movement state `+0xB20` is 1 or 2, [`crate::movement::movement_controller::MovementController::stamps_soft`]),
+    /// or none: a dead creature (`IsDead`, slot 0x1D0, at 0x006A3BCC) or an inactive one (its byte `+0x2C5`, 0x006A3BD2) places
+    /// nothing, and its stamp is left as it is. The stamp is written by `MovementPath::SetObstacle` (0x00A629F0,
+    /// [`WalkGrid::place_creature`]), which lifts the old one first; its owner, the creature's area (`+0x254`), is the grid it
+    /// is placed on.
+    pub fn place_obstacle(dead: bool, active: bool, stamp: CreatureStamp) -> Option<CreatureStamp> {
+        (!dead && active).then_some(stamp)
+    }
+
     /// Whether a living, active creature's stamp is placed again now (`CCCreature::PlaceObstacle` 0x006A3BC0, which lifts
     /// first), `placed` the stamp it has, `now` the one it would place (its place, ghost flag and movement state as they are),
     /// `stopped` a `StopMovement` since the last placement. The callers of PlaceObstacle that are life events (DAOLib dev/
@@ -285,6 +295,118 @@ mod tests {
         let hard = at(5.0, 5.0, PERSONAL_SPACE);
         assert!(CreatureStamp::placed_again(Some(&soft), &hard, true));
         assert!(!CreatureStamp::placed_again(Some(&soft), &hard, false));
+    }
+
+    /// What a caller of `PlaceObstacle` (0x006A3BC0) does with its answer: the stamp placed (`SetObstacle` 0x00A629F0), or
+    /// nothing done at all.
+    fn place_obstacle_on(g: &mut WalkGrid, id: u32, dead: bool, active: bool, stamp: CreatureStamp) {
+        if let Some(stamp) = CreatureStamp::place_obstacle(dead, active, stamp) {
+            g.place_creature(id, stamp);
+        }
+    }
+
+    /// 0x006A3BCC..0x006A3BD0: `IsDead` (slot 0x1D0) answering nonzero jumps to the end: nothing placed, and the stamp the
+    /// creature has stays where it was.
+    #[test]
+    fn place_obstacle_0x006a3bc0_a_dead_creature_places_nothing() {
+        assert_eq!(
+            CreatureStamp::place_obstacle(true, true, at(5.0, 5.0, PERSONAL_SPACE)),
+            None
+        );
+        let mut g = open(20);
+        g.place_creature(1, at(3.0, 3.0, PERSONAL_SPACE));
+        place_obstacle_on(&mut g, 1, true, true, at(7.0, 7.0, PERSONAL_SPACE));
+        assert_eq!(g.creature_stamp(1), Some(&at(3.0, 3.0, PERSONAL_SPACE)));
+        assert_eq!(g.kind(6, 6), KIND_STANDING, "the old stamp is not lifted");
+        assert_eq!(g.kind(14, 14), 1);
+    }
+
+    /// 0x006A3BD2: an inactive creature (byte +0x2C5 clear) places nothing, and the stamp it has stays where it was.
+    #[test]
+    fn place_obstacle_0x006a3bc0_an_inactive_creature_places_nothing() {
+        assert_eq!(
+            CreatureStamp::place_obstacle(false, false, at(5.0, 5.0, PERSONAL_SPACE)),
+            None
+        );
+        let mut g = open(20);
+        let before = g.bytes.clone();
+        place_obstacle_on(&mut g, 1, false, false, at(5.0, 5.0, PERSONAL_SPACE));
+        assert!(g.creature_stamp(1).is_none());
+        assert_eq!(g.bytes, before);
+    }
+
+    /// 0x006A3C09: a living, active creature's stamp is placed at its own position (+0x120).
+    #[test]
+    fn place_obstacle_0x006a3bc0_places_a_living_active_creature_where_it_stands() {
+        let stands = at(5.0, 5.0, PERSONAL_SPACE);
+        assert_eq!(CreatureStamp::place_obstacle(false, true, stands), Some(stands));
+        let mut g = open(20);
+        place_obstacle_on(&mut g, 1, false, true, stands);
+        assert_eq!(g.creature_stamp(1).map(|s| s.position), Some(Vec2::new(5.0, 5.0)));
+        // A cell corner: its core is the four cells about it.
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 4);
+        assert_eq!(g.kind(9, 9), KIND_STANDING);
+    }
+
+    /// 0x006A3BDA..0x006A3BEF: the soft byte is set for state +0xB20 1 or 2 (walking, running) alone; standing (0), stopping
+    /// (3) and turning (4) place a hard stamp. A soft stamp writes no kind, a hard one kind 6.
+    #[test]
+    fn place_obstacle_0x006a3bc0_is_soft_only_while_walking_or_running() {
+        use crate::movement::Motion;
+        use crate::movement::movement_controller::MovementController;
+        for (motion, running, soft) in [
+            (Motion::Idle, false, false),
+            (Motion::Moving, false, true),
+            (Motion::Moving, true, true),
+            (Motion::Stopping, false, false),
+            (Motion::Turning, false, false),
+        ] {
+            let w = MovementController::<()> {
+                motion,
+                running,
+                ..Default::default()
+            };
+            assert_eq!(w.stamps_soft(), soft, "{motion:?} running {running}");
+            let mut g = open(20);
+            let stamp = CreatureStamp {
+                soft: w.stamps_soft(),
+                ..at(5.0, 5.0, PERSONAL_SPACE)
+            };
+            place_obstacle_on(&mut g, 1, false, true, stamp);
+            let cores = count(&g, |b| b & KIND_MASK == KIND_STANDING);
+            assert_eq!(cores, if soft { 0 } else { 4 }, "{motion:?} running {running}");
+            assert!(count(&g, |b| b >> RING_SHIFT != 0) > 0, "{motion:?}: a ring either way");
+        }
+    }
+
+    /// 0x006A3BF4..0x006A3C05: the ghost byte is +0xC90 != 0: a ghost's core is kind 5 and it has no ring.
+    #[test]
+    fn place_obstacle_0x006a3bc0_carries_the_ghost_flag() {
+        let mut g = open(20);
+        let ghost = CreatureStamp {
+            ghost: true,
+            ..at(5.0, 5.0, PERSONAL_SPACE)
+        };
+        place_obstacle_on(&mut g, 1, false, true, ghost);
+        assert_eq!(g.creature_stamp(1).map(|s| s.ghost), Some(true));
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_GHOST), 4);
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 0);
+        assert_eq!(count(&g, |b| b >> RING_SHIFT != 0), 0);
+    }
+
+    /// `SetObstacle` (0x00A629F0) lifts first (0x00A629FC): placing again moves the stamp, the old cells back to kind 1 and
+    /// no second core left behind.
+    #[test]
+    fn place_obstacle_0x006a3bc0_lifts_the_old_stamp_first() {
+        let mut g = open(20);
+        let before = g.bytes.clone();
+        place_obstacle_on(&mut g, 1, false, true, at(3.0, 3.0, PERSONAL_SPACE));
+        place_obstacle_on(&mut g, 1, false, true, at(7.0, 7.0, PERSONAL_SPACE));
+        assert_eq!(g.kind(6, 6), 1);
+        assert_eq!(g.kind(14, 14), KIND_STANDING);
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 4);
+        g.lift_creature(1);
+        assert_eq!(g.bytes, before);
     }
 
     /// `MovementController::SetState` (0x00A63800) does no stamp work: a walk cancelled where the creature stands (RequestStop
