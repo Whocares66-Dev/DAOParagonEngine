@@ -308,6 +308,8 @@ pub fn recheck_weapons_drawn(world: &mut crate::world::World, creature: u32, for
         crate::commands::CommandData {
             kind: crate::commands::SHEATHING,
             ints: vec![if template { 1 } else { 2 }, 0],
+            // `QueueNewCommand`'s last argument 0 (`PUSH 0x0` before 0x006A865E): its end sends no COMMAND_COMPLETE.
+            silent: true,
             ..Default::default()
         },
     );

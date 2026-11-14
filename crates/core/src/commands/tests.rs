@@ -1645,7 +1645,13 @@ fn an_idle_twitch_gives_way_to_a_soft_clear_and_a_scripts_animation_does_not() {
     w.start_next(c);
     let wait = call_with(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
     wr_add(&mut w, c, &wait, 1);
-    assert_eq!(completions(&mut w), [(PLAY_ANIMATION, CLEARED)]);
+    // Cleared, so ended (its end keeps it as the previous command), with no COMMAND_COMPLETE: the twitch is queued with
+    // QueueNewCommand's last argument 0 (0x006AB8C5), and `EndShared` sends none for it (0x007469EA).
+    assert!(completions(&mut w).is_empty());
+    assert_eq!(
+        w.get(c).unwrap().previous.as_ref().map(|p| p.kind),
+        Some(PLAY_ANIMATION)
+    );
     let mut w = World::default();
     let c = creature(&mut w);
     let script = call_with(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(650), I(-1), I(1), I(1)]).remove(0);

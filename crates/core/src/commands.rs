@@ -224,6 +224,13 @@ pub struct CommandData {
     /// PLAYER_COMMAND_ADDED, `GetCommandIsPlayerIssued` reads it, the hold position spares it, and a save keeps it (field
     /// 0x4156, read at 0x00744E6C). Not a move's data flag 6 ([`FLAG_PLAYER`]), which the click sets from its own argument.
     pub player_issued: bool,
+    /// A command whose end raises no COMMAND_COMPLETE: the record's +8 clear (`Commands::EndShared` 0x00746900 tests it at
+    /// 0x007469EA before `SendCommandComplete`). The constructor sets it (0x00741F1D, so every script's command sends one);
+    /// `QueueNewCommand`'s last argument (0x0073D000, stored at 0x0073D03A) clears it for the engine's own idle commands: the
+    /// idle twitch's PlayAnimations (0x006AB838, 0x006AB8C5) and the weapons' Sheathing of `RecheckWeaponsDrawn`
+    /// (0x006A865E), `EnterCombat` (0x006ABB0F) and `LeaveCombat` (0x006ABD15). A copy keeps it (0x00741F30); a save does not
+    /// (`Command::Read` 0x00744DF0 reads no +8), so a loaded command sends one.
+    pub silent: bool,
     /// The data's vectors (`CDataArrays::SetVector` 0x00A5A9B0), where a constructor keeps one apart from its location: a
     /// turn's direction ([`command_turn`]).
     pub vectors: Vec<Vec3>,

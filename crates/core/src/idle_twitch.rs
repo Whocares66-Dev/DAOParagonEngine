@@ -100,6 +100,8 @@ pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
             kind: PLAY_ANIMATION,
             ints: vec![UNARMED_EXIT],
             flags,
+            // `QueueNewCommand`'s last argument 0 (`PUSH 0x0` before 0x006AB838): its end sends no COMMAND_COMPLETE.
+            silent: true,
             ..CommandData::default()
         });
     }
@@ -111,6 +113,8 @@ pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
             // `UpdateIdleTwitch` 0x006AB6E0 (0x006AB866-0x006AB8C5): int 2 -1, int 5 400.
             ints: vec![row, -1, 1, 1, 0, 400],
             flags,
+            // `QueueNewCommand`'s last argument 0 (`PUSH 0x0` before 0x006AB8C5): its end sends no COMMAND_COMPLETE.
+            silent: true,
             ..CommandData::default()
         });
     }

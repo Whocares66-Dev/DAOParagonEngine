@@ -285,7 +285,9 @@ pub fn end_finished_command(
         return;
     };
     world.command_ended(id, &command, crate::commands::SUCCESSFUL, true);
-    if let Some(scripts) = scripts
+    // A silent command sent none (`EndShared` 0x007469EE): an earlier end's still waiting is not this one's.
+    if !command.silent
+        && let Some(scripts) = scripts
         && let Some(complete) = world.take_last_queued(id, crate::commands::COMMAND_COMPLETE)
     {
         deliver(world, scripts, data, done, id, complete);

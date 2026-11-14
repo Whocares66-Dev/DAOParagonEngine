@@ -229,6 +229,8 @@ pub fn sheathing_command(fighting: bool, rand: impl FnMut() -> u32) -> CommandDa
     CommandData {
         kind: SHEATHING,
         ints: vec![i32::from(fighting), delay],
+        // `QueueNewCommand`'s last argument 0 (0x006ABB0F, 0x006ABD15): its end sends no COMMAND_COMPLETE.
+        silent: true,
         ..CommandData::default()
     }
 }
