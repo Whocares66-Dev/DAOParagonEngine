@@ -2604,6 +2604,29 @@ fn entry_of_reaches_the_rows_one_to_the_count_for_every_command() {
     assert_eq!(row_read(&mut w, c, c, 2), [I(1), I(7), I(8), I(9)]);
 }
 
+/// GetWeaponStrengthModifier's case (0x2BD) in `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0) gates its call to
+/// `CCCreature::GetHandWeaponStrengthModifier` (0x006A8770) on `GetCreatureById(0xFFFFFFFF)`, a target it never popped
+/// and so never finds: a creature with weapons in both hands answers the handler's default -0.1 (0x00B0839C) for
+/// either hand, never the hand's StrengthModifier nor that function's 0.0.
+#[test]
+fn a_creature_holding_weapons_gets_the_default_strength_modifier_for_either_hand() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let main = item(&mut w, c, false);
+    let off = item(&mut w, c, false);
+    let o = w.get_mut(c).unwrap();
+    o.inventory.retain(|&x| x != main && x != off);
+    o.equipped.insert(crate::items::SLOT_MAIN, main);
+    o.equipped.insert(crate::items::SLOT_OFFHAND, off);
+    for hand in [0, 1, 2] {
+        assert_eq!(
+            call(&mut w, c, GET_WEAPON_STRENGTH_MODIFIER, &[O(c), I(hand)]),
+            [F(-0.1)],
+            "hand {hand}"
+        );
+    }
+}
+
 #[test]
 fn rank_strength_permanent_death_and_the_cast_record() {
     let mut w = World::default();
