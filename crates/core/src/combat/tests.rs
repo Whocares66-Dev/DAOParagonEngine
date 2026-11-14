@@ -1318,6 +1318,49 @@ fn find_or_create_matches_the_tag_without_case() {
     );
 }
 
+/// `CooldownManager::SetCooldown` (0x0071D630) acts only on an entry on the abilities list (`Contains` 0x0071D656): an
+/// ability removed while cooling (its entry left on the cooling list alone) takes no new cooldown, its old one runs on.
+#[test]
+fn set_cooldown_skips_a_removed_ability_still_cooling() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(20.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
+    w.now = 2.0;
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(4.0)]);
+}
+
+/// A duration under 0 is stored as 0 (0x0071D663-0x0071D674): a negative SetCooldown ends a cooldown under way.
+#[test]
+fn set_cooldown_stores_a_negative_time_as_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(-3.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+}
+
+/// A second SetCooldown replaces the first (the store at 0x0071D67F), from now, shorter or longer.
+#[test]
+fn set_cooldown_replaces_what_was_left() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(10.0), s("")]);
+    w.now = 1.0;
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(3.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(3.0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(8.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(8.0)]);
+}
+
 #[test]
 fn cooldowns_expire() {
     let mut w = World::default();
