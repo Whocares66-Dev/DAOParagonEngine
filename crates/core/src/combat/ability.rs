@@ -1838,6 +1838,128 @@ mod tests {
         assert_eq!(world.next_due_to().unwrap().1.event.ints, [90129, 2, 4]);
     }
 
+    /// Every ability's abi_base `AbilityType` is the one given.
+    struct TypeRows(i32);
+
+    impl Data for TypeRows {
+        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+            (table == TABLE_ABILITIES && column == "AbilityType").then_some(self.0)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The caster's record set to `record`, one impact raised with `text`: the event queued.
+    fn raise(world: &mut World, data: Option<&dyn Data>, caster: u32, record: CastRecord, text: &str) -> Queued {
+        world.get_mut(caster).unwrap().creature.cast = record;
+        assert!(animation_impact(world, data, caster, text));
+        let (to, q) = world.next_due_to().unwrap();
+        assert_eq!(to, caster);
+        q
+    }
+
+    /// 0x006AF488: a record with no ability raises nothing and its counter does not move.
+    #[test]
+    fn raise_ability_impact_with_no_ability_raises_nothing() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let record = CastRecord {
+            ability: 0,
+            ..filled_record(target)
+        };
+        world.get_mut(caster).unwrap().creature.cast = record;
+        assert!(!animation_impact(&mut world, None, caster, "|PlayHit"));
+        assert!(world.next_due_to().is_none());
+        assert_eq!(world.get(caster).unwrap().creature.cast, record);
+    }
+
+    /// 0x006AF4DA, 0x006AF4E4, 0x006AF56F-0x006AF5C6: ABILITY_CAST_IMPACT to the creature now, on ability_core, the
+    /// creature its creator and object 0.
+    #[test]
+    fn raise_ability_impact_queues_cast_impact_now_on_ability_core() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        world.now = 5.0;
+        let q = raise(&mut world, None, caster, filled_record(target), "");
+        assert_eq!(q.at, 5.0);
+        assert_eq!(q.event.kind, ABILITY_CAST_IMPACT);
+        assert_eq!(q.script.as_deref(), Some(ABILITY_CORE));
+        assert_eq!(q.event.creator, caster);
+        assert_eq!(q.event.objects[0], caster);
+    }
+
+    /// `SetItemObjectForAbility` (0x006A0DA0 at 0x006AF4F5): object 1 the record's item for an ability of type 4, -1
+    /// for any other type or no row.
+    #[test]
+    fn raise_ability_impact_gives_the_item_only_for_an_item_ability() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let record = filled_record(target);
+        let item = raise(&mut world, Some(&TypeRows(ITEM_TYPE)), caster, record, "");
+        assert_eq!(item.event.objects[1], record.item);
+        let spell = raise(&mut world, Some(&TypeRows(1)), caster, record, "");
+        assert_eq!(spell.event.objects[1], OBJECT_INVALID);
+        let none = raise(&mut world, None, caster, record, "");
+        assert_eq!(none.event.objects[1], OBJECT_INVALID);
+    }
+
+    /// 0x006AF4FA-0x006AF50A: object 2 and the event's target are the record's target.
+    #[test]
+    fn raise_ability_impact_targets_the_records_target() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let q = raise(&mut world, None, caster, filled_record(target), "");
+        assert_eq!(q.event.target, target);
+        assert_eq!(q.event.objects[2], target);
+        assert_eq!(q.event.objects.len(), 3);
+    }
+
+    /// 0x006AF50D-0x006AF521: int 0 the record's ability, int 1 its result.
+    #[test]
+    fn raise_ability_impact_gives_the_ability_and_the_result() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let q = raise(&mut world, None, caster, filled_record(target), "");
+        assert_eq!(&q.event.ints[..2], [ARCANE_BOLT, 2]);
+    }
+
+    /// 0x006AF526-0x006AF534: int 2 is the counter before the raise, which then grows by 1.
+    #[test]
+    fn raise_ability_impact_numbers_from_the_counter() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let q = raise(&mut world, None, caster, filled_record(target), "");
+        assert_eq!(q.event.ints[2], 4);
+        assert_eq!(world.get(caster).unwrap().creature.cast.hits, 5);
+        assert!(animation_impact(&mut world, None, caster, ""));
+        assert_eq!(world.next_due_to().unwrap().1.event.ints[2], 5);
+        assert_eq!(world.get(caster).unwrap().creature.cast.hits, 6);
+        // After a reset the count starts at 1 (the reset's +0xC).
+        reset_cast_record(&mut world, caster);
+        effect_shown(&mut world, caster, ARCANE_BOLT, target);
+        assert!(animation_impact(&mut world, None, caster, ""));
+        assert_eq!(world.next_due_to().unwrap().1.event.ints[2], 1);
+    }
+
+    /// 0x006AF539-0x006AF55D: int 3 only for a string that is not empty; 0 only where "Left" starts it (Find == 0).
+    #[test]
+    fn raise_ability_impact_int_3_is_whether_the_string_does_not_start_with_left() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let record = filled_record(target);
+        assert_eq!(raise(&mut world, None, caster, record, "").event.ints.len(), 3);
+        assert_eq!(raise(&mut world, None, caster, record, "Left").event.ints[3..], [0]);
+        assert_eq!(raise(&mut world, None, caster, record, "LeftHand").event.ints[3..], [0]);
+        assert_eq!(raise(&mut world, None, caster, record, "|PlayHit").event.ints[3..], [1]);
+        assert_eq!(raise(&mut world, None, caster, record, "|Left").event.ints[3..], [1]);
+    }
+
+    /// 0x006AF56A: location 0 is the record's vector.
+    #[test]
+    fn raise_ability_impact_is_at_the_records_vector() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let q = raise(&mut world, None, caster, filled_record(target), "");
+        assert_eq!(q.event.locations.len(), 1);
+        assert_eq!(q.event.locations[0].position, Vec3::new(1.0, 2.0, 3.0));
+    }
+
     /// The record as SetAbilityResult (715) fills it from the use under way: SetAbilityResult(caster, 3, 0).
     fn set_result(world: &mut World, caster: u32) {
         let script = Arc::new(Script::assemble(
@@ -2455,6 +2577,32 @@ mod item_tests {
         world.get_mut(item).unwrap().item = Some(data);
         world.get_mut(hero).unwrap().inventory.push(item);
         item
+    }
+
+    /// `RaiseAbilityImpact` (0x006AF5D0-0x006AF608): an item ability's impact takes the creature's reservation off its
+    /// item, another's stays; another ability's impact touches no item's reservations.
+    #[test]
+    fn an_item_abilitys_impact_releases_the_creatures_reservation() {
+        let (mut world, hero, item) = scene(1);
+        let other = world.add(ObjectType::Creature, "other", "other", world.module(), Vec3::ZERO);
+        let reserve = |world: &mut World| {
+            world.get_mut(item).unwrap().item.as_mut().unwrap().reservations = vec![hero, other];
+        };
+        let record = |ability| CastRecord {
+            ability,
+            item,
+            ..CastRecord::RESET
+        };
+        reserve(&mut world);
+        world.get_mut(hero).unwrap().creature.cast = record(POULTICE + 1);
+        assert!(animation_impact(&mut world, Some(&ItemRows), hero, ""));
+        assert_eq!(
+            world.get(item).unwrap().item.as_ref().unwrap().reservations,
+            [hero, other]
+        );
+        world.get_mut(hero).unwrap().creature.cast = record(POULTICE);
+        assert!(animation_impact(&mut world, Some(&ItemRows), hero, ""));
+        assert_eq!(world.get(item).unwrap().item.as_ref().unwrap().reservations, [other]);
     }
 
     /// 0x006A645A: an empty tag answers the first item of the ability in the backpack's order, whatever its tag.
