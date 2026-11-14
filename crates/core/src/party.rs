@@ -3085,6 +3085,64 @@ mod tests {
         assert_eq!(leader(&w), hero);
     }
 
+    /// `CCParty::RestoreSelection` 0x00638560: a saved -1 (0x00638566 `CMP EAX,-1 / JZ`) calls nothing: a selection of
+    /// several, its control and its serial stay as the joins left them.
+    #[test]
+    fn restore_selection_0x00638560_a_saved_none_changes_nothing() {
+        let (mut w, hero, a, _) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[a, hero], true));
+        let serial = w.party_state.selection_serial;
+        restore_selected(&mut w, OBJECT_INVALID, hero);
+        assert_eq!(selection(&w), [a, hero]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(w.party_state.selection_serial, serial);
+    }
+
+    /// 0x00638570: any other id is SetSelection's, which takes any creature, in the active party or not: a creature out of
+    /// the party is made the whole selection and controlled.
+    #[test]
+    fn restore_selection_0x00638560_takes_a_creature_outside_the_party() {
+        let (mut w, hero, _, _) = hero_a_b();
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        assert!(!in_party(&w, stranger));
+        restore_selected(&mut w, stranger, hero);
+        assert_eq!(selection(&w), [stranger]);
+        assert_eq!(controlled(&w), stranger);
+    }
+
+    /// 0x0063856D: the click argument pushed is 0, so a restored selection plays no Click.
+    #[test]
+    fn restore_selection_0x00638560_plays_no_click() {
+        let (mut w, hero, a, _) = hero_a_b();
+        w.interface.sounds.clear();
+        restore_selected(&mut w, a, hero);
+        assert_eq!(selection(&w), [a]);
+        assert!(w.interface.sounds.is_empty());
+    }
+
+    /// A saved id no creature has is still SetSelection's, which then leaves the selection empty: nobody is controlled.
+    #[test]
+    fn restore_selection_0x00638560_an_id_with_no_creature_empties_the_selection() {
+        let (mut w, hero, _, _) = hero_a_b();
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        restore_selected(&mut w, GONE, hero);
+        assert!(selection(&w).is_empty());
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+    }
+
+    /// A saved id already the whole selection: SetSelection returns at once (0x00636A41), so nothing is told of a change.
+    #[test]
+    fn restore_selection_0x00638560_the_selection_already_made_is_left() {
+        let (mut w, hero, _, _) = hero_a_b();
+        assert_eq!(w.party_state.selection, [hero]);
+        let serial = w.party_state.selection_serial;
+        restore_selected(&mut w, hero, hero);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(w.party_state.selection_serial, serial);
+    }
+
     /// 0x00638353-0x00638375: a record enables the follower's approval (a new record at 0), adds the saved value to it and
     /// sets its description; a record with no description leaves the follower with none, though it had one.
     #[test]
