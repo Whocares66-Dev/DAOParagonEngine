@@ -1,14 +1,14 @@
 //! The party pool of saved games, with each member's stats: `cargo run --example party_stats -- Hero/Slot_1 [more]`.
 //! A save with no argument list gives every save of the profile (one line each).
 
-use daolib_sys::save::{Save, characters_dirs, find_save};
+use daolib_sys::save::{Save, characters_dir, find_save};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let verbose = !args.is_empty();
     let mut paths = Vec::new();
     if args.is_empty() {
-        for root in characters_dirs() {
+        if let Some(root) = characters_dir() {
             for c in std::fs::read_dir(root).into_iter().flatten().flatten() {
                 for s in std::fs::read_dir(c.path().join("Saves"))
                     .into_iter()

@@ -1836,6 +1836,14 @@ pub fn documents_folder() -> Option<std::path::PathBuf> {
     (!found.is_empty()).then(|| std::path::PathBuf::from(found))
 }
 
+/// The player's profile, the one folder the game keeps its settings, characters and saves in: `BioWare\Dragon Age` under the
+/// Documents folder ([`documents_folder`]); PARAGON_DOCUMENTS names another in its place (a test's scratch profile).
+pub fn profile_folder() -> Option<std::path::PathBuf> {
+    std::env::var_os("PARAGON_DOCUMENTS")
+        .map(std::path::PathBuf::from)
+        .or_else(|| documents_folder().map(|d| d.join("BioWare").join("Dragon Age")))
+}
+
 /// An add-in AddIns.xml lists (core's `AddIn`, what the add-in manager's `AddInRecord` holds): its name and its title.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddInRecord {

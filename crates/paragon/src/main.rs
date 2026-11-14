@@ -200,11 +200,7 @@ fn main() -> AppExit {
     }
     // The player's Documents\BioWare\Dragon Age (PARAGON_DOCUMENTS names another), as the game reads it: its
     // AddIns.xml (which add-ins are enabled) and its override folder. None where it isn't there.
-    let documents = std::env::var_os("PARAGON_DOCUMENTS").map(PathBuf::from).or_else(|| {
-        daolib_sys::documents_folder()
-            .map(|d| d.join("BioWare").join("Dragon Age"))
-            .filter(|d| d.is_dir())
-    });
+    let documents = daolib_sys::profile_folder().filter(|d| d.is_dir());
     // The texture quality option (VideoOptions.TexturePack, the client options' +0x4A0) before the index and any picture:
     // it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality 0x00459060),
     // given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics 0x0040E4F0).

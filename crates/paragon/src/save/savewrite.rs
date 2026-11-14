@@ -189,10 +189,7 @@ pub fn write_slot(
             (saves, character)
         }
         (None, None) => {
-            let characters = daolib_sys::save::characters_dirs()
-                .into_iter()
-                .next()
-                .ok_or("no characters folder to save into")?;
+            let characters = daolib_sys::save::characters_dir().ok_or("no characters folder to save into")?;
             let character = hero_folder(&meta.character);
             (characters.join(&character).join("Saves"), character)
         }

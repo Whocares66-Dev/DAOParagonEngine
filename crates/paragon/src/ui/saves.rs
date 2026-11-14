@@ -127,7 +127,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
     let dates = crate::ui::datetime::dates(install, talks);
     let mut out = Vec::new();
     let own_root = daolib_sys::save::own_characters_dir();
-    let roots = daolib_sys::save::characters_dirs()
+    let roots = daolib_sys::save::characters_dir()
         .into_iter()
         .map(|c| (c, false))
         .chain([(own_root, true)]);
@@ -205,7 +205,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
     let overrides = for_import.and_then(|_| crate::scripting::install_data::module_overrides(install));
     let mut names: Vec<String> = Vec::new();
     let own_root = daolib_sys::save::own_characters_dir();
-    for characters in daolib_sys::save::characters_dirs().into_iter().chain([own_root]) {
+    for characters in daolib_sys::save::characters_dir().into_iter().chain([own_root]) {
         if let Ok(dir) = std::fs::read_dir(characters) {
             for d in dir.filter_map(Result::ok).filter(|d| d.path().is_dir()) {
                 names.push(d.file_name().to_string_lossy().into_owned());

@@ -56,12 +56,9 @@ impl Profile {
         Ok(out)
     }
 
-    /// The player's profile, `Settings\Profile.dap` of the `Dragon Age` documents, found as DragonAge.ini is:
-    /// PARAGON_DOCUMENTS, else the user profile's Documents and its OneDrive's. None where there is no file or it
-    /// can't be read: the engine then answers false to every achievement (`GetHasAchievementByID` 0x00651CF0). Only
-    /// read; Paragon never writes it.
-    ///
-    /// PARAGON_DOCUMENTS, when set, is the only place looked in: a folder without a profile means none.
+    /// The player's profile, `Settings\Profile.dap` of the profile folder ([`crate::profile_folder`]: PARAGON_DOCUMENTS, else
+    /// the Documents folder's). None where there is no file or it can't be read: the engine then answers false to every
+    /// achievement (`GetHasAchievementByID` 0x00651CF0). Only read; Paragon never writes it.
     pub fn read_player() -> Option<Self> {
         let bytes = player_profile_paths().into_iter().find_map(|p| std::fs::read(p).ok())?;
         Self::parse(&bytes).ok()
@@ -69,18 +66,8 @@ impl Profile {
 }
 
 fn player_profile_paths() -> Vec<PathBuf> {
-    let roots: Vec<PathBuf> = if let Some(set) = std::env::var_os("PARAGON_DOCUMENTS") {
-        vec![set.into()]
-    } else if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-        [home.join("Documents"), home.join("OneDrive").join("Documents")]
-            .into_iter()
-            .map(|b| b.join("BioWare").join("Dragon Age"))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    roots
-        .into_iter()
+    crate::profile_folder()
         .map(|r| r.join("Settings").join("Profile.dap"))
+        .into_iter()
         .collect()
 }

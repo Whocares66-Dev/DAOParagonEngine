@@ -1,7 +1,7 @@
 //! The game's options (issue #19; the Options screen is gui_options.rs): what the player's profile holds, and Paragon's changes.
 //!
 //! **Where the values come from.** The game keeps its options in `Documents\BioWare\Dragon Age\Settings\DragonAge.ini` (found as
-//! `PARAGON_DOCUMENTS` or the profile folder says, OneDrive's too), sections `GameOptions`, `AudioOptions`, `VideoOptions`,
+//! [`daolib_sys::profile_folder`] says), sections `GameOptions`, `AudioOptions`, `VideoOptions`,
 //! `ControlOptions` and `OnlineOptions`; the movie reads each as `ClientOptions.<section>.<key>` (DAOLib dev/GUI.md, "Changing
 //! one of the game's movies": `OptionsUtils.MakeOptionToggleInit("GameOptions.ShowGore", ...)`, and the clicks as
 //! `ClientOptions.SetClientOptionMessage <option> <value>`, OK as `ClientOptions.CommitOptions`, Restore Defaults as
@@ -27,18 +27,9 @@ use std::path::PathBuf;
 pub use paragon_core::panels::options::Options;
 use paragon_core::panels::options::{parse, profile_value};
 
-/// The folders the player's `Dragon Age` documents may be in.
-fn documents() -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = std::env::var_os("PARAGON_DOCUMENTS")
-        .map(Into::into)
-        .into_iter()
-        .collect();
-    if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
-        for base in [home.join("Documents"), home.join("OneDrive").join("Documents")] {
-            roots.push(base.join("BioWare").join("Dragon Age"));
-        }
-    }
-    roots
+/// The player's profile, whose `Settings` folder holds the game's ini files ([`daolib_sys::profile_folder`]).
+fn documents() -> Option<PathBuf> {
+    daolib_sys::profile_folder()
 }
 
 /// A file of the player's `Settings` folder (KeyBindings.ini), the first of the documents' folders that has it.

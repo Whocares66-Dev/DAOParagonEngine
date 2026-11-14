@@ -2559,24 +2559,11 @@ pub fn slot_file(folder: &Path) -> Option<std::path::PathBuf> {
     (m.is_file() && m.len() > 0).then_some(path)
 }
 
-/// The folders a profile keeps its characters in, `Documents\BioWare\Dragon Age\Characters`, found as
-/// the interface finds DragonAge.ini: PARAGON_DOCUMENTS (the `Dragon Age` folder), else the user
-/// profile's Documents and its OneDrive's. Only those that exist.
-pub fn characters_dirs() -> Vec<std::path::PathBuf> {
-    let mut roots: Vec<std::path::PathBuf> = std::env::var_os("PARAGON_DOCUMENTS")
-        .map(Into::into)
-        .into_iter()
-        .collect();
-    if let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) {
-        for base in [home.join("Documents"), home.join("OneDrive").join("Documents")] {
-            roots.push(base.join("BioWare").join("Dragon Age"));
-        }
-    }
-    roots
-        .into_iter()
+/// The folder the profile keeps its characters in, `Characters` of [`crate::profile_folder`]; none where it does not exist.
+pub fn characters_dir() -> Option<std::path::PathBuf> {
+    crate::profile_folder()
         .map(|r| r.join("Characters"))
         .filter(|r| r.is_dir())
-        .collect()
 }
 
 /// The `.das` of a saved game named `<character>/<slot>` (`Hero/Slot_4`, `Hero/AutoSave_1`) in the profile.
@@ -2589,13 +2576,12 @@ pub fn find_save(name: &str) -> Option<std::path::PathBuf> {
         None => (false, name),
     };
     let (character, slot) = name.split_once(['/', '\\'])?;
-    let dirs = if own {
-        vec![own_characters_dir()]
+    let dir = if own {
+        Some(own_characters_dir())
     } else {
-        characters_dirs()
-    };
-    dirs.into_iter()
-        .find_map(|dir| slot_file(&slot_folder(&dir, character, slot)))
+        characters_dir()
+    }?;
+    slot_file(&slot_folder(&dir, character, slot))
 }
 
 /// The folder Paragon keeps its own saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.

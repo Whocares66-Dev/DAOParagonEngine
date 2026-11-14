@@ -30,9 +30,7 @@ struct Screenshots(Queue);
 
 /// The documents' `Dragon Age` folder, which the alias folders are under (PARAGON_DOCUMENTS names another).
 fn documents() -> Option<PathBuf> {
-    std::env::var_os("PARAGON_DOCUMENTS")
-        .map(PathBuf::from)
-        .or_else(|| daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age")))
+    daolib_sys::profile_folder()
 }
 
 fn now() -> LocalTime {
