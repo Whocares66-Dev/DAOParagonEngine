@@ -1175,6 +1175,43 @@ fn threat_table() {
     assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(0)]);
 }
 
+/// `ThreatTable::Resize` (0x00670BA0) to 0, as ClearThreatTable (0x00673030) calls it: no entry is left, so every index,
+/// the first too, reads the shared out-of-range entry (0x00C0CA74): no enemy and no threat, by index or by enemy.
+#[test]
+fn a_threat_table_resized_to_zero_holds_no_entry() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(3.0)]);
+    call(&mut w, c, CLEAR_THREAT_TABLE, &[O(c)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(0)]);
+    for i in [0, 1] {
+        assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(i)]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(i)]), [F(0.0)]);
+    }
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(0.0)]);
+}
+
+/// After the resize to 0 the table starts again: UpdateThreatTable's growth by one (0x00741E5E) makes the next enemy the
+/// only entry, holding its change (at least 0), nothing of the enemies cleared.
+#[test]
+fn a_cleared_threat_table_grows_again_from_empty() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(50.0)]);
+    call(&mut w, c, CLEAR_THREAT_TABLE, &[O(c)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(-2.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(0)]), [O(b)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(0.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(4.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(4.0)]);
+}
+
 /// A cooldown is kept only for an ability the creature has: `CooldownManager::SetCooldown` (0x0071D630) acts on the entry
 /// `AddAbility` made (0x0071EAC0) and does nothing without one, so an AI's or a script's SetCooldown for an ability the
 /// creature lacks leaves GetRemainingCooldown at 0.
