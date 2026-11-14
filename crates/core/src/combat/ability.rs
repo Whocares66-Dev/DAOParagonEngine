@@ -3975,28 +3975,67 @@ mod abilities_tests {
         assert_eq!(w.get(mover).unwrap().position, Vec3::new(1.0, 2.0, 3.0));
     }
 
-    /// The creature's handler takes event 27 to the net layer and runs nothing (0x006A25D4 not taken, the call at 0x006A25D6),
-    /// passes 11 to the object's handler unless the creature is the hero (0x006A2604, 0x006A260D), and anything else but 24 too:
-    /// a save's plain 27 changes nothing, and the hero's destroy is dropped.
+    /// The engine event 24's receiver with no area (`CCObject::Area` 0x00695180 answering 0, the `JZ` at 0x006A2683) places
+    /// nothing, the named creature where it was; the event is still spent and runs no script (0x006A26B1).
     #[test]
-    fn event_handler_0x006a25c0_event_27_changes_nothing_and_the_hero_is_not_destroyed() {
+    fn event_handler_0x006a25c0_engine_event_24_with_a_receiver_in_no_area_places_nothing() {
+        let (mut w, area) = world();
+        let receiver = creature(&mut w, area);
+        let mover = creature(&mut w, area);
+        w.get_mut(receiver).unwrap().area = OBJECT_INVALID;
+        let before = w.get(mover).unwrap().position;
+        let now = w.now;
+        w.restore_location_event(receiver, location_event(now, Vec3::new(7.0, 8.0, 9.0), mover));
+        assert!(w.next_due().is_none(), "no script event");
+        let m = w.get(mover).unwrap();
+        assert_eq!((m.area, m.position), (area, before));
+        assert!(w.pending_events().is_empty(), "the event is spent");
+    }
+
+    /// The creature's handler takes event 27 to the net layer and runs nothing (0x006A25D4 not taken, the call at 0x006A25D6):
+    /// a save's plain 27 for a creature changes nothing and hands no event to a script.
+    #[test]
+    fn event_handler_0x006a25c0_event_27_changes_nothing() {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
+        let before = w.get(c).unwrap().position;
         let now = w.now;
         assert!(w.restore_plain_event(0x1B, c, c, now));
         assert!(w.next_due().is_none());
-        assert!(w.get(c).is_some());
-        let hero = w.hero();
-        assert!(w.restore_plain_event(0xB, hero, hero, now));
-        assert!(w.restore_plain_event(0xB, c, c, now));
+        assert_eq!(w.get(c).map(|o| (o.area, o.position)), Some((area, before)));
+    }
+
+    /// The destroy event (11) is dropped for a creature whose CharType (+0x7D4) is exactly 1 (`CMP byte [EBX+0x7D4], 1` at
+    /// 0x006A2606, `JZ` at 0x006A260D) and passed to `CCObject::EventHandler` (0x00698A50, the call at 0x006A2622) for any
+    /// other, which destroys a destroyable one: a CharType of 2 is not the hero's.
+    #[test]
+    fn event_handler_0x006a25c0_event_11_spares_char_type_1_and_destroys_any_other_creature() {
+        let (mut w, area) = world();
+        let hero = creature(&mut w, area);
+        w.get_mut(hero).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        let other = creature(&mut w, area);
+        w.get_mut(other).unwrap().state.insert(crate::world::CHAR_TYPE, 2);
+        let plain = creature(&mut w, area);
+        let now = w.now;
+        for c in [hero, other, plain] {
+            assert!(w.restore_plain_event(0xB, c, c, now));
+        }
         assert!(w.next_due().is_none());
-        assert!(w.get(hero).is_some(), "the hero's destroy is dropped");
-        assert!(w.get(c).is_none(), "another's is carried out");
-        // A type `CAIEvent::ReadFromSave` (0x0079C0C0) has no case for is deleted on load, never queued.
+        assert!(w.get(hero).is_some(), "CharType 1's destroy is dropped");
+        assert!(w.get(other).is_none(), "CharType 2's is carried out");
+        assert!(w.get(plain).is_none(), "one with no CharType's is carried out");
+    }
+
+    /// A type `CAIEvent::ReadFromSave` (0x0079C0C0) has no case for is deleted on load, never queued.
+    #[test]
+    fn read_from_save_0x0079c0c0_an_unkept_plain_type_is_not_queued() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
         /// Fixture: an event type outside the switch's plain cases.
         const UNKEPT: i32 = 17;
         let queued = w.queue_len();
-        assert!(!w.restore_plain_event(UNKEPT, hero, hero, now));
+        let now = w.now;
+        assert!(!w.restore_plain_event(UNKEPT, c, c, now));
         assert_eq!(w.queue_len(), queued);
     }
 
