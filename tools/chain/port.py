@@ -73,7 +73,10 @@ STAGES = {
 Paragon do what the function does: the whole rule, in idiomatic Rust inside the module that already does this work. No
 second copy of state, no parallel path. crates/core is plain Rust without Bevy, and the only crate whose tests are run
 before the work is merged: a rule you write or change that needs no Bevy type, device or file goes there, in its
-subsystem's module, and the app calls it. Code you are not changing is not moved. A new port is named for its exe function
+subsystem's module, and the app calls it. That holds for a rule you change too: where the function's Rust sits in the
+app (crates/paragon) and its rule needs no Bevy, the rule moves into core with your change and the app keeps only the
+glue that needs Bevy (a query, a component, a clip handed to the player). Never add game logic to the app. Code you are
+not changing is not moved. A new port is named for its exe function
 in snake case and its doc gives the function's name and address. No magic numbers: a number a reader would wonder about
 (a threshold, an epsilon, a flag, a tuning value) is a named const whose doc gives where it comes from (the exe address
 holding it, a table, a file); one whose reason is plain where it stands (a half, a doubling, a turn in degrees) stays a
@@ -114,7 +117,9 @@ JUDGE = """Two agents were given this function independently and their outcomes 
 empty diff means that agent judged Paragon already the same); agent A's is in the worktree now. Decide from the
 function's own code, not from either agent: go through the same stages yourself, with their work and your reading of
 the differences to draw on, and leave the worktree right. Where they disagree on what may be left, you rule: port it,
-or leave it with the reason in the fn's doc and the item in `left`. Do not port a case the game cannot reach.
+or leave it with the reason in the fn's doc and the item in `left`. Do not port a case the game cannot reach. Where
+an agent put a rule that needs no Bevy into the app (crates/paragon), it goes into core: the app holds only what
+needs Bevy.
 
 ## Agent A's change
 ```diff

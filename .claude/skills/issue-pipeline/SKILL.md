@@ -39,6 +39,7 @@ Change nothing in this stage.
 Fix the issue as you diagnosed it.
 
 - The whole fix: the cause, from the exe's code where the behaviour is the game's, ported whole, values in the exe's units, each number a reader would wonder about named with its source. No change shaped to pass a check.
+- In core unless it needs Bevy: a rule the fix writes or changes that needs no Bevy type goes in crates/core (moved there with the fix if it sits in the app), and the app keeps only the Bevy glue. Never add game logic to the app.
 - A regression test at the level that would have caught it, asserting what the game does, not what the code happens to do.
 - Write everything (code, tests, the ledger's rows where an exe function's state changes) before anything builds: you do not build or run tests; the driver checks the batch once you are done and sends you its whole report.
 - Answer `fixed` with the commit's subject in `commit`: one line of at most 120 characters in the project's voice saying what changed, not who did it; the driver adds the issue's number. The summary is the diagnosis and the fix, as the commit's body and the issue's comment will say it: the cause, the change, the tests; nothing of how you worked (what you could not run, what needed approval), which the batch's check makes untrue.
