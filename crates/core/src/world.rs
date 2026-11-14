@@ -415,7 +415,8 @@ pub struct JournalEntry {
     pub completed: bool,
     pub title: Option<u32>,
     pub text: Option<u32>,
-    /// Changed since the player last looked (the journal screen marks it; a save does not keep it here).
+    /// Changed since the player last looked (the journal screen marks it). A save keeps it for the active list's entries only
+    /// (0x409C, `Journal::WriteToSave` 0x006ED991; [`Journal::write_to_save`]).
     pub updated: bool,
     /// The tag of the area the quest sends the player to (QEST's area tag), "" for none.
     pub area: String,
@@ -6741,6 +6742,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `Journal::WriteToSave` (0x006ED770) only reads the journal: every list holds after it what it held before, the active
+    /// entries' Updated and offer included.
+    #[test]
+    fn journal_write_to_save_leaves_the_journal_as_it_was() {
+        let j = written_journal();
+        let before = j.clone();
+        let written = j.write_to_save();
+        assert_eq!(written.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 2]);
+        drop(written);
+        assert_eq!(j.active, before.active);
+        assert_eq!(j.completed, before.completed);
+        assert_eq!(j.bare, before.bare);
+        assert_eq!(j.marked, before.marked);
     }
 
     /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte (+0x10) is set: a

@@ -3109,6 +3109,19 @@ mod tests {
         assert_eq!(captured(&world).campaign.journal_conversations, records);
     }
 
+    /// The plot destinations (0x4081, `Journal::WriteToSave` 0x006EDD56 to 0x006EDEE6): each tag of the journal's map in the
+    /// map's order (0x4082), with its GUIDs in theirs (0x4083).
+    #[test]
+    fn the_plot_destinations_are_saved_in_the_maps_order_with_their_guids() {
+        let (mut world, _) = party_world(&[]);
+        let destinations = vec![
+            ("alpha".to_owned(), vec!["g2".to_owned(), "g1".to_owned()]),
+            ("beta".to_owned(), vec!["g3".to_owned()]),
+        ];
+        world.interface.plot_destinations = destinations.clone();
+        assert_eq!(captured(&world).campaign.plot_destinations, destinations);
+    }
+
     /// Each approval record: the follower's id, its approval and its description.
     #[test]
     fn approval_records_keep_id_value_and_description() {
