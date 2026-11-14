@@ -555,7 +555,10 @@ pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>)
         return;
     }
     state.timer = 0.0;
-    if members_in_order(f.world).len() > 1 || !non_party(f.world).is_empty() {
+    // The party's size (`GETPARTYSIZE` 0x0062F9D0, the member list's length) or the non-party list (+0x260) as it stands,
+    // any id in it, with no test of what it names (0x00630FD2-0x00630FEA): a list holding only a party member or a
+    // gone creature still plans the follow, which then finds no one to move.
+    if members_in_order(f.world).len() > 1 || !f.world.party_state.non_party.is_empty() {
         follow_update(f, ground);
     }
     inventory_full(f);
@@ -1738,6 +1741,114 @@ mod tests {
             assert_eq!(w.party_state.follow.timer, 0.3);
             assert_eq!(w.party_state.follow.since_flip, since);
         }
+    }
+
+    /// Scripts that have none: each event asked of one is logged as "no script {name} for event {kind} of {object}".
+    struct NoScripts;
+
+    impl crate::vm::events::Scripts for NoScripts {
+        fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            None
+        }
+    }
+
+    /// `CCParty::Update` (0x00630F60) run by `seconds`, the events it delivered as its log says.
+    fn party_update(w: &mut World, seconds: f32) -> Vec<String> {
+        let mut scripts = NoScripts;
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        party_follow(&mut f, seconds, None);
+        f.log
+    }
+
+    /// A lone hero, controlled, its catch-up set, so a run of the follow update (its `ResetCatchUp`) shows.
+    fn lone_hero() -> World {
+        let (mut w, _) = party(0, Vec3::ZERO);
+        let hero = w.hero();
+        set_selection(&mut w, hero, false);
+        w.party_state.catch_up.insert(hero, 2.0);
+        w
+    }
+
+    #[test]
+    fn party_update_0x00630f60_moves_both_clocks_on_by_its_seconds() {
+        let mut w = lone_hero();
+        w.party_state.follow.since_flip = 0.0;
+        w.party_state.follow.timer = 0.0;
+        party_update(&mut w, 0.25);
+        party_update(&mut w, 0.125);
+        assert_eq!(w.party_state.follow.timer, 0.375);
+        assert_eq!(w.party_state.follow.since_flip, 0.375);
+    }
+
+    #[test]
+    fn party_update_0x00630f60_plans_only_past_the_period() {
+        // 0x00630FBA: at exactly 0.5 (0x00B05774) no plan; past it the timer goes back to 0, the flip clock runs on.
+        let mut w = lone_hero();
+        w.party_state.non_party.push(MISSING);
+        w.party_state.follow.timer = 0.0;
+        w.party_state.follow.since_flip = 0.0;
+        party_update(&mut w, PERIOD);
+        assert_eq!(w.party_state.follow.timer, PERIOD);
+        assert!(
+            w.party_state.catch_up.contains_key(&w.hero()),
+            "no plan at the period itself"
+        );
+        party_update(&mut w, 0.25);
+        assert_eq!(w.party_state.follow.timer, 0.0);
+        assert_eq!(w.party_state.follow.since_flip, PERIOD + 0.25);
+        assert!(!w.party_state.catch_up.contains_key(&w.hero()), "planned");
+    }
+
+    #[test]
+    fn party_update_0x00630f60_runs_the_follow_for_a_second_member_or_any_listed_follower() {
+        // One member and no non-party follower: the follow update is not run, its ResetCatchUp neither.
+        let mut w = lone_hero();
+        let hero = w.hero();
+        party_update(&mut w, 1.0);
+        assert_eq!(w.party_state.catch_up.get(&hero), Some(&2.0));
+        // Any id in the list at +0x260 counts, one naming no creature too (0x00630FD2-0x00630FEA).
+        let area = w.get(hero).unwrap().area;
+        let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::new(3.0, 0.0, 0.0));
+        w.party_state.non_party.push(chest);
+        party_update(&mut w, 1.0);
+        assert!(!w.party_state.catch_up.contains_key(&hero));
+        // A second member (GETPARTYSIZE 0x0062F9D0 above 1).
+        let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
+        let hero = w.hero();
+        set_selection(&mut w, hero, false);
+        w.party_state.catch_up.insert(f[0], 2.0);
+        party_update(&mut w, 1.0);
+        assert!(!w.party_state.catch_up.contains_key(&f[0]));
+    }
+
+    #[test]
+    fn party_update_0x00630f60_tells_the_module_once_that_the_inventory_is_full() {
+        // 0x00631005 clears the flag; 0x00631065-0x00631084 deliver INVENTORY_FULL to the module, from it.
+        let mut w = lone_hero();
+        let module = w.module();
+        w.get_mut(module).unwrap().script = "mod_core".into();
+        w.party_state.inventory_full = true;
+        let log = party_update(&mut w, 1.0);
+        assert!(!w.party_state.inventory_full);
+        assert_eq!(
+            log,
+            [format!(
+                "no script mod_core for event {EVENT_INVENTORY_FULL} of {module}"
+            )]
+        );
+        assert!(party_update(&mut w, 1.0).is_empty(), "once");
+    }
+
+    #[test]
+    fn party_update_0x00630f60_keeps_the_inventory_full_flag_between_plans() {
+        let mut w = lone_hero();
+        let module = w.module();
+        w.get_mut(module).unwrap().script = "mod_core".into();
+        w.party_state.follow.timer = 0.0;
+        w.party_state.inventory_full = true;
+        assert!(party_update(&mut w, 0.25).is_empty());
+        assert!(w.party_state.inventory_full);
     }
 
     #[test]
