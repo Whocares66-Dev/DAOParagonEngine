@@ -85,6 +85,12 @@ class Kinds(unittest.TestCase):
         self.assertNotIn("# The driver", p)
 
 
+class Bash(unittest.TestCase):
+    def test_the_gate_runs_under_gits_bash_not_windows_own(self):
+        self.assertTrue(os.path.isabs(drive.BASH))
+        self.assertNotIn("system32", drive.BASH.lower())
+
+
 class Batching(Records):
     def test_items_naming_a_file_in_common_go_together_cut_at_the_batch_size(self):
         todo = [("a", ["x.rs"]), ("b", []), ("c", ["y.rs"]), ("d", ["x.rs", "y.rs"]), ("e", [])]

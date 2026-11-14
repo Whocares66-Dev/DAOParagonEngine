@@ -41,6 +41,9 @@ CHECK_RUNS = 3  # the batch's checks at most: principle 6, rerun until it compil
 POLL = 120  # seconds between looks at origin/master while gated batches wait for their train
 MASTER_LOOKBACK = 2000  # origin/master's commits searched for a gated item's subject
 SUBJECT = 100  # characters of an agent's commit subject, at most
+# Git's bash by PATH: a bare "bash" makes Windows take its own System32 bash.exe (WSL) first, which cannot read C:/ paths
+# (the first issue run's batch checks all failed on it).
+BASH = shutil.which("bash") or "bash"
 UNKNOWN = "?"  # what an item naming no file stands in: such items batch together, but a batch of them waits on no
 # other batch at work (each item stands in "?<its id>" there), since only a fix writes and the train catches a clash
 VERDICTS = ("next", "close", "keep", "user", "fixed")
@@ -343,7 +346,7 @@ def fold(wt, env, recs, owner=None):
 
 def check(wt, env):
     gate = os.path.join(wt, "tools", "chain", "gate.sh").replace("\\", "/")
-    return sh("bash", gate, "check", wt.replace("\\", "/"), env["CARGO_TARGET_DIR"].replace("\\", "/"), cwd=wt, env=env)
+    return sh(BASH, gate, "check", wt.replace("\\", "/"), env["CARGO_TARGET_DIR"].replace("\\", "/"), cwd=wt, env=env)
 
 
 def check_batch(b, k, wt, env):
@@ -412,7 +415,7 @@ def run_batch(b):
         commits = [h for h, _ in ours(wt)]
         sh("git", "branch", "-f", "drive/" + b["name"], "HEAD", cwd=wt)
         if passed:
-            rc, out = sh("bash", os.path.join(wt, "tools", "chain", "gate.sh").replace("\\", "/"), "push", b["name"], *commits, cwd=wt)
+            rc, out = sh(BASH, os.path.join(wt, "tools", "chain", "gate.sh").replace("\\", "/"), "push", b["name"], *commits, cwd=wt)
             b["state"] = "queued" if rc == 0 else "failed"
             for i in written:
                 r = load(i)
