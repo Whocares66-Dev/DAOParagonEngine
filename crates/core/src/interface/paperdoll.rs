@@ -284,10 +284,19 @@ impl Paperdoll {
         true
     }
 
+    /// `GUIPaperdoll::SetOrientation` (0x007B22A0): the figure's turn stored as it is given, its four floats copied with no
+    /// normalizing (+0x120 to +0x12C, 0x007B22A4 to 0x007B22C4), then handed to the paper creature's model where there is
+    /// a creature (`CCObject::GetModelObject` 0x006958D0, the model's slot +0x1C, 0x007B22EE). The app's figure is that
+    /// model: it takes [`Self::orientation`] as it stands (ui/stage.rs, `turn_figure`).
+    pub fn set_orientation(&mut self, orientation: Quat) {
+        self.orientation = orientation;
+    }
+
     /// The figure turned about the vertical by `degrees`: its orientation times `FromYawPitchRoll(degrees, 0, 0)`
-    /// (`Quaternion::Multiply` 0x004CB640, as the three handlers call it).
+    /// (`Quaternion::Multiply` 0x004CB640, as the three handlers call it), set by [`Self::set_orientation`] (each handler's
+    /// call of 0x007B22A0).
     fn turn(&mut self, degrees: f32) {
-        self.orientation = self.orientation * Quat::from_yaw_pitch_roll(degrees, 0.0, 0.0);
+        self.set_orientation(self.orientation * Quat::from_yaw_pitch_roll(degrees, 0.0, 0.0));
     }
 
     /// A `Paperdoll.*` message of the movies: the camera's preset, the figure turned by the buttons (a message each frame
@@ -381,6 +390,23 @@ mod tests {
         assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
         assert!(stage.message("Paperdoll.RotatePaperdollRight", 1000.0));
         assert!((turned(&stage) + TURN_SPEED).abs() < 1e-3, "and two back");
+    }
+
+    /// `SetOrientation` (0x007B22A0) copies the four floats it is given (0x007B22A4 to 0x007B22C4) and does nothing else to
+    /// them: a turn that is not of unit length is kept as it is, not normalized, and the next button's turn is multiplied
+    /// onto that.
+    #[test]
+    fn set_orientation_0x007b22a0_stores_the_turn_as_given() {
+        let mut stage = doll();
+        let given = Quat::from_xyzw(0.0, 0.0, 1.0, 1.0);
+        stage.set_orientation(given);
+        assert_eq!(stage.orientation, given, "not normalized");
+        assert!(stage.message("Paperdoll.RotatePaperdollLeft", 1000.0));
+        assert_eq!(
+            stage.orientation,
+            given * Quat::from_yaw_pitch_roll(1000.0 * TURN_SPEED * SECONDS_PER_MS, 0.0, 0.0),
+            "the button's turn is multiplied onto the turn stored"
+        );
     }
 
     /// 0x007B2430 turns the figure by the negation of the drag's first number, whatever the preset.

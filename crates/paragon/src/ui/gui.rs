@@ -3855,7 +3855,23 @@ fn chargen_message(
                         warn!("character creation: event {kind}: {e}");
                     }
                 }
-                SelectStep::RebuildPaperCreature(_) => {}
+                // `RebuildPaperCreature` (0x007356F0, core's `rebuild_paper_creature`): the screen's creature is the tree's
+                // `chargen_creature`, and the save's head for the hero is the morph field a save keeps
+                // (`HasSavedPlayerMorph` 0x007FEF20 over `hero_morph_bytes`).
+                //
+                // Left: the figure is made from the hero's look whenever that look changes (stage.rs, `keep_figure`),
+                // not at the calls of `GUIPaperdoll::SetCreature` (0x007BC110). So where the exe keeps the paper creature
+                // because the save holds a head, the figure here still takes the choice's look.
+                SelectStep::RebuildPaperCreature(_) => {
+                    use crate::creature::character::hero_morph_bytes;
+                    use paragon_core::chargen::{has_saved_player_morph, rebuild_paper_creature};
+                    let creature = shared.0.lock().unwrap().chargen_creature.is_some();
+                    let saved = || has_saved_player_morph(Some(hero_morph_bytes().as_slice()));
+                    let rebuilt = rebuild_paper_creature(true, creature, saved);
+                    if !rebuilt {
+                        debug!("character creation: the paper creature is kept (RebuildPaperCreature 0x007356F0)");
+                    }
+                }
                 SelectStep::LoadHeadPreset => {
                     state.preset_at = 0.0;
                     appearance_sliders(state, &mut shared.0.lock().unwrap(), install, talks);

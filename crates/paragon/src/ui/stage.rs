@@ -311,7 +311,8 @@ fn hide_wielded(
     }
 }
 
-/// The figure turned as the buttons and the drag have it.
+/// The figure turned as the buttons and the drag have it: the model's share of `GUIPaperdoll::SetOrientation` (0x007B22A0,
+/// the paper creature's model given the turn the paperdoll stored, its slot +0x1C at 0x007B22EE).
 fn turn_figure(
     stage: Res<Stage>,
     mut figures: Query<(&mut Transform, Option<&mut crate::world::level::Walker>), With<Paperdoll>>,

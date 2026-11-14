@@ -10,7 +10,7 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 |---|---:|---:|---:|---:|---:|---:|---|---|---|
 | Rendering | 3788 | 42 | 3788 | 3151 | 2990 | 608 | partial | render_path.rs, material.rs, shaders/, frame.rs, grade.rs; #25 #26 #32 | Bevy draws; the game's shader families are ported one by one for the vanilla path, Direct3D 9's plumbing is not needed |
 | Game | 2314 | 91 | 2314 | 2113 | 1565 | 1446 | partial | crates/core; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
-| GUI | 2079 | 17 | 2079 | 1796 | 1541 | 565 | deferred | #19 | the user: UI later; the game's GUI is Scaleform movies driven by these |
+| GUI | 2079 | 17 | 2079 | 1796 | 1541 | 567 | deferred | #19 | the user: UI later; the game's GUI is Scaleform movies driven by these |
 | Messaging | 1940 | 0 | 1940 | 193 | 151 | 27 | partial | crates/core (events, commands); #12 #13 | the engine's messages between its client and server halves are what the scripts' events and commands stand on; Paragon has one world, so only what the messages do is needed |
 | Scripting | 1096 | 0 | 1096 | 856 | 102 | 786 | partial | crates/core; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |
 | Core | 1004 | 0 | 1004 | 536 | 398 | 183 | replaced | Rust and Bevy | threads, memory, strings and containers of the engine's own |

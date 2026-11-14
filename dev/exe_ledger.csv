@@ -5933,7 +5933,7 @@ GUI,0x007b2120,20056,GUI::GUIPaperdoll::CommandCreateCreature::~CommandCreateCre
 GUI,0x007b2190,20057,GUI::GUIPaperdoll::CommandCreateCreature::`scalar deleting destructor',not-needed,,yes,"GUIPaperdoll::CommandCreateCreature::`scalar deleting destructor': C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 GUI,0x007b21b0,20058,GUI::GUIPaperdoll::UnregisterToken,not-needed,,yes,"GUIPaperdoll::UnregisterToken: Clears the Paperdoll token object from the token manager; Paragon has no token manager, the tree answers the path."
 GUI,0x007b2230,20059,GUI::GUIPaperdoll::RemovePaperCreature,replaced,,yes,GUIPaperdoll::RemovePaperCreature: Removes and deletes the paper creature; keep_figure (ui/stage.rs) despawns the figure when the screen closes or the hero's look changes.
-GUI,0x007b22a0,20060,GUI::GUIPaperdoll::SetOrientation,read,,yes,
+GUI,0x007b22a0,20060,GUI::GUIPaperdoll::SetOrientation,ported,crates/core/src/interface/paperdoll.rs,yes,
 GUI,0x007b2310,20061,GUI::GUIPaperdoll::HandleMessage_RotatePaperdollLeftMessage,ported,crates/core/src/interface/paperdoll.rs,,
 GUI,0x007b23a0,20062,GUI::GUIPaperdoll::HandleMessage_RotatePaperdollRightMessage,ported,crates/core/src/interface/paperdoll.rs,,
 GUI,0x007b2430,20063,GUI::GUIPaperdoll::HandleMessage_RotatePaperdollCameraMessage,ported,crates/core/src/camera_rig.rs,,
@@ -6024,7 +6024,7 @@ GUI,0x007f3120,21340,PortraitRenderer::UpdateGraphicsObject,replaced,,yes,"Portr
 GUI,0x007f3130,21341,PortraitRenderer::PlaceCamera,ported,crates/paragon/src/ui/portrait.rs,,
 GUI,0x007f3740,21342,PortraitRenderer::ReadPortraitRow,ported,crates/core/src/combat.rs,,
 GUI,0x007f3950,21343,PortraitRenderer::Release,replaced,,yes,"PortraitRenderer::Release: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"
-GUI,0x007f3ab0,21344,PortraitRenderer::SavePortraitImage,read,,yes,
+GUI,0x007f3ab0,21344,PortraitRenderer::SavePortraitImage,not-needed,,yes,"PortraitRenderer::SavePortraitImage: writes the portrait as <name>_portrait.png into the character's folder under the PLAYERS alias, for the character profile; the only other place the exe names that file is WriteHeroStatsXml (0x007B8ED0), the profile's stats file, which Paragon does not write either (scripting/chargen.rs, char_gen_end). Nothing in the game reads either file back, and the portraits the screens show are the renderer's registered pictures (ui/portrait.rs)."
 GUI,0x007f3d00,21345,PortraitRenderer::~PortraitRenderer,not-needed,,,PortraitRenderer::~PortraitRenderer: Destructor thunk; Rust Drop replaces it
 GUI,0x007f3d80,21346,PortraitRenderer::PortraitRenderer,ported,crates/paragon/src/ui/portrait.rs,,
 GUI,0x007f3e20,21347,PortraitRenderer::Setup,ported,crates/core/src/model_node.rs,,
@@ -6111,7 +6111,7 @@ GUI,0x007febb0,21621,GUI::GUIPaperdoll::SliderWeightFromValue,ported,crates/core
 GUI,0x007fec70,21622,GUI::GUIPaperdoll::TattooEntry::TattooEntry,ported,crates/core/src/interface/panels/appearance.rs,yes,"GUIPaperdoll::TattooEntry::TattooEntry: C++ constructor, destructor, copy or adjustor thunk of a paperdoll class; Rust ownership and Bevy components replace it."
 GUI,0x007fecf0,21623,GUI::GUIPaperdoll::SavePortraitSettingsToPlayerChar,ported,crates/core/src/chargen.rs,yes,
 GUI,0x007feed0,21624,GUI::GUIPaperdoll::ClearPlayerCharMorph,ported,crates/paragon/src/creature/character.rs,yes,
-GUI,0x007fef20,21625,GUI::HasSavedPlayerMorph,read,,yes,
+GUI,0x007fef20,21625,GUI::HasSavedPlayerMorph,ported,crates/core/src/chargen.rs,yes,
 GUI,0x007fef70,21626,GUI::GUIPaperdoll::GetMouthHeight,replaced,,yes,"GUIPaperdoll::GetMouthHeight: A slider's value read from the editor's field (+0x1F8 + 4 * id); core's panels::appearance::Slider keeps `stored` and `value` (weight/shown, 0x007FEBB0, 0x007FE9E0), made by ui/appearance.rs::sliders."
 GUI,0x007fef90,21627,GUI::GUIPaperdoll::GetLipSize,replaced,,yes,"GUIPaperdoll::GetLipSize: A slider's value read from the editor's field (+0x1F8 + 4 * id); core's panels::appearance::Slider keeps `stored` and `value` (weight/shown, 0x007FEBB0, 0x007FE9E0), made by ui/appearance.rs::sliders."
 GUI,0x007fefb0,21628,GUI::GUIPaperdoll::GetMouthWidth,replaced,,yes,"GUIPaperdoll::GetMouthWidth: A slider's value read from the editor's field (+0x1F8 + 4 * id); core's panels::appearance::Slider keeps `stored` and `value` (weight/shown, 0x007FEBB0, 0x007FE9E0), made by ui/appearance.rs::sliders."
@@ -6338,7 +6338,7 @@ GUI,0x00ad6760,59141,`dynamic atexit destructor for 'GUI::ForceInventoryRefreshM
 GUI,0x00ad67a0,59145,`dynamic atexit destructor for 'GUI::DragonAgeGUISystem::UpdateSharedMapCreatures::s_creatureFlags'',not-needed,,,`dynamic atexit destructor for 'GUI::DragonAgeGUISystem::UpdateSharedMapCreatures::s_creatureFlags'': Static initialiser's atexit destructor: Rust drops statics.
 GUI,0x00ad67b0,59146,`dynamic atexit destructor for 'GUI::DragonAgeGUISystem::UpdateSharedMapCreatures::s_creatureIds'',not-needed,,,`dynamic atexit destructor for 'GUI::DragonAgeGUISystem::UpdateSharedMapCreatures::s_creatureIds'': Static initialiser's atexit destructor: Rust drops statics.
 GUI,0x00ad67c0,59147,`dynamic atexit destructor for 'GUI::DragonAgeGUISystem::UpdateSharedMapCreatures::s_creaturePositions'',not-needed,,,`dynamic atexit destructor for 'GUI::DragonAgeGUISystem::UpdateSharedMapCreatures::s_creaturePositions'': Static initialiser's atexit destructor: Rust drops statics.
-GUI,0x00ad7800,59398,`dynamic atexit destructor for 'GUI::IntToStaticString::s_buffer'',unread,,,
+GUI,0x00ad7800,59398,`dynamic atexit destructor for 'GUI::IntToStaticString::s_buffer'',not-needed,,,`dynamic atexit destructor for 'GUI::IntToStaticString::s_buffer'': C++ atexit destructor of a function-local static buffer; Rust statics and Drop replace it.
 GUI,0x00ad8930,59668,`dynamic atexit destructor for 'GUI::CharGenMorphConfig::Get::s_instance'',not-needed,,,`dynamic atexit destructor for 'GUI::CharGenMorphConfig::Get::s_instance'': Destructor or exit-time clean-up.
 Game,0x00424030,1076,CGameEffect::SetInvalidWord,ported,crates/core/src/sync.rs,,
 Game,0x0054f750,8029,Stub::SetDword_0x28,not-needed,,yes,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."

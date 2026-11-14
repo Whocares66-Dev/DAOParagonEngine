@@ -1238,6 +1238,25 @@ pub fn commit_head_morph(
     true
 }
 
+/// `GUI::HasSavedPlayerMorph` (0x007FEF20): whether the save holds a head for the hero. `saved` is the save's morph field
+/// for the hero (SavegamePlayerMorph 16950, `PUSH 0x4236` at 0x007FEF44, in the record `GetPlayerCharCharStruct`
+/// 0x00643420 gives); none where the save has no such record (0x007FEF3C) or the record no such field (0x007FEF5C), which
+/// answer false. Otherwise the answer is whether the field's list has any bytes (`Gff4::BlockRef::GetListCount` 0x004DB2A0,
+/// `SETNZ` at 0x007FEF69): a field emptied (`ClearPlayerCharMorph` 0x007FEED0) holds no head.
+pub fn has_saved_player_morph(saved: Option<&[u8]>) -> bool {
+    saved.is_some_and(|morph| !morph.is_empty())
+}
+
+/// `GUI::GUICharGen::RebuildPaperCreature` (0x007356F0): whether a choice's message makes the paper creature again
+/// (`GUIPaperdoll::SetCreature(creature, 1, 1, kind)` 0x007BC110 at 0x00735735, with the creature's model allowed to be
+/// built first, its +0x7B4 cleared at 0x00735728). It does where the screen has a paperdoll (+0x110, 0x0073570C) and its
+/// creature (+0xC0, `GetCreatureById` 0x005D58C0) is found (0x00735712), and only then is the save asked whether it holds
+/// the hero's head (`HasSavedPlayerMorph` 0x007FEF20 at 0x00735716, [`has_saved_player_morph`]): one that does leaves the
+/// paper creature as it is (0x0073571D).
+pub fn rebuild_paper_creature(paperdoll: bool, creature: bool, saved_morph: impl FnOnce() -> bool) -> bool {
+    paperdoll && creature && !saved_morph()
+}
+
 /// The name the Preset slider stands on, for the file (`WriteCharFile` 0x007BE490, its field 0x3D0FD): the entry of the
 /// hero's race and gender's list (`CharGenMorphConfig`'s at `GetHeroRaceGenderIndex` + 1, 0x007BFB0F to 0x007BFB2D) at
 /// the slider's value (paperdoll +0x298) with its fraction cut off, not rounded: the FPU is set to chop for the one store
@@ -2403,6 +2422,32 @@ mod tests {
         );
         assert_eq!(chr_path(dir, "Hero", None), Some(dir.join("Hero").join("Hero.chr")));
         assert_eq!(chr_path(dir, "Hero", Some("../x")), None);
+    }
+
+    /// `HasSavedPlayerMorph` (0x007FEF20): false with no record or no field (0x007FEF3C, 0x007FEF5C), and otherwise
+    /// whether the field's list has any bytes (`GetListCount`, `SETNZ` at 0x007FEF69): an emptied field holds no head.
+    #[test]
+    fn has_saved_player_morph_0x007fef20_is_a_field_with_bytes() {
+        assert!(!has_saved_player_morph(None), "no record, or no field in it");
+        assert!(!has_saved_player_morph(Some(&[][..])), "the field emptied");
+        assert!(has_saved_player_morph(Some(&b"GFF"[..])), "a head written into it");
+    }
+
+    /// `RebuildPaperCreature` (0x007356F0): the paper creature is made again only where the screen has a paperdoll and a
+    /// creature and the save holds no head for the hero; the save is not asked without the other two (0x0073570C,
+    /// 0x00735712 jump past the call at 0x00735716).
+    #[test]
+    fn rebuild_paper_creature_0x007356f0_is_refused_by_a_saved_head() {
+        assert!(rebuild_paper_creature(true, true, || false));
+        assert!(
+            !rebuild_paper_creature(true, true, || true),
+            "the save's head keeps the paper creature"
+        );
+        for (paperdoll, creature) in [(false, true), (true, false), (false, false)] {
+            assert!(!rebuild_paper_creature(paperdoll, creature, || panic!(
+                "the save is not asked"
+            )));
+        }
     }
 
     /// The gender is one event with its new value; the specialization's message carries no old value (0x00736760, 0x00736B80).
