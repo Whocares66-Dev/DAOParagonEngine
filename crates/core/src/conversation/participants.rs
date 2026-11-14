@@ -196,6 +196,11 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
         o.save_lod_state(model_level);
     }
     enters_dialogue(world, scripts, object);
+    // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its
+    // `IsMoving` (0x00A630E0) answers false until the release.
+    if world.get(object).is_some_and(|o| o.kind == crate::ObjectType::Creature) {
+        world.movement_off.insert(object);
+    }
     world.clear_all_commands_hard(object);
     world.frozen.insert(object)
 }
@@ -290,6 +295,29 @@ mod tests {
         bind_effects(&mut world, &mut Bare, bare);
         assert_eq!(world.get(drawn).unwrap().saved_model_level, 2);
         assert_eq!(world.get(bare).unwrap().saved_model_level, crate::world::NO_MODEL_LEVEL);
+    }
+
+    /// `BindLookAt` turns a creature's movement controller off (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its `IsMoving`
+    /// (0x00A630E0) answers false, and `ReleaseLookAt` turns it on again (0x007F2A9D); the byte is the creature's, so a
+    /// placeable bound has none.
+    #[test]
+    fn a_bind_turns_the_movement_controller_off_until_the_release() {
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        assert!(world.movement_enabled(c));
+        let mut list = Participants::default();
+        assert!(list.bind_participant(c));
+        bind_effects(&mut world, &mut Bare, c);
+        bind_effects(&mut world, &mut Bare, chest);
+        assert!(!world.movement_enabled(c));
+        assert!(world.movement_enabled(chest));
+        let mut walker = crate::movement::movement_controller::MovementController::<()>::default();
+        walker.set_state(crate::movement::Motion::Moving);
+        assert!(!walker.is_moving(world.movement_enabled(c), true));
+        release_effects(&mut world, &mut Bare, &list.release_all(false));
+        assert!(world.movement_enabled(c));
+        assert!(walker.is_moving(world.movement_enabled(c), true));
     }
 
     /// Scripts with no install: the release made through core's rule alone.

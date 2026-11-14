@@ -279,8 +279,8 @@ pub enum Walk {
 /// standing counter (-4). `flag` is the sub-action's flag 1 ([`crate::performing::run_flag`]'s account), deciding run or walk
 /// where the walk starts (#277; the update decides again where the path's next waypoint index is 0 or the controller is not
 /// moving, 0x007A935F: `MovementPath::NextWaypoint` 0x00A625E0 answers the follower's index +0x88, and
-/// `MovementController::IsMoving` 0x00A630E0 is the state not idle or, drawn, the anim controller not yet faded:
-/// [`crate::movement::movement_controller::MovementController::is_moving`]).
+/// `MovementController::IsMoving` 0x00A630E0 is, for a controller that is on, the state not idle or, drawn, the anim
+/// controller not yet faded: [`crate::movement::movement_controller::MovementController::is_moving`]).
 pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag: bool) -> Walk {
     if approach.timed_out() {
         return Walk::Ended(TIMEOUT);
@@ -409,7 +409,10 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                 if path.len() > 1 {
                     // A path that grows keeps the follower's index; the run or walk is decided again only when the controller
                     // is not moving (0x007A935F).
-                    if decides_run_or_walk(false, cx.walker.is_moving(crate::drawn(cx.world, cx.object))) {
+                    let moving = cx
+                        .walker
+                        .is_moving(cx.world.movement_enabled(cx.object), crate::drawn(cx.world, cx.object));
+                    if decides_run_or_walk(false, moving) {
                         let (start, goal) = (path[0], goal.extend(0.0));
                         cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
                     }
@@ -428,7 +431,10 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                 // `NextWaypoint()` is 0 at 0x007A935F, a retarget's among them.
                 // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
                 // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
-                if decides_run_or_walk(true, cx.walker.is_moving(crate::drawn(cx.world, cx.object))) {
+                let moving = cx
+                    .walker
+                    .is_moving(cx.world.movement_enabled(cx.object), crate::drawn(cx.world, cx.object));
+                if decides_run_or_walk(true, moving) {
                     let (start, requested) = (path[0], goal.extend(0.0));
                     cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, requested, &path);
                 }

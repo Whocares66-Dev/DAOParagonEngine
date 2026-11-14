@@ -23,9 +23,10 @@
 //!   pos + (s, s, 2 s) (:409, mask 0x02011134, s = max(0.6 PerSpace, 0.1)); with creatureCheck also 0x0073D780, a 2-D segment
 //!   against creatures' discs (:415). The snap passes creatureCheck 0 (:423); the script SetPosition's 5 m search (safe
 //!   flag, 0x006554B0, :808) passes 1, so `safe_probe(object, true)` there. Their `mc` is creature+0xA40, not +0xA30.
-//! - **The search's kind** [C] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not held by a
-//!   scene or conversation, and its movement state +0xF0 not 0: walking, running, stopping, turning in place), else
-//!   GetSafeLocation. `World::moving` is kept by walk.rs; `World::frozen` is the scene bind.
+//! - **The search's kind** [C] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not bound by
+//!   a scene or conversation, and its movement state +0xF0 not 0, walking, running, stopping, turning in place, or its drawn
+//!   figure's movement tree not yet faded), else GetSafeLocation. `World::moving` is kept by walk.rs; `World::movement_off`
+//!   is the bind.
 //!
 //! NearestFree's direction is minus the creature's normalised movement direction (0x006B1850, `Functions::toward`).
 //! INFERRED here: the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other
@@ -504,9 +505,11 @@ impl Functions<'_> {
     /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
     /// direction (`Vector3::Normalized(creature+0xAB0)` 0x00451A30 at 0x006B1850, scaled by the double at 0x00AF0E48, the
     /// controller's move direction, [`World::move_direction`], flat here), a zero one being the normalizer's (1, 0, 0). None for a
-    /// creature that is not moving (0x00A630E0: a movement state, and not held by a scene): GetSafeLocation.
+    /// creature that is not moving (`MovementController::IsMoving` 0x00A630E0, called at 0x006B183B): GetSafeLocation. The
+    /// controller's off byte is asked as it stands now ([`World::movement_enabled`]: a bind or a release changes it
+    /// between two updates of the walker), the rest as the walker last answered ([`World::moving`]).
     fn toward(&self, object: u32) -> Option<Vec2> {
-        if !self.world.moving.contains(&object) || self.world.is_frozen(object) {
+        if !self.world.movement_enabled(object) || !self.world.moving.contains(&object) {
             return None;
         }
         let Vec2 { x, y } = self.world.move_direction.get(&object).copied().unwrap_or(Vec2::ZERO);
@@ -938,7 +941,7 @@ mod tests {
     }
 
     /// 0x006B1790 for a moving creature: minus the normalised movement direction (`Vector3::Normalized` 0x00451A30, which makes a zero
-    /// direction (1, 0, 0), 0x00451A64), not the facing, and none for a standing creature or one held by a scene.
+    /// direction (1, 0, 0), 0x00451A64), not the facing, and none for a standing creature or one bound by a scene.
     #[test]
     fn nearest_frees_direction_is_minus_the_movement_direction_and_a_zero_one_is_minus_unit_x() {
         let mut world = crate::World::default();
@@ -950,7 +953,11 @@ mod tests {
         assert_eq!(Functions::new(&mut world).toward(hero), Some(Vec2::new(-1.0, 0.0)));
         world.move_direction.insert(hero, Vec2::new(0.0, 4.0));
         assert_eq!(Functions::new(&mut world).toward(hero), Some(Vec2::new(0.0, -1.0)));
+        // Listed by a conversation but not bound (frozen, its controller on): `IsMoving` (0x00A630E0) still answers moving.
         world.frozen.insert(hero);
+        assert_eq!(Functions::new(&mut world).toward(hero), Some(Vec2::new(0.0, -1.0)));
+        // Bound (`BindLookAt` clears the controller's +0x75, 0x007F25BD): not moving, whatever its walker last answered.
+        world.movement_off.insert(hero);
         assert_eq!(Functions::new(&mut world).toward(hero), None);
         assert_eq!(NEAREST_FREE_REACH, 1.0);
     }
@@ -1568,7 +1575,7 @@ mod tests {
     }
 
     /// A moving creature's search is NearestFree (0x006B18A9) within [`NEAREST_FREE_REACH`] (FLD1 at 0x006B1896), aimed at
-    /// minus its normalised movement direction; a zero one normalises to (1, 0, 0). One held by a scene is standing.
+    /// minus its normalised movement direction; a zero one normalises to (1, 0, 0). One bound by a scene (its controller off) is standing.
     #[test]
     fn a_moving_creatures_snap_asks_nearest_free_against_its_movement() {
         let mut world = crate::World::default();
@@ -1587,7 +1594,7 @@ mod tests {
             f.data = Some(&host);
             f.snap_placement(hero, PUT);
         }
-        world.frozen.insert(hero);
+        world.movement_off.insert(hero);
         {
             let mut f = Functions::new(&mut world);
             f.data = Some(&host);

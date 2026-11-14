@@ -462,9 +462,11 @@ mod tests {
         let mut walker = crate::movement::movement_controller::MovementController::<()>::default();
         walker.set_state(Motion::Moving);
         walker.set_state(Motion::Idle);
-        assert!(!decides_run_or_walk(false, walker.is_moving(true)));
-        assert!(decides_run_or_walk(false, walker.is_moving(false)));
-        assert!(decides_run_or_walk(true, walker.is_moving(true)));
+        assert!(!decides_run_or_walk(false, walker.is_moving(true, true)));
+        assert!(decides_run_or_walk(false, walker.is_moving(true, false)));
+        // A controller that is off (+0x75 clear, a bound creature's) is not moving: it decides again.
+        assert!(decides_run_or_walk(false, walker.is_moving(false, true)));
+        assert!(decides_run_or_walk(true, walker.is_moving(true, true)));
     }
 
     /// The approach's timeout is a countdown in whole milliseconds, ticked by the creature's update (0x006A2D10), out at 1 ms

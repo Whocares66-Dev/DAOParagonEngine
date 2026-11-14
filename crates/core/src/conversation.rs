@@ -745,6 +745,9 @@ impl crate::vm::functions::Functions<'_> {
         if ambient {
             send_ambient_continue(self, creature);
         }
+        // The movement controller is on again (`MOV byte ptr [ESI+0xAA5], 1` at 0x007F2A9D), after the placing above: its
+        // snap still found the controller off (`MovementController::IsMoving` 0x00A630E0).
+        self.world.movement_off.remove(&creature);
         let play_pause = self.spawn_dead(creature);
         let shown = ReleaseShown {
             pause: !ambient,

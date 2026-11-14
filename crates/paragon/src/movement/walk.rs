@@ -1437,10 +1437,12 @@ fn walk(
                 camera.trail.clear();
             }
         }
-        // What the snap's search reads (0x00A630E0, World::moving): kept without waking what watches the world.
+        // What the snap's search reads (`MovementController::IsMoving` 0x00A630E0, World::moving): kept without waking what
+        // watches the world. A way given and not yet stepped counts, as it does for `controlled`: the exe's state is set
+        // as the way is given.
         if let Some(object) = object {
             let world = &mut script.bypass_change_detection().0;
-            if controlled {
+            if moving || walker.is_moving(world.movement_enabled(object.0), drawn) {
                 world.moving.insert(object.0);
             } else {
                 world.moving.remove(&object.0);

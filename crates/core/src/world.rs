@@ -1615,15 +1615,22 @@ pub struct World {
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
     pub band_pass_due: bool,
-    /// Creatures whose movement controller has a state (walking, running, stopping or turning in place: +0xF0 not 0, the
-    /// test 0x00A630E0 reads); the host keeps it as its walkers move (walk.rs). The snap's search is NearestFree for them.
-    /// Kept here because the walker is a Bevy component that `Functions` cannot reach, and the creature's current command
-    /// is not its state (follows, approaches, flee and jumps drive the walker too); written with `bypass_change_detection`,
-    /// as `frozen` is kept by the host.
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set, by
     /// 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470) answers it first.
     pub stage_area: Option<u32>,
+    /// Creatures whose movement controller is moving as its walker last answered (`MovementController::IsMoving`
+    /// 0x00A630E0, [`crate::movement::movement_controller::MovementController::is_moving`]: walking, running, stopping or
+    /// turning in place, or gone idle with its movement tree not yet faded); the host keeps it as its walkers move
+    /// (walk.rs). The snap's search is NearestFree for them. Kept here because the walker is a Bevy component that
+    /// `Functions` cannot reach, and the creature's current command is not its state (follows, approaches, flee and jumps
+    /// drive the walker too); written with `bypass_change_detection`, as `frozen` is kept by the host.
     pub moving: std::collections::HashSet<u32>,
+    /// Creatures whose movement controller is off: its byte +0x75 (the creature's +0xAA5) clear. The constructor sets it
+    /// (0x00A63322); `Conversation::BindLookAt` clears it (0x007F25BD, [`crate::conversation::participants::bind_effects`])
+    /// and `Conversation::ReleaseLookAt` sets it again after its placing (0x007F2A9D, `Functions::release_look_at`). While
+    /// it is clear `MovementController::IsMoving` (0x00A630E0) answers false whatever the state. Read through
+    /// [`World::movement_enabled`].
+    pub movement_off: std::collections::HashSet<u32>,
     /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
     /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`World::moving`].
     pub move_direction: std::collections::HashMap<u32, Vec2>,
@@ -1881,6 +1888,7 @@ impl Default for World {
             band_pass_due: false,
             stage_area: None,
             moving: Default::default(),
+            movement_off: Default::default(),
             move_direction: Default::default(),
             command_ends: Vec::new(),
             root_motion_resets: Vec::new(),
@@ -2688,6 +2696,12 @@ impl World {
     /// until the first update after, which is given all the time since. The one question every timer gate asks.
     pub fn is_frozen(&self, id: u32) -> bool {
         self.frozen.contains(&id)
+    }
+
+    /// The creature's movement controller's byte +0x75 (`MovementController::IsMoving` 0x00A630E0 tests it first, 0x00A630E0):
+    /// set but between a bind and its release ([`World::movement_off`]).
+    pub fn movement_enabled(&self, id: u32) -> bool {
+        !self.movement_off.contains(&id)
     }
 
     /// The seconds the creature's client update (slot 0x160, `CCCreature::UpdateClient` 0x006BD4D0) runs with this frame:
