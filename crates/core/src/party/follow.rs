@@ -1744,6 +1744,82 @@ mod tests {
         }
     }
 
+    /// `IsStillPerceived`'s room and ray answers for `CatchUpMembers`: clear, or every ray blocked.
+    fn clear(_: &World, _: u32, _: u32) -> bool {
+        true
+    }
+
+    fn blocked(_: &World, _: u32, _: u32) -> bool {
+        false
+    }
+
+    #[test]
+    fn catch_up_members_0x006326c0_moves_nobody_while_the_party_holds() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -100.0, 0.0));
+        w.party_state.hold = true;
+        party_after_conversation(&mut w, None, &clear, &blocked);
+        assert_eq!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -100.0, 0.0));
+        assert!(!w.placed.contains(&f[0]));
+    }
+
+    #[test]
+    fn catch_up_members_0x006326c0_leaves_the_controlled_creature_where_it_is() {
+        // f0 controlled, every ray blocked: the hero, a member, is put on its slot about f0; f0 itself is skipped
+        // (0x00632747).
+        let (mut w, f) = party(1, Vec3::new(0.0, -5.0, 0.0));
+        let hero = w.hero();
+        set_selection(&mut w, f[0], false);
+        let want = get_follower_would_be_location(&w, hero, f[0], None).unwrap();
+        party_after_conversation(&mut w, None, &clear, &blocked);
+        assert_eq!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -5.0, 0.0));
+        assert!(!w.placed.contains(&f[0]));
+        assert!(near(w.get(hero).unwrap().position, want));
+    }
+
+    #[test]
+    fn catch_up_members_0x006326c0_leaves_a_member_that_still_perceives_the_leader() {
+        // In its own range (30 m for a creature with none), in the same area, the ray clear: not moved.
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        party_after_conversation(&mut w, None, &clear, &clear);
+        assert_eq!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -20.0, 0.0));
+        assert!(!w.placed.contains(&f[0]));
+        // Past its own range though within the fixed 60 m: moved.
+        let (mut w, f) = party(1, Vec3::new(0.0, -40.0, 0.0));
+        party_after_conversation(&mut w, None, &clear, &clear);
+        assert_ne!(w.get(f[0]).unwrap().position, Vec3::new(0.0, -40.0, 0.0));
+    }
+
+    #[test]
+    fn catch_up_members_0x006326c0_puts_a_member_out_of_sight_on_its_walking_slot() {
+        let (mut w, f) = party(2, Vec3::new(0.0, -5.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(f[0]).unwrap().area;
+        let want: Vec<Vec3> = f
+            .iter()
+            .map(|&o| get_follower_would_be_location(&w, o, hero, None).unwrap())
+            .collect();
+        party_after_conversation(&mut w, None, &clear, &blocked);
+        for (o, want) in f.iter().zip(want) {
+            let o = w.get(*o).unwrap();
+            assert!(near(o.position, want), "{:?} {want:?}", o.position);
+            assert_eq!(o.area, area);
+        }
+        assert!(f.iter().all(|o| w.placed.contains(o)));
+        assert_eq!(w.get(hero).unwrap().position, Vec3::ZERO);
+    }
+
+    #[test]
+    fn catch_up_members_0x006326c0_visits_a_member_past_the_table_too() {
+        // No slot limit on the loop (0x006326E7): the member at slot SLOTS is put on the leader's own place, as
+        // GetFollowerWouldBeLocation answers past the table.
+        let (mut w, f) = party(SLOTS + 1, Vec3::new(0.0, -5.0, 0.0));
+        let last = f[SLOTS];
+        assert_eq!(slot_of(&w, last, w.hero()), Some(SLOTS));
+        party_after_conversation(&mut w, None, &clear, &blocked);
+        assert_eq!(w.get(last).unwrap().position, Vec3::ZERO);
+        assert!(w.placed.contains(&last));
+    }
+
     #[test]
     fn get_follower_slot_0x00631d90_gives_a_later_member_its_index_less_one() {
         // The party [hero, f0, f1]: f0 and f1 at index 1 and 2, whoever leads.
