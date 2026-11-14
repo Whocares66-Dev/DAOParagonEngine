@@ -5062,8 +5062,10 @@ mod tests {
     /// `IsFrontEventDue` (0x006499D0): with the queue empty (+0x50 is 0, 0x006499D4) nothing is due.
     #[test]
     fn is_front_event_due_0x006499d0_has_nothing_due_with_the_queue_empty() {
-        let mut w = World::default();
-        w.now = 5.0;
+        let mut w = World {
+            now: 5.0,
+            ..World::default()
+        };
         assert!(w.next_due().is_none());
     }
 
