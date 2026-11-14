@@ -101,9 +101,102 @@ pub fn auto_level_up_party(world: &World) -> Vec<u32> {
         .collect()
 }
 
+/// TargetType's bits the aim reads (0x0070D550, 0x0070F030).
+pub const TARGET_SELF: i32 = 0x01;
+
+pub const TARGET_FRIENDLY: i32 = 0x02;
+
+pub const TARGET_HOSTILE: i32 = 0x04;
+
+pub const TARGET_PLACEABLE: i32 = 0x08;
+
+/// The bit an area of effect object needs (type 0xC): `GameModeExplore::ValidTarget` 0x0070D550 tests it at 0x0070D63C.
+pub const TARGET_AREA_OF_EFFECT: i32 = 0x10;
+
+pub const TARGET_BODY: i32 = 0x40;
+
+pub const TARGET_PARTY_HOSTILE: i32 = 0x80;
+
+/// `GameModeExplore::ValidTarget` (0x0070D550): whether an ability of `target_type` may be aimed at `id`. A creature: the
+/// controlled one needs the self bit; a dead one the body bit; one not hostile the friendly bit; a hostile member of the
+/// party 0x80; any other hostile the hostile bit. A placeable needs the placeable bit and an area of effect (type 0xC,
+/// 0x0070D63C) the 0x10 bit; anything else is taken.
+pub fn valid_target(w: &crate::World, id: u32, target_type: i32) -> bool {
+    let Some(o) = w.get(id) else { return false };
+    let bit = |b: i32| target_type & b != 0;
+    match o.kind {
+        crate::ObjectType::Creature => {
+            let controlled = crate::controlled(w);
+            if id == controlled {
+                bit(TARGET_SELF)
+            } else if w.creature_dead(id) {
+                bit(TARGET_BODY)
+            } else if !crate::hostile_to(w, controlled, id) {
+                bit(TARGET_FRIENDLY)
+            } else if crate::members_in_order(w).contains(&id) {
+                bit(TARGET_PARTY_HOSTILE)
+            } else {
+                bit(TARGET_HOSTILE)
+            }
+        }
+        crate::ObjectType::Placeable => bit(TARGET_PLACEABLE),
+        crate::ObjectType::AreaOfEffect => bit(TARGET_AREA_OF_EFFECT),
+        _ => true,
+    }
+}
+
+/// What the order does when it is not for the caster (0x00711D0C to 0x00711DFA): the target the cycling messages selected
+/// (`GetObjectById(g_selectedTarget)`, 0x00711D3A; set by `SelectTarget` 0x0070D030 alone) is used on if `ValidTarget` takes it,
+/// else the aim begins (0x00711D60), and AutoTarget is not asked; with none, no AutoTarget begins the aim (0x00711D97); a
+/// caster that is no creature does nothing (0x00711DAA); else the caster's attack target (`AttackTarget` 0x0070B980: none for
+/// a dead caster) is used on if `ValidTarget` takes it, else the aim begins (0x00711DC6, 0x00711DD7).
+pub fn order_off_caster(
+    w: &crate::World,
+    caster: u32,
+    selected: Option<u32>,
+    auto_target: bool,
+    target_type: i32,
+) -> Order {
+    let valid = |id: u32| w.get(id).is_some() && valid_target(w, id, target_type);
+    if let Some(selected) = selected.filter(|id| w.get(*id).is_some()) {
+        if valid(selected) {
+            Order::Use(selected)
+        } else {
+            Order::Begin
+        }
+    } else if !auto_target {
+        Order::Begin
+    } else if w.get(caster).is_none() {
+        Order::Nothing
+    } else {
+        let target = (!w.creature_dead(caster))
+            .then(|| w.get(caster).and_then(|o| o.creature.attack_target))
+            .flatten()
+            .filter(|t| valid(*t));
+        target.map_or(Order::Begin, Order::Use)
+    }
+}
+
+/// What `PerformAbilityMessage` (0x00711B50) does once the ability is allowed.
+pub enum Order {
+    /// `UseAbility` on this object (0x00711680).
+    Use(u32),
+    /// `BeginTargeting` (0x0070BA30).
+    Begin,
+    /// Neither (0x00711DAA).
+    Nothing,
+}
+
+/// Whether the order is for the caster itself (0x00711B50): the ability's `TargetType` is the self bit alone, or
+/// `ForceSelfTarget` is held and the self bit is among them, or it is a mode the caster has on.
+pub fn on_caster(target_type: i32, force_self: bool, mode_on: bool) -> bool {
+    target_type == TARGET_SELF || (force_self && target_type & TARGET_SELF != 0) || mode_on
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::OBJECT_INVALID;
     use crate::world::ObjectType;
 
     /// A request is taken in explore and combat alone, as the script command tests the mode before it begins the aim.
@@ -176,4 +269,68 @@ mod tests {
         w.interface.auto_level_up.insert(c, 1);
         assert_eq!(auto_level_up_party(&w), vec![a]);
     }
+
+    /// 0x00711B50: the self bit alone is the caster; ForceSelfTarget held takes any target type with the self bit (here
+    /// self and friendly, 0x03) to the caster, and does nothing for one without it (hostile, 0x04); a mode on is the caster's.
+    #[test]
+    fn force_self_target_takes_an_ability_with_the_self_bit_to_the_caster() {
+        assert!(super::on_caster(0x01, false, false));
+        assert!(!super::on_caster(0x03, false, false));
+        assert!(super::on_caster(0x03, true, false));
+        assert!(!super::on_caster(0x04, true, false));
+        assert!(super::on_caster(0x04, false, true));
+    }
+
+    /// `GameModeExplore::ValidTarget` 0x0070D550, at 0x0070D63C: an area of effect object (type 0xC) is taken only by a target
+    /// type with the 0x10 bit.
+    #[test]
+    fn valid_target_takes_an_area_of_effect_object_only_by_the_0x10_bit() {
+        let mut w = crate::World::default();
+        let aoe = w.add(crate::ObjectType::AreaOfEffect, "a", "a", w.module(), [0.0; 3]);
+        assert!(valid_target(&w, aoe, TARGET_AREA_OF_EFFECT));
+        assert!(!valid_target(&w, aoe, TARGET_AREA_OF_EFFECT - 1));
+    }
+
+    /// 0x00711B50 at 0x00711D3A: a selected target is used on when valid and begins the aim when not, without asking AutoTarget;
+    /// at 0x00711DAA a caster that is no creature does nothing when AutoTarget is set, and begins the aim when it is not.
+    #[test]
+    fn perform_ability_message_0x00711b50_selected_target_and_missing_caster() {
+        let mut w = crate::World::default();
+        let module = w.module();
+        let caster = w.add(crate::ObjectType::Creature, "c", "c", module, [0.0; 3]);
+        let friend = w.add(crate::ObjectType::Creature, "f", "f", module, [1.0, 0.0, 0.0]);
+        let placeable = w.add(crate::ObjectType::Placeable, "p", "p", module, PLACEABLE_AT);
+        // The selection is taken: the placeable is valid for the placeable bit, and AutoTarget is not asked.
+        assert!(matches!(
+            order_off_caster(&w, caster, Some(placeable), true, TARGET_PLACEABLE),
+            Order::Use(t) if t == placeable
+        ));
+        // The selection is not taken: the aim begins, though AutoTarget is set and the caster has a valid attack target.
+        w.get_mut(caster).unwrap().creature.attack_target = Some(friend);
+        assert!(matches!(
+            order_off_caster(&w, caster, Some(placeable), true, TARGET_SELF),
+            Order::Begin
+        ));
+        // A selection that is no object is none.
+        assert!(matches!(
+            order_off_caster(&w, caster, Some(OBJECT_INVALID), true, TARGET_FRIENDLY),
+            Order::Use(t) if t == friend
+        ));
+        // No AutoTarget: the aim begins; a caster that is no creature with AutoTarget: nothing.
+        assert!(matches!(
+            order_off_caster(&w, caster, None, false, TARGET_FRIENDLY),
+            Order::Begin
+        ));
+        assert!(matches!(
+            order_off_caster(&w, OBJECT_INVALID, None, true, TARGET_FRIENDLY),
+            Order::Nothing
+        ));
+        assert!(matches!(
+            order_off_caster(&w, OBJECT_INVALID, None, false, TARGET_FRIENDLY),
+            Order::Begin
+        ));
+    }
+
+    /// Fixture: where the test's placeable stands.
+    const PLACEABLE_AT: [f32; 3] = [2.0, 0.0, 0.0];
 }

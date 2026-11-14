@@ -269,6 +269,32 @@ pub fn turn_to_angle(f: &mut crate::Functions, o: u32, angle: f32) {
     }
 }
 
+/// The latch of the player's camera turning (0x00763CD0, +0x3E), this frame: whether the creature is turned to the camera's
+/// way now. With `GameModeExplore::s_steeringReset` (0x00C371B8) set, the latch cleared and no turn (0x00763E64). Set while
+/// `turning`; once not, cleared, and with the facing `past` 90 degrees either the turn (when the creature is not `moving`)
+/// or the latch set again, to ask next frame (the mover's state +0xB20 not 0).
+/// Left out, as nothing reaches them: the exe's second test of the creature's slot 0x1D0 (dead, 0x00763FE0), which
+/// `PlayerSteering::Update` (0x00764150) has already made before it calls this, as `drive_leader` has; and its return for no
+/// controlled creature or no camera (0x00763F48, 0x00763F50), both of which `drive_leader` holds while it runs.
+pub fn camera_latch(latch: &mut bool, reset: bool, turning: bool, past: bool, moving: bool) -> bool {
+    if reset {
+        *latch = false;
+        return false;
+    }
+    if turning {
+        *latch = true;
+        return false;
+    }
+    if !std::mem::take(latch) || !past {
+        return false;
+    }
+    if moving {
+        *latch = true;
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,5 +503,60 @@ mod tests {
 
     fn near(a: [f32; 3], b: [f32; 3]) -> bool {
         a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    /// 0x00763FD7..0x00764008: past 90 degrees with the mover not idle (+0xB20) the latch is set again, and the creature is
+    /// turned once it stands.
+    #[test]
+    fn the_camera_latch_waits_for_the_creature_to_stand() {
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, false, false, true, true));
+        assert!(latch);
+        assert!(camera_latch(&mut latch, false, false, true, false));
+        assert!(!latch);
+    }
+
+    /// 0x00763E5B..0x00763E6E: `s_steeringReset` set clears the latch and turns nothing, whatever else holds.
+    #[test]
+    fn the_steering_reset_clears_the_latch_and_turns_nothing() {
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, true, false, true, false));
+        assert!(!latch);
+        let mut latch = false;
+        assert!(!camera_latch(&mut latch, true, true, true, false));
+        assert!(!latch, "turning does not set it either");
+    }
+
+    /// 0x00763F0D..0x00764008: while the camera is turned the latch is set and nothing is turned.
+    #[test]
+    fn turning_the_camera_sets_the_latch() {
+        let mut latch = false;
+        assert!(!camera_latch(&mut latch, false, true, true, false));
+        assert!(latch);
+        assert!(!camera_latch(&mut latch, false, true, true, false));
+        assert!(latch);
+    }
+
+    /// 0x00763F24, 0x00763F2D, 0x00763FCA..0x00763FD5: not turning with the latch clear does nothing; with it set the latch
+    /// is cleared, and within 90 degrees, or with a NaN angle, nothing is turned and it stays cleared.
+    #[test]
+    fn the_latch_ending_within_ninety_degrees_turns_nothing() {
+        let mut latch = false;
+        assert!(!camera_latch(&mut latch, false, false, true, false));
+        assert!(!latch, "no latch, no turn");
+        assert!(!turns_to_camera(0.0, IDLE_TURN), "90 degrees itself is within");
+        assert!(turns_to_camera(0.0, IDLE_TURN + 1.0));
+        assert!(
+            !turns_to_camera(170.0, -170.0),
+            "the difference is wrapped: 20 degrees apart"
+        );
+        assert!(!turns_to_camera(0.0, f32::NAN));
+        assert!(!turns_to_camera(f32::NAN, 0.0));
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, false, false, false, false));
+        assert!(!latch);
+        let mut latch = true;
+        assert!(!camera_latch(&mut latch, false, false, false, true));
+        assert!(!latch, "a moving creature within 90 degrees does not set it again");
     }
 }

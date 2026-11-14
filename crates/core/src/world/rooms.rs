@@ -452,6 +452,41 @@ pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>
     })
 }
 
+/// What a room's tree gives an animation: its clip's file, speed, and whether it loops.
+#[derive(Clone)]
+pub struct RoomClip {
+    pub clip: String,
+    pub speed: f32,
+    pub looping: bool,
+}
+
+/// The value of an attribute (`Name="x"`) in an XML tag, by its name.
+pub fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let key = format!(" {name}=\"");
+    let start = tag.find(&key)? + key.len();
+    let end = tag[start..].find('"')?;
+    Some(&tag[start..start + end])
+}
+
+/// The node of a tree (`<room>.anb`, XML) named for an animation: its clip, speed and loop.
+pub fn tree_node(tree: &str, animation: &str) -> Option<RoomClip> {
+    let mut rest = tree;
+    while let Some(open) = rest.find("<AnimationNode") {
+        let tag = &rest[open..open + rest[open..].find('>')?];
+        rest = &rest[open + tag.len()..];
+        if attribute(tag, "Name").is_some_and(|n| n.eq_ignore_ascii_case(animation))
+            && let Some(clip) = attribute(tag, "Animation")
+        {
+            return Some(RoomClip {
+                clip: clip.to_owned(),
+                speed: attribute(tag, "Speed").and_then(|s| s.parse().ok()).unwrap_or(1.0),
+                looping: !attribute(tag, "NoLoop").is_some_and(|n| n.eq_ignore_ascii_case("true")),
+            });
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

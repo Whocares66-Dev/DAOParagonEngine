@@ -22,6 +22,7 @@ use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+pub(crate) use paragon_core::{held_pictures, visual_of};
 use std::sync::Arc;
 
 /// A shape an effect's emitters are born on: its node, its place in the node's frame and its numbers.
@@ -784,56 +785,6 @@ impl VisualLook {
             tint: e.visual_tint().map(Vec4::from_array), // GetVisualParams, CALL 0x0079FC92
         }
     }
-}
-
-/// The pictures an object's held effects make when its graphics are placed, it is made active (`ResumeEffects` 0x006978F0) or
-/// a weapon of it is wielded: each held effect with a row ([`visual_of`]), by its id.
-pub(crate) fn held_pictures(world: &paragon_core::World, object: u32) -> Vec<(i32, i64)> {
-    world
-        .get(object)
-        .map(|o| {
-            o.effects
-                .iter()
-                .filter_map(|e| visual_of(e).map(|row| (e.id, row)))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The scripts' EFFECT_TYPE_AOE: an area of effect.
-const EFFECT_TYPE_AOE: i32 = 5;
-
-/// The visual effects' row an effect draws: a visual effect's own (its int 0), or an area of effect's (its int 2, where
-/// EffectAreaOfEffect is given one): the area of effect's apply (0x007A0230) has 0x0079FC10 make that row's effect
-/// through its holder's slot 0x40 at the area's place (the location's vector 0, or its object's position), keeping
-/// its handle on the effect (+0x74). That it is stopped with the area of effect's removal (0x007A0520, not read) is
-/// inferred.
-///
-/// Any other held effect that carries a visual is drawn from its engine int 2 (`EFFECT_INTEGER_VFX`;
-/// `EffectData::visual_row`): the effects manager's apply (0x007A1920 -> 0x007A0E30) sends a type with no native
-/// handler to EffectsHolder::RaiseApplyEffect (0x0079FE90), which raises its APPLY_EFFECT and then calls 0x0079FC10, which
-/// reads that int (effect +0x54, `GetInteger(2)` at 0x0079FC44) and, above 0 on an effect still valid, makes that row on
-/// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
-/// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
-pub(crate) fn visual_of(e: &paragon_core::EffectData) -> Option<i64> {
-    // An effect listed invalid (refused by its apply, `EffectsManager::AddEffect` 0x007A1920 lists it all the same) started no
-    // visual (0x007A0E30 answers 3 before any handler), and an instant one's visual is played once from
-    // `World::instant_visuals`: neither is held, though each stays listed until its holder's next age.
-    if e.invalid || e.duration_type == paragon_core::DURATION_INSTANT {
-        return None;
-    }
-    // An innate visual stopped by its holder's death draws nothing: its stop (`Pictures::stops`) plays its cessation, and its
-    // restart at revival starts it fresh (death's apply 0x007A12E0 / 0x007A0C50, its removal 0x007A1410; DAOLib
-    // EFFECTS.md 06c6d5b).
-    if e.visual_stopped {
-        return None;
-    }
-    match e.kind {
-        paragon_core::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
-        EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
-        _ => None,
-    }
-    .or_else(|| e.visual_row().map(i64::from))
 }
 
 /// On the character creation paperdoll's figure: the visual effects rows it wears, as `CopyEquipmentToPaperCreature`

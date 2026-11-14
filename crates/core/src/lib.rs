@@ -235,6 +235,7 @@ pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
 // calls them.
 pub use commands::{direction, facing_of_direction};
+pub use effects::{EFFECT_TYPE_AOE, held_pictures, visual_of};
 pub use interface::explore_actions::{
     ActionHost, CURSOR_ATTACK, CURSOR_CHEST, CURSOR_CONVERSE, CURSOR_EXAMINE, CURSOR_INVALID, CURSOR_STANDARD,
     KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
@@ -262,7 +263,7 @@ pub use interface::{
     AlertRequest, ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice,
     may_autosave,
 };
-pub use interface::{gui as gui_rules, portrait, worldmap as worldmap_rules};
+pub use interface::{explore_targeting as targeting_rules, gui as gui_rules, portrait, worldmap as worldmap_rules};
 pub use items::can_use::{
     EquipmentLayout, IGNORE_REQUIREMENTS, RESTRICTION, RequirementsCreature, equipment_layout, get_item_requirements,
     get_item_requirements_ids, has_item_ability, item_requirement, item_restriction_answer, meets_item_requirement,

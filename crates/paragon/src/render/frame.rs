@@ -64,6 +64,7 @@ use daolib_sys::{
     FrameEffectResourceKind, Index,
 };
 use paragon_core::frame_effects::RenderTarget;
+use paragon_core::frame_effects::{Float, Ramp};
 pub(crate) use paragon_core::frame_effects::{
     Runtime, engine_value, fb_eclipse_resource_set_attribute, float_default, parse_size, sort_by_layer,
 };
@@ -278,51 +279,6 @@ pub(crate) struct Program {
     requires: Vec<String>,
     pub targets: Vec<TargetSize>,
     pub steps: Vec<Step>,
-}
-
-/// A float's linear ramp (0x0045E0C0, 0x0045F080).
-#[derive(Clone, Copy, Debug)]
-struct Ramp {
-    from: f32,
-    duration: f32,
-    elapsed: f32,
-}
-
-impl Ramp {
-    /// FloatRamp::Advance 0x0045F080: while the time is short of the duration, `dt` is added and held at the duration
-    /// (0x0045F0B7); the ramp ends once the time over the duration is 1 or more (0x0045F0DB). A ramp not running forward
-    /// (no duration, or its time not short of it) is left. Whether it still runs.
-    fn advance(&mut self, dt: f32) -> bool {
-        let short = self.duration > 0.0 && self.elapsed < self.duration;
-        if !short {
-            return true;
-        }
-        self.elapsed += dt;
-        if self.duration < self.elapsed {
-            self.elapsed = self.duration;
-        }
-        // An unordered time keeps it running (0x0045F0DB's parity jump).
-        matches!(
-            (self.elapsed / self.duration).partial_cmp(&1.0),
-            Some(std::cmp::Ordering::Less) | None
-        )
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Float {
-    value: f32,
-    ramp: Option<Ramp>,
-}
-
-impl Float {
-    /// GetValue 0x0045EDB0: the ramp's value while one runs.
-    fn get_value(&self) -> f32 {
-        match self.ramp {
-            Some(r) => r.from + (self.value - r.from) * (r.elapsed / r.duration).min(1.0),
-            None => self.value,
-        }
-    }
 }
 
 /// Who holds an instance in the last list.
@@ -1419,6 +1375,14 @@ fn tick(real: Res<Time<Real>>, game: Res<Time<Virtual>>, effects: Option<ResMut<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ramp(from: f32, duration: f32, elapsed: f32) -> Ramp {
+        Ramp {
+            from,
+            duration,
+            elapsed,
+        }
+    }
     use daolib_sys::read_frame_effects;
 
     const BLOOM: &str = r#"<Effect id="da_bloom" layer="10" minlod="0">
@@ -2002,41 +1966,6 @@ mod tests {
         assert_eq!(this.get("Value"), -4.0);
         this.floats[0].ramp.as_mut().expect("ramp").elapsed = 2.0;
         assert_eq!(this.get("Value"), 3.0);
-    }
-
-    fn ramp(from: f32, duration: f32, elapsed: f32) -> Ramp {
-        Ramp {
-            from,
-            duration,
-            elapsed,
-        }
-    }
-
-    /// FloatRamp::Advance 0x0045F080: dt is added to the time, and the value is from + (to - from) * time / duration.
-    #[test]
-    fn a_ramp_advances_linearly() {
-        let mut float = Float {
-            value: 10.0,
-            ramp: Some(ramp(2.0, 4.0, 0.0)),
-        };
-        assert!(float.ramp.as_mut().expect("ramp").advance(1.0));
-        assert_eq!(float.ramp.expect("ramp").elapsed, 1.0);
-        assert_eq!(float.get_value(), 4.0);
-        assert!(float.ramp.as_mut().expect("ramp").advance(1.0));
-        assert_eq!(float.get_value(), 6.0);
-    }
-
-    /// The time is held at the duration (0x0045F0B7): a dt past the end does not overshoot, and the ramp ends.
-    #[test]
-    fn a_ramp_holds_its_time_at_the_duration() {
-        let mut r = ramp(0.0, 2.0, 1.5);
-        assert!(!r.advance(5.0));
-        assert_eq!(r.elapsed, 2.0);
-        let float = Float {
-            value: 8.0,
-            ramp: Some(r),
-        };
-        assert_eq!(float.get_value(), 8.0);
     }
 
     /// The ramp ends once time / duration is 1 or more (0x0045F0DB); the float then reads its own value (GetValue
