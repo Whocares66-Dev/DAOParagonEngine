@@ -1934,19 +1934,37 @@ mod tests {
     }
 
     #[test]
-    fn party_update_0x00630f60_runs_the_follow_for_a_second_member_or_any_listed_follower() {
-        // One member and no non-party follower: the follow update is not run, its ResetCatchUp neither.
+    fn party_update_0x00630f60_does_not_run_the_follow_for_one_member_and_an_empty_list() {
+        // 0x00630FDA, 0x00630FEA: the follow update is not run, its ResetCatchUp neither; the timer still goes back to 0.
         let mut w = lone_hero();
         let hero = w.hero();
         party_update(&mut w, 1.0);
         assert_eq!(w.party_state.catch_up.get(&hero), Some(&2.0));
-        // Any id in the list at +0x260 counts, one naming no creature too (0x00630FD2-0x00630FEA).
-        let area = w.get(hero).unwrap().area;
-        let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::new(3.0, 0.0, 0.0));
-        w.party_state.non_party.push(chest);
-        party_update(&mut w, 1.0);
-        assert!(!w.party_state.catch_up.contains_key(&hero));
-        // A second member (GETPARTYSIZE 0x0062F9D0 above 1).
+        assert_eq!(w.party_state.follow.timer, 0.0);
+    }
+
+    #[test]
+    fn party_update_0x00630f60_runs_the_follow_for_any_id_in_the_non_party_list() {
+        // Any id in the list at +0x260 counts, whatever it names (0x00630FD2-0x00630FEA): a placeable, a gone object,
+        // a party member.
+        for kind in 0..3 {
+            let mut w = lone_hero();
+            let hero = w.hero();
+            let area = w.get(hero).unwrap().area;
+            let id = match kind {
+                0 => w.add(ObjectType::Placeable, "chest", "", area, Vec3::new(3.0, 0.0, 0.0)),
+                1 => MISSING,
+                _ => hero,
+            };
+            w.party_state.non_party.push(id);
+            party_update(&mut w, 1.0);
+            assert!(!w.party_state.catch_up.contains_key(&hero), "kind {kind}");
+        }
+    }
+
+    #[test]
+    fn party_update_0x00630f60_runs_the_follow_for_a_second_member() {
+        // GETPARTYSIZE (0x0062F9D0) above 1 (0x00630FCD), the non-party list empty.
         let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let hero = w.hero();
         set_selection(&mut w, hero, false);
