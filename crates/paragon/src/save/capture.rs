@@ -1161,12 +1161,12 @@ fn keep_commands(
 
 fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     // An event due at the same moment, to the millisecond or so of the clocks' rounding, keeps the file's day and time.
-    // An event already due when the file was saved is restored as due now (`restore_events` clamps), so it is written at the
-    // clock of the capture and not at its own moment: the file's moment stays while it is still overdue.
+    // An event already due when the file was saved keeps its own moment (`World::load`, 0x0064AAD0), and one the file has
+    // that is still overdue keeps the file's moment.
     let moment = |e: &SavedEvent| i64::from(e.day) * paragon_core::DAY_MS + i64::from(e.time);
     let clock = |t: (i32, i32)| i64::from(t.0) * paragon_core::DAY_MS + i64::from(t.1);
     let (was, now) = (clock(base.world_timer), clock(save.world_timer));
-    // The script's own target is the entry's where the file had none, and the caller the script's creator (`restore_events`):
+    // The script's own target is the entry's where the file had none, and the caller the script's creator (`World::load`):
     // an event that is the file's still is written as the file has it, with its none and its caller.
     let script = |e: &SavedEvent| {
         e.script.clone().map(|mut s| {

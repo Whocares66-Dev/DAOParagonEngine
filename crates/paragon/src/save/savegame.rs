@@ -1199,8 +1199,8 @@ const RACES_TABLE: i32 = 5;
 /// The appearance's +0x54, the races table's index `LoadFromStruct` reads (0x0074A8FC): the value the constructor gives it (0x0074A440).
 const APPEARANCE_RACE_INDEX: i32 = 0;
 
-/// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
-/// event queued again for its target, due as far from now as it was from the save's world timer. An
+/// The AI master's queue as the save keeps it (SavegameEventQueue), handed to core's [`World::load`] (`AIMaster::Load`
+/// 0x0064AAD0), which keeps or deletes each record and queues it at its own due moment. An
 /// event whose target isn't in the world (in an area not entered) stays queued, and is dropped when it
 /// comes due with its target still absent, as the engine's ProcessEvent drops it (0x0064A9B5;
 /// DAOLib dev/LOAD_EVENTS.md).
@@ -1217,49 +1217,29 @@ const APPEARANCE_RACE_INDEX: i32 = 0;
 /// (its SetLocation slot called at 0x006A26AF)
 /// at its floats 0 to 2 in the receiver's area and runs no script ([`paragon_core::World::restore_location_event`]).
 pub fn restore_events(world: &mut World, save: &Save) {
-    let (day, time) = save.world_timer;
-    let (mut queued, mut skipped) = (0, 0);
-    for e in &save.events {
-        let due_ms = (i64::from(e.day) - i64::from(day)) * paragon_core::DAY_MS + i64::from(e.time) - i64::from(time);
-        let Some(s) = &e.script else {
-            if world.restore_plain_event(
-                e.id,
-                e.caller,
-                e.target,
-                world.now + due_ms.max(0) as f64 / f64::from(paragon_core::MS_PER_SECOND),
-            ) {
-                queued += 1;
-            } else {
-                skipped += 1;
+    let records = save.events.iter().map(|e| paragon_core::ReadEvent {
+        day: e.day,
+        time: e.time,
+        caller: e.caller,
+        target: e.target,
+        id: e.id,
+        data: e.script.as_ref().map(|s| {
+            let mut event = paragon_core::EventData::new(s.kind);
+            event.creator = s.creator;
+            // The event's own target, apart from the object it is delivered to (a perception event names another).
+            event.target = s.target;
+            event.ints = s.data.ints.clone();
+            event.floats = s.data.floats.clone();
+            event.objects = s.data.objects.clone();
+            event.strings = s.data.strings.clone();
+            paragon_core::ReadScriptEvent {
+                event,
+                script: (!s.script.is_empty()).then(|| s.script.clone()),
             }
-            continue;
-        };
-        // CAIEvent::ReadFromSave (0x0079C0C0): a record with data of any other type is deleted (slot 0 at 0x0064ABBF).
-        if !paragon_core::SAVED_DATA_EVENTS.contains(&e.id) {
-            skipped += 1;
-            continue;
-        }
-        let at = world.now + due_ms.max(0) as f64 / f64::from(paragon_core::MS_PER_SECOND);
-        let mut event = paragon_core::EventData::new(s.kind);
-        event.creator = s.creator;
-        // The event's own target, apart from the object it is delivered to (a perception event names another).
-        event.target = if s.target == u32::MAX { e.target } else { s.target };
-        event.ints = s.data.ints.clone();
-        event.floats = s.data.floats.clone();
-        event.objects = s.data.objects.clone();
-        event.strings = s.data.strings.clone();
-        let queued_event = paragon_core::Queued {
-            at,
-            event,
-            script: (!s.script.is_empty()).then(|| s.script.clone()),
-        };
-        if e.id == paragon_core::LOCATION_EVENT {
-            world.restore_location_event(e.target, queued_event);
-        } else {
-            world.queue_restored(e.target, queued_event);
-        }
-        queued += 1;
-    }
+        }),
+    });
+    let queued = world.load(records);
+    let skipped = save.events.len() - queued;
     if queued + skipped > 0 {
         info!("load: {queued} events queued again from the save, {skipped} engine events not restored");
     }
@@ -2255,6 +2235,7 @@ mod tests {
         save.events = vec![event(2_002_500, script(81))];
         let mut world = World::default();
         world.now = 50.0;
+        world.set_clocks(save.world_timer.0, save.world_timer.1, 0.0);
         restore_events(&mut world, &save);
         assert_eq!(world.queue_len(), 1);
         world.now = 52.4;
