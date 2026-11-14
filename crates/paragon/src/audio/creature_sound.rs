@@ -106,15 +106,70 @@ pub enum ProjectilePhase {
     Wall { at: Vec3, surface: i32 },
 }
 
-/// A clip's sound events (`<stem>.evt`) put into the Bevy clip, and the movement controller's (event 25).
-pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
+/// A clip's events (`<stem>.evt`), in the file's order; none where it has no such file.
+fn clip_events(install: &Index, file: &str) -> Vec<daolib_sys::ClipEvent> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let clip_name = clip_name(file);
-    let events = install
+    install
         .read(&format!("{stem}.evt"))
         .ok()
         .and_then(|b| daolib_sys::clip_events(&b).ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// A clip's sound events, for a player that sets the clip's time itself: a cutscene's, which drives its clips by
+/// `set_seek_time` with no speed, so that Bevy's events, which fire only as the player advances a clip, never come.
+/// `EC::Cutscene::Actor::SetAnimationTime` (0x007CE1B0) seeks the node with its events fired (the player's +0x11B), and
+/// the seek (`ModelAnimationTree::Seek` 0x00813B00, replaced in the ledger by Bevy's `seek_to`) sweeps the events between
+/// the node's previous time and its new one as Bevy's forward sweep does: [`ClipSounds::crossed`].
+pub struct ClipSounds {
+    /// The clip's name, what the sounds it keeps are filed under ([`ClipSound::clip`]).
+    pub name: Arc<str>,
+    /// Its sound events by time, earliest first.
+    events: Vec<daolib_sys::ClipEvent>,
+}
+
+impl ClipSounds {
+    /// The sound events of `file`'s `.evt`.
+    pub fn read(install: &Index, file: &str) -> Self {
+        Self::new(clip_name(file), clip_events(install, file))
+    }
+
+    /// The sound events among `events`, in the order of their times.
+    pub(crate) fn new(name: Arc<str>, events: Vec<daolib_sys::ClipEvent>) -> Self {
+        let mut events: Vec<_> = events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)).collect();
+        events.sort_by(|a, b| a.time.total_cmp(&b.time));
+        Self { name, events }
+    }
+
+    /// The events the clip's time passed going from `from` to `to`, both within the clip (`from <= time < to`, as Bevy's
+    /// forward sweep takes them); a time that went back has wrapped past the clip's end, and takes those from `from` on
+    /// and those before `to` (Bevy's looping sweep).
+    pub fn crossed(&self, from: f32, to: f32) -> impl Iterator<Item = &daolib_sys::ClipEvent> {
+        let at = |t: f32| self.events.partition_point(|e| (e.time as f32) < t);
+        let (first, second) = if to >= from {
+            (at(from)..at(to), 0..0)
+        } else {
+            (at(from)..self.events.len(), 0..at(to))
+        };
+        self.events[first].iter().chain(&self.events[second])
+    }
+
+    /// The message of `event` raised on `entity`'s clip at `weight`.
+    pub fn sound(&self, entity: Entity, event: &daolib_sys::ClipEvent, weight: f32) -> ClipSound {
+        ClipSound {
+            entity,
+            clip: self.name.clone(),
+            id: event.id,
+            text: event.text.clone(),
+            weight,
+        }
+    }
+}
+
+/// A clip's sound events (`<stem>.evt`) put into the Bevy clip, and the movement controller's (event 25).
+pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
+    let clip_name = clip_name(file);
+    let events = clip_events(install, file);
     // The movement controller's own among them (25, MvmtSetTransition: movement/transition.rs).
     crate::movement::transition::add_events(install, file, &events, clip);
     crate::creature::node_events::add_events(&events, clip);
@@ -584,13 +639,8 @@ const PLACEABLE_SOUND: u32 = 27;
 /// `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated: `ForScript_PlaySound`
 /// (0x005BC7F0) gives the instance the position with `Set3DPosition`, and a 3-D event's rolloff is the event's own.
 pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationClip) {
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
     let clip_name = clip_name(file);
-    let events = install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
-        .unwrap_or_default();
+    let events = clip_events(install, file);
     for e in events.into_iter().filter(|e| e.id == PLACEABLE_SOUND) {
         let text = e.text;
         let clip_name = clip_name.clone();
@@ -959,6 +1009,36 @@ fn projectile_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A clip whose time is set by its player (`SetAnimationTime` 0x007CE1B0's seek, 0x00813B00) raises the sound events its
+    /// time passed, from the previous time on and short of the new one; a time that wrapped past the end takes the rest of
+    /// the clip and its start; and only the sound events of the `.evt` (an attack's impact, 2, makes none: SOUND_IDS).
+    #[test]
+    fn a_seeked_clip_raises_the_sound_events_its_time_passed() {
+        let event = |time: f64, id: u32, text: &str| daolib_sys::ClipEvent {
+            time,
+            id,
+            text: text.into(),
+            ..Default::default()
+        };
+        let sounds = ClipSounds::new(
+            "cut_clip".into(),
+            vec![
+                event(0.9, 9, "late"),
+                event(0.1, 9, "early"),
+                event(0.5, 2, "impact"),
+                event(0.5, 17, "middle"),
+            ],
+        );
+        let texts = |from: f32, to: f32| sounds.crossed(from, to).map(|e| e.text.as_str()).collect::<Vec<_>>();
+        assert_eq!(texts(0.0, 0.5), ["early"]);
+        assert_eq!(texts(0.5, 0.6), ["middle"]);
+        assert_eq!(texts(0.6, 0.6), Vec::<&str>::new());
+        // Wrapped: the end of the clip, then its start.
+        assert_eq!(texts(0.8, 0.2), ["late", "early"]);
+        let message = sounds.sound(Entity::PLACEHOLDER, sounds.crossed(0.4, 0.6).next().unwrap(), 0.75);
+        assert_eq!((&*message.clip, message.id, message.weight), ("cut_clip", 17, 0.75));
+    }
 
     // Object::GetWorldBoundingBoxCorners 0x00543010 reads the model's cached box: a node moved after it was kept moves nothing.
     #[test]
