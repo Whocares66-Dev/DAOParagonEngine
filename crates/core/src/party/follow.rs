@@ -180,12 +180,9 @@ pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
 }
 
 /// A follower's slot behind `leader` (0x00631D90): its index in the active party less one, the one
-/// at the head taking the leader's place; a non-party follower after the party; none for one past
-/// the count.
+/// at the head taking the leader's place; a non-party follower after the party; none where the exe's
+/// count is negative ([`slot_raw`]: one in neither list, the head behind itself or behind a leader outside the party).
 pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
-    if !members_in_order(world).contains(&follower) && !non_party(world).contains(&follower) {
-        return None;
-    }
     usize::try_from(slot_raw(world, follower, leader)).ok()
 }
 
@@ -1862,8 +1859,25 @@ mod tests {
         w.party_state.non_party.extend([chest, MISSING, f[0], dog]);
         assert_eq!(slot_raw(&w, dog, hero), 4);
         assert_eq!(slot_of(&w, dog, hero), Some(4));
-        // A party member in the list is counted by its party index first.
-        assert_eq!(slot_raw(&w, f[0], hero), 0);
+        // The ids that are no creature have their own index's slot all the same: the exe asks nothing of the id.
+        assert_eq!(slot_of(&w, chest, hero), Some(1));
+        assert_eq!(slot_of(&w, MISSING, hero), Some(2));
+    }
+
+    #[test]
+    fn get_follower_slot_0x00631d90_counts_a_member_in_both_lists_by_its_party_index() {
+        // 0x00631DAF and 0x00631DBA return before the +0x260 search (0x00631DDD): the party [hero, f0, f1], the list
+        // [dog, f1, hero]. By the list f1 would have 3 - 1 + 1 and the hero 3 - 1 + 2.
+        let (mut w, f) = party(2, Vec3::ZERO);
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
+        w.party_state.non_party.extend([dog, f[1], hero]);
+        assert_eq!(slot_raw(&w, f[1], hero), 1);
+        assert_eq!(slot_of(&w, f[1], hero), Some(1));
+        assert_eq!(slot_raw(&w, hero, f[1]), 1);
+        assert_eq!(slot_raw(&w, hero, hero), -1);
+        assert_eq!(slot_of(&w, hero, hero), None);
     }
 
     #[test]
