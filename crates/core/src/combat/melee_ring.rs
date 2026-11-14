@@ -2657,6 +2657,38 @@ mod tests {
         assert_eq!(floor_to_place(wrap_angle(f32::NAN)), 0);
     }
 
+    /// `MeleeRing::PointAtRingHeight` 0x007CAF30, called by `Claim` 0x007CC2B0: the attacker's x and y are kept and its z
+    /// becomes the ring's, so one far above the target claims the same place, at the same point, as one level with it.
+    #[test]
+    fn point_at_ring_height_an_attacker_above_the_ring_claims_the_place_under_it_as_if_level() {
+        let claimed = |z: f32| {
+            let mut world = World::default();
+            let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+            let attacker = creature(&mut world, Vec3::new(5.0, 1.0, z));
+            spot(&mut world, attacker, target, &|_| true).unwrap()
+        };
+        let level = claimed(0.0);
+        assert!(level.x > 1.8, "{level:?}");
+        assert_eq!(claimed(40.0), level);
+        assert_eq!(claimed(-40.0), level);
+    }
+
+    /// `PointAtRingHeight` 0x007CAF30, called by `MarkPerceivedBody` 0x007CC870: a perceived body's place is that of its x and
+    /// y at the ring's height, so one high above the east of the ring stands on the east places.
+    #[test]
+    fn point_at_ring_height_a_body_above_the_ring_stands_on_the_place_under_it() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        world.get_mut(target).unwrap().orientation = Vec3::Y;
+        let attacker = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
+        spot(&mut world, attacker, target, &|_| true).unwrap();
+        let east = creature(&mut world, Vec3::new(1.9, 0.0, 30.0));
+        world.get_mut(target).unwrap().creature.perceived = vec![east];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert_eq!(creatures_in_ring(&world, target, 80.0, 100.0, false, 0), [east]);
+        assert!(creatures_in_ring(&world, target, 260.0, 280.0, false, 0).is_empty());
+    }
+
     const NOBODY: [u32; 4] = [OBJECT_INVALID; 4];
 
     /// `MeleeRing::PlaceFree` 0x007CAED4: a disabled place is never free, near or not, held or not.
