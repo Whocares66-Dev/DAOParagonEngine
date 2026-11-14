@@ -5184,6 +5184,73 @@ mod party_tests {
         );
     }
 
+    /// `CCParty::CycleSelection` 0x00636CD0 (0x00636DFB): the member reached is selected through `SetSelection(id, 1, 1)`: it is
+    /// the selection alone and the Click (row `SELECTION_CLICK`) plays.
+    #[test]
+    fn cycle_selection_0x00636cd0_selects_the_next_member_with_a_click() {
+        use crate::{SELECTION_CLICK, SoundRequest};
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        assert_eq!(crate::controlled(&w), w.hero());
+        w.interface.sounds.clear();
+        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![members[0]]);
+        assert_eq!(
+            w.interface.sounds,
+            vec![SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
+    }
+
+    /// 0x00636DCE (+0x7F9 controllable byte 0) and 0x00636DE2 (slot 0x1D0, dead): such a member is passed over for the one after
+    /// it, in either direction.
+    #[test]
+    fn cycle_selection_0x00636cd0_passes_over_the_uncontrollable_and_the_dead() {
+        let (mut w, members) = party_of(3, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, members[0], 0.0);
+        w.get_mut(members[1]).unwrap().state.insert("controllable", 0);
+        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![members[2]]);
+        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        assert_eq!(selection(&w), vec![hero], "back past both to the hero");
+    }
+
+    /// 0x00636D35: a controlled creature not on the bar (a fifth member), or nobody controlled, gives an index of -1 and the
+    /// cycle returns: nothing is selected or changed, no Click.
+    #[test]
+    fn cycle_selection_0x00636cd0_does_nothing_when_the_controlled_creature_is_off_the_bar() {
+        let (mut w, members) = party_of(4, Vec3::new(0.0, -2.0, 0.0));
+        let off_bar = members[3];
+        assert!(!party_bar(&w).members.contains(&off_bar));
+        w.party_state.selection = vec![off_bar];
+        w.party_state.selection_changed = false;
+        w.interface.sounds.clear();
+        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![off_bar]);
+        assert!(!w.party_state.selection_changed);
+        assert!(w.interface.sounds.is_empty());
+        w.party_state.selection.clear();
+        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        assert!(selection(&w).is_empty());
+        assert!(!w.party_state.selection_changed);
+    }
+
+    /// The cycle walks the bar (+0xC8) alone: with the bar's other members dead, the fifth member, living and controllable, is
+    /// not reached; the walk wraps to the controlled creature.
+    #[test]
+    fn cycle_selection_0x00636cd0_never_reaches_a_member_off_the_bar() {
+        let (mut w, members) = party_of(4, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        for &m in &members[..3] {
+            crate::test_support::set_health(&mut w, m, 0.0);
+        }
+        w.party_state.selection = vec![hero, members[3]];
+        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        assert_eq!(selection(&w), vec![hero]);
+    }
+
     /// `CCParty::SetSelection` 0x006368F0 (0x00636B91): a changed selection resets the follow's catch-up, and the answer is 1
     /// only where the creature was found (0x00636A9F, set at 0x00636B1B, returned at 0x00636B9D); each change is counted for the
     /// host's music regions, which the old and the new creature's trigger loops (0x00636A1B, 0x00636B05) tell; the same
