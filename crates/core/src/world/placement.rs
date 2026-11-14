@@ -11,9 +11,9 @@
 //! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) [C]: h = min(the creature's
 //!   height, 1.7) (slot 0x1B0 through 0x0069EE10: apr_base Height), r = apr_base PerSpace; a member of the active party
 //!   (the "big kind" 0x006A2CE0 is IsFollower 0x00631830 == 1 on the party's +0x234 map) has the floors h >= 1.426 and
-//!   r >= 0.35 (0x00B0F280, 0x00B0F284). cr = max(0.6 r, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch = max(h - 2 cr - 0.2,
-//!   cr + 0.1) (+0x780), the centre above the feet cr + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's radius is cr and
-//!   its height ch.
+//!   r >= 0.35 (0x00B0F280, 0x00B0F284). With s = 0.6 r: cr = max(s, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch = max(h - 2 s
+//!   - 0.2, cr + 0.1) (+0x780), the centre above the feet s + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's radius is cr
+//!   and its height ch.
 //! - **The mover is excluded by id** [C] (PATHFINDING.md:361, COLLISION.md section 5 :247, :263, :291): 0x006B1600 pushes the creature's own id (0x006F1340, 0x006B16AF..0x006B16C8)
 //!   into the exclusion list given to OverlapCapsule, whose report (0x00827690, callback 0x008276B0) skips any shape whose
 //!   GetActorObjectId (0x0081C970) is in it. The mover's own controller never counts, wherever it still stands; only other
@@ -45,6 +45,9 @@ const HEIGHT_CAP: f32 = 1.7;
 pub fn get_controller_height(height: f32) -> f32 {
     height.min(HEIGHT_CAP)
 }
+/// The least controller radius (`CreatePhysicsController` 0x006B1ED0: the double 0.1 at 0x00AE7D70 it compares with, the
+/// float at 0x00B0F290 it stores).
+pub const LEAST_RADIUS: f32 = 0.1;
 /// The floors of an active party member's height and personal space (0x00B0F280, 0x00B0F284).
 const PARTY_HEIGHT: f32 = 1.426;
 const PARTY_SPACE: f32 = 0.35;
@@ -65,15 +68,25 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// 0x006B1ED0 from the creature's height and personal space.
+    /// `CreatePhysicsController` (0x006B1ED0) from the creature's height and personal space: s = 0.6 PerSpace
+    /// (0x006B2028); the radius s, at least [`LEAST_RADIUS`] (+0x77C, 0x006B2059..0x006B207A); the cylinder h - 2 s - 0.2, at
+    /// least the radius + 0.1 (+0x780, 0x006B2082..0x006B20B1); the centre s + cylinder / 2 + 0.1 over the feet (+0x784,
+    /// 0x006B20B7..0x006B20CB). The cylinder and the centre take s unfloored. Each floor is the exe's compare: a NaN keeps
+    /// the value compared (the JNZ at 0x006B2066, the JP at 0x006B2099).
     pub fn new(height: f32, personal_space: f32) -> Self {
         let h = get_controller_height(height);
-        let radius = (0.6 * personal_space).max(0.1);
-        let cylinder = (h - 2.0 * radius - 0.2).max(radius + 0.1);
+        let s = 0.6 * personal_space;
+        let radius = if s < LEAST_RADIUS { LEAST_RADIUS } else { s };
+        let cylinder = h - (s + s) - 0.2;
+        let cylinder = if cylinder < radius + 0.1 {
+            radius + 0.1
+        } else {
+            cylinder
+        };
         Controller {
             radius,
             height: cylinder,
-            above: radius + cylinder * 0.5 + 0.1,
+            above: s + cylinder * 0.5 + 0.1,
         }
     }
 
@@ -284,9 +297,11 @@ impl Functions<'_> {
         let appearance = self.world.get(object).map_or(0, |o| o.appearance);
         let height = get_controller_height(crate::get_height(self.world, self.data, object, true));
         let space = crate::combat::attack::per_space_of(self.data, appearance);
-        // The "big kind": a member of the active party has floors on both (0x006A2CE0).
+        // The "big kind": a member of the active party has floors on both (0x006A2CE0 at 0x006B1FE5), each the exe's compare
+        // (the JPs at 0x006B1FFD and 0x006B2018): a NaN is kept.
         if crate::party::is_active_party_member(self.world, object) {
-            return Controller::new(height.max(PARTY_HEIGHT), space.max(PARTY_SPACE));
+            let floor = |v: f32, least: f32| if v < least { least } else { v };
+            return Controller::new(floor(height, PARTY_HEIGHT), floor(space, PARTY_SPACE));
         }
         Controller::new(height, space)
     }
@@ -459,10 +474,12 @@ impl Functions<'_> {
     }
 
     /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
-    /// (`CCCreature::CreatePhysicsController` 0x006B1ED0, DAOLib-independent reading in the movement batch, section 3): it
-    /// exists for a creature that is active (`vtable[0x6C]`, +0x2C5 set and +0x421 clear: [`Object::is_active`]), not
-    /// playing dead (`HasSimulateDeath`), with the script local clear, and not a corpse (`dead && DecayBehaviour != 2`, the
-    /// same test `DEATH` destroys it by: `World::physics_released`). Not read: `creature+0xC90` (a "no controller" flag).
+    /// (`CCCreature::CreatePhysicsController` 0x006B1ED0): it builds one for a creature that is active (slot 0x6C, the JZ at
+    /// 0x006B1F13; +0x2C5 set and +0x421 clear: [`Object::is_active`]), not a corpse (`IsDead` slot 0x1D0 and a
+    /// `DecayBehaviour` other than 2, 0x006B1F29..0x006B1F3E, the same test `DEATH` destroys it by: `World::physics_released`),
+    /// not playing dead (`HasSimulateDeath` 0x006B1F49), with script local int 11 clear (0x006B1F6E), in an area (slot 0xA0
+    /// and the area's slot 8, 0x006B1F94 and 0x006B1FB1: [`crate::World::area`]), and not a ghost (+0xC90, the JNZ at
+    /// 0x006B1FC5 after `DestroyPhysicsController`: the `ghost` state SetCreatureIsGhost leaves).
     pub fn has_controller(&self, object: u32) -> bool {
         let Some(o) = self.world.get(object) else { return false };
         if o.kind != ObjectType::Creature || !o.is_active() || crate::effects::death::has_simulate_death(o) {
@@ -478,7 +495,10 @@ impl Functions<'_> {
         {
             return false;
         }
-        !self.world.creature_dead(object) || crate::combat::decay::behaviour(self, object) == 2
+        if self.world.creature_dead(object) && crate::combat::decay::behaviour(self, object) != 2 {
+            return false;
+        }
+        self.world.area(object).is_some() && o.state.get("ghost").is_none_or(|&g| g == 0)
     }
 
     /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
@@ -574,7 +594,7 @@ mod tests {
         /// Fixture: a move well past it.
         const FAR: Vec3 = Vec3::new(5.0, 0.0, 0.0);
         let mut w = crate::world::World::default();
-        let area = w.module();
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().active = true;
         let f = Functions::new(&mut w);
@@ -869,43 +889,155 @@ mod tests {
         assert_eq!(NEAREST_FREE_REACH, 1.0);
     }
 
-    /// Only a creature with a controller is hit by the ray or the overlap test (`CreatePhysicsController` 0x006B1ED0): an
-    /// inactive one, or a corpse whose controller DEATH destroyed, has none.
-    #[test]
-    fn only_a_creature_with_a_controller_blocks() {
-        let mut world = crate::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
+    /// A creature in an area beside the hero, active: one `CreatePhysicsController` (0x006B1ED0) gives a controller.
+    fn other_in_an_area(world: &mut crate::World) -> (u32, u32) {
+        let (hero, area) = hero_in_an_area(world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         world.get_mut(other).unwrap().active = true;
+        (hero, other)
+    }
+
+    /// A host whose DecayBehaviour is 2 for appearance 2 and 0 for any other.
+    struct Decays;
+    impl crate::world::game::Data for Decays {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
+            Some(if appearance == 2 { 2 } else { 0 })
+        }
+    }
+
+    /// 0x006B1ED0 asks slot 0x6C first (JZ 0x006B1F13): an inactive creature, or one pending deactivation (+0x421), has no
+    /// controller, and so is no shape the ray or the overlap test meets.
+    #[test]
+    fn create_physics_controller_builds_none_for_an_inactive_creature() {
+        let mut world = crate::World::default();
+        let (hero, other) = other_in_an_area(&mut world);
         assert!(Functions::new(&mut world).has_controller(other));
         assert_eq!(Functions::new(&mut world).safe_probe(hero, false).others.len(), 1);
+        assert!(Functions::new(&mut world).placement_overlaps(hero, Vec3::ZERO));
         world.get_mut(other).unwrap().active = false;
         assert!(!Functions::new(&mut world).has_controller(other));
         assert!(Functions::new(&mut world).safe_probe(hero, false).others.is_empty());
         assert!(!Functions::new(&mut world).placement_overlaps(hero, Vec3::ZERO));
-        // Pending deactivation also answers inactive (+0x421).
         world.get_mut(other).unwrap().active = true;
         world.get_mut(other).unwrap().deactivating = true;
         assert!(!Functions::new(&mut world).has_controller(other));
-        // The script local the gate reads is local int 11, PHYSICS_DISABLED (key {0, 0xB}, 0x006B1ED0's `GetLocalInt`), not
-        // CREATURE_SPAWN_DEAD (key {0, 4}): a creature with the first set has none, one with the second set may.
-        world.get_mut(other).unwrap().deactivating = false;
+    }
+
+    /// `IsDead` (slot 0x1D0) and `GetDecayBehaviour` (0x006A3A80, `CMP EAX, 2` at 0x006B1F36): a corpse has no controller
+    /// unless its decay behaviour is 2; a living creature has one whatever its behaviour.
+    #[test]
+    fn create_physics_controller_builds_one_for_a_corpse_only_of_decay_behaviour_2() {
+        let mut world = crate::World::default();
+        let (_, other) = other_in_an_area(&mut world);
+        crate::test_support::set_health(&mut world, other, 10.0);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Decays);
+        assert!(f.has_controller(other));
+        drop(f);
+        crate::test_support::set_health(&mut world, other, 0.0);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Decays);
+        assert!(!f.has_controller(other));
+        drop(f);
+        world.get_mut(other).unwrap().appearance = 2;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Decays);
+        assert!(f.has_controller(other));
+    }
+
+    /// `HasSimulateDeath` (0x0079FD80 at 0x006B1F49, JNZ 0x006B1F80): a creature playing dead has no controller; an invalid
+    /// SimulateDeath effect does not count.
+    #[test]
+    fn create_physics_controller_builds_none_under_simulate_death() {
+        let mut world = crate::World::default();
+        let (_, other) = other_in_an_area(&mut world);
+        world.get_mut(other).unwrap().effects.push(crate::effects::EffectData {
+            kind: crate::effects::death::TYPE_SIMULATE_DEATH,
+            invalid: true,
+            ..Default::default()
+        });
         assert!(Functions::new(&mut world).has_controller(other));
-        world
-            .get_mut(other)
-            .unwrap()
-            .locals
-            .ints
-            .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
-        assert!(Functions::new(&mut world).has_controller(other));
-        world
-            .get_mut(other)
-            .unwrap()
-            .locals
-            .ints
-            .insert(crate::interface::PHYSICS_DISABLED.into(), 1);
+        world.get_mut(other).unwrap().effects[0].invalid = false;
         assert!(!Functions::new(&mut world).has_controller(other));
+    }
+
+    /// The script local the gate reads is local int 11, PHYSICS_DISABLED (key {0, 0xB} at 0x006B1F5F, JNZ 0x006B1F6E), not
+    /// CREATURE_SPAWN_DEAD (key {0, 4}): a creature with the first set has none, one with the second set may.
+    #[test]
+    fn create_physics_controller_builds_none_with_local_int_11_set() {
+        let mut world = crate::World::default();
+        let (_, other) = other_in_an_area(&mut world);
+        let set = |w: &mut crate::World, key: &str, v: i32| {
+            w.get_mut(other).unwrap().locals.ints.insert(key.into(), v);
+        };
+        set(&mut world, crate::effects::death::SPAWN_DEAD, 1);
+        assert!(Functions::new(&mut world).has_controller(other));
+        set(&mut world, crate::interface::PHYSICS_DISABLED, 1);
+        assert!(!Functions::new(&mut world).has_controller(other));
+        set(&mut world, crate::interface::PHYSICS_DISABLED, 0);
+        assert!(Functions::new(&mut world).has_controller(other));
+    }
+
+    /// GetArea (slot 0xA0, 0x006B1F94) and the area's slot 8 (0x006B1FB1): a creature whose area id names nothing, or an
+    /// object that is not an area, has no controller.
+    #[test]
+    fn create_physics_controller_builds_none_outside_an_area() {
+        let mut world = crate::World::default();
+        let (_, other) = other_in_an_area(&mut world);
+        world.get_mut(other).unwrap().area = OBJECT_INVALID;
+        assert!(!Functions::new(&mut world).has_controller(other));
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        world.get_mut(other).unwrap().area = placeable;
+        assert!(!Functions::new(&mut world).has_controller(other));
+        world.get_mut(other).unwrap().area = area;
+        assert!(Functions::new(&mut world).has_controller(other));
+    }
+
+    /// +0xC90, the ghost byte SetCreatureIsGhost sets, ends the build after `DestroyPhysicsController` (JNZ 0x006B1FC5): a
+    /// ghost has no controller; one whose flag is 0 again has one.
+    #[test]
+    fn create_physics_controller_builds_none_for_a_ghost() {
+        let mut world = crate::World::default();
+        let (_, other) = other_in_an_area(&mut world);
+        world.get_mut(other).unwrap().state.insert("ghost", 1);
+        assert!(!Functions::new(&mut world).has_controller(other));
+        world.get_mut(other).unwrap().state.insert("ghost", 0);
+        assert!(Functions::new(&mut world).has_controller(other));
+    }
+
+    /// The sizes take s = 0.6 PerSpace (0x006B2028): the radius is floored at [`LEAST_RADIUS`], the cylinder and the centre take s
+    /// unfloored (the FLD ST4 at 0x006B2086, the FADDP ST3 at 0x006B20BD). PerSpace 0.1: s 0.06, radius 0.1, cylinder
+    /// 1.7 - 0.12 - 0.2 = 1.38, centre 0.06 + 0.69 + 0.1 = 0.85.
+    #[test]
+    fn the_cylinder_and_centre_take_the_unfloored_share_of_personal_space() {
+        let c = Controller::new(1.9, 0.1);
+        assert_eq!(c.radius, LEAST_RADIUS);
+        assert!((c.height - 1.38).abs() < 1e-6);
+        assert!((c.above - 0.85).abs() < 1e-6);
+        // The cylinder's floor is the floored radius + 0.1: a short creature of PerSpace 0.1 (h 0.3: 0.3 - 0.12 - 0.2 < 0.2).
+        let short = Controller::new(0.3, 0.1);
+        assert!((short.height - 0.2).abs() < 1e-6);
+        assert!((short.above - (0.06 + 0.1 + 0.1)).abs() < 1e-6);
+    }
+
+    /// Each floor is the exe's compare: a NaN PerSpace fails `s < 0.1` (the JNZ at 0x006B2066 takes s) and the cylinder's
+    /// compare (the JP at 0x006B2099 keeps it), so all three sizes are NaN, not floored.
+    #[test]
+    fn a_nan_personal_space_survives_the_floors() {
+        let c = Controller::new(1.7, f32::NAN);
+        assert!(c.radius.is_nan());
+        assert!(c.height.is_nan());
+        assert!(c.above.is_nan());
     }
 
     /// A host's physics answer must be used even when false; no host retains the standalone reference behavior.
@@ -1152,9 +1284,7 @@ mod tests {
     #[test]
     fn with_no_exclusion_list_every_controller_is_kept_the_movers_own_included() {
         let mut world = crate::World::default();
-        let hero = world.hero();
-        let area = world.get(hero).unwrap().area;
-        world.get_mut(hero).unwrap().active = true;
+        let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(2.0, 0.0, 0.0));
         world.get_mut(other).unwrap().active = true;
         let hero_at = world.get(hero).unwrap().position;
@@ -1342,8 +1472,9 @@ mod tests {
         assert_eq!(f.snap_placement_forced(hero, PUT), FOUND);
     }
 
-    /// GetArea (slot 0xA0) answering 0 skips the search (JZ 0x006B1801): a creature in no area lands on the ground point,
-    /// forced or overlapping.
+    /// GetArea (slot 0xA0) answering 0 skips the search (JZ 0x006B1801). A creature in no area never got a controller either
+    /// (`CreatePhysicsController` 0x006B1ED0 refuses it at 0x006B1F94), so the snap leaves it as given, forced or overlapping,
+    /// and searches nothing.
     #[test]
     fn snap_to_ground_searches_nothing_for_a_creature_in_no_area() {
         let mut world = crate::World::default();
@@ -1352,7 +1483,8 @@ mod tests {
         let host = Snap::new(true, Some(FOUND));
         let mut f = Functions::new(&mut world);
         f.data = Some(&host);
-        assert_eq!(f.snap_placement_forced(hero, PUT), PUT_GROUNDED);
+        assert_eq!(f.snap_placement_forced(hero, PUT), PUT);
+        assert_eq!(f.snap_placement(hero, PUT), PUT);
         assert!(host.asked().is_empty());
     }
 
