@@ -32,9 +32,6 @@ pub const NO_SPACE: i32 = -5;
 /// Stand-in where the shooter has no Prop01 node posed (`CreatureData::prop01` is the arrow's launch, 0x007E80E0): its
 /// height measured from vanilla's sweep watch (DAOLib #229, hurlock archers: the first rays at z 0.92 to 0.95).
 pub const ARROW_LAUNCH_HEIGHT: f32 = 0.95;
-/// Stand-in where the target has no CrustHook1 posed (`crust_nodes`, the aim's hook, 0x007E6F00): measured the same way
-/// (rays ending at z 1.35 to 1.40 over a human hero's feet).
-pub const ARROW_AIM_HEIGHT: f32 = 1.4;
 
 /// The aim's widest angle between the shooter's facing and its target, in degrees (0x00B2117C).
 const AIM_CONE: f32 = 67.5;
@@ -422,17 +419,17 @@ impl Shot {
 /// The aim point of an arrow at a target (`CProjectile::GetTargetHookNode` 0x007E6F00 through `GetDestination` 0x007E7120,
 /// [`crate::cast::get_target_hook_node`]): the target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38; none
 /// is the 0 the arrow was made with, 0x007E8522) as the host last posed it, else its CrustHook1, which the arrow's hook then
-/// becomes for good (0x007E6F4A); else its feet raised by [`ARROW_AIM_HEIGHT`], the stand-in where the host has posed no
-/// such node. None where the target is gone.
+/// becomes for good (0x007E6F4A); with no node, the target's position as it stands (+0x120, 0x007E71AA). None where the
+/// target is gone: an arrow keeps no point to fly to.
 pub fn arrow_aim_of(world: &World, target: u32, hook: &mut Option<u32>) -> Option<Vec3> {
-    let Vec3 { x, y, z } = world.get(target)?.position;
+    let position = world.get(target)?.position;
     let made_with = hook.unwrap_or(0);
     let mut asked = made_with;
-    let node = crate::cast::get_target_hook_node(world, target, &mut asked);
+    let aim = crate::cast::get_destination(world, target, &mut asked, position);
     if asked != made_with {
         *hook = Some(asked);
     }
-    Some(node.unwrap_or(Vec3::new(x, y, z + ARROW_AIM_HEIGHT)))
+    Some(aim)
 }
 
 /// Whether what lies `to` from a creature is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410): the way to
@@ -1411,7 +1408,7 @@ mod tests {
     }
 
     /// `CProjectile::GetTargetHookNode` 0x007E6F00: an arrow aims at the target's node of its own hook (+0x4A8, 0x007E6F38) and,
-    /// where the target's model has none, at hook 1 (0x007E6F4A); a target with no nodes is aimed at above its feet.
+    /// where the target's model has none, at hook 1 (0x007E6F4A); a target with no nodes is aimed at where it stands.
     #[test]
     fn get_target_hook_node_0x007e6f00_tries_the_projectiles_hook_before_hook_one() {
         let (mut w, area) = crate::test_support::world();
@@ -1428,13 +1425,10 @@ mod tests {
         );
         assert_eq!(aim(None), (Some(Vec3::new(1.0, 2.0, 1.0)), Some(1)));
         assert_eq!(aim_gone(&w), None);
-        // A target the host has posed no node of: above its feet, the hook left.
+        // A target with no model posed: its position as it stands (0x007E71AA), the hook left.
         w.get_mut(target).unwrap().creature.crust_nodes.clear();
         let mut hook = Some(3);
-        assert_eq!(
-            arrow_aim_of(&w, target, &mut hook),
-            Some(Vec3::new(1.0, 2.0, ARROW_AIM_HEIGHT))
-        );
+        assert_eq!(arrow_aim_of(&w, target, &mut hook), Some(Vec3::new(1.0, 2.0, 0.0)));
         assert_eq!(hook, Some(3));
     }
 
