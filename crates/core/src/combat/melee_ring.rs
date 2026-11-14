@@ -932,8 +932,8 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 
 /// RefreshMeleeRing (`CCCreature::RefreshMeleeRing` `0x006AC510`, every frame from CCCreature::Update) for every ring of a
 /// target that has a claimant (or is UpdateAlways): first the near-only places ([`mark_near`], the walls `walls` gives), then
-/// the bodies (`MeleeRing::MarkPerceivedBody` `0x007CC870`), rebuilt from the creatures its owner perceives (alive, other than
-/// the owner), each on the places [`body_places`] gives, a place keeping the nearer, claims and margins on the places covered
+/// the bodies (`MeleeRing::MarkPerceivedBody` `0x007CC870`), rebuilt from the creatures its owner perceives (every id
+/// of its set that is a creature, up to the owner's own), each on the places [`body_places`] gives, a place keeping the nearer, claims and margins on the places covered
 /// gone, and the guard marks (+0x14) two places beyond each end (`0x007CB920`). A ring with no claimant is emptied, its
 /// near-only marks too (`MeleeRing::Clear` `0x007CBDD0`), so a first claim sees none. A target's rings are kept only while it has a claimant
 /// or an UpdateAlways ring (see [`Rings`]).
@@ -971,7 +971,7 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
         }
     }
     // The bodies: the owner's perceived set (+0xC18, a `std::set`) walked in ascending id (0x006AC8F8 the first, 0x006AC971
-    // the next; the owner's own id ends the walk, 0x006AC90A, and is never in it), each id that resolves to a creature
+    // the next), each id that resolves to a creature
     // (0x006AC91E, `GetCreatureById`) marked with its place and PersonalSpace (slot 0x9C). The order is seen: a body marked
     // earlier keeps a place against a later one at the same distance, and keeps a guard mark the later one would have made.
     let mut perceived = f
@@ -2927,6 +2927,140 @@ mod tests {
         };
         let (narrow, wide) = (covered(PLAIN_ROW), covered(WIDE_ROW));
         assert!(narrow > 0 && wide > narrow, "{narrow} {wide}");
+    }
+
+    /// The near-only marks of `target`'s ring 0.
+    fn near_marks(world: &World, target: u32) -> [bool; PLACES] {
+        world.melee.by_target[&target][0].near
+    }
+
+    /// 0x006AC659 not taken, 0x006AC76B..0x006AC77D: with the ring not clear each open place's mark is what its own triangle
+    /// says, set where `TriangleClear` is false and taken off where it is true: a wall on the east marks the east half, and
+    /// once the wall is on the west instead the east marks are gone and the west half is marked.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_a_place_is_near_only_exactly_while_its_wedge_is_not_clear() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        let ring_clear = |_: Vec2, _: f32| false;
+        let east_wall = |t: [Vec2; 3]| t.iter().all(|p| p.x <= 0.2);
+        let west_wall = |t: [Vec2; 3]| t.iter().all(|p| p.x >= -0.2);
+        let mut refresh = |wedge_clear: &dyn Fn([Vec2; 3]) -> bool| {
+            let walls = RingWalls {
+                ring_clear: &ring_clear,
+                wedge_clear,
+                cell_height: &|_| 0.0,
+            };
+            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            near_marks(&world, target)
+        };
+        // Places 0 to 19 are the bearings 0 to 180, the east.
+        let east = refresh(&east_wall);
+        assert!(
+            east[..20].iter().all(|n| *n) && east[20..].iter().all(|n| !*n),
+            "{east:?}"
+        );
+        let west = refresh(&west_wall);
+        assert!(
+            west[..20].iter().all(|n| !*n) && west[20..].iter().all(|n| *n),
+            "{west:?}"
+        );
+    }
+
+    /// 0x006AC659 taken, CALL 0x006AC79C: where the whole ring is clear every near-only mark is taken off
+    /// (`ClearNearOnly`), and no place's triangle is asked: one that would answer "not clear" marks nothing.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_a_clear_ring_loses_every_near_only_mark() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        let no_wedge = |_: [Vec2; 3]| false;
+        let mut refresh = |clear: bool| {
+            let ring_clear = move |_: Vec2, _: f32| clear;
+            let walls = RingWalls {
+                ring_clear: &ring_clear,
+                wedge_clear: &no_wedge,
+                cell_height: &|_| 0.0,
+            };
+            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            near_marks(&world, target)
+        };
+        assert!(refresh(false).iter().all(|n| *n));
+        assert!(refresh(true).iter().all(|n| !*n));
+    }
+
+    /// 0x006AC7DC..0x006AC8B2: a place's middle (halfway between its two vertices, so the radius times cos 4.5 degrees from
+    /// the centre) at its cell's height is near-only when it is more than 60 degrees above or below the centre (0x006AC885
+    /// FABS, 0x006AC892 against 60.0), and stays open under that.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_the_slope_pass_marks_a_place_over_60_degrees_up_or_down() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        let radius = ring_geoms(&Functions::new(&mut world), target)[0].radius;
+        let flat = radius * (STEP / 2.0).to_radians().cos();
+        let height_at = |degrees: f32| flat * degrees.to_radians().tan();
+        let mut refresh = |height: f32| {
+            let cell_height = move |_: Vec2| height;
+            let walls = RingWalls {
+                cell_height: &cell_height,
+                ..RingWalls::open()
+            };
+            refresh_melee_ring(&mut Functions::new(&mut world), target, &walls);
+            near_marks(&world, target)
+        };
+        for side in [1.0, -1.0] {
+            let over = refresh(side * height_at(SLOPE_DEGREES + 5.0));
+            assert!(over.iter().all(|n| *n), "{side}: {over:?}");
+            let under = refresh(side * height_at(SLOPE_DEGREES - 5.0));
+            assert!(under.iter().all(|n| !*n), "{side}: {under:?}");
+        }
+    }
+
+    /// 0x006AC5BF, CALL 0x006AC5DC, then 0x006AC69A: the disabled arc is laid from the orientation vector's angle against
+    /// +Y, and a disabled place is passed over by the wall pass, keeping the mark it had. [`Tables`]' row 2 closes 75 to -67,
+    /// a span of 218 degrees: 25 places from place 8 (75 / 9) facing +Y, from place 28 (255 / 9) facing -Y.
+    #[test]
+    fn refresh_melee_ring_0x006ac510_a_disabled_place_keeps_its_mark_and_the_arc_turns_with_the_facing() {
+        let closed_north = |p: usize| (8..=32).contains(&p);
+        let closed_south = |p: usize| p >= 28 || p <= 12;
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::ZERO);
+        world.get_mut(target).unwrap().appearance = 2;
+        world.get_mut(target).unwrap().orientation = Vec3::Y;
+        let a = creature(&mut world, Vec3::new(0.0, 8.0, 0.0));
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Tables);
+            melee_ring_spot(&mut f, a, target, true, &|_| Some(0.0)).expect("a place on the open north side");
+        }
+        let mut refresh = |orientation: Vec3, wedges_clear: bool| {
+            world.get_mut(target).unwrap().orientation = orientation;
+            let ring_clear = |_: Vec2, _: f32| false;
+            let wedge_clear = move |_: [Vec2; 3]| wedges_clear;
+            let walls = RingWalls {
+                ring_clear: &ring_clear,
+                wedge_clear: &wedge_clear,
+                cell_height: &|_| 0.0,
+            };
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Tables);
+            refresh_melee_ring(&mut f, target, &walls);
+            near_marks(&world, target)
+        };
+        let south = Vec3::new(0.0, -1.0, 0.0);
+        // Facing +Y with a wall in every wedge: exactly the places the arc leaves open are marked.
+        let first = refresh(Vec3::Y, false);
+        for (p, near) in first.iter().enumerate() {
+            assert_eq!(*near, !closed_north(p), "place {p}");
+        }
+        // Turned to -Y: the places now open are marked too, and the ones now disabled keep what they had.
+        let turned = refresh(south, false);
+        for (p, near) in turned.iter().enumerate() {
+            assert_eq!(*near, !closed_north(p) || !closed_south(p), "place {p}");
+        }
+        // Back to +Y with every wedge clear: the open places lose their marks, the disabled ones keep theirs.
+        let back = refresh(Vec3::Y, true);
+        for (p, near) in back.iter().enumerate() {
+            assert_eq!(*near, !closed_south(p), "place {p}");
+        }
     }
 
     /// The disabled arc is clockwise from the facing, as the places are: the broodmother's (75 to -67) closes
