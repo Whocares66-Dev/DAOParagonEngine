@@ -656,13 +656,51 @@ mod tests {
         assert_eq!(a.countdown_ms, 984);
     }
 
+    /// `ClampRangeFloats` (0x007A2290..0x007A22AE): a negative float 0 becomes 0, one not negative is kept.
     #[test]
-    fn range_floats_are_clamped_as_the_exe_does() {
-        assert_eq!(clamp_range(-1.0, -2.0), (0.0, 0.0));
+    fn clamp_range_floors_a_negative_most_at_zero() {
+        assert_eq!(clamp_range(-1.0, 0.0), (0.0, 0.0));
+        assert_eq!(clamp_range(2.0, 0.0), (2.0, 0.0));
+    }
+
+    /// 0x007A22B0..0x007A22D0: a negative float 1 becomes 0, one not negative is kept.
+    #[test]
+    fn clamp_range_floors_a_negative_least_at_zero() {
         assert_eq!(clamp_range(2.0, -1.0), (2.0, 0.0));
-        // Float 0 is raised to float 1, not float 1 lowered.
+        assert_eq!(clamp_range(-1.0, -2.0), (0.0, 0.0));
+        assert_eq!(clamp_range(2.0, 1.0), (2.0, 1.0));
+    }
+
+    /// 0x007A22D8..0x007A22ED: after both clamps float 0 is raised to float 1 when below it; float 1 is never lowered.
+    #[test]
+    fn clamp_range_raises_most_to_least() {
         assert_eq!(clamp_range(1.0, 3.0), (3.0, 3.0));
         assert_eq!(clamp_range(-5.0, 1.5), (1.5, 1.5));
+        assert_eq!(clamp_range(4.0, 3.0), (4.0, 3.0));
+    }
+
+    /// Unordered compares (TEST AH,0x41 at 0x007A2298, JP at 0x007A22BB and 0x007A22E3): a NaN is not clamped and skips
+    /// the raise.
+    #[test]
+    fn clamp_range_leaves_a_nan_and_skips_the_raise() {
+        let (most, least) = clamp_range(f32::NAN, 2.0);
+        assert!(most.is_nan());
+        assert_eq!(least, 2.0);
+        let (most, least) = clamp_range(1.0, f32::NAN);
+        assert_eq!(most, 1.0);
+        assert!(least.is_nan());
+        let (most, least) = clamp_range(-1.0, f32::NAN);
+        assert_eq!(most, 0.0);
+        assert!(least.is_nan());
+    }
+
+    /// A float equal to 0 is not clamped (C3 skips at 0x007A229B), so -0.0 keeps its sign; equal floats are kept.
+    #[test]
+    fn clamp_range_keeps_negative_zero_and_equal_floats() {
+        let (most, least) = clamp_range(-0.0, -0.0);
+        assert!(most == 0.0 && most.is_sign_negative());
+        assert!(least == 0.0 && least.is_sign_negative());
+        assert_eq!(clamp_range(2.5, 2.5), (2.5, 2.5));
     }
 
     #[test]
