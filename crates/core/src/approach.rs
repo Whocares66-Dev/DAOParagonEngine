@@ -459,6 +459,67 @@ mod tests {
         assert_eq!(idle.countdown_ms, 500);
     }
 
+    /// `UpdateApproachTimeout` (0x0069F150): the flag (+0xCF0) becomes the countdown's (+0xCEC) being above 0, whatever it was.
+    #[test]
+    fn update_approach_timeout_sets_the_flag_to_the_countdown_above_zero() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        a.countdown_ms = 1;
+        a.ticking = false;
+        a.timed_out();
+        assert!(a.ticking, "1 is above 0: the flag is set again");
+        a.countdown_ms = 0;
+        a.timed_out();
+        assert!(!a.ticking, "0 is not above 0");
+    }
+
+    /// `UpdateApproachTimeout` (0x0069F150): the answer is the countdown's being under 1, the flag's opposite.
+    #[test]
+    fn update_approach_timeout_answers_the_countdown_under_one() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        for (ms, out) in [(2, false), (1, false), (0, true), (-1, true)] {
+            a.countdown_ms = ms;
+            assert_eq!(a.timed_out(), out, "{ms} ms");
+            assert_eq!(a.ticking, !out, "{ms} ms: the flag is the answer's opposite");
+        }
+    }
+
+    /// `UpdateApproachTimeout` (0x0069F150, SETG): the test is signed; a countdown run past 0 is out, not a large count.
+    #[test]
+    fn update_approach_timeout_reads_a_negative_countdown_as_out() {
+        let mut a = Approach::new(0.0, Some(1.0));
+        a.countdown_ms = i32::MIN;
+        assert!(a.timed_out());
+        assert!(!a.ticking);
+        let mut b = Approach::new(0.0, Some(0.5));
+        b.tick_approach_timer(506);
+        assert_eq!(b.countdown_ms, -6);
+        assert!(b.timed_out(), "a tick past 0 times out");
+    }
+
+    /// `UpdateApproachTimeout` (0x0069F150) only reads the countdown: asking again gives the same answer and flag.
+    #[test]
+    fn update_approach_timeout_leaves_the_countdown_alone() {
+        for ms in [7, 0, -3] {
+            let mut a = Approach::new(0.0, Some(1.0));
+            a.countdown_ms = ms;
+            let first = (a.timed_out(), a.ticking);
+            assert_eq!(a.countdown_ms, ms);
+            assert_eq!((a.timed_out(), a.ticking), first);
+            assert_eq!(a.countdown_ms, ms);
+        }
+    }
+
+    /// The caller `ApproachTimedOut` (0x007A2210) asks `UpdateApproachTimeout` only for a command with a timeout: with none the
+    /// flag is not touched and it never times out, even on a countdown of 0.
+    #[test]
+    fn approach_timed_out_without_a_timeout_does_not_update_the_flag() {
+        let mut a = Approach::new(0.0, None);
+        assert_eq!(a.countdown_ms, 0);
+        a.ticking = true;
+        assert!(!a.timed_out());
+        assert!(a.ticking, "the flag is left as it was");
+    }
+
     #[test]
     fn range_floats_are_clamped_as_the_exe_does() {
         assert_eq!(clamp_range(-1.0, -2.0), (0.0, 0.0));
