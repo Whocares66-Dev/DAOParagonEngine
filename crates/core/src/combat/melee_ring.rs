@@ -544,18 +544,10 @@ const FULL_TURN: f32 = 360.0;
 
 /// `MeleeRing::WrapAngle` (0x007CAD20) over `Angle::Wrap(v, 0, 360)` (CALL 0x007CAD3D): 360 is added while the angle is below 0 and
 /// taken off while it is above 360, so the range is closed, [0, 360]: an angle of 360, or a positive multiple of it, stays 360
-/// (not 0), which makes a full arc of 360 degrees a span of 360.
-pub(crate) fn wrap_angle(angle: f32) -> f32 {
-    if angle < 0.0 {
-        angle.rem_euclid(FULL_TURN)
-    } else if angle > FULL_TURN {
-        match angle % FULL_TURN {
-            0.0 => FULL_TURN,
-            rest => rest,
-        }
-    } else {
-        angle
-    }
+/// (not 0), which makes a full arc of 360 degrees a span of 360. Each turn is added or taken off as a float, one at a time, as
+/// `Angle::Wrap` stores it (0x004EDD93, 0x004EDDC8); an angle not a number is kept (0x004EDD8B, 0x004EDDBB).
+pub fn wrap_angle(angle: f32) -> f32 {
+    crate::math::angle::wrap_degrees(angle, 0.0, FULL_TURN)
 }
 
 /// The bearing of a creature's facing (clockwise from +Y, like the places), here from 0 to 360: `SignedAngleBetween`
@@ -1328,19 +1320,63 @@ mod tests {
     use crate::commands::CommandData;
     use crate::world::ObjectType;
 
-    /// Fixture: two full turns in degrees.
-    const TWO_TURNS: f32 = 720.0;
-    /// Fixture: a quarter turn in degrees.
-    const QUARTER: f32 = 90.0;
-
-    /// `WrapAngle` (0x007CAD20): the range is closed at 360, so 360 and its multiples stay 360 and 0 stays 0.
+    /// `WrapAngle` (0x007CAD20) over `Angle::Wrap(v, 0, 360)`: an angle inside the closed range, both ends included, is
+    /// kept to the bit (0x004EDD8B skips the adds, 0x004EDDBB the subtractions).
     #[test]
-    fn wrap_angle_0x007cad20_keeps_360() {
-        assert_eq!(wrap_angle(FULL_TURN), FULL_TURN);
-        assert_eq!(wrap_angle(TWO_TURNS), FULL_TURN);
-        assert_eq!(wrap_angle(0.0), 0.0);
-        assert_eq!(wrap_angle(-QUARTER), FULL_TURN - QUARTER);
-        assert_eq!(wrap_angle(FULL_TURN + QUARTER), QUARTER);
+    fn wrap_angle_keeps_an_angle_inside_0_to_360_to_the_bit() {
+        for a in [0.0f32, -0.0, 1e-30, 9.0, 179.99, 359.99, FULL_TURN] {
+            assert_eq!(wrap_angle(a).to_bits(), a.to_bits(), "{a}");
+        }
+    }
+
+    /// 0x004EDD91..0x004EDDA2: a negative angle has 360 added, a float each time, while it is below 0, so a tiny negative
+    /// rounds to 360 itself and a whole negative turn lands on 0.
+    #[test]
+    fn wrap_angle_adds_turns_to_a_negative_angle() {
+        assert_eq!(wrap_angle(-90.0), 270.0);
+        assert_eq!(wrap_angle(-FULL_TURN), 0.0);
+        assert_eq!(wrap_angle(-720.0), 0.0);
+        assert_eq!(wrap_angle(-450.0), 270.0);
+        assert_eq!(wrap_angle(-1e-6), FULL_TURN);
+        // One float step at a time, each sum rounded to a float.
+        let a = -370.3f32;
+        assert_eq!(wrap_angle(a), (a + FULL_TURN) + FULL_TURN);
+    }
+
+    /// 0x004EDDC4..0x004EDDD7: an angle above 360 has 360 taken off while it is above 360, so a positive multiple of 360
+    /// stops at 360, not 0.
+    #[test]
+    fn wrap_angle_takes_turns_off_an_angle_above_360_stopping_at_360() {
+        assert_eq!(wrap_angle(720.0), FULL_TURN);
+        assert_eq!(wrap_angle(1080.0), FULL_TURN);
+        assert_eq!(wrap_angle(450.0), 90.0);
+        assert_eq!(wrap_angle(800.5), 80.5);
+        let a = 1000.3f32;
+        assert_eq!(wrap_angle(a), (a - FULL_TURN) - FULL_TURN);
+    }
+
+    /// An angle that is not a number: both compares are unordered, so neither loop runs (0x004EDD8B, 0x004EDDBB) and NaN
+    /// is stored back (0x007CAD42).
+    #[test]
+    fn wrap_angle_keeps_nan() {
+        assert!(wrap_angle(f32::NAN).is_nan());
+    }
+
+    /// `GetBodiesInArc` (0x007CC4F0) wraps its start and end (`WrapAngle` 0x007CAD20): with the owner facing +Y, an arc of 0 to
+    /// 360 keeps its end at 360, a whole ring that lists the body behind, where 360 wrapped to 0 would be no place.
+    #[test]
+    fn an_arc_of_0_to_360_is_the_whole_ring() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        world.get_mut(target).unwrap().orientation = Vec3::Y;
+        let attacker = creature(&mut world, Vec3::new(0.0, 5.0, 0.0));
+        spot(&mut world, attacker, target, &|_| true).unwrap();
+        let bystander = creature(&mut world, Vec3::new(0.0, -1.9, 0.0));
+        world.get_mut(target).unwrap().creature.perceived = vec![bystander];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert_eq!(ring_facing(world.get(target).unwrap()), 0.0);
+        assert_eq!(creatures_in_ring(&world, target, 0.0, FULL_TURN, false, 0), [bystander]);
+        assert!(creatures_in_ring(&world, target, 0.0, 0.0, false, 0).is_empty());
     }
 
     /// 0x006A8EE0 over a level with no walk grid: no place of the ring fits (the circle test answers 0, 0x00A46FE0), so
