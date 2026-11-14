@@ -967,6 +967,48 @@ mod tests {
         }
     }
 
+    /// `AttackRecord::GetTarget` (0x006A0480, 0x006A048B-0x006A0498): the impact's target is the object whose id the hand's
+    /// record holds, so of two creatures it is the one the record names that decides the sound.
+    #[test]
+    fn the_impacts_target_is_the_object_by_the_records_id() {
+        let t = tables();
+        let mut world = World::default();
+        let chain = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
+        let bare = creature_in(&mut world, None, 0, 0xFF);
+        let mut attacker = creature(Some(SWORD), 0, 0xFF);
+        let m = set_sound_materials(&t, &attacker);
+        let mut struck = |target: u32| {
+            attacker.creature.attack.hands[0].target = target;
+            attacker.creature.attack.hands[0].result = 1;
+            hit(&t, &world, &attacker, &m, EVENT_IMPACT, "", false)
+        };
+        assert_eq!(struck(chain), Some(Some("hits/sword/chain".into())));
+        assert_eq!(struck(bare), Some(Some("hits/sword/unknown".into())));
+    }
+
+    /// 0x006A0498 into `CClientExoApp::GetObjectById` (0x005D5BE0): an id naming no object, the reset record's
+    /// OBJECT_INVALID or one the world never held, is no target; an impact on it asks for a sound it has none for.
+    #[test]
+    fn a_record_whose_id_names_no_object_has_no_target() {
+        let t = tables();
+        let mut world = World::default();
+        let victim = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
+        let mut attacker = creature(Some(SWORD), 0, 0xFF);
+        let m = set_sound_materials(&t, &attacker);
+        for target in [crate::Hand::RESET.target, victim + 100] {
+            attacker.creature.attack.hands[0] = crate::Hand {
+                result: 1,
+                target,
+                effect: -1,
+            };
+            assert_eq!(
+                hit(&t, &world, &attacker, &m, EVENT_IMPACT, "", false),
+                Some(None),
+                "{target}"
+            );
+        }
+    }
+
     /// An impact sounds only for a hand that struck; a cast's event only with `|PlayHit`; the target decides the table.
     #[test]
     fn a_hit_is_the_weapon_against_what_its_target_is_made_of() {
