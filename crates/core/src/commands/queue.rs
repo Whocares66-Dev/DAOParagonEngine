@@ -1821,3 +1821,170 @@ mod respects_hold_position_tests {
         assert!(!move_blocked_by_hold_position(&w, Some(&Rows), c));
     }
 }
+
+/// `Commands::SendCommandComplete` (0x00743DD0): the COMMAND_COMPLETE every command's end raises (`Commands::EndShared`
+/// 0x00746900), what it carries, and whether it runs inside the end or waits for the queue's drain.
+#[cfg(test)]
+mod send_command_complete_tests {
+    use crate::commands::{CLEARED, COMMAND_COMPLETE, PATH_ACTION_REQUIRED, SUCCESSFUL, USE_ABILITY, WAIT};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::vm::events::{Dispatched, EventData, Scripts, end_finished_command};
+    use crate::vm::machine::{Op, Script};
+    use crate::vm::value::OBJECT_INVALID;
+    use crate::world::{ObjectType, World};
+    use crate::{CommandData, Queued};
+    use std::sync::Arc;
+
+    /// A status no end gives but a failure: the command ends at once with it.
+    const FAILURE: i32 = -3;
+
+    /// The scripts: `s`, which returns at once.
+    struct Table;
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == "s").then(|| Arc::new(Script::assemble("s", vec![Op::Retn])))
+        }
+    }
+
+    /// The COMMAND_COMPLETEs waiting on the queue, in order.
+    fn completes(w: &mut World) -> Vec<Queued> {
+        std::iter::from_fn(|| w.next_due())
+            .filter(|q| q.event.kind == COMMAND_COMPLETE)
+            .collect()
+    }
+
+    /// The one COMMAND_COMPLETE waiting.
+    fn complete_event(w: &mut World) -> EventData {
+        let mut all = completes(w);
+        assert_eq!(all.len(), 1);
+        all.remove(0).event
+    }
+
+    /// Int `i` as the scripts read it (`GetEventInteger`: 0 where it is not set).
+    fn int(e: &EventData, i: usize) -> i32 {
+        e.ints.get(i).copied().unwrap_or(0)
+    }
+
+    /// Object `i` as the scripts read it (`GetEventObject`: -1 where it is not set).
+    fn object(e: &EventData, i: usize) -> u32 {
+        e.objects.get(i).copied().unwrap_or(OBJECT_INVALID)
+    }
+
+    /// `object` running `command`, which then ends at once with `status` (a failure, 0x0073D436).
+    fn ended(w: &mut World, object: u32, command: CommandData, status: i32) -> EventData {
+        w.add_command(object, command);
+        assert!(w.start_next(object).is_some());
+        let _ = completes(w);
+        w.complete(object, status);
+        complete_event(w)
+    }
+
+    fn command(kind: i32, ints: Vec<i32>, objects: Vec<u32>) -> CommandData {
+        CommandData {
+            kind,
+            ints,
+            objects,
+            ..CommandData::default()
+        }
+    }
+
+    /// 0x00743E57 (type 0x24), 0x00743E63 and 0x00743F0E-0x00743F16 (the object its creator and target), 0x00743E74
+    /// (SetObject(0, the object)).
+    #[test]
+    fn send_command_complete_0x00743dd0_is_from_and_to_the_object_which_is_object_0() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let e = ended(&mut w, c, command(WAIT, vec![], vec![]), FAILURE);
+        assert_eq!(
+            (e.kind, e.creator, e.target, object(&e, 0)),
+            (COMMAND_COMPLETE, c, c, c)
+        );
+    }
+
+    /// 0x00743E27 (GetObject(0) of the command's parameters) and 0x00743E1A (-1 for a command without them): object 1.
+    #[test]
+    fn send_command_complete_0x00743dd0_object_1_is_the_commands_object_0_or_none() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let t = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let e = ended(&mut w, c, command(WAIT, vec![], vec![t, c]), FAILURE);
+        assert_eq!(object(&e, 1), t);
+        let e = ended(&mut w, c, command(WAIT, vec![], vec![]), FAILURE);
+        assert_eq!(object(&e, 1), OBJECT_INVALID);
+    }
+
+    /// 0x00743E85 (int 0 the type byte) and 0x00743E99 (int 1 the status, +0x50).
+    #[test]
+    fn send_command_complete_0x00743dd0_ints_0_and_1_are_the_type_and_the_status() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let e = ended(&mut w, c, command(WAIT, vec![], vec![]), FAILURE);
+        assert_eq!((int(&e, 0), int(&e, 1)), (WAIT, FAILURE));
+    }
+
+    /// 0x00743EA8 (`CMP byte ptr [EDI + 0x2], 0x19`) and 0x00743EB2: a use-ability command's int 2 is its own int 0, the
+    /// ability; another type with the same int leaves int 2 unset, read as 0.
+    #[test]
+    fn send_command_complete_0x00743dd0_int_2_is_a_use_abilitys_ability() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let e = ended(&mut w, c, command(USE_ABILITY, vec![7], vec![c]), FAILURE);
+        assert_eq!(int(&e, 2), 7);
+        let e = ended(&mut w, c, command(WAIT, vec![7], vec![]), FAILURE);
+        assert_eq!(int(&e, 2), 0);
+    }
+
+    /// 0x00743EC3 (status -9), 0x00743ED8 (a creature) and 0x00743EE8 (SetObject(2, PathBlocker)): a creature's
+    /// PATH_ACTION_REQUIRED carries its blocker as object 2; another status, or an object that is no creature, does not.
+    #[test]
+    fn send_command_complete_0x00743dd0_object_2_is_a_creatures_path_blocker_at_minus_9() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(2.0, 0.0, 0.0));
+        w.path_blockers.insert(c, p);
+        let e = ended(&mut w, c, command(WAIT, vec![], vec![]), PATH_ACTION_REQUIRED);
+        assert_eq!((int(&e, 1), object(&e, 2)), (PATH_ACTION_REQUIRED, p));
+        let e = ended(&mut w, c, command(WAIT, vec![], vec![]), FAILURE);
+        assert_eq!(object(&e, 2), OBJECT_INVALID);
+        let e = ended(&mut w, p, command(WAIT, vec![], vec![]), PATH_ACTION_REQUIRED);
+        assert_eq!(object(&e, 2), OBJECT_INVALID);
+    }
+
+    /// 0x00743EED (+0x4C = 1) and 0x00743EFA (RunEventScript 0x00698960): the step's head ends a finished command
+    /// immediately, so its COMMAND_COMPLETE runs on the object's script inside the end and is not left on the queue.
+    #[test]
+    fn send_command_complete_0x00743dd0_an_immediate_end_runs_the_event_at_once() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().script = "s".into();
+        w.add_command(c, command(WAIT, vec![], vec![]));
+        assert!(w.start_next(c).is_some());
+        w.complete(c, SUCCESSFUL);
+        w.step += 1;
+        let _ = completes(&mut w);
+        let mut done = Dispatched::default();
+        end_finished_command(&mut w, Some(&mut Table), None, c, &mut done);
+        let ran: Vec<_> = done.ran.iter().map(|r| (r.0.as_str(), r.1, r.2, r.3.is_ok())).collect();
+        assert_eq!(ran, [("s", c, COMMAND_COMPLETE, true)]);
+        assert!(completes(&mut w).is_empty());
+    }
+
+    /// 0x00743F01-0x00743F2C (`AddEventDeltaTime(0, 0, id, id, 10, ev)`): an end that is not immediate, a clear's, queues
+    /// its COMMAND_COMPLETE due now, to the object, for the next drain; nothing runs inside the end.
+    #[test]
+    fn send_command_complete_0x00743dd0_any_other_end_queues_the_event_due_now() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(c, command(WAIT, vec![], vec![]));
+        assert!(w.start_next(c).is_some());
+        let _ = completes(&mut w);
+        w.now = 4.0;
+        w.clear_all_commands(c);
+        let mut queued = completes(&mut w);
+        assert_eq!(queued.len(), 1);
+        let q = queued.remove(0);
+        assert_eq!((q.at, q.event.target, int(&q.event, 1)), (4.0, c, CLEARED));
+    }
+}
