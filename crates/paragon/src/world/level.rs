@@ -5099,15 +5099,16 @@ impl Drawing<'_, '_, '_, '_> {
                     }
                 })
         };
-        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause.
+        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one. A
+        // creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests
+        // only for the model's AnimBase), so one without a pause still has all its other rows (`anim::creature_graph`).
         let appearance = built.appearance.unwrap_or(1);
         let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
         let pause_file_name = clip_of(1);
-        let Some(pause) = pause_file_name.clone().and_then(&mut make) else {
-            return;
-        };
-        let mut chosen = vec![pause];
-        let mut ids = vec![1];
+        let pause = pause_file_name.clone().and_then(&mut make);
+        // Its other clips, in the order of their rows in `ids`.
+        let mut chosen = Vec::new();
+        let mut ids = Vec::new();
         // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
         // differ from exploring's.
         let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
@@ -5279,28 +5280,44 @@ impl Drawing<'_, '_, '_, '_> {
         }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let flags: Vec<bool> = chosen.iter().map(|(h, _)| additive_clips.contains(&h.id())).collect();
-        let (mut graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
-        let layers = crate::creature::anim::Layers::over(&mut graph, nodes.iter().copied().zip(flags.iter().copied()));
+        let pause_additive = pause.as_ref().is_some_and(|(h, _)| additive_clips.contains(&h.id()));
+        let pause_length = pause.as_ref().map(|(_, length)| *length);
+        let crate::creature::anim::CreatureGraph {
+            graph,
+            layers,
+            pause: pause_node,
+            nodes,
+        } = crate::creature::anim::creature_graph(
+            pause.map(|(h, _)| (h, pause_additive)),
+            chosen.into_iter().map(|(h, _)| h).zip(flags.iter().copied()),
+        );
         let mut draw =
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
         let mut player = AnimationPlayer::default();
         let mut transitions = crate::creature::clipset::ClipSet::of_install(&self.loader.shared);
-        let phase = draw.pause_phase();
-        let start = if phase < 0.0 { lengths[0] + phase } else { phase };
+        // A pause the trees lack has no clip to seek in.
+        let start = pause_length.map_or(0.0, |length| {
+            let phase = draw.pause_phase();
+            if phase < 0.0 { length + phase } else { phase }
+        });
         transitions
             .play(
                 &mut player,
                 crate::creature::clipset::PAUSE_ROW,
-                nodes[0],
+                pause_node,
                 std::time::Duration::ZERO,
-            ) // ids[0], row 1
+            )
             .repeat()
             .seek_to(start.max(0.0));
-        // Its clips by animation for the commands it is given.
-        let clips_by_id = ids
-            .iter()
-            .zip(nodes.iter().zip(&lengths))
-            .map(|(&id, (&node, &length))| (id, (node, length)))
+        // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the others.
+        let clips_by_id = pause_length
+            .map(|length| (1, (pause_node, length)))
+            .into_iter()
+            .chain(
+                ids.iter()
+                    .zip(nodes.iter().zip(&lengths))
+                    .map(|(&id, (&node, &length))| (id, (node, length))),
+            )
             .collect();
         // Its speeds (apr_base, read as MovementAnimController::LoadAppearance 0x00A6B2B0 does): it walks at Game_WalkSpeed,
         // its cycle covering Anim_WalkSpeed.
@@ -5314,7 +5331,7 @@ impl Drawing<'_, '_, '_, '_> {
         let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
         let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
-        let mut performer = crate::scripting::performer::Performer::new(nodes[0], HashMap::default());
+        let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
         performer.clips.set_trees(base.clone());
         // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that differ come
         // after, for theirs.
@@ -5326,10 +5343,15 @@ impl Drawing<'_, '_, '_, '_> {
         }
         performer.appearance_row = built.appearance.unwrap_or(0);
         performer.layers = Some(layers);
-        performer.additive = nodes
-            .iter()
-            .zip(&flags)
-            .filter_map(|(&node, &flagged)| flagged.then_some(node))
+        performer.additive = pause_additive
+            .then_some(pause_node)
+            .into_iter()
+            .chain(
+                nodes
+                    .iter()
+                    .zip(&flags)
+                    .filter_map(|(&node, &flagged)| flagged.then_some(node)),
+            )
             .collect();
         performer.events = draw_events;
         // Each swing clip's events by its node: the base arrangement's rows', then the other arrangements' clips'.
@@ -5356,7 +5378,7 @@ impl Drawing<'_, '_, '_, '_> {
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
         performer.exploring = Some(crate::scripting::performer::Stance {
-            pause: nodes[0],
+            pause: pause_node,
             walk: performer.walk,
             speed: walk_speed,
             clip_speed,
@@ -5375,7 +5397,7 @@ impl Drawing<'_, '_, '_, '_> {
             (walk_speed, clip_speed)
         };
         performer.fighting = Some(crate::scripting::performer::Stance {
-            pause: combat_pause_at.map_or(nodes[0], |i| nodes[i]),
+            pause: combat_pause_at.map_or(pause_node, |i| nodes[i]),
             walk: fighting_walk,
             speed: fighting_speed,
             clip_speed: fighting_clip_speed,
@@ -7491,6 +7513,12 @@ pub fn spawn_character(
             None => clips.assets.add(bevy_clip),
         };
         state.pause = Some(layered(&mut graph, layers, &mut additive, handle, clip.additive));
+        animated = true;
+    } else if built.appearance.is_some() && !built.models.is_empty() {
+        // A hero whose trees have no pause plays its other rows all the same, its pause a row it lacks (`anim::creature_graph`,
+        // `CCCreature::AnimationStepLength` 0x006957A0 tests only for the model's AnimBase). The figure a level draws for the
+        // hero before the scripts make it has no appearance and so no trees: it is drawn again once they do (#129).
+        state.pause = Some(layers.missing_row(&mut graph));
         animated = true;
     }
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given

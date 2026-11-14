@@ -44,15 +44,48 @@ impl Layers {
         if additive { self.add } else { self.base }
     }
 
-    /// The layers over a graph whose clips all hang from its root, as `AnimationGraph::from_clips` makes it: each clip moved
-    /// under the layer its flag names.
-    pub fn over(graph: &mut AnimationGraph, clips: impl Iterator<Item = (AnimationNodeIndex, bool)>) -> Self {
-        let layers = Self::new(graph);
-        for (node, additive) in clips {
-            graph.remove_edge(graph.root, node);
-            graph.add_edge(layers.parent(additive), node);
-        }
-        layers
+    /// The node for a row the creature's trees don't have: a blend with nothing under it, so playing it poses nothing. The
+    /// exe's creature takes such a row as any other (`AnimBase::SetCurrentAnimation` 0x00A5FCC0 records it as the current
+    /// animation), finds no clip of its name in the trees, and the row before is weighted out over the blend
+    /// (`AnimBase::PlayCurrentAnimation` 0x00A5F9C0's `SetWeightById` of the previous row to 0); its step length is still
+    /// counted (`CCCreature::AnimationStepLength` 0x006957A0).
+    pub fn missing_row(&self, graph: &mut AnimationGraph) -> AnimationNodeIndex {
+        graph.add_blend(1.0, self.base)
+    }
+}
+
+/// A creature's animation graph: the node its pause (anim_base row 1) plays, and its other clips' nodes in the order given,
+/// each under the layer its flag names.
+pub struct CreatureGraph {
+    pub graph: AnimationGraph,
+    pub layers: Layers,
+    pub pause: AnimationNodeIndex,
+    pub nodes: Vec<AnimationNodeIndex>,
+}
+
+/// Builds a creature's graph from its pause clip, where its trees have one, and its other clips, each with its additive flag.
+/// A creature with a model plays its rows whatever its trees hold: `CCCreature::AnimationStepLength` 0x006957A0 tests only
+/// for the model's AnimBase (+0x154, at 0x006957A6), never for a pause. So a creature whose trees have no pause still gets
+/// its graph and every other row; its pause is a row it lacks ([`Layers::missing_row`]).
+pub fn creature_graph(
+    pause: Option<(Handle<AnimationClip>, bool)>,
+    clips: impl IntoIterator<Item = (Handle<AnimationClip>, bool)>,
+) -> CreatureGraph {
+    let mut graph = AnimationGraph::new();
+    let layers = Layers::new(&mut graph);
+    let pause = match pause {
+        Some((clip, additive)) => graph.add_clip(clip, 1.0, layers.parent(additive)),
+        None => layers.missing_row(&mut graph),
+    };
+    let nodes = clips
+        .into_iter()
+        .map(|(clip, additive)| graph.add_clip(clip, 1.0, layers.parent(additive)))
+        .collect();
+    CreatureGraph {
+        graph,
+        layers,
+        pause,
+        nodes,
     }
 }
 
@@ -147,10 +180,13 @@ mod tests {
     /// A clip flagged additive hangs on the additive layer, the others on the base's, and none from the root (#414).
     #[test]
     fn a_flagged_clip_is_on_the_additive_layer() {
-        let mut graph = AnimationGraph::new();
-        let handles = [Handle::<AnimationClip>::default(), Handle::<AnimationClip>::default()];
-        let nodes: Vec<_> = graph.add_clips(handles, 1.0, graph.root).collect();
-        let layers = Layers::over(&mut graph, [(nodes[0], false), (nodes[1], true)].into_iter());
+        let clips = [
+            (Handle::<AnimationClip>::default(), false),
+            (Handle::<AnimationClip>::default(), true),
+        ];
+        let CreatureGraph {
+            graph, layers, nodes, ..
+        } = creature_graph(Some((Handle::<AnimationClip>::default(), false)), clips);
         let edges: Vec<_> = graph
             .graph
             .edge_indices()
@@ -159,6 +195,61 @@ mod tests {
         assert!(edges.contains(&(layers.base, nodes[0])) && edges.contains(&(layers.add, nodes[1])));
         assert!(!edges.contains(&(graph.root, nodes[0])) && !edges.contains(&(graph.root, nodes[1])));
         assert!(edges.contains(&(graph.root, layers.add)) && edges.contains(&(layers.add, layers.base)));
+    }
+
+    /// A creature whose trees have no pause clip still has its graph: every other clip has its node under its layer, and
+    /// its pause is a node with no clip under the base layer, so playing it poses nothing. The exe's creature plays its rows
+    /// whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests only for the model's AnimBase); #504.
+    #[test]
+    fn a_creature_without_a_pause_clip_keeps_its_other_rows() {
+        let clips = [
+            (Handle::<AnimationClip>::default(), false),
+            (Handle::<AnimationClip>::default(), true),
+        ];
+        let made = creature_graph(None, clips);
+        assert_eq!(made.nodes.len(), 2, "a node for each of its other clips");
+        let edges: Vec<_> = made
+            .graph
+            .graph
+            .edge_indices()
+            .filter_map(|e| made.graph.graph.edge_endpoints(e))
+            .collect();
+        assert!(edges.contains(&(made.layers.base, made.nodes[0])));
+        assert!(edges.contains(&(made.layers.add, made.nodes[1])));
+        assert!(
+            edges.contains(&(made.layers.base, made.pause)),
+            "the pause hangs on the base layer"
+        );
+        assert!(!made.nodes.contains(&made.pause), "the pause is its own node");
+        assert!(
+            matches!(
+                made.graph.get(made.pause).map(|n| &n.node_type),
+                Some(bevy::animation::graph::AnimationNodeType::Blend)
+            ),
+            "the missing pause plays no clip"
+        );
+        assert!(
+            !edges.iter().any(|&(from, _)| from == made.pause),
+            "nothing hangs under the missing pause"
+        );
+    }
+
+    /// A creature whose trees have a pause clip plays that clip as its pause, on its flag's layer.
+    #[test]
+    fn a_creatures_pause_clip_is_its_pause() {
+        let made = creature_graph(Some((Handle::<AnimationClip>::default(), false)), std::iter::empty());
+        assert!(made.nodes.is_empty());
+        assert!(matches!(
+            made.graph.get(made.pause).map(|n| &n.node_type),
+            Some(bevy::animation::graph::AnimationNodeType::Clip(_))
+        ));
+        let edges: Vec<_> = made
+            .graph
+            .graph
+            .edge_indices()
+            .filter_map(|e| made.graph.graph.edge_endpoints(e))
+            .collect();
+        assert!(edges.contains(&(made.layers.base, made.pause)));
     }
 
     /// The mabari's hit (anim_base 103, `c_dog.dmg_v1`) is flagged additive and its keys are deltas: a spine bone of it is

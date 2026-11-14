@@ -1,7 +1,8 @@
 //! Abilities (DAOLib dev/ABILITIES.md, read in the exe by lib-agent-2; dev/TURN_BASED.md, "A
 //! command's timed phases"). One CommandUseAbility is one use, carried out by `use_abilities` for
-//! the hero and the placed creatures alike (the hero has no Performer: its clips are not loaded,
-//! and its use is timed without them). Its phases: the checks (`paragon_core::can_use`, the
+//! the hero and the placed creatures alike (every creature with a model and an appearance has a
+//! Performer, a pause clip or not; the figure a level draws for the hero before the scripts make it,
+//! with no appearance (#129), has no clips and its use is timed without them). Its phases: the checks (`paragon_core::can_use`, the
 //! queuing step 0x00743F50); the approach, into melee reach for a Range 0 ability, else to
 //! ranges.gda's PrimaryRange (line of sight taken as clear: the level's ray test isn't wired); the
 //! turn (stand-in: at once); COMMAND_PENDING on the caster's script (`ability_pending`); the
