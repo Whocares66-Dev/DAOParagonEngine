@@ -647,17 +647,18 @@ mod tests {
     }
 
     /// `DirectionToTarget` (0x00A63770) aims at the target's strike point (slot 29, 0x00A637BC): a creature's nearest usable
-    /// ring's centre, here 0.4 m before it toward the hero, not its position.
+    /// ring's centre, not its position. Ring 0 keeps 0.6 of its row's `MeleeRingOffset` (`CreateMeleeRings` 0x006AC39E), so
+    /// an offset of 0.5 puts the centre 0.3 m before the target along its facing, here toward the hero.
     #[test]
     fn the_direction_aims_at_the_rings_centre_0x00a637bc() {
-        let data = Spaces { offset: Some(0.4) };
+        let data = Spaces { offset: Some(0.5) };
         let (mut w, _, foe) = fight(Vec3::new(4.0, 3.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
-        let from = Vec3::new(0.6, 0.0, 0.0);
+        let from = Vec3::new(0.7, 0.0, 0.0);
         let aim = aim_point(&f, foe, from);
-        assert!(near(aim, Vec3::new(3.6, 3.0, 0.0)), "{aim:?}");
+        assert!(near(aim, Vec3::new(3.7, 3.0, 0.0)), "{aim:?}");
         let half = 0.5_f32.sqrt();
         assert!(near(direction_to_target(from, aim), Vec3::new(half, half, 0.0)));
     }
