@@ -3440,6 +3440,37 @@ mod tests {
         assert!(!world.get(attacker).unwrap().creature.lunging);
     }
 
+    /// `StartRootMotionLunge` (0x006A3C50, 0x006A3C64 `TEST AL, 0x1; JNZ`): only bit 1 of the attacker's effects flags
+    /// (`GetEffectsFlags` 0x00A64740, [`FLAG_MOVEMENT_DISABLED`]) stops the lunge, whatever other bits are with it; other bits
+    /// alone leave it to start and the attacker lunging (+0x6A, `IsRootMotionLunging` 0x006A3CB0).
+    #[test]
+    fn start_root_motion_lunge_0x006a3c50_only_disabled_movement_stops_it() {
+        let open = |_: Vec2| Some(0.0);
+        let other = FLAG_MOVEMENT_DISABLED << 1;
+        for (flags, lunges) in [
+            (0, true),
+            (other, true),
+            (FLAG_MOVEMENT_DISABLED, false),
+            (FLAG_MOVEMENT_DISABLED | other, false),
+        ] {
+            let (mut world, _, attacker, target) = fight(1, 0);
+            world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
+            world.get_mut(attacker).unwrap().set_facing(-90.0);
+            world.get_mut(attacker).unwrap().effects.push(EffectData {
+                flags,
+                ..EffectData::default()
+            });
+            let got = swing_lunge(
+                &mut crate::world::game::human_spaces(&mut world),
+                attacker,
+                target,
+                &open,
+            );
+            assert_eq!(got.unwrap().is_some(), lunges, "flags {flags}");
+            assert_eq!(world.get(attacker).unwrap().creature.lunging, lunges, "flags {flags}");
+        }
+    }
+
     /// SetAttackResult writes nothing for a creature with no command under way, or one whose command names no object
     /// (0x0065DE40: 0x0065DF25, 0x0065DF3B); a miss keeps no effect and leaves the hand's id as the last command's end left it
     /// (0x0065DFBA `CMP result, 0x3; JZ`).

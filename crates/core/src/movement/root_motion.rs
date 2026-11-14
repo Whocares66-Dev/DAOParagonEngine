@@ -537,6 +537,59 @@ mod tests {
         assert!(!lunge.runs());
     }
 
+    /// `StartRootMotionLunge` (0x006A3C50, the target at +0x50 by 0x006A3C90 and +0x68 set at 0x006A3C97): the place is eased
+    /// from where it started straight toward the place given, step by step.
+    #[test]
+    fn start_root_motion_lunge_0x006a3c50_eases_the_place_to_the_target() {
+        let target = Vec3::new(2.0, 0.0, 0.0);
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, crate::LUNGE_MS, 1.0);
+        let first = lunge.update(FRAME_MS).expect("a step").place.expect("a place");
+        assert!(first.x > 0.0 && first.x < target.x && first.y == 0.0, "{first:?}");
+        let second = lunge.update(FRAME_MS).expect("a step").place.expect("a place");
+        assert!(second.x > first.x && second.x < target.x, "{second:?}");
+    }
+
+    /// `StartRootMotionLunge` (0x006A3C50, +0x6A set at 0x006A3C86): the lunge runs with no clip held.
+    #[test]
+    fn start_root_motion_lunge_0x006a3c50_runs_with_no_clip() {
+        let lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, crate::LUNGE_MS, 1.0);
+        assert!(lunge.runs());
+        assert!(!lunge.is_root_motion_clip_held());
+    }
+
+    /// `StartRootMotionLunge` (0x006A3C50, +0x69 cleared at 0x006A3C7D): the yaw is not eased, so no update gives an
+    /// orientation, not even after the controller's turn.
+    #[test]
+    fn start_root_motion_lunge_0x006a3c50_eases_no_yaw() {
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, crate::LUNGE_MS, 1.0);
+        for turn in [0.0, 90.0] {
+            lunge.turn_by(turn);
+            let pose = lunge.update(FRAME_MS).expect("a step");
+            assert_eq!(pose.orientation, None, "turn {turn}");
+            assert!(pose.place.is_some());
+        }
+    }
+
+    /// `StartRootMotionLunge` (0x006A3C50, +0x64 = 0x1F4 at 0x006A3C9E): the ease ends at [`crate::LUNGE_MS`]. In frames of a
+    /// fifth of it, the share of what is left after each step's time is 1/4, 1/3, 1/2, then all of it, so the place is three
+    /// quarters of the way after three frames and at the target after the fourth, where it stays.
+    #[test]
+    fn start_root_motion_lunge_0x006a3c50_reaches_the_target_by_its_500_ms_end() {
+        let target = Vec3::new(4.0, 0.0, 0.0);
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, crate::LUNGE_MS, 1.0);
+        assert_eq!(lunge.end_ms(), crate::LUNGE_MS);
+        let frame = crate::LUNGE_MS / 5;
+        let mut place = Vec3::ZERO;
+        for _ in 0..3 {
+            place = lunge.update(frame).expect("a step").place.expect("a place");
+        }
+        assert!(near(place, target * 0.75), "{place:?}");
+        for _ in 0..3 {
+            place = lunge.update(frame).expect("a step").place.expect("a place");
+            assert!(near(place, target), "{place:?}");
+        }
+    }
+
     /// `CCCreature::ClearRootMotionFlags` (0x006A3CD0, 0x006A3CE1-0x006A3CED): the three flags +0x68..+0x6A zeroed, so a
     /// lunge under way runs no more and gives no place.
     #[test]
