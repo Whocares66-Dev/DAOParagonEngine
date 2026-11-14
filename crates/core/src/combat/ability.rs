@@ -4144,6 +4144,20 @@ mod abilities_tests {
         assert!(acquired(&mut w).is_empty());
     }
 
+    /// `GuiAbilitiesRemoveIfOwner` (0x00719B50) acts only when the stats are the passed creature's own (0x00719B54): the
+    /// stats `CCParty::Remove` (0x006377E0) calls it on are the first remaining active member's (0x006378C3), here the
+    /// hero's, which is not the creature that left. The hero keeps its item abilities with their sources, and nobody is told.
+    #[test]
+    fn gui_abilities_remove_if_owner_0x00719b50_the_first_active_member_keeps_its_item_abilities() {
+        let (mut w, hero, active, _) = item_party();
+        into_pack(&mut w, "potion_a");
+        acquired(&mut w);
+        set_follower_state(&mut w, active, 2);
+        assert!(has_ability(&mut w, hero, ITEM));
+        assert!(has_ability_source(&w, hero, ITEM, "potion_a", None));
+        assert!(acquired(&mut w).is_empty());
+    }
+
     /// A creature leaving the pool loses its party data (`RemoveFromPartyPool` 0x0063B8B0 calls `UnregisterAttributes`
     /// 0x00719B70 at 0x0063B962, which deletes it), its quick bars with it, and keeps its own abilities (nothing removes a
     /// type-4 ability). Joining again gives it new party data and the hero's item abilities (`AddToPool` 0x0063A020).
