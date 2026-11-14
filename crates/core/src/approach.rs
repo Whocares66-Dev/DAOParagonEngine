@@ -521,6 +521,76 @@ mod tests {
         assert!(a.ticking, "the flag is left as it was");
     }
 
+    fn command_with_float5(f5: f32) -> CommandData {
+        CommandData {
+            floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, f5],
+            ..CommandData::default()
+        }
+    }
+
+    /// `ApproachTimedOut` (0x007A2210, FCOMP at 0x007A221B, JNZ at 0x007A2226): a float 5 of 0 or below is no timeout; the
+    /// answer is false and the flag is left alone, even on a countdown run out.
+    #[test]
+    fn approach_timed_out_with_float5_not_above_zero_is_false_and_leaves_the_flag() {
+        for f5 in [0.0, -0.0, -1.0, -1000.0] {
+            let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(f5)));
+            a.countdown_ms = -5;
+            a.ticking = true;
+            assert!(!a.timed_out(), "float 5 of {f5}");
+            assert!(a.ticking, "float 5 of {f5}: the flag is left as it was");
+            assert_eq!(a.countdown_ms, -5);
+        }
+    }
+
+    /// `ApproachTimedOut` (0x007A2210): a NaN float 5 compares unordered (C0 and C3 set), so the JNZ at 0x007A2226 is taken:
+    /// no timeout.
+    #[test]
+    fn approach_timed_out_with_a_nan_float5_is_no_timeout() {
+        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(f32::NAN)));
+        a.countdown_ms = 0;
+        a.ticking = true;
+        assert!(!a.timed_out());
+        assert!(a.ticking);
+    }
+
+    /// `ApproachTimedOut` (0x007A2210): with float 5 above 0 the answer is `UpdateApproachTimeout`'s (0x0069F150), the
+    /// countdown under 1, signed.
+    #[test]
+    fn approach_timed_out_with_a_timeout_answers_the_countdown_under_one() {
+        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(0.25)));
+        assert_eq!(a.countdown_ms, 250);
+        for (ms, out) in [(250, false), (1, false), (0, true), (-1, true), (i32::MIN, true)] {
+            a.countdown_ms = ms;
+            assert_eq!(a.timed_out(), out, "{ms} ms");
+        }
+    }
+
+    /// `ApproachTimedOut` (0x007A2210) through `UpdateApproachTimeout` (0x0069F150 at 0x0069F15A): with float 5 above 0 the
+    /// flag becomes the countdown above 0, whatever it was, set again as well as dropped.
+    #[test]
+    fn approach_timed_out_with_a_timeout_sets_the_flag_to_the_countdown_above_zero() {
+        let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(1.0)));
+        a.countdown_ms = 3;
+        a.ticking = false;
+        assert!(!a.timed_out());
+        assert!(a.ticking, "set again");
+        a.countdown_ms = 0;
+        assert!(a.timed_out());
+        assert!(!a.ticking, "dropped");
+    }
+
+    /// `ApproachTimedOut` (0x007A2210) only reads the countdown: asked twice it answers the same and the count is unchanged.
+    #[test]
+    fn approach_timed_out_leaves_the_countdown_alone() {
+        for ms in [9, 0, -4] {
+            let mut a = Approach::new(0.0, approach_timeout(&command_with_float5(1.0)));
+            a.countdown_ms = ms;
+            let first = (a.timed_out(), a.ticking);
+            assert_eq!((a.timed_out(), a.ticking), first);
+            assert_eq!(a.countdown_ms, ms);
+        }
+    }
+
     /// `TickApproachTimer` (0x006A2D10, SUB at 0x006A2D22): with the flag set the countdown loses the update's milliseconds.
     #[test]
     fn tick_approach_timer_takes_the_milliseconds_off_while_ticking() {
