@@ -137,6 +137,8 @@ class TestRegion(unittest.TestCase):
     def test_a_guess_word_is_flagged_and_a_cpp_temporary_is_not(self):
         self.assertEqual(self.kinds_in("/// For now the exe's value is assumed.\npub fn f() {}"), [(1, "GUESS")])
         self.assertEqual(self.kinds_in("/// The header's temporary `Attribute<short>` is the exe's.\npub fn f() {}"), [])
+        self.assertEqual(self.kinds_in("fn bare() -> Entity {\n    Entity::PLACEHOLDER\n}"), [], "Bevy's constant is an API's name")
+        self.assertEqual(self.kinds_in("// A placeholder until it is read.\nfn f() {}"), [(1, "GUESS")])
 
     def test_a_named_constant_with_no_address_is_not_flagged(self):
         src = "/// The reach.\npub const FAR: f32 = 1.5;"

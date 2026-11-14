@@ -5,7 +5,8 @@
 Flags, on added lines of .rs files:
 - GUESS: a guess word (INFERRED, TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned,
   guess, fudge, hack, workaround, not read). The porter has the function's decompile: it says what the exe does, or
-  it does not port. The flag names the word. ("temporary" is not one: a C++ temporary is what the exe has.)
+  it does not port. The flag names the word. ("temporary" is not one: a C++ temporary is what the exe has; nor is
+  Bevy's own `Entity::PLACEHOLDER`, an API's name.)
 - NUMBER-NOT-IN-FUNCTION: a number with an exe address (0x00XXXXXX) on its line or in the comment lines just above it
   (for a multi-line const or static, above its first line; it counts once) that the exe does not hold there: a false
   citation. None of the cited
@@ -30,6 +31,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUESS = re.compile(r"\b(INFERRED|TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|for now|placeholder|stand-in|fitted|tuned|"
                    r"guess\w*|fudge|hack|workaround|not read)\b", re.I)
+# Bevy's constant for an entity not yet known: an API's name, not a guess of ours.
+BEVY_NO_ENTITY = "Entity::PLACEHOLDER"
 GUESS_HINT = "say what the exe does, from the decompile in your packet; nothing is ported from a guess"
 ADDR = re.compile(r"0x00[0-9A-Fa-f]{6}\b")
 NUM = re.compile(r"(?<![\w.])(-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE]-?\d+)?)(_?[fiu](8|16|32|64|size))?(?![\w.])")
@@ -281,7 +284,7 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
         if not added:
             continue
         for n, t in added:
-            word = GUESS.search(t)
+            word = GUESS.search(t.replace(BEVY_NO_ENTITY, ""))
             if word:
                 flags.append((f, n, "GUESS", t.strip() + "   <- \"%s\": %s" % (word.group(0), GUESS_HINT)))
         first = it["lines"][0][2].split("//")[0]
