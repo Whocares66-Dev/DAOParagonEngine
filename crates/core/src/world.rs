@@ -845,11 +845,23 @@ impl Object {
         }
     }
 
+    /// `CCObject::GetUnavailableLevels` (0x00695240): with a model (the holder's slot 0x60, `CCObject::GetAnimation`
+    /// 0x0069A000, answering one, 0x00695250) its unavailable levels as `AnimBase::UnavailableLevels` (0x00A5CB10) answers
+    /// them, level 1 always set; with none, 0 (0x0069525A). An object without a model is a placeable whose appearance has
+    /// none ([`NO_MODEL`]).
+    pub fn get_unavailable_levels(&self) -> u8 {
+        if self.state.contains_key(NO_MODEL) {
+            0
+        } else {
+            self.unavailable_levels | LEVEL_1_UNAVAILABLE
+        }
+    }
+
     /// `CCObject::SaveLodState` (0x006952A0), called by `Conversation::BindLookAt` (0x007F24C9): the unavailable levels as
-    /// `GetUnavailableLevels` (0x00695240 -> 0x00A5CB10) answers them, level 1 set, kept at +0x420. (Its other half, slot 26's
-    /// level at +0x424, is the band's choice again on the next band pass, which Paragon makes each frame.)
+    /// [`Object::get_unavailable_levels`] answers them, kept at +0x420. (Its other half, slot 26's level at +0x424, is the
+    /// band's choice again on the next band pass, which Paragon makes each frame.)
     pub fn save_lod_state(&mut self) {
-        self.saved_unavailable_levels = self.unavailable_levels | LEVEL_1_UNAVAILABLE;
+        self.saved_unavailable_levels = self.get_unavailable_levels();
     }
 
     /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the kept levels set back
@@ -4059,6 +4071,73 @@ mod lod_state_tests {
         fresh.save_lod_state();
         fresh.restore_lod_state();
         assert_eq!(fresh.unavailable_levels, LEVEL_1_UNAVAILABLE);
+    }
+
+    /// `CCObject::GetUnavailableLevels` (0x00695240) answers a model's levels as `AnimBase::UnavailableLevels` (0x00A5CB10,
+    /// `OR EAX, 2`) does: level 1 set, so none stored answers level 1 alone and a forced set answers itself with level 1.
+    #[test]
+    fn get_unavailable_levels_0x00695240_sets_level_1_on_a_models_levels() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let o = w.get_mut(hero).unwrap();
+        assert_eq!(o.get_unavailable_levels(), LEVEL_1_UNAVAILABLE);
+        o.force_model_level(0);
+        assert_eq!(
+            o.get_unavailable_levels(),
+            forced_unavailable_levels(0) | LEVEL_1_UNAVAILABLE
+        );
+        o.force_model_level(-1);
+        assert_eq!(o.get_unavailable_levels(), MODEL_LEVELS);
+    }
+
+    /// The model's other bits are passed through as stored (0x00A5CB10 reads +0x15C whole): each level's bit, with level 1
+    /// set or not before, comes back with level 1 added and nothing else changed.
+    #[test]
+    fn get_unavailable_levels_0x00695240_passes_the_other_levels_through() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let o = w.get_mut(hero).unwrap();
+        for levels in [0b0001, 0b0100, 0b1000, 0b1101, 0b0010, 0b1111] {
+            o.unavailable_levels = levels;
+            assert_eq!(o.get_unavailable_levels(), levels | LEVEL_1_UNAVAILABLE, "{levels:#b}");
+        }
+    }
+
+    /// An object with no model (`GetAnimation` 0x0069A000 answering null, the JZ at 0x00695250) answers 0, whatever its levels
+    /// were set to: a placeable whose appearance has none.
+    #[test]
+    fn get_unavailable_levels_0x00695240_answers_0_without_a_model() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let o = w.get_mut(p).unwrap();
+        o.state.insert(crate::NO_MODEL, 1);
+        assert_eq!(o.get_unavailable_levels(), 0);
+        o.force_model_level(-1);
+        assert_eq!(o.get_unavailable_levels(), 0);
+    }
+
+    /// `SaveLodState` (0x006952A0) keeps what the function answers at +0x420 and `RestoreLodState` (0x006952C0) sets it back:
+    /// a placeable with no model keeps 0, one with a model its levels with level 1.
+    #[test]
+    fn get_unavailable_levels_0x00695240_is_what_save_lod_state_keeps() {
+        let mut w = World::default();
+        let area = w.module();
+        let bare = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let modelled = w.add(ObjectType::Placeable, "q", "q", area, Vec3::ZERO);
+        w.get_mut(bare).unwrap().state.insert(crate::NO_MODEL, 1);
+        for id in [bare, modelled] {
+            let o = w.get_mut(id).unwrap();
+            o.force_model_level(2);
+            o.save_lod_state();
+        }
+        assert_eq!(w.get(bare).unwrap().saved_unavailable_levels, 0);
+        assert_eq!(
+            w.get(modelled).unwrap().saved_unavailable_levels,
+            forced_unavailable_levels(2) | LEVEL_1_UNAVAILABLE
+        );
+        let o = w.get_mut(bare).unwrap();
+        o.restore_lod_state();
+        assert_eq!(o.unavailable_levels, 0);
     }
 }
 
