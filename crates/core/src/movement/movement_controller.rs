@@ -475,7 +475,8 @@ impl<N> MovementController<N> {
     ///
     /// Not carried: the distance to the path's end (+0xE8 to the input's +0x50, 0x00A6357A), which the stop clip is given
     /// straight from the walk; the ground normal (+0xB0 to the input's +0x40, 0x00A6358D), which no reader Paragon has takes;
-    /// and the zero at the input's +0x5C (0x00A63598), which `SetInput` does not read.
+    /// and the zero at the input's +0x5C (0x00A63598): `SetInput` copies the input's +0x00..+0x58 and nothing past it (its
+    /// last load is +0x58 at 0x00A6B232).
     pub fn push_anim_input(&mut self, animated: bool, z: f32, combat: bool) -> Option<super::MoveInput> {
         if !animated {
             return None;
@@ -864,6 +865,8 @@ mod set_state_tests {
 
     /// 0x00A63820: the anim controller is told the new state (`MovementAnimController::SetState` 0x00A69C90, its +0x13C),
     /// so its update acts on no flags in states 0 and 3 and on the computed ones in 1, 2 and 4 (0x00A6BF09..0x00A6BF22).
+    /// The input moves (a speed above 0, which `ComputeMoveFlags` 0x00A6A131 needs for bit 1), so the computed flags are not
+    /// none.
     #[test]
     fn set_state_0x00a63800_tells_the_anim_controller_the_state() {
         use crate::movement::{MoveFlags, MoveInput, anim_move_flags};
@@ -871,6 +874,7 @@ mod set_state_tests {
             move_direction: Vec3::X,
             desired_facing: Vec3::X,
             facing: Vec3::X,
+            speed: 1.0,
             ..Default::default()
         };
         for (from, to, none) in [
