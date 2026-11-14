@@ -32,10 +32,10 @@ use crate::audio::music::MusicCommand;
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use paragon_core::gui_tree::Screen;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::GameMode;
+use paragon_core::gui_tree::Screen;
 use paragon_core::mode_effects::{BASE_CREDITS_ENTRY, credits_file_name};
 
 /// The base game's credits entry title, the talk-table string `LocString(0x63788)` (0x0064D806).

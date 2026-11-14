@@ -76,13 +76,15 @@
 //! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
-use paragon_core::conversation::participants::{Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
+use paragon_core::conversation::participants::{
+    Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects,
+};
 
 use paragon_core::cutscene::player::{Attachment, Started, attach_to_object_node, link_node};
 use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, release_rows, step};

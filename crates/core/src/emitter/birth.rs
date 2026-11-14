@@ -2,7 +2,7 @@
 //! emitter's move, in a spawn volume or on the owner's shapes, and the direction and speed it leaves with.
 
 use super::blueprint::{Emitter, ShapeKind, SpawnVolume};
-use super::sim::{Lcg, Live, NodeFrame, Particle, SIGNED_SCALE, WorldShape};
+use super::sim::{Lcg, Live, NodeFrame, Particle, WorldShape};
 use super::{box_axis_of, box_face_of};
 use crate::math::{Quat, Vec3};
 use crate::particle_orientation::{Axes, Eye};
@@ -81,7 +81,7 @@ fn spawn_volume_cylinder_sample(
     as_direction: impl Fn(Vec3) -> Vec3,
 ) -> (Vec3, Vec3) {
     let axis = v.cylinder_axis;
-    let s = (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
+    let s = (f64::from(random.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
     let h = (f64::from(s) * f64::from(v.cylinder_length) * CYLINDER_HALF) as f32;
     let mut r = v.radius;
     if v.within {
@@ -95,7 +95,6 @@ fn spawn_volume_cylinder_sample(
     let n = turn.rotate(across).normalized();
     (Vec3::from_array(axis) * h + n * r, as_direction(n))
 }
-
 
 /// `GraphicsStructures::SpawnVolumeBox::Sample` (0x0053E790): three draws place the point between the corners (+0x10 min,
 /// +0x20 max; min + (max - min) * u, u = rand / 32767 as a float). Five draws always: the fourth picks a face rand % 6 (each
@@ -195,7 +194,6 @@ fn sample_volume(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
     spawn_volume_mesh_sample(v, random, as_direction)
 }
 
-
 /// `GraphicsStructures::SpawnVolumeMesh::Sample` (0x0053F440), the volume's own points (+0x4, count +0x8) and triangles
 /// (+0x20..+0x24, three u16 each):
 /// - within, with points: two draws pick points i and j, each rand % (count - 1) (the last never picked; one point is a
@@ -264,7 +262,7 @@ fn vertex_normal(v: &SpawnVolume, vertex: usize) -> Vec3 {
 /// A draw in [-1, 1] as the birth makes it (0x0053FB37-0x0053FB52, 0x0053FBEF-0x0053FC0A, 0x0053FC73-0x0053FC83): rand
 /// times the double at 0x00AF7EB8, less the double at 0x00ADE218, rounded to a float. They are the cylinder's doubles.
 fn birth_signed(random: &mut Lcg) -> f32 {
-    (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32
+    (f64::from(random.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32
 }
 
 /// `GraphicsStructures::ObjectNodeEmitter::Birth` (0x0053F980): a particle's place and velocity.
@@ -719,8 +717,17 @@ mod tests {
     /// +length/2; that double holds 2/32767 as a float.
     #[test]
     fn the_cylinders_first_draw_is_its_height_across_the_length() {
-        assert_eq!(SIGNED_SCALE, f64::from((2.0f64 / 32767.0) as f32), "the float, widened");
-        const { assert!(SIGNED_SCALE < 2.0 / 32767.0, "under the double 2/32767") };
+        assert_eq!(
+            crate::random::SIGNED_UNIT_SCALE,
+            f64::from((2.0f64 / 32767.0) as f32),
+            "the float, widened"
+        );
+        const {
+            assert!(
+                crate::random::SIGNED_UNIT_SCALE < 2.0 / 32767.0,
+                "under the double 2/32767"
+            )
+        };
         let v = cylinder([0.0, 0.0, 1.0], false, true, false);
         let (p, _) = sample_volume(&v, &mut Lcg(before(0x0000_1234)));
         assert_eq!(p.z, -2.0, "a draw of 0 is the bottom");
@@ -728,7 +735,7 @@ mod tests {
         assert_eq!(p.z, 2.0, "a draw of 32767 is the top");
         for seed in [3u32, 4096, 0x0BAD_CAFE] {
             let raw = draw_of(Lcg(seed).0.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
-            let s = (f64::from(raw) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
+            let s = (f64::from(raw) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
             let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
             let (p, _) = sample_volume(&v, &mut Lcg(seed));
             assert_eq!(p.z, h);
@@ -832,7 +839,7 @@ mod tests {
         for seed in [11u32, 222, 0x0F0F_F0F0] {
             for within in [false, true] {
                 let mut expected = Lcg(seed);
-                let s = (f64::from(expected.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
+                let s = (f64::from(expected.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
                 let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
                 let r = if within {
                     2.0 * (f64::from(expected.raw()) * crate::random::UNIT_SCALE) as f32
@@ -1312,7 +1319,7 @@ mod tests {
 
     /// The birth's draw: rand * 2/32767 - 1 as a float.
     fn signed_of(random: &mut Lcg) -> f32 {
-        (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32
+        (f64::from(random.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32
     }
 
     /// 0x0053F9C4-0x0053FA58: with a volume, its sample through the node's matrix, the normal turned by its rotation
@@ -1547,7 +1554,7 @@ mod tests {
         assert_eq!(speed_at(0x7FFF_0000), 1.0);
         assert_eq!(
             speed_at(0x1234_0000),
-            (f64::from(0x1234u32) * SIGNED_SCALE - SIGNED_SHIFT) as f32
+            (f64::from(0x1234u32) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32
         );
     }
 
@@ -2045,7 +2052,7 @@ mod tests {
 
     /// The exe's s for a draw: rand * the double at 0x00AF7EB8 less 1, rounded to a float.
     fn s_of(raw: u32) -> f64 {
-        f64::from((f64::from(raw) * SIGNED_SCALE - SIGNED_SHIFT) as f32)
+        f64::from((f64::from(raw) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32)
     }
 
     /// The generator whose next draw is 0 (the state 0): s is exactly -1.
@@ -2234,7 +2241,7 @@ mod tests {
                 expect.raw();
             }
             let raw = expect.raw();
-            let s = f64::from((f64::from(raw) * SIGNED_SCALE - SIGNED_SHIFT) as f32);
+            let s = f64::from((f64::from(raw) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32);
             let angle = (s * f64::from(0.75f32) + f64::from(1.25f32)) as f32;
             assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).angle, angle, "the fifth draw");
         }

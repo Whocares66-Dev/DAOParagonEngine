@@ -277,7 +277,6 @@ pub fn hit(
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -101,7 +101,10 @@ fn highlight_key(
     }
     // `GameModeExplore::Enter` (0x0070E820): `Input::IsDown` (0x0070E9E1) of input 0x2C, `ObjectGlowEnabled`, runs the
     // `EnableObjectGlowMessage` handler (0x0070D6A0) when the key is already held on entering.
-    if left != now && now.is_explore_or_combat() && inputs.is_down(paragon_core::input::tables::NumberedInput::ObjectGlowEnabled) {
+    if left != now
+        && now.is_explore_or_combat()
+        && inputs.is_down(paragon_core::input::tables::NumberedInput::ObjectGlowEnabled)
+    {
         glow.key = true;
     }
     for m in messages.read() {

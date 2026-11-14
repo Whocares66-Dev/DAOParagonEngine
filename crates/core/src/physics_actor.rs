@@ -104,7 +104,8 @@ pub fn get_random_point_and_normal_in_shape(
     match *shape {
         WorldShape::Box { centre, half, axes } => {
             let first = draw();
-            let signed = |r: u32| f64::from((f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32);
+            let signed =
+                |r: u32| f64::from((f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32);
             let s = signed(draw());
             let t = signed(draw());
             // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has two
@@ -502,7 +503,10 @@ mod tests {
         assert_eq!(p, Vec3::new(1.0, spread(2.0, 0, 0.0), spread(3.0, 32767, 0.0)));
         assert_eq!(p.y, -2.0);
         assert!((p.z - 3.0).abs() <= 1e-5);
-        assert_eq!(signed(16384), (16384.0 * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32);
+        assert_eq!(
+            signed(16384),
+            (16384.0 * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
+        );
     }
 
     /// Faces 0 and 1: x at the centre less and plus half.x; y by the second draw, z by the third.

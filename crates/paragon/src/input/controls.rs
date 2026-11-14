@@ -846,8 +846,13 @@ pub fn placeable_in_view(
     id: u32,
 ) -> bool {
     let Some(o) = w.get(id) else { return false };
-    let in_view = |room: i32| rooms.state_of(room).is_none_or(|s| s == paragon_core::room_rules::IN_VIEW);
-    let ids = [paragon_core::room_rules::ROOM_1, paragon_core::room_rules::ROOM_2].map(|k| o.state.get(k).copied().unwrap_or(-1));
+    let in_view = |room: i32| {
+        rooms
+            .state_of(room)
+            .is_none_or(|s| s == paragon_core::room_rules::IN_VIEW)
+    };
+    let ids = [paragon_core::room_rules::ROOM_1, paragon_core::room_rules::ROOM_2]
+        .map(|k| o.state.get(k).copied().unwrap_or(-1));
     if ids.iter().any(|r| *r != -1) {
         ids.iter().filter(|r| **r != -1).any(|r| in_view(*r))
     } else {

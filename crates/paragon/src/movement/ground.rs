@@ -2158,7 +2158,11 @@ mod tests {
     fn update_room_gives_no_room_to_an_object_in_no_area() {
         let (mut w, a, _) = two();
         let g = scene(&[]);
-        assert_eq!(g.room_of(&w, a), Some(paragon_core::room_rules::LAYOUT_CHUNK), "in its area");
+        assert_eq!(
+            g.room_of(&w, a),
+            Some(paragon_core::room_rules::LAYOUT_CHUNK),
+            "in its area"
+        );
         let module = w.module();
         let other = w.add(ObjectType::Creature, "o", "o", module, Vec3::ZERO.core());
         for (area, why) in [

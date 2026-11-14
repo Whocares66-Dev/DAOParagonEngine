@@ -22,13 +22,13 @@
 //! that arrives ends in the stop that places a hard one. A DecayBehaviour 2 corpse (Broodmother, High Dragon) keeps its
 //! stamp until it moves, as the engine's (the death handler does not lift it; the IsDead gate refuses the next).
 
-use paragon_core::movement::walkgrid::CreatureStamp;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::prelude::*;
 use paragon_core::Data;
+use paragon_core::movement::walkgrid::CreatureStamp;
 use std::collections::{HashMap, HashSet};
 
 /// The DecayBehaviour whose corpse keeps its obstacle: the death hook skips `LiftObstacle` for it (`CMP EAX, 2` at 0x006B3647).

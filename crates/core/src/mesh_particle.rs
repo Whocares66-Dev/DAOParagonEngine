@@ -22,8 +22,6 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
     turn * Quat::from_axis_angle(roll_axis, angle)
 }
 
-
-
 /// The double 1.0 at 0x00ADE218 (`FSUB` at 0x005ACC31, 0x005ACCA2) centring a draw on 0.
 pub const MESH_PARTICLE_SIGNED_SHIFT: f64 = 1.0;
 

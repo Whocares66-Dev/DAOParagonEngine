@@ -25,8 +25,8 @@
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use paragon_core::gui_tree::{PinView, Screen};
 use bevy::prelude::*;
+use paragon_core::gui_tree::{PinView, Screen};
 
 use paragon_core::panels::fademap::FadeMapView;
 use paragon_core::panels::fademap::map_for_fading;

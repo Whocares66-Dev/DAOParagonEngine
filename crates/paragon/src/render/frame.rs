@@ -569,11 +569,11 @@ fn tick(real: Res<Time<Real>>, game: Res<Time<Virtual>>, effects: Option<ResMut<
 
 #[cfg(test)]
 mod tests {
-    use paragon_core::frame_effects::parse_size;
-    use paragon_core::frame_effects::lists::PlannedValue;
     use super::*;
     use daolib_sys::read_frame_effects;
+    use paragon_core::frame_effects::lists::PlannedValue;
     use paragon_core::frame_effects::lists::{List, Slot, blend_values_from};
+    use paragon_core::frame_effects::parse_size;
 
     const BLOOM: &str = r#"<Effect id="da_bloom" layer="10" minlod="0">
         <resources>
@@ -2346,7 +2346,12 @@ mod tests {
         let i = Instance::new(named("x", 0, 0, false), Owner::Game);
         let mut out = Vec::new();
         effects.value_of(&i, &Source::Runtime(Runtime::FocalPlane), &mut out);
-        assert_eq!(out, vec![PlannedValue::Literal(paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START)]);
+        assert_eq!(
+            out,
+            vec![PlannedValue::Literal(
+                paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START
+            )]
+        );
     }
 
     /// Start resets only `effect_time` (0x0045EFCD tests kind 2): the size and focal plane stay what they are.

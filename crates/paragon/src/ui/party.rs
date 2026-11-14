@@ -26,10 +26,10 @@
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use paragon_core::gui_tree::Screen;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_core::gui_tree::Screen;
 
 use paragon_core::GameMode;
 use paragon_core::screens::PARTYPICKER_INIT;

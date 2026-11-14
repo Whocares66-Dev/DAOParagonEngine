@@ -91,7 +91,6 @@ pub struct WorldShape {
 /// A presimulation's step (0x00AF8A3C).
 const PRESIMULATE_STEP: f32 = 0.0666;
 
-
 /// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), which every emitter
 /// shares, never seeded (0x0053DF30): the distributions match the game's, not the sequence.
 pub struct Lcg(pub u32);
@@ -805,7 +804,10 @@ mod tests {
         // From 0 the state is 0x269EC3: its draw is 0x26.
         assert_eq!(Lcg(0).signed(), (38.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32);
         // Bit 31 is not drawn: 0x8123_0000 draws 0x0123.
-        assert_eq!(state_before(0x8123_0000).signed(), (291.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32);
+        assert_eq!(
+            state_before(0x8123_0000).signed(),
+            (291.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
+        );
         // The low 16 bits are not drawn.
         assert_eq!(
             state_before(0x4000_FFFF).signed(),

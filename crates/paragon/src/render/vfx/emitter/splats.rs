@@ -3,10 +3,10 @@
 //! `FillSplats` 0x00540090).
 
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
-use paragon_core::emitter::blueprint::Emitter;
 use crate::render::vfx::emitter::EmitterSim;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
+use paragon_core::emitter::blueprint::Emitter;
 use paragon_core::emitter::fill::evaluate_age_map;
 use paragon_core::splat_object_vertex_pool::splat_object_vertex_pool;
 

@@ -22,8 +22,8 @@
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
+use paragon_core::gui_tree::Screen;
 
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {

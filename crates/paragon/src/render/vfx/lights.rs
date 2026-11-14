@@ -15,7 +15,6 @@ use paragon_core::effect_light::LightSim;
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct CutLight(pub(crate) paragon_core::cutscene::step::Light);
 
-
 /// A mesh lit by an effect's light: its own copy of its material while lit, and the shared one it
 /// had, put back when no effect light reaches it.
 #[derive(Component)]

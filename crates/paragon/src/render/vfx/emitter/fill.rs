@@ -3,14 +3,14 @@
 //! sort takes.
 
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
-use paragon_core::emitter::blueprint::Emitter;
 use crate::render::vfx::emitter::EmitterSim;
-use paragon_core::emitter::sim::is_ribbon;
 use crate::vector::{ToCore, ToGlam};
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
+use paragon_core::emitter::blueprint::Emitter;
 use paragon_core::emitter::fill as rules;
+use paragon_core::emitter::sim::is_ribbon;
 
 /// The particle pools' budget, each frame (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570): core's, as a resource.
 #[derive(Resource, Default)]
@@ -112,10 +112,10 @@ fn bounds_of(positions: &[[f32; 3]]) -> Option<Aabb> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::emitter::sim::life_share;
     use paragon_core::emitter::blueprint::AgeKey;
     use paragon_core::emitter::fill::{MOST_QUADS_A_DRAW, POOL_QUADS};
     use paragon_core::emitter::sim::Particle;
+    use paragon_core::emitter::sim::life_share;
 
     use paragon_core::emitter::sim::Live;
 

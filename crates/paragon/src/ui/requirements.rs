@@ -9,10 +9,10 @@ use crate::conversation::dialogue::Talks;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptCache, ScriptWorld};
 use crate::ui::gui::SharedTree;
-use paragon_core::gui_tree::{ItemView, Tree};
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Index;
+use paragon_core::gui_tree::{ItemView, Tree};
 
 /// `IgnoreItemRequirements` (0x00713F00): the item carries the property (0x00755E50).
 pub fn ignore_item_requirements(item: &ItemView) -> bool {

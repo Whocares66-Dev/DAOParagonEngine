@@ -1933,7 +1933,8 @@ fn command_turn_0x0066e9d0_keeps_no_other_datum() {
 }
 
 /// The turn carried out goes to vector 0's engine angle, atan2(-x, y) (`Vector::ToAngle` 0x004EE570): 180 minus the script
-/// facing, wrapped into -180..180.
+/// facing, within ToAngle's own range, whose ends are its value straight back (the float pi times the double at 0x00AF0E50,
+/// a little over 180).
 #[test]
 fn command_turn_0x0066e9d0_turns_to_180_minus_the_script_facing() {
     for (script, engine) in [
@@ -1946,7 +1947,8 @@ fn command_turn_0x0066e9d0_turns_to_180_minus_the_script_facing() {
         let got = crate::carry_out::turn_to(&command_turn(script)).to_angle();
         let off = (got - engine).rem_euclid(360.0);
         assert!(off < 1e-3 || off > 360.0 - 1e-3, "{script}: {got} for {engine}");
-        assert!((-180.0..=180.0).contains(&got), "{script}: {got}");
+        let end = Vec3::new(0.0, -1.0, 0.0).to_angle().abs();
+        assert!(got.abs() <= end, "{script}: {got}");
     }
 }
 

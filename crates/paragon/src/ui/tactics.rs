@@ -354,9 +354,9 @@ mod tests {
         paragon_core::panels::tactics::get(id, t, rest, &|_, _| String::new())
     }
 
-    use paragon_core::gui_tree::Member;
     use paragon_core::OBJECT_INVALID;
     use paragon_core::Tactic;
+    use paragon_core::gui_tree::Member;
 
     fn data() -> TacticsData {
         TacticsData {

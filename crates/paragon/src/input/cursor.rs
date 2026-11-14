@@ -278,7 +278,8 @@ fn choose(
                 } else {
                     match *under {
                         UnderCursor::Object(id) => {
-                            let secondary = inputs.is_down(paragon_core::input::tables::NumberedInput::ShowSecondaryInteraction);
+                            let secondary =
+                                inputs.is_down(paragon_core::input::tables::NumberedInput::ShowSecondaryInteraction);
                             let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
                             let name = object_cursor(w, &install.0, id, secondary, dialog);
                             if name != STANDARD && mouse.pressed(buttons.act) {

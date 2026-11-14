@@ -6,12 +6,12 @@ use crate::creature::update_gate::UpdateGate;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
-use paragon_core::visual_effect::DURATION;
 use crate::render::vfx::playing::{VisualEffect, end, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::prelude::*;
+use paragon_core::visual_effect::DURATION;
 use paragon_core::{GameMode, selection_ring};
 
 /// On the effect that draws a creature's selection ring: the creature it stands under. The creature's

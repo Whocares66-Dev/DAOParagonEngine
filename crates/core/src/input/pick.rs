@@ -4,8 +4,9 @@
 
 /// The groups of a creature's coarse selection actor (0x006A1730: "CoarseSelectionActor", groups 0x20000).
 pub const SELECTION: u32 = 0x2_0000;
-/// The group bit of a shape that is not walkable: `World::Raycast` (0x006497A0) writes the record's byte +0x18 as the
-/// groups' byte +0x23 (bits 24 to 31) inverted and masked to its low bit, `~bit 24` (0x0064992B-0x00649933).
+/// The group bit of a shape that is not walkable: `ReadPHYShape` gives a shape it from its file's Nonwalkable byte (`AND
+/// EAX, 0x1000000` at 0x0058A136), and `World::Raycast` (0x006497A0) writes the record's byte +0x18 as the groups' byte
+/// +0x23 (bits 24 to 31) inverted and masked to its low bit, `~bit 24` (0x0064992B-0x00649933).
 pub const NONWALKABLE: u32 = 0x0100_0000;
 /// The groups the classifier takes for an object: Items, Creatures, Placeables and the selection group (0x00648B70).
 const OBJECT_GROUPS: u32 = 0x1 | 0x2 | 0x4 | SELECTION;

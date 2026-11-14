@@ -14,12 +14,12 @@
 use super::abilities::Casting;
 use super::install_data::InstallData;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND, load_row};
-use paragon_core::performing::{row_loops, row_transition};
 use super::{ScriptObject, ScriptWorld, creature_clock};
-use paragon_core::animation::{StepRows, animation_step_length};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
 use paragon_core::DeathPlay;
+use paragon_core::animation::{StepRows, animation_step_length};
+use paragon_core::performing::{row_loops, row_transition};
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which the
 /// fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
@@ -66,8 +66,8 @@ pub(crate) fn fade_part(
     characters: &mut Assets<crate::render::material::DaoCharacter>,
 ) {
     use crate::render::material_fade::ENDED_MULTIPLIER;
-    use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
     use crate::render::render_path::Vanilla;
+    use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
     let own = match fading {
         Some(fading) => fading.0,
         None => {

@@ -593,7 +593,11 @@ mod game_modes_tests {
         use crate::strafe::direction_to_target;
         assert_eq!(direction_to_target(Vec3::ZERO, Vec3::ZERO), Vec3::X);
         assert_eq!(direction_to_target(Vec3::ZERO, Vec3::new(0.0005, 0.0, 0.0005)), Vec3::X);
-        assert_eq!(direction_to_target(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0)), Vec3::Y, "along +y");
+        assert_eq!(
+            direction_to_target(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0)),
+            Vec3::Y,
+            "along +y"
+        );
         assert_eq!(
             direction_to_target(Vec3::ZERO, Vec3::new(0.0, 0.0001, 3.0)).to_angle(),
             0.0,

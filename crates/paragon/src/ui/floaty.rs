@@ -302,12 +302,7 @@ fn update(
             plot_assist: on("PlotAssist"),
             subtitles: t.options.subtitles(),
         };
-        (
-            t.floaty_ready,
-            t.floaty_stage,
-            options,
-            t.screen_open("floatylayer"),
-        )
+        (t.floaty_ready, t.floaty_stage, options, t.screen_open("floatylayer"))
     };
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;

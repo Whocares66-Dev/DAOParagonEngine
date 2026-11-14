@@ -24,7 +24,6 @@
 use paragon_core::panels::messages::Value;
 use paragon_gui::player::ExternalValue;
 
-
 /// A movie's value as the fields read it.
 fn value(v: &ExternalValue) -> Value {
     match v {

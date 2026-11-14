@@ -7,9 +7,7 @@ use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::EmitterSim;
-use paragon_core::effect_light::LightSim;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
-use paragon_core::visual_effect::DURATION;
 use crate::render::vfx::playing::{VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToGlam;
@@ -22,7 +20,9 @@ use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::effect_light::LightSim;
 use paragon_core::held_pictures;
+use paragon_core::visual_effect::DURATION;
 use std::sync::Arc;
 
 /// A shape an effect's emitters are born on: its node, its place in the node's frame and its numbers.
@@ -983,7 +983,10 @@ pub(crate) fn spawn_effect(
                 colour: light.colour,
                 radius: light.radius,
                 domain: light.affect_domain,
-                tint: asset.tint.filter(|_| light.use_variation_tint).map_or([1.0; 4], Vec4::to_array),
+                tint: asset
+                    .tint
+                    .filter(|_| light.use_variation_tint)
+                    .map_or([1.0; 4], |tint| tint.to_array()),
                 wave: (
                     light.intensity_variation,
                     light.intensity_period,
@@ -1170,11 +1173,11 @@ mod tests {
         let made = spawn_effect(&mut commands, &mut meshes, asset, owner, &[], level_root, None, 1.0);
         assert_eq!(made.lights.len(), 1);
         let sim = &made.lights[0];
-        assert_eq!(sim.colour, Vec4::new(0.9, 0.6, 0.3, 1.0));
+        assert_eq!(sim.colour, [0.9, 0.6, 0.3, 1.0]);
         assert_eq!(sim.radius, 4.5);
         assert_eq!(sim.domain, 1);
         assert_eq!(sim.wave, (0.2, 0.1, 0.05));
-        assert_eq!((sim.intensity, sim.tint), (1.0, Vec4::ONE));
+        assert_eq!((sim.intensity, sim.tint), (1.0, [1.0; 4]));
         assert!(sim.flicker.is_none());
     }
 

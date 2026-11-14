@@ -25,16 +25,19 @@ use crate::conversation::dialogue::Talks;
 use crate::save::savegame::SaveTree;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use paragon_core::gui_tree::{PinView, Screen};
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;
+use paragon_core::gui_tree::{PinView, Screen};
 use paragon_core::panels::fog::{Grid, compose};
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
-use paragon_core::panels::map::{AreaMap, Built, DestinationView, Leg, MINIMAP_PERIOD, MapObject, MapView, NoteView, WorldMapView, camera_orientation, update_shared_map_creatures};
+use paragon_core::panels::map::{
+    AreaMap, Built, DestinationView, Leg, MINIMAP_PERIOD, MapObject, MapView, NoteView, WorldMapView,
+    camera_orientation, update_shared_map_creatures,
+};
 use paragon_core::worldmap_rules::map_image_name;
 
 /// A level's map: its layout's rectangle and texture coordinates, its picture's size.

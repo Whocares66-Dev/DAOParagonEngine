@@ -23,11 +23,11 @@
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, parts, rand};
-use paragon_core::audio::event::Repeat;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;
 use paragon_core::GameMode;
+use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::{
     EventProperties, InWorldOrder, Pannable, PannableOrder, PannableRegion, SoundObjectFields, SoundObjectState,

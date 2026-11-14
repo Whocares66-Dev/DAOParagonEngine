@@ -45,12 +45,12 @@
 //! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
 
 use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices};
-use paragon_core::conversation::bark_seconds;
-use paragon_core::conversation::participants::{Participants, admit, erase};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
+use paragon_core::conversation::bark_seconds;
+use paragon_core::conversation::participants::{Participants, admit, erase};
 use paragon_core::conversation::{self as rules, Request};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -839,7 +839,13 @@ fn voice_began(mut began: MessageReader<crate::audio::VoiceBegan>, mut dialogue:
 fn talk_tables_follow_hero(world: Option<Res<ScriptWorld>>, talks: Res<Talks>) {
     if let Some(world) = world {
         // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
-        talks.set_female(world.0.party_state.talk_female.unwrap_or_else(|| rules::playing::hero_female(&world.0)));
+        talks.set_female(
+            world
+                .0
+                .party_state
+                .talk_female
+                .unwrap_or_else(|| rules::playing::hero_female(&world.0)),
+        );
     }
 }
 
@@ -1867,8 +1873,14 @@ fn voice_line(
     // `ShowLine` (0x0068E250) does the voice, the animation, the revert and event 86 only on its no-cut branch with the
     // speaker's object there (0x0068E728 not taken); a slideshow's line (the conversation forced, +0x20D, 0x0068E485) takes
     // neither branch and has only its picture and text.
-    let speaks = line(&playing.conversation, playing.line)
-        .filter(|l| !playing.slideshow && !l.cutscene && world.0.get(rules::speaker_of(&world.0, playing.owner, &l.speaker)).is_some());
+    let speaks = line(&playing.conversation, playing.line).filter(|l| {
+        !playing.slideshow
+            && !l.cutscene
+            && world
+                .0
+                .get(rules::speaker_of(&world.0, playing.owner, &l.speaker))
+                .is_some()
+    });
     if let Some(l) = speaks {
         let speaker = rules::speaker_of(&world.0, playing.owner, &l.speaker);
         if let Some(row) = l.animation {
@@ -1901,7 +1913,8 @@ fn voice_line(
         .filter(|_| by_cut || speaks.is_some())
         .and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
     playing.state.spoken = voice.is_some();
-    let speaker = line(&playing.conversation, playing.line).map(|l| rules::speaker_of(&world.0, playing.owner, &l.speaker));
+    let speaker =
+        line(&playing.conversation, playing.line).map(|l| rules::speaker_of(&world.0, playing.owner, &l.speaker));
     playing.state.voice_speaker = speaker;
     // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update` 0x00850FB0,
     // `FxActorInstance::Tick` 0x00A0BAF0), the lead of its first key later; a head with no face, or a line with no `.fxe`,
@@ -2600,9 +2613,9 @@ mod tests {
     /// stop clip to the animation controller; the owner's is a `HardStop` (0x00A63AF0), which lets every clip go.
     #[test]
     fn the_controlled_creature_is_set_to_state_zero_and_the_owner_hard_stopped() {
-        use paragon_core::movement::Motion;
         use crate::scripting::performer::{Performer, PlayRowNow};
         use crate::world::level::Walker;
+        use paragon_core::movement::Motion;
         use paragon_core::staging::EntryStep;
         let mut app = App::new();
         app.add_message::<EntryAct>()

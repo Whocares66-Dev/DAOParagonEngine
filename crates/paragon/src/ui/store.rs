@@ -25,8 +25,8 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
+use paragon_core::gui_tree::Screen;
 
 /// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0, sent by `GUIStore::Close` 0x00729820): the
 /// trade states cleared and what was sold or bought added again to merge; the store let go.

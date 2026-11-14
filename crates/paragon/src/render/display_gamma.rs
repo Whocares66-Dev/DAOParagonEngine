@@ -92,8 +92,8 @@ pub fn give_cameras_the_ramp(
 
 #[cfg(test)]
 mod tests {
-    use paragon_core::screenshot::gamma_of_slider;
     use super::*;
+    use paragon_core::screenshot::gamma_of_slider;
 
     /// The ramp on the game's camera after a frame, as 1 / gamma; none where the picture is left as it is.
     fn ramp_after_a_frame(app: &mut App, camera: Entity) -> Option<f32> {

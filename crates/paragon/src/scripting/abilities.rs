@@ -18,7 +18,6 @@
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
 use super::approach::{Cx, Walk, ranged_goal_in, walk};
-use paragon_core::approach::Approach;
 use super::attack::shot_sight;
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
@@ -29,6 +28,7 @@ use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock,
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
+use paragon_core::approach::Approach;
 use paragon_core::carrier::{Blend, CarrierHost};
 use paragon_core::cast::use_ability::{Casting as UseAbility, OwnCast, UseHost, current_of};
 use paragon_core::cast::{PROJECTILE_HEIGHT, cast_command_seconds};

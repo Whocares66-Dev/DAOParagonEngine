@@ -4,8 +4,6 @@
 //! numbered inputs kept ([`Inputs`]).
 
 use super::modes::InputModes;
-use paragon_core::input::tables::{NumberedInput, Trigger};
-use paragon_core::input::word::{InputWord, Modifiers, mouse};
 use super::word::{held, mouse_code, scancode};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -13,6 +11,8 @@ use bevy::prelude::*;
 use paragon_core::input::bindings::{
     Bindings, Devices, Event, Mapper, Pressed, held_cursor_point, modifier_change_events, swapped_mouse_code,
 };
+use paragon_core::input::tables::{NumberedInput, Trigger};
+use paragon_core::input::word::{InputWord, Modifiers, mouse};
 
 /// Each action's two keys (core's [`paragon_core::input::bindings::ActionKeys`]).
 #[derive(Resource, Clone, Debug, Default, Deref, DerefMut)]

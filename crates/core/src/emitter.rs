@@ -940,9 +940,12 @@ mod tests {
     fn the_signed_draw_is_the_bits_times_two_over_32767_less_one_rounded_once() {
         assert_eq!(random_signed_unit_float(0), -1.0);
         assert_eq!(random_signed_unit_float(32767), 1.0);
-        // 16383 * 2 / 32767 - 1 = -1 / 32767, which a float's division before the subtraction misses.
-        assert_eq!(random_signed_unit_float(16383), (-1.0_f64 / 32767.0) as f32);
-        assert_eq!(random_signed_unit_float(16384), (1.0_f64 / 32767.0) as f32);
+        // The bits times the double at 0x00AF7EB8 (2/32767 as a float, widened), less 1, in double and rounded once: near
+        // the middle that is a little off the true -1 / 32767 and 1 / 32767, by the float's rounding of 2/32767.
+        let widened = f64::from((2.0_f64 / 32767.0) as f32);
+        assert_eq!(random_signed_unit_float(16383), (16383.0 * widened - 1.0) as f32);
+        assert_eq!(random_signed_unit_float(16384), (16384.0 * widened - 1.0) as f32);
+        assert_ne!(random_signed_unit_float(16383), (-1.0_f64 / 32767.0) as f32);
     }
 
     #[test]

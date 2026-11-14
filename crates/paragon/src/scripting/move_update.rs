@@ -7,7 +7,6 @@ use super::ScriptWorld;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 
-
 /// A walk's band: its goal (vector 1) and float 2 ([`paragon_core::approach::Band`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Band {

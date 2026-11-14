@@ -2,12 +2,12 @@
 //! phase cross-faded onto its nodes' transforms and its emitters' and lights' live values, and its end.
 
 use crate::render::vfx::asset::EffectAsset;
-use paragon_core::visual_effect::{PhaseClip, blend_value};
-use paragon_core::emitter::tag;
 use crate::render::vfx::emitter::EmitterSim;
-use paragon_core::effect_light::{LightSim, drive_lights};
 use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
+use paragon_core::effect_light::{LightSim, drive_lights};
+use paragon_core::emitter::tag;
+use paragon_core::visual_effect::{PhaseClip, blend_value};
 use std::sync::Arc;
 
 /// The phases in the machine's order, each with its animation's row in the animation tables
@@ -473,9 +473,9 @@ fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
-    use paragon_core::visual_effect::{CAST, IMPACT};
     use super::*;
     use daolib_sys::{Effect, EffectRow};
+    use paragon_core::visual_effect::{CAST, IMPACT};
 
     fn clip(seconds: f32) -> Option<PhaseClip> {
         Some(PhaseClip {

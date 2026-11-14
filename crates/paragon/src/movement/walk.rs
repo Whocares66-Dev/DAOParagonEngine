@@ -9,7 +9,6 @@ use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
     ClipMotions, MvmtLock, SetOffset, SetTransition, stop_clip_travel_left, stop_trigger_guard,
 };
-use paragon_core::movement::walkgrid::WalkGrid;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
@@ -17,9 +16,10 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::transition::{
-    Held, Kind, fast_turn, start_row, start_translation_scale, stop_translation_scale, turn_rate, turn_row, turn_yaw_scale,
-    turns_left,
+    Held, Kind, fast_turn, start_row, start_translation_scale, stop_translation_scale, turn_rate, turn_row,
+    turn_yaw_scale, turns_left,
 };
+use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
     FollowPathInput, Motion, MoveInput, TURN_ANGLE, aim_along_path, compute_move_flags, controller_ms, follow_path,
     is_run_speed, move_rate, ms_seconds, step_length, update_speed,
@@ -667,12 +667,17 @@ fn enter_stop(
         "stop at {:.3?}: {remaining:.3} m left, travel {:.4}, translation x{scale:.3}",
         at.translation, totals.travel
     );
-    commands
-        .entity(entity)
-        .insert(
-            RootMotion::start(gad, at.translation, crate::vector::yaw_radians(walker.orientation), scale, 1.0, 1.0)
-                .of_row(row),
-        );
+    commands.entity(entity).insert(
+        RootMotion::start(
+            gad,
+            at.translation,
+            crate::vector::yaw_radians(walker.orientation),
+            scale,
+            1.0,
+            1.0,
+        )
+        .of_row(row),
+    );
     transitions.play_movement(player, node, crate::scripting::performer::MOVE_BLEND);
     walker.held = Some(Held {
         kind: Kind::Stop,
@@ -1194,8 +1199,8 @@ fn walk(
                 walker.set_state(Motion::Stopping);
                 walker.speed = 0.0;
                 // `TurnTowardMovement` (0x00A63B20) returns where the desired facing is exactly zero.
-                walker.heading =
-                    (walker.desired_facing != paragon_core::math::Vec2::ZERO).then(|| walker.desired_facing.extend(0.0));
+                walker.heading = (walker.desired_facing != paragon_core::math::Vec2::ZERO)
+                    .then(|| walker.desired_facing.extend(0.0));
                 if !starting {
                     began |= enter_stop(
                         &mut commands,
@@ -1254,7 +1259,8 @@ fn walk(
         let aim = walker.move_target.filter(|_| strafe.is_some()).and_then(|target| {
             let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
             let from = at.translation.core();
-            paragon_core::strafe::aim_point(&f, target, from).map(|p| paragon_core::strafe::direction_to_target(from, p))
+            paragon_core::strafe::aim_point(&f, target, from)
+                .map(|p| paragon_core::strafe::direction_to_target(from, p))
         });
         let toward = match walker.motion {
             // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike
@@ -1889,7 +1895,10 @@ mod physics_tests {
             )
         };
         assert_eq!(step(STEP, &mut walker), at, "the creature does not move");
-        let (was, capsule) = walker.capsule.map(|(w, c)| (w.glam(), c.glam())).expect("the capsule apart from the creature");
+        let (was, capsule) = walker
+            .capsule
+            .map(|(w, c)| (w.glam(), c.glam()))
+            .expect("the capsule apart from the creature");
         assert_eq!(was, at);
         assert!((capsule.x - STEP).abs() < 0.01, "the capsule moved: {capsule:?}");
         assert_eq!(step(2.0 * STEP, &mut walker), at);
@@ -1950,7 +1959,10 @@ mod physics_tests {
         );
         assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
         assert_eq!(placed.z, START_Z, "its own z, not the capsule's");
-        let (was, capsule) = walker.capsule.map(|(w, c)| (w.glam(), c.glam())).expect("the capsule snapped apart");
+        let (was, capsule) = walker
+            .capsule
+            .map(|(w, c)| (w.glam(), c.glam()))
+            .expect("the capsule snapped apart");
         assert_eq!(was, placed);
         assert_eq!(
             capsule,
@@ -1993,8 +2005,8 @@ mod order_tests {
 #[cfg(test)]
 mod clear_transition_tests {
     use super::*;
-    use paragon_core::movement::transition::{Held, Kind};
     use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::movement::transition::{Held, Kind};
 
     /// Fixture: the row of the transition clip held.
     const HELD_ROW: i32 = 7;

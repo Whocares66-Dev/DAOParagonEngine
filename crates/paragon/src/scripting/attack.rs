@@ -20,8 +20,8 @@ use paragon_core::swing::carry_out::AttackHost;
 use std::time::Duration;
 
 // The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
-use paragon_core::swing::SwingEvents;
 use paragon_core::swing::CombatAnimTable;
+use paragon_core::swing::SwingEvents;
 
 /// The combat animation table (table 104) as the install has it, read once (`CombatAnimTable::Load` 0x00A3B240 runs once, in
 /// the sub-action handler's constructor).
@@ -468,7 +468,8 @@ impl Body<'_> {
     /// its pause playing where it was already standing; a walker that was moving goes to state 3 and the walk system plays its
     /// stop clip and then hands to the pause.
     pub(super) fn stand(&mut self) {
-        self.walker.stop_movement(!self.walker.driven);
+        let driven = self.walker.driven;
+        self.walker.stop_movement(!driven);
         if self.walker.motion == paragon_core::movement::Motion::Idle {
             let pause = self.performer.pause;
             self.transitions.play(self.player, PAUSE_ROW, pause, BLEND).repeat();

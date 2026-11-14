@@ -38,9 +38,9 @@
 //! closes: the one difference of timing, which no scene's hook reads (each reads the state the change left).
 
 use crate::ui::gui::{Cx, SharedTree};
-use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
 use paragon_core::gui_rules::edges;
+use paragon_core::gui_tree::Screen;
 use paragon_core::scenes::SCENES;
 
 /// What the engine does as a scene comes up or goes.

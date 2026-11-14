@@ -899,8 +899,8 @@ mod tests {
     /// The movement state byte the walk/run parameter ramps by (0x006AD8F0): 1 walking, 2 running, 0 standing.
     #[test]
     fn the_sound_state_is_the_controllers() {
-        use paragon_core::movement::Motion;
         use crate::world::level::Walker;
+        use paragon_core::movement::Motion;
         let mut w = Walker::default();
         assert_eq!(w.sound_state(), 0);
         w.motion = Motion::Moving;

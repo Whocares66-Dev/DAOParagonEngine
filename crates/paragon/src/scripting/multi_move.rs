@@ -9,19 +9,19 @@
 //! with its slot too (`Performer::blocked` between runs).
 
 use super::attack::Body;
-use paragon_core::approach::fighting;
 use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND};
-use paragon_core::performing::{run_flag, runs};
 use super::route::request_path;
-use paragon_core::movement::walkgrid::Answer as PathAnswer;
 use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::creature::clipset::PAUSE_ROW;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::approach::decides_run_or_walk;
+use paragon_core::approach::fighting;
 use paragon_core::in_way::Blocked;
+use paragon_core::movement::walkgrid::Answer as PathAnswer;
 use paragon_core::multi_move::{Mover, MultiMove, PathSlots, deliver_reached};
+use paragon_core::performing::{run_flag, runs};
 use paragon_core::{CommandData, SUCCESSFUL};
 
 /// The move's flag that starts the search from vector 4, the look-ahead's, and not from the creature (`TEST byte ptr

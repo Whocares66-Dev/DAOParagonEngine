@@ -12,7 +12,6 @@ use super::tactical::ground_under;
 use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_forward, flat_right, from_spherical};
 use crate::coords::to_bevy;
 use crate::input::KeyMessage;
-use paragon_core::input::tables::NumberedInput;
 use crate::scripting::install_data::InstallData;
 use crate::vector::{ToCore, ToGlam};
 use bevy::camera_controller::free_camera::FreeCameraState;
@@ -24,6 +23,7 @@ use paragon_core::camera::{
     CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, PAN_SPEED, View, Watched, ZoomInput, read_input_edge_pan,
     read_input_pan, read_input_rate, read_input_tilt, read_input_zoom, tactical_step, wheel_notch,
 };
+use paragon_core::input::tables::NumberedInput;
 
 /// The player's turning, tilting, zooming and panning; F between it and the free camera. The numbered inputs, through
 /// the gate (input.rs): `MoveCameraLeft`/`Right` (26, 27), `ControlCamera<Up|Down|Left|Right>` (19 to 22, the

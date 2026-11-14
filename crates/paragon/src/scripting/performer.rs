@@ -5,9 +5,7 @@
 use crate::vector::{ToCore, ToGlam};
 pub(super) mod effects;
 
-use paragon_core::cast::MISSING_NODE_MS;
 use super::abilities::cast_events;
-use paragon_core::swing::{AttackState, CombatAnimTable, SwingEvents};
 use super::attack::Body;
 use super::install_data::InstallData;
 use super::route::Searching;
@@ -17,6 +15,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::Pose;
 use paragon_core::GameMode;
+use paragon_core::cast::MISSING_NODE_MS;
+use paragon_core::swing::{AttackState, CombatAnimTable, SwingEvents};
 use paragon_core::{
     AnimationStep, CommandData, LOOPING, PLAY_ANIMATION, PlayingAnimation, SUCCESSFUL, USE_ABILITY, World,
 };
@@ -178,8 +178,6 @@ pub(super) struct Blow {
     /// When the attacker's clip ends.
     until: f32,
 }
-
-
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
@@ -1450,7 +1448,6 @@ pub(super) fn animation_requests(
     }
 }
 
-
 /// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
 /// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
 /// run out.
@@ -1516,7 +1513,6 @@ pub struct Stance {
     pub run_speed: f32,
     pub run_clip_speed: f32,
 }
-
 
 impl Performer {
     pub fn new(pause: AnimationNodeIndex, clips: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {

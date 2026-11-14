@@ -126,7 +126,9 @@ pub fn fast_turn(orientation: Vec3, toward: Vec3, dt: f32) -> Vec3 {
         return orientation;
     }
     let step = crate::staging::turn_step(angle, dt);
-    Quat::from_yaw_pitch_roll(step, 0.0, 0.0).rotate(orientation).normalized()
+    Quat::from_yaw_pitch_roll(step, 0.0, 0.0)
+        .rotate(orientation)
+        .normalized()
 }
 
 /// The side a transition turns to (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, 0x00A6A0BD..0x00A6A127): to the

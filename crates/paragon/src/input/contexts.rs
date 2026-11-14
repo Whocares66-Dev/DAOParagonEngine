@@ -15,14 +15,14 @@
 //!   applied at the next frame's start.
 
 use super::modes::InputModes;
-use paragon_core::input::modes::Slot;
-use paragon_core::input::tables::Group;
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::GameMode;
 use paragon_core::input::contexts::ContextCommand;
 use paragon_core::input::contexts::{POST_CUTSCENE_FILTER_SECONDS, apply, mode_group, training_group};
+use paragon_core::input::modes::Slot;
+use paragon_core::input::tables::Group;
 use paragon_core::mode_effects::loading_enter_retargets_camera;
 use std::sync::{Arc, Mutex};
 

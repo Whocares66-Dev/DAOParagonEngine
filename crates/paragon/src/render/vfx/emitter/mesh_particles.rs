@@ -2,14 +2,14 @@
 //! colour the age map's (`InitRoll` 0x005AC9A0; the instance maker 0x005609E0).
 
 use crate::render::material::DaoVfxMesh;
-use paragon_core::emitter::blueprint::Emitter;
 use crate::render::vfx::emitter::EmitterSim;
-use paragon_core::emitter::sim::life_share;
 use crate::render::vfx::playing::PartOf;
 use crate::vector::ToGlam;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
+use paragon_core::emitter::blueprint::Emitter;
 use paragon_core::emitter::fill::evaluate_age_map;
+use paragon_core::emitter::sim::life_share;
 use paragon_core::mesh_particle::get_orientation;
 
 /// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model

@@ -3,9 +3,9 @@
 //! (`paragon`, movement/walk.rs, scripting/approach.rs, creature/root_motion.rs) reads its components, calls these and writes
 //! the answer back; what comes from PhysX or the walk grid (a sweep's hit, a path) comes in as values it fills.
 
+use crate::math::Quat;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::math::Quat;
 pub mod controller;
 pub mod motion;
 pub mod movement_controller;
@@ -2122,7 +2122,11 @@ mod tests {
         // share is half of it.
         let from = Quat::from_yaw_pitch_roll(170.0, 0.0, 0.0);
         let half = lerp_yaw(from, -170.0, 25, 50, 100);
-        assert!((half.yaw() + 180.0).abs() < 1e-3 || (half.yaw() - 180.0).abs() < 1e-3, "{}", half.yaw());
+        assert!(
+            (half.yaw() + 180.0).abs() < 1e-3 || (half.yaw() - 180.0).abs() < 1e-3,
+            "{}",
+            half.yaw()
+        );
         let whole = lerp_yaw(from, -170.0, 50, 50, 100);
         assert!((whole.yaw() + 170.0).abs() < 1e-3, "{}", whole.yaw());
     }

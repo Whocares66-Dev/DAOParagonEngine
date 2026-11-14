@@ -13,8 +13,6 @@
 //! rows here (noted on #358).
 
 use crate::render::frame::{FrameEffects, FramePlan};
-use paragon_core::frame_effects::lists::{PlannedStep, PlannedValue, Surface, Texture};
-use paragon_core::frame_effects::parse_size;
 use crate::render::grade::{AreaGrade, matrix};
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -39,6 +37,8 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
+use paragon_core::frame_effects::lists::{PlannedStep, PlannedValue, Surface, Texture};
+use paragon_core::frame_effects::parse_size;
 use std::collections::HashMap;
 use std::sync::Arc;
 

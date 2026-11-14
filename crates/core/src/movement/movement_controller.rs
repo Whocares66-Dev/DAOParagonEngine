@@ -197,7 +197,8 @@ impl<N> MovementController<N> {
         match self.motion {
             Motion::Idle if !self.is_walking() => 0,
             Motion::Idle | Motion::Moving => 1 + u8::from(self.running),
-            // The controller's state 3 (`SetState` 0x00A63800; 0x006AD8F0's case 3 takes the gait to 0).
+            // The controller's state 3 (`MovementController::RequestStop` 0x00A63AC0 calls `SetState` 0x00A63800 with it,
+            // `PUSH 0x3` at 0x00A63ADD; 0x006AD8F0's case 3 takes the gait to 0).
             Motion::Stopping => 3,
             // 0x006AD8F0's case 4.
             Motion::Turning => 4,

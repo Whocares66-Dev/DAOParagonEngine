@@ -18,7 +18,6 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::hud::GuiTaken;
-use paragon_core::gui_tree::{Invoke, Member, Screen, Slot, Tree, effect_icons};
 use crate::world::level::Install;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -34,9 +33,10 @@ use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Sto
 use paragon_core::GameMode;
 use paragon_core::chargen::{AssignAbility, AssignAttribute, Select, SelectKind, SelectStep};
 use paragon_core::gui_rules::{changes_hero, keeps_world_map_up, levelup_target, unescape};
+use paragon_core::gui_rules::{first_prereq_of, handle_message_show_container_gui_message};
 use paragon_core::gui_screens::world_map_refused;
 use paragon_core::gui_screens::{HIDDEN_NOT_CLOSED, MAIN_INTERFACE};
-use paragon_core::gui_rules::{first_prereq_of, handle_message_show_container_gui_message};
+use paragon_core::gui_tree::{Invoke, Member, Screen, Slot, Tree, effect_icons};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
@@ -3756,7 +3756,8 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
     let Tree {
         appearance, written, ..
     } = t;
-    let left = paragon_core::panels::appearance::command_create_morph_execute(&mut appearance.sliders, written, rg, beard);
+    let left =
+        paragon_core::panels::appearance::command_create_morph_execute(&mut appearance.sliders, written, rg, beard);
     state.head_made = Some((key.0, left));
 }
 
@@ -6220,8 +6221,8 @@ mod tests {
     /// default from: an empty one stays empty there, and so reaches `GUISystem::SetCursor` (0x00523960) as the empty name.
     #[test]
     fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is() {
-        use paragon_core::input::cursor::{STANDARD, set_cursor};
         use paragon_core::input::cursor::interface_default;
+        use paragon_core::input::cursor::{STANDARD, set_cursor};
         let mut tree = Tree::default();
         gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");
         let asked = Some(tree.cursors["quickbar"].clone());
@@ -6607,5 +6608,4 @@ mod tests {
             before
         );
     }
-
 }

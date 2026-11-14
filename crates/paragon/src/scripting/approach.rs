@@ -7,15 +7,15 @@
 //!
 //! The state and its rules are paragon-core's (`paragon_core::approach`); this is the step over the walker and the walk grid.
 
-use paragon_core::approach::{fighting, is_in_combat, quick_stall};
-use paragon_core::approach::clamp_range;
-use paragon_core::performing::runs;
 use super::route::{mover_of, request_path};
-use paragon_core::movement::walkgrid::Answer as PathAnswer;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
+use paragon_core::approach::clamp_range;
 use paragon_core::approach::{TIMEOUT, decides_run_or_walk};
+use paragon_core::approach::{fighting, is_in_combat, quick_stall};
 use paragon_core::movement::search_block;
+use paragon_core::movement::walkgrid::Answer as PathAnswer;
+use paragon_core::performing::runs;
 
 use paragon_core::approach::Approach;
 
@@ -312,17 +312,17 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
     // the facing not checked), else it is cleared. With one the controller's speed is Game_CbtStrFSpeed and not
     // Game_CbtSpeed (GetSpeed 0x00A63120), and it faces its target and strafes. The attack's own approach is such a move.
     if cx.walker.strafe.is_some() {
-        let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0).core());
+        let end = cx
+            .walker
+            .path
+            .last()
+            .copied()
+            .unwrap_or_else(|| goal.extend(0.0).core());
         let data = crate::scripting::install_data::InstallData::new(cx.install, None);
         let mut f = paragon_core::Functions::new(cx.world);
         f.data = Some(&data);
-        cx.walker.move_target = paragon_core::strafe::within_approach_range(
-            &f,
-            cx.object,
-            end,
-            false,
-            cx.walker.move_target.is_some(),
-        );
+        cx.walker.move_target =
+            paragon_core::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
     }
     // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,
     // 0x007A93D5: `IsInCombat` then `CreaturesInTheWayInCombat` 0x007A8FF0 (while `s_reactToBlockersInCombat`), else

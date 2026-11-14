@@ -2,15 +2,15 @@
 //! frames, and its answer.
 
 use super::attack::Body;
-use paragon_core::approach::{TIMEOUT, fighting};
 use super::commands::{begin_talk, use_placeable};
 use super::install_data::InstallData;
 use super::move_update::Band;
-use paragon_core::performing::{run_flag, runs};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::SUCCESSFUL;
+use paragon_core::approach::{TIMEOUT, fighting};
+use paragon_core::performing::{run_flag, runs};
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
 /// appearance, `paragon_core::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is
@@ -30,11 +30,11 @@ pub(crate) fn mover_of(
     }
 }
 
+use paragon_core::approach::search_limit;
 /// What a walker's path search answers on a call ([`request_path`]): 4 still searching, a path as the call leaves it
 /// (done, the 1; or growing, the 2, 3 and 7), the 1 of a search found before, no path (5, 8) or a shut door (6, the
 /// creature's PathBlocker noted).
 use paragon_core::movement::walkgrid::Answer as PathAnswer;
-use paragon_core::approach::search_limit;
 
 /// What a walk is for, done once its search answers ([`step_search`]): the sub-action's own end of the move update's
 /// answer.
@@ -209,6 +209,7 @@ pub(super) fn step_search(
         }
     }
     let here = body.at.translation;
+    let (next, lod) = (body.walker.next, body.walker.model_lod);
     let answer = match grid.as_deref_mut() {
         Some(g) => request_path(
             &mut world.0,
@@ -216,8 +217,8 @@ pub(super) fn step_search(
             g,
             &mut body.walker.search,
             object,
-            body.walker.next,
-            body.walker.model_lod,
+            next,
+            lod,
             here.truncate(),
             search.goal.truncate(),
         ),
@@ -529,14 +530,15 @@ pub(super) fn grow_path(
     }
     let Some(grid) = grid else { return false };
     let here = body.at.translation;
+    let (next, lod) = (body.walker.next, body.walker.model_lod);
     let answer = request_path(
         &mut world.0,
         install,
         grid,
         &mut body.walker.search,
         object,
-        body.walker.next,
-        body.walker.model_lod,
+        next,
+        lod,
         here.truncate(),
         growing.goal.truncate(),
     );
@@ -680,8 +682,8 @@ pub(super) fn request_path(
 mod search_tests {
     use super::PathAnswer;
     use crate::movement::walkgrid::tests::row_of_blocks;
-    use paragon_core::movement::walkgrid::{CreatureStamp, Mover, PathSearch, WalkGrid};
     use paragon_core::math::Vec2;
+    use paragon_core::movement::walkgrid::{CreatureStamp, Mover, PathSearch, WalkGrid};
 
     /// One RequestPath call over `grid` as the host makes it ([`super::request_path`]): the mover's stamp lifted in place
     /// about the search and put back, a walker that has not moved along its path.

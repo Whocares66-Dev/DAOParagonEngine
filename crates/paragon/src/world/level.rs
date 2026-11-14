@@ -11,7 +11,6 @@
 use crate::convert;
 use crate::render::lamp_flicker::{LampFlicker, LampSlot};
 use crate::render::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, vector};
-use paragon_core::material_instance::StaticVariant;
 use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
 use crate::vector::{ToCore, ToGlam};
 use bevy::asset::RenderAssetUsages;
@@ -24,6 +23,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Index, Layout, LevelLayout, LightmapPart, Mao, Materials, Model, Room, Usage};
 use paragon_core::animation::character::{is_stump, takes_morph_skin, tint_slot};
+use paragon_core::material_instance::StaticVariant;
 use paragon_core::material_instance::{TextureRequest, add_texture_request};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
@@ -1742,13 +1742,16 @@ impl Loader<'_> {
         if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
             params.misc.y = reflection;
         }
-        params.variant.x = f32::from(paragon_core::material_instance::character_variant(&object.pixel_shader).unwrap_or(0));
+        params.variant.x =
+            f32::from(paragon_core::material_instance::character_variant(&object.pixel_shader).unwrap_or(0));
         params.variant.w = f32::from(u8::from(paragon_core::material_instance::character_emissive(
             &object.pixel_shader,
         )));
         params.variant.z = if object.writes_decal_alpha() { 1.0 } else { 0.0 };
         params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
-        params.family.x = f32::from(u8::from(paragon_core::material_instance::character_ch2(&object.pixel_shader)));
+        params.family.x = f32::from(u8::from(paragon_core::material_instance::character_ch2(
+            &object.pixel_shader,
+        )));
         params.family.z = f32::from(u8::from(object.pixel_shader == "weapon1.psh"));
         if let Some((direction, colour)) = self.look.sun_char {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
@@ -2061,7 +2064,8 @@ impl Loader<'_> {
                 std::array::from_fn(|i| four(&colours, i * 4))
             },
             model: Vec4::new(
-                paragon_core::material_instance::TerrainModel::of(&object.pixel_shader).map_or(0.0, |m| m as u32 as f32),
+                paragon_core::material_instance::TerrainModel::of(&object.pixel_shader)
+                    .map_or(0.0, |m| m as u32 as f32),
                 0.0,
                 0.0,
                 0.0,
@@ -4297,7 +4301,10 @@ fn spawn_model_tree(
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle.clone()), materials));
         if node.mesh.as_ref().is_some_and(|m| {
-            paragon_core::shadow_partition::casts_into_sun_maps(paragon_core::shadow_partition::CasterSource::Model, m.casts_shadow)
+            paragon_core::shadow_partition::casts_into_sun_maps(
+                paragon_core::shadow_partition::CasterSource::Model,
+                m.casts_shadow,
+            )
         }) {
             entity.insert(crate::render::shadow::CastsShadow);
         }
@@ -4723,8 +4730,8 @@ pub fn redraw_worn(
         (With<DrawnAs>, Without<Player>),
     >,
 ) {
-    use paragon_core::animation::character::{CUT_WORN, cut_keeps};
     use crate::creature::character::{template_look, worn_items};
+    use paragon_core::animation::character::{CUT_WORN, cut_keeps};
     if !world.is_changed() {
         return;
     }

@@ -531,7 +531,7 @@ mod tests {
     fn the_draw_scales_are_floats_widened() {
         assert_eq!(UNIT_SCALE, f64::from((1.0f64 / 32767.0) as f32));
         assert_eq!(SIGNED_UNIT_SCALE, f64::from((2.0f64 / 32767.0) as f32));
-        assert!(UNIT_SCALE < 1.0 / 32767.0 && SIGNED_UNIT_SCALE < 2.0 / 32767.0);
-        assert!(32767.0 * UNIT_SCALE < 1.0);
+        const { assert!(UNIT_SCALE < 1.0 / 32767.0 && SIGNED_UNIT_SCALE < 2.0 / 32767.0) };
+        const { assert!(32767.0 * UNIT_SCALE < 1.0) };
     }
 }

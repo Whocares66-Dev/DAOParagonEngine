@@ -20,7 +20,6 @@
 //! controlled creature and the camera, 0.17 of the way to the camera (sound_settings row 17).
 
 use crate::audio::audio_device::AddDeviceAudio;
-use paragon_core::audio::OcclusionState;
 use crate::audio::reverb::{BusOut, NO_SEND, ReverbBuses, ReverbInstance, ReverbPresets, SendTap};
 use crate::audio::soundbank::EventRef;
 use crate::audio::soundbank::{PcmData, SoundBank, Wave};
@@ -30,6 +29,7 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
 use paragon_core::GameMode;
+use paragon_core::audio::OcclusionState;
 use paragon_core::audio::SoundSettings;
 use paragon_core::audio::voice;
 use paragon_core::audio::{pause_names, scale_after_cutscene, voice_category_gain};

@@ -21,11 +21,11 @@
 
 use crate::audio::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, parts};
-use paragon_core::audio::event::Repeat;
 use crate::scripting::ScriptWorld;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::GameMode;
+use paragon_core::audio::event::Repeat;
 use paragon_core::audio::{PlayTrack, play_track};
 use paragon_core::audio::{
     SetTheme, set_theme, set_track_clears_hand_back as clears_hand_back, set_track_is_repeat as is_repeat,

@@ -37,7 +37,6 @@
 
 use crate::render::material::{DaoCharacter, DaoCharacterParams};
 use crate::scripting::ScriptObject;
-use paragon_core::gui_tree::Tree;
 use crate::world::level::{Install, Paperdoll};
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
@@ -48,6 +47,7 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
+use paragon_core::gui_tree::Tree;
 use paragon_core::portrait::paper_moves;
 use paragon_core::portrait::{GENDER_FEMALE, expression_clip, rendering_moves, static_portrait};
 use paragon_gui::gfx::Image as Picture;

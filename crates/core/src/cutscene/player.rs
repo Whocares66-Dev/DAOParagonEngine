@@ -251,7 +251,10 @@ pub fn animation_weight(
         return None;
     }
     let local = (t - start).min(stop - start - CLIP_END_SLACK).max(0.0);
-    Some(((weight / super::step::WEIGHT_SCALE).clamp(0.0, 1.0), speed * local + start_offset))
+    Some((
+        (weight / super::step::WEIGHT_SCALE).clamp(0.0, 1.0),
+        speed * local + start_offset,
+    ))
 }
 
 /// Whether a frame buffer effect (AFBE) is in force at `t`: from its start to before its stop. The step updates each action

@@ -802,7 +802,8 @@ mod tests {
     /// start value is 1, so a file without it is full screen.
     #[test]
     fn full_screen_is_the_fullscreen_option_and_defaults_on() {
-        let read = |text: &str| Platform::from_options(&paragon_core::panels::options::Options::from_texts(Some(text), None));
+        let read =
+            |text: &str| Platform::from_options(&paragon_core::panels::options::Options::from_texts(Some(text), None));
         assert_eq!(read("[VideoOptions]\nFullScreen=0\n"), platform(false, false));
         assert_eq!(read("[VideoOptions]\nFullScreen=1\n"), platform(true, false));
         assert_eq!(read("[VideoOptions]\nResolutionWidth=800\n"), platform(true, false));

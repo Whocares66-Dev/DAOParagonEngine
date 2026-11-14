@@ -7,12 +7,12 @@
 //! 0x0073C600 is 0), and faces more than 90 degrees (0x00B00618) from the camera's way, it is turned to that way by command
 //! 0x29 (0x006ADE40 → 0x006A22D0).
 
-use paragon_core::input::tables::NumberedInput;
 use crate::vector::{ToCore, ToGlam};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use paragon_core::drive::steering::{PlayerSteering, read_direction, read_input};
 use paragon_core::drive::{camera_latch, turn_to_angle, turning_camera, turns_to_camera};
+use paragon_core::input::tables::NumberedInput;
 
 /// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward).
 fn camera_angle(yaw: f32) -> f32 {
@@ -296,8 +296,8 @@ fn give(walker: &mut crate::world::level::Walker, apply: &paragon_core::drive::A
 /// The controller's state as the drive reads it (the creature's +0xB20): a drive given and not yet stepped (the walk system
 /// takes the controller to its first state next) counts as moving, as `SetMoving` makes it at once.
 fn mover_of(walker: &crate::world::level::Walker) -> paragon_core::drive::Mover {
-    use paragon_core::movement::Motion;
     use paragon_core::drive::Mover;
+    use paragon_core::movement::Motion;
     match walker.motion {
         Motion::Idle if walker.is_walking() => Mover::Moving,
         Motion::Idle => Mover::Idle,

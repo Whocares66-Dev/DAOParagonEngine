@@ -85,7 +85,6 @@ pub fn drive_lights(lights: &mut [LightSim], item: usize, parameter: u32, value:
 mod tests {
     use super::*;
 
-
     fn sim(variation: f32) -> LightSim {
         LightSim {
             item: 0,

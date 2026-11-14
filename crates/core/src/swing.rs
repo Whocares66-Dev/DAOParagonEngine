@@ -586,7 +586,6 @@ pub fn plan_shot(
     }
 }
 
-
 /// A blow landed: ATTACK_IMPACT for its hands ([`crate::attack_impact`]) and what a landed blow does to the weapons'
 /// properties ([`crate::landed_blow`]). The hands' results, for the trace.
 pub fn strike(f: &mut Functions<'_>, attacker: u32, target: u32, blow: &crate::Swing, shot: bool) -> Vec<i32> {

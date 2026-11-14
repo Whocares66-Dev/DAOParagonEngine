@@ -111,7 +111,9 @@ impl Tree {
             // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter 0x006913E0:
             // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)); the movie reads the line
             // (`Conversation.NPCLine`) and its picture (`Conversation.Picture`).
-            "slideshow" => tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| c.slideshow),
+            "slideshow" => {
+                tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| c.slideshow)
+            }
             // The loading screen's scene, over the rest while the area is built.
             "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
             "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
@@ -449,10 +451,7 @@ mod tests {
         let mut t = Tree::default();
         assert_eq!(t.set_value("GUI.X Two Words"), None);
         assert_eq!(t.get("GUI.X").as_deref(), Some("Two Words"));
-        assert_eq!(
-            t.set_value("GUIJournal.LastSelectedQuest q1"),
-            None
-        );
+        assert_eq!(t.set_value("GUIJournal.LastSelectedQuest q1"), None);
         assert_eq!(t.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));
     }
 
@@ -495,10 +494,7 @@ mod tests {
     fn set_value_unicode_0x0051f6e0_sets_as_set_value_does() {
         let (mut a, mut b) = (Tree::default(), Tree::default());
         for args in ["GUI.X Two Words", "GUIJournal.LastSelectedQuest q1"] {
-            assert_eq!(
-                a.set_value_unicode(args),
-                b.set_value(args)
-            );
+            assert_eq!(a.set_value_unicode(args), b.set_value(args));
         }
         assert_eq!(a.get("GUI.X").as_deref(), Some("Two Words"));
         assert_eq!(a.get("GUIJournal.LastSelectedQuest").as_deref(), Some("q1"));

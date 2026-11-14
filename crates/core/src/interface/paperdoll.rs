@@ -553,7 +553,11 @@ mod tests {
     /// (0x007C007B..0x007C00AE).
     #[test]
     fn the_first_twitch_waits_a_drawn_number_of_seconds_past_ten() {
-        assert_eq!(Paperdoll::new(mark(), WAYPOINT, || 43).twitch_in, 3.0 + 10.0, "43 % 40, and ten more");
+        assert_eq!(
+            Paperdoll::new(mark(), WAYPOINT, || 43).twitch_in,
+            3.0 + 10.0,
+            "43 % 40, and ten more"
+        );
         assert_eq!(Paperdoll::new(mark(), WAYPOINT, || 39).twitch_in, 49.0);
     }
 

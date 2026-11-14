@@ -16,7 +16,6 @@
 //! the whole cycle, then steps to the next value at the cycle's end. Hence a torch steps between brightnesses, each held
 //! for a cycle (the data's, mostly 0.075 s give or take 0.025: a strobe, as the original's).
 
-
 /// The generator's seed, `Animation::g_randomWaveSeed` (0x00C39778), 0 at the start.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RandomWaveSeed(pub u32);
