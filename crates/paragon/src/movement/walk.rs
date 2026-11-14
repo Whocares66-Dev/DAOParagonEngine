@@ -1144,7 +1144,7 @@ fn walk(
                         let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
                         paragon_core::strafe::aim_point(&f, target, from).map(|[px, py, pz]| {
                             let [fx, fy, fz] = from;
-                            paragon_core::angle::normalized([px - fx, py - fy, pz - fz])
+                            paragon_core::math::angle::normalized([px - fx, py - fy, pz - fz])
                         })
                     });
                     let follow = follow_path(FollowPathInput {

@@ -552,8 +552,8 @@ pub fn waiting_commands(world: &World, object: u32) -> usize {
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn evade_faces(target: [f32; 3], attacker: [f32; 3], orientation: [f32; 3]) -> bool {
     let ([ax, ay, az], [tx, ty, tz]) = (attacker, target);
-    let to = crate::angle::normalized([ax - tx, ay - ty, az - tz]); // CALL 0x006AAF88
-    !(crate::angle::angle_between(orientation, to) > EVADE_FACING)
+    let to = crate::math::angle::normalized([ax - tx, ay - ty, az - tz]); // CALL 0x006AAF88
+    !(crate::math::angle::angle_between(orientation, to) > EVADE_FACING)
 }
 
 /// Evade v1 (181) or v2 (176) by the parity of rand() (0x006AAFBA to 0x006AAFD2): 176 on an even draw whatever the

@@ -220,7 +220,7 @@ impl Pannable {
     /// Else, once the timer is 0.06 or more or the listener has moved more than 4 since the last placing, the timer restarts
     /// at `rand() % 100` x 0.0003 - 0.005 (`rand` drawn only then), and if that move is over 0.25 the listener's place is
     /// kept, the event goes to the outline's nearest point ([`get_nearest_point_on_outline`]) at the listener's height,
-    /// facing the listener ([`crate::angle::normalized`]), and the timer is set to 0.06. Otherwise the event stays where it
+    /// facing the listener ([`crate::math::angle::normalized`]), and the timer is set to 0.06. Otherwise the event stays where it
     /// was.
     #[allow(clippy::too_many_arguments)]
     pub fn ai_update(
@@ -260,7 +260,7 @@ impl Pannable {
         let [x, y, _] = get_nearest_point_on_outline(region.outline, listener);
         let [_, _, z] = listener;
         let position = [x, y, z];
-        let orientation = crate::angle::normalized(sub(listener, position));
+        let orientation = crate::math::angle::normalized(sub(listener, position));
         self.timer = PANNABLE_WAIT_AFTER_MOVE_S;
         Some(PannableOrder::Panned { position, orientation })
     }

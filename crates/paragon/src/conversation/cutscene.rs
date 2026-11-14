@@ -749,7 +749,7 @@ fn jump_to_place_pose(
         && let Some(look) = file.place(look_at)
     {
         let offset = Vec3::from_array(look.position) - place;
-        let yaw = paragon_core::angle::degrees_to_radians(paragon_core::angle::to_angle(offset.to_array()));
+        let yaw = paragon_core::math::angle::degrees_to_radians(paragon_core::math::angle::to_angle(offset.to_array()));
         turn = Quat::from_rotation_z(yaw);
     }
     (snap(s + q * place), q * turn)

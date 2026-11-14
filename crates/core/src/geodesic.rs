@@ -24,7 +24,7 @@ pub const SAME_VERTEX: f32 = 1e-6;
 type V3 = [f32; 3];
 
 // `Vector3::Normalized` (0x00451A30), which the constructor (0x00A3CDFB on) and `AddUniqueVertex` (0x00A3CA26) call.
-use crate::angle::normalized;
+use crate::math::angle::normalized;
 
 /// The table of unit vectors.
 pub struct GeodesicSphere {
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(s.add_unique_vertex([1.0, 2.0, 3.0]), 13);
         let k = 1.0 / 14.0f32.sqrt();
         assert_eq!(s.vertices()[13], [k * 1.0, k * 2.0, k * 3.0]);
-        assert_eq!(s.vertices()[13], crate::angle::normalized([1.0, 2.0, 3.0]));
+        assert_eq!(s.vertices()[13], crate::math::angle::normalized([1.0, 2.0, 3.0]));
         // A longer point along the same direction is that vertex.
         assert_eq!(s.add_unique_vertex([2.0, 0.0, 0.0]), 12);
         assert_eq!(s.vertices().len(), 14);
@@ -273,9 +273,9 @@ mod tests {
         let v = s.vertices().to_vec();
         let mut out = Vec::new();
         s.subdivide_triangle(1, 4, 6, &mut out);
-        assert_eq!(s.vertices()[12], crate::angle::normalized(half_sum(v[1], v[4])));
-        assert_eq!(s.vertices()[13], crate::angle::normalized(half_sum(v[1], v[6])));
-        assert_eq!(s.vertices()[14], crate::angle::normalized(half_sum(v[6], v[4])));
+        assert_eq!(s.vertices()[12], crate::math::angle::normalized(half_sum(v[1], v[4])));
+        assert_eq!(s.vertices()[13], crate::math::angle::normalized(half_sum(v[1], v[6])));
+        assert_eq!(s.vertices()[14], crate::math::angle::normalized(half_sum(v[6], v[4])));
         let m = s.vertices()[12];
         assert!(((m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt() - 1.0).abs() < 1e-6);
     }
@@ -328,7 +328,7 @@ mod tests {
     fn the_golden_ratio_is_sqrt5_plus_1_halved() {
         let g = exe_golden_ratio();
         let s = GeodesicSphere::new(0);
-        assert_eq!(s.vertices()[0], crate::angle::normalized([0.0, 1.0, g]));
+        assert_eq!(s.vertices()[0], crate::math::angle::normalized([0.0, 1.0, g]));
     }
 
     #[test]
@@ -348,7 +348,7 @@ mod tests {
             [-g, 0.0, 1.0],
             [-g, 0.0, -1.0],
         ]
-        .map(crate::angle::normalized);
+        .map(crate::math::angle::normalized);
         assert_eq!(GeodesicSphere::new(0).vertices(), &expected[..]);
     }
 

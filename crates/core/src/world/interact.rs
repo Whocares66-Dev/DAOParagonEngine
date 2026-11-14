@@ -64,7 +64,7 @@ pub fn point_in_polygon_2d(point: [f32; 2], polygon: &[[f32; 2]]) -> bool {
     let sum: f32 = (0..n)
         .map(|i| {
             let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-            crate::angle::angle_between_radians(
+            crate::math::angle::angle_between_radians(
                 [a[0] - point[0], a[1] - point[1], 0.0],
                 [b[0] - point[0], b[1] - point[1], 0.0],
             )

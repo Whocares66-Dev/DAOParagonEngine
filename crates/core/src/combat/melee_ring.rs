@@ -504,7 +504,7 @@ pub(crate) fn wrap_angle(angle: f32) -> f32 {
 /// they use it (`WrapAngle` 0x007CAD20), so the range is not seen.
 pub fn ring_facing(o: &crate::world::Object) -> f32 {
     // Wrapped as the places wrap it (`WrapAngle` 0x007CAD20).
-    crate::angle::signed_angle_between(o.orientation, [0.0, 1.0, 0.0]).rem_euclid(360.0)
+    crate::math::angle::signed_angle_between(o.orientation, [0.0, 1.0, 0.0]).rem_euclid(360.0)
 }
 
 /// The places each side of the one under a creature of width `space` and ring offset `offset` that
@@ -704,7 +704,7 @@ fn point_fits(centre: [f32; 3], p: [f32; 2], fits: &dyn Fn([f32; 2]) -> Option<f
     let z = fits(p)?;
     let [cx, cy, cz] = centre;
     // `Vector3::Normalized` (0x00451A30) gives (1, 0, 0), level, for a vector within a millimetre.
-    let slope = crate::angle::elevation(crate::angle::normalized([p[0] - cx, p[1] - cy, z - cz]));
+    let slope = crate::math::angle::elevation(crate::math::angle::normalized([p[0] - cx, p[1] - cy, z - cz]));
     (slope.abs() <= SLOPE_DEGREES).then_some([p[0], p[1], z])
 }
 
@@ -737,7 +737,7 @@ pub fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> 
 /// less the centre, so (1, 0) within a millimetre of it, then its signed angle from +Y): where a body's run starts.
 fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
     // The point is at the ring's height: the vector is level.
-    let [x, y, _] = crate::angle::normalized([at[0] - centre[0], at[1] - centre[1], 0.0]);
+    let [x, y, _] = crate::math::angle::normalized([at[0] - centre[0], at[1] - centre[1], 0.0]);
     (bearing(x, y) / STEP) as i32
 }
 
@@ -764,7 +764,7 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
     };
     // `PlacesCoveredBy` tests the point it is given (0x007CC74A), the one `MarkPerceivedBody` has put on the radius or left
     // where it stands (0x007CC9F5), against the ring's stored radius plus the body's width (0x004EB340).
-    if !crate::angle::within_radius_2d(point, width, centre, radius) {
+    if !crate::math::angle::within_radius_2d(point, width, centre, radius) {
         return Vec::new();
     }
     // `PlaceOfPoint` (0x007CAF60) of the point the walk is given (on the radius, or left within a millimetre of the centre).
@@ -772,7 +772,7 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
     let n = PLACES as i32;
     // `PlaceFacesAway` (0x007CB700): the place's middle against `Vector3::Normalized` of the point less the centre, (1, 0)
     // within a millimetre of it; turned away when the dot product is below 0.
-    let toward = crate::angle::normalized([point[0] - centre[0], point[1] - centre[1], 0.0]);
+    let toward = crate::math::angle::normalized([point[0] - centre[0], point[1] - centre[1], 0.0]);
     let turned_away = |p: i32| {
         let p = p.rem_euclid(n);
         let low = p as f32 * STEP;

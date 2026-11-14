@@ -243,7 +243,7 @@ fn clones(
                 let q = marks[i].turn;
                 (
                     marks[i].at,
-                    Vec3::from_array(paragon_core::angle::y_axis([q.x, q.y, q.z, q.w])),
+                    Vec3::from_array(paragon_core::math::angle::y_axis([q.x, q.y, q.z, q.w])),
                 )
             }
             None => (Vec3::ZERO, Vec3::ZERO),

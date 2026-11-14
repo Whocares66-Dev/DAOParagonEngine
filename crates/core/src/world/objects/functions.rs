@@ -618,7 +618,7 @@ impl Functions<'_> {
                 // SetOrientation 0x00655340 stores normalize(v) (0x00451A30) through `CCObject::SetOrientation` (0x006553EC),
                 // for any object, active or not, at once: a vector of squared length 1e-6 or less is (1, 0, 0), east; a z is
                 // kept, so a tilted or vertical one stays so.
-                let v = crate::angle::normalized(m.pop_vector()?);
+                let v = crate::math::angle::normalized(m.pop_vector()?);
                 // An id that is no object does nothing (0x006553A0).
                 if let Some(x) = self.world.get_mut(o) {
                     x.orientation = v;
@@ -640,11 +640,11 @@ impl Functions<'_> {
                 let b = m.pop_object()?;
                 let angle = match (self.world.get(a), self.world.get(b)) {
                     (Some(a), Some(b)) => {
-                        let d = crate::angle::normalized(std::array::from_fn(|i| a.position[i] - b.position[i]));
+                        let d = crate::math::angle::normalized(std::array::from_fn(|i| a.position[i] - b.position[i]));
                         // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80), A's
                         // +0x130 as it is: a tilted or short vector, or (0, 0, 0), gives another angle than its yaw. Then + 180.0,
                         // the double at 0x00AF7ED8 (0x00655910).
-                        crate::angle::signed_angle_between(a.orientation, d) + 180.0
+                        crate::math::angle::signed_angle_between(a.orientation, d) + 180.0
                     }
                     _ => 0.0,
                 };
@@ -656,7 +656,7 @@ impl Functions<'_> {
                 // SetFacingPosition 0x006556B0: the 3D direction normalized (0x00451A30), so a point within 1e-3 m of the
                 // object is east; then the facing apply.
                 if let Some(at) = self.world.get(o).map(|o| o.position) {
-                    let d = crate::angle::normalized(std::array::from_fn(|i| p[i] - at[i]));
+                    let d = crate::math::angle::normalized(std::array::from_fn(|i| p[i] - at[i]));
                     apply_facing(self.world, self.data, o, d); // SETFACINGPOSITION's call, 0x00655778
                 }
                 self.world.place(o);
@@ -670,7 +670,7 @@ impl Functions<'_> {
                 // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away.
                 let at = self.world.get(target).map(|t| t.position);
                 if let (Some(at), Some(from)) = (at, self.world.get(o).map(|o| o.position)) {
-                    let mut d = crate::angle::normalized(std::array::from_fn(|i| at[i] - from[i]));
+                    let mut d = crate::math::angle::normalized(std::array::from_fn(|i| at[i] - from[i]));
                     if !toward {
                         d = d.map(|c| -c);
                     }
@@ -1812,10 +1812,10 @@ mod orientation_tests {
     fn the_loaders_take_the_quaternions_y_axis() {
         let half = 45f32.to_radians();
         // 90 degrees about +z: +Y turned to -X, the engine angle 90.
-        let yaw = crate::angle::y_axis([0.0, 0.0, half.sin(), half.cos()]);
+        let yaw = crate::math::angle::y_axis([0.0, 0.0, half.sin(), half.cos()]);
         assert!(near(yaw, [-1.0, 0.0, 0.0]));
         // 90 degrees about +x: +Y turned to +Z.
-        let pitch = crate::angle::y_axis([half.sin(), 0.0, 0.0, half.cos()]);
+        let pitch = crate::math::angle::y_axis([half.sin(), 0.0, 0.0, half.cos()]);
         assert!(near(pitch, [0.0, 0.0, 1.0]));
     }
 
@@ -1837,7 +1837,7 @@ mod orientation_tests {
     /// A placement saved and read again, as a save writes field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to
     /// 0x00697FAD) and a load reads it (`LoadPlacementFromStruct` 0x00697B50: `GetYAxis` 0x004CBD30 into +0x130).
     fn saved_and_read(o: &crate::Object) -> [f32; 3] {
-        crate::angle::y_axis(o.saved_rotation())
+        crate::math::angle::y_axis(o.saved_rotation())
     }
 
     /// An object with no model (a waypoint, a trigger) is saved as `FromYawPitchRoll(ToAngle(v), Elevation(v), 0)`

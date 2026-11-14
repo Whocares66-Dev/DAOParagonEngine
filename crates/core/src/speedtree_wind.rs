@@ -20,7 +20,7 @@
 //! through the instance's vtable (0x00B593C0 is `CSpeedTreeWind::Advance`, 0x00B593E0 `GetLeafAngleMatrix`): nothing in the exe's
 //! own code calls them directly.
 
-use crate::angle::normalized;
+use crate::math::angle::normalized;
 
 /// The area's wind as `LoadWinds` is given it (core's `wind::WindOf`, `dl_wind_read`): strength, direction, the gusts'
 /// strengths, the frequency a second, the gusts' durations.

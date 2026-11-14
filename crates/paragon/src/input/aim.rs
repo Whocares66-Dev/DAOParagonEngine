@@ -793,9 +793,9 @@ fn update_aim(
     }
 }
 
-/// 0x004EB340 (`paragon_core::angle::within_radius_2d`): two discs on the ground meet.
+/// 0x004EB340 (`paragon_core::math::angle::within_radius_2d`): two discs on the ground meet.
 fn discs_meet(a: Vec2, ra: f32, b: Vec2, rb: f32) -> bool {
-    paragon_core::angle::within_radius_2d(a.to_array(), ra, b.to_array(), rb)
+    paragon_core::math::angle::within_radius_2d(a.to_array(), ra, b.to_array(), rb)
 }
 
 /// The cursor's name while aiming (0x0070F600, 0x0070F7F0-0x007100E6), the pointer not over the interface: the shape's

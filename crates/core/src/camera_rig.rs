@@ -17,8 +17,8 @@
 //! camera's field of view (`UpdateFieldOfView` 0x0076F120) and the free camera passes 0 seconds, so the camera is set at once;
 //! the timed ones are the paperdoll's (`GUIPaperdoll` 0x007B2430, 0x007B38A0, 0x007B4BB0).
 
-use crate::angle::{elevation, normalized, to_angle};
 use crate::animation::quat::Quat;
+use crate::math::angle::{elevation, normalized, to_angle};
 
 /// The sine ease's table size less one: the table has 1001 entries (0x00AF16A8).
 const TABLE_STEPS: usize = 1000;

@@ -2,7 +2,7 @@
 //! the exe measures a look in (yaw about z, then pitch about x, 0x004EE200). The app crate converts to and from Bevy's `Quat`
 //! (`Quat::from_xyzw`, `to_array`), and a test there checks these against glam's.
 
-use crate::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
+use crate::math::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quat {
@@ -119,14 +119,14 @@ impl Quat {
     /// `Quaternion::Yaw` (0x004EE310), degrees: atan2(-2(xy - wz), 1 - 2(x² + z²)) (the double -2.0 at 0x00AF2660), the
     /// bearing of the turned +Y, as `Vector3::ToAngle` of `GetYAxis`.
     pub fn yaw(self) -> f32 {
-        crate::angle::to_angle(crate::angle::y_axis(self.to_array()))
+        crate::math::angle::to_angle(crate::math::angle::y_axis(self.to_array()))
     }
 
     /// `Quaternion::Pitch` (0x004EE370), degrees: the elevation of the turned +Y (`GetYAxis` 0x004CBD30, then atan2(z,
     /// sqrt(x² + y²)) times the double at 0x00AF0E50, computed inline at 0x004EE3B7-0x004EE411 with the very roundings
     /// of `Vector3::Elevation` 0x004EE5A0, so it is that function's).
     pub fn pitch(self) -> f32 {
-        crate::angle::elevation(crate::angle::y_axis(self.to_array()))
+        crate::math::angle::elevation(crate::math::angle::y_axis(self.to_array()))
     }
 
     /// `Quaternion::Roll` (0x004EE420), degrees: the yaw taken off (`FromAxisAngle` 0x004CBC40 about +z by -yaw, multiplied
@@ -470,7 +470,7 @@ mod tests {
     /// rounded to a float, times the double at 0x00AF0E50 and rounded again.
     #[test]
     fn the_roll_takes_off_the_yaw_then_the_pitch_of_what_is_left_then_reads_x() {
-        let radians = |degrees: f32| (f64::from(degrees) * crate::angle::RADIANS_PER_DEGREE) as f32;
+        let radians = |degrees: f32| (f64::from(degrees) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
         let q = Quat::from_xyzw(0.3, -0.2, 0.5, 0.78).normalize();
         let unyawed = Quat::from_axis_angle([0.0, 0.0, 1.0], radians(-q.yaw())) * q;
         let level = Quat::from_axis_angle([1.0, 0.0, 0.0], radians(-unyawed.pitch())) * unyawed;

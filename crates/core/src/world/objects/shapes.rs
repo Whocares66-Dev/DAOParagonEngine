@@ -35,10 +35,10 @@ fn ability_radius(data: Option<&dyn crate::world::game::Data>, ability: i32) -> 
 }
 
 /// An engine angle's direction on the ground, `Vector3::FromAngle` (0x004EAE30): the angle negated (`FCHS`) times the double
-/// [`crate::angle::RADIANS_PER_DEGREE`], rounded to a float (0x004EAE4F); its sine and cosine (`FSINCOS`) each rounded to a
+/// [`crate::math::angle::RADIANS_PER_DEGREE`], rounded to a float (0x004EAE4F); its sine and cosine (`FSINCOS`) each rounded to a
 /// float, as (sin, cos, 0): (-sin a, cos a, 0).
 pub(crate) fn direction(facing: f32) -> [f32; 3] {
-    let radians = f64::from((-f64::from(facing) * crate::angle::RADIANS_PER_DEGREE) as f32);
+    let radians = f64::from((-f64::from(facing) * crate::math::angle::RADIANS_PER_DEGREE) as f32);
     [radians.sin() as f32, radians.cos() as f32, 0.0]
 }
 
@@ -105,15 +105,15 @@ pub(super) fn in_shape(at: [f32; 3], space: f32, shape: i32, l: &Location, a: f3
     }
 }
 
-/// 0x004EB340 ([`crate::angle::within_radius_2d`]) of the object's circle and the shape's, on the ground.
+/// 0x004EB340 ([`crate::math::angle::within_radius_2d`]) of the object's circle and the shape's, on the ground.
 fn within(at: [f32; 3], space: f32, centre: [f32; 3], reach: f32) -> bool {
-    crate::angle::within_radius_2d([at[0], at[1]], space, [centre[0], centre[1]], reach)
+    crate::math::angle::within_radius_2d([at[0], at[1]], space, [centre[0], centre[1]], reach)
 }
 
 /// `Geometry::InCone2D` (0x004EB3B0): whether a circle of `space` about `q` is in the cone from `apex` along `orientation`,
 /// `angle` its whole width in degrees and `length` its reach. Refused for a width below 0, above [`CONE_WIDEST`] or NaN
-/// (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex ([`crate::angle::within_radius_2d`],
-/// 0x004EB3F9). The bearing is [`crate::angle::to_angle`] of `orientation` as given (0x004EB40A), the half width the
+/// (0x004EB3C9, 0x004EB3DD), and unless the circle is within `length` of the apex ([`crate::math::angle::within_radius_2d`],
+/// 0x004EB3F9). The bearing is [`crate::math::angle::to_angle`] of `orientation` as given (0x004EB40A), the half width the
 /// width times [`CONE_HALF`] rounded to a float; the edges run `length` from the apex ([`direction`], each product with
 /// `length` rounded to a float, added to the apex in single precision: `ADDPS`), the left at the half plus the bearing,
 /// the right at the bearing less the half, each angle rounded to a float. In when the centre lies strictly on the inner
@@ -125,7 +125,7 @@ pub fn in_cone_2d(q: [f32; 3], space: f32, apex: [f32; 3], orientation: [f32; 3]
         return false;
     }
     let p = apex;
-    let heading = crate::angle::to_angle(orientation);
+    let heading = crate::math::angle::to_angle(orientation);
     let half = (f64::from(angle) * CONE_HALF) as f32;
     let edge = |a: f32| {
         let ([px, py, pz], [dx, dy, dz]) = (p, direction(a));

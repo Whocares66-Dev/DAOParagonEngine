@@ -603,7 +603,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         // it stood after carrying out the jump. (The host shows the jump, not the turn.)
         f.world.clear_all_commands(follower);
         if let Some(o) = f.world.get_mut(follower) {
-            o.orientation = crate::angle::normalized(leader_orientation);
+            o.orientation = crate::math::angle::normalized(leader_orientation);
         }
         // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
         // jump's second vector.
@@ -724,7 +724,7 @@ pub fn group_move(f: &mut Functions<'_>, point: [f32; 3], run: bool, ground: Opt
     if orientation.iter().zip(way).map(|(o, w)| o * w).sum::<f32>() < 0.0 {
         flip_sides(f.world);
     }
-    let way = forward(crate::angle::to_angle(way));
+    let way = forward(crate::math::angle::to_angle(way));
     let at = |position| Location {
         area,
         position,

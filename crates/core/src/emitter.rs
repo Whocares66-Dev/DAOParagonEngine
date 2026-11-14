@@ -168,7 +168,7 @@ pub fn register_physics(is_physics_emitter: bool, bounciness: f32, friction: f32
 /// Each update draws `unit` (0 to 1); only with the delay times the step (a float) at or above it (a NaN is neither,
 /// and leaves the velocity: the `FCOMPP`'s C0 at 0x0057C397-0x0057C39E) is the velocity turned
 /// about the particle's `first` axis by `signed * spread[0]`, then about its `second` by `signed * spread[1]`
-/// ([`rotate_about_axis`](crate::angle::rotate_about_axis), the axes as they are), each turn and its draw made only for
+/// ([`rotate_about_axis`](crate::math::angle::rotate_about_axis), the axes as they are), each turn and its draw made only for
 /// a spread other than 0 (NaN included, 0x0057C3E5-0x0057C3ED, 0x0057C45B-0x0057C463). Each angle is the draw times the
 /// spread, rounded to a float (0x0057C42C-0x0057C437).
 pub fn apply_movement_spread(
@@ -191,7 +191,7 @@ pub fn apply_movement_spread(
     for (axis, spread) in [(first, spread[0]), (second, spread[1])] {
         if spread != 0.0 {
             let angle = (f64::from(draws.signed_unit()) * f64::from(spread)) as f32;
-            v = crate::angle::rotate_about_axis(v, axis, angle);
+            v = crate::math::angle::rotate_about_axis(v, axis, angle);
         }
     }
     v
@@ -1122,7 +1122,7 @@ mod tests {
         let angle = (0.5_f64 * f64::from(0.3_f32)) as f32;
         assert_eq!(
             v,
-            crate::angle::rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle)
+            crate::math::angle::rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle)
         );
     }
 

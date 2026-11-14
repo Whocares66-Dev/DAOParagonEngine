@@ -57,7 +57,7 @@ pub enum Mover {
 
 /// An angle wrapped into -180 to 180 degrees (`Angle::Wrap` 0x004EDD70, core's `wrap_degrees`: -180 stays -180).
 pub fn wrap(angle: f32) -> f32 {
-    crate::angle::wrap_degrees(angle, -180.0, 180.0)
+    crate::math::angle::wrap_degrees(angle, -crate::math::angle::HALF_TURN, crate::math::angle::HALF_TURN)
 }
 
 /// The unit direction of an engine angle (`Vector3::FromAngle`): (-sin, cos).

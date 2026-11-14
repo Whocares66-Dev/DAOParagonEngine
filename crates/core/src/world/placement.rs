@@ -479,7 +479,7 @@ impl Functions<'_> {
             return None;
         }
         let [x, y] = self.world.move_direction.get(&object).copied().unwrap_or([0.0; 2]);
-        let [x, y, _] = crate::angle::normalized([x, y, 0.0]);
+        let [x, y, _] = crate::math::angle::normalized([x, y, 0.0]);
         Some([-x, -y])
     }
 

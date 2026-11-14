@@ -272,7 +272,7 @@ const STRINGS: u8 = 0x42;
 const DEGREE: u64 = 0x3F91_DF45_C000_0000;
 const RADIAN: u64 = 0x404C_A5DD_A000_0000;
 
-use crate::angle::normalized as normalize;
+use crate::math::angle::normalized as normalize;
 
 impl Functions<'_> {
     pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {

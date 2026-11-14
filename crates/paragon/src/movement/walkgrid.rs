@@ -578,7 +578,7 @@ impl WalkGrid {
     ) -> Option<Vec2> {
         // The direction is flattened and made a unit by `Vector3::Normalized` (0x00451A30, called from 0x0073E7F0): one of
         // squared length 1e-6 or less is (1, 0, 0), so a zero direction still probes and scans along +x.
-        let [x, y, _] = paragon_core::angle::normalized([dir.x, dir.y, 0.0]);
+        let [x, y, _] = paragon_core::math::angle::normalized([dir.x, dir.y, 0.0]);
         let dir = Vec2::new(x, y);
         let step = self.cell * HALF;
         let first = at + dir * step;

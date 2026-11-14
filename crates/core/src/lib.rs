@@ -13,10 +13,10 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
-pub mod angle;
+pub mod math;
 #[cfg(test)]
 pub(crate) mod test_support;
-pub use angle::wrap_degrees;
+pub use math::angle::wrap_degrees;
 pub mod ai_slice;
 pub mod approach;
 pub mod carry_out;

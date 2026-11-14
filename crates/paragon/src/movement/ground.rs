@@ -797,7 +797,7 @@ impl Ground {
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
         const LIFT: f32 = 0.5;
         let side = {
-            let [x, y, _] = paragon_core::angle::normalized([to.x - from.x, to.y - from.y, 0.0]);
+            let [x, y, _] = paragon_core::math::angle::normalized([to.x - from.x, to.y - from.y, 0.0]);
             // Divided by the 2.0 at 0x00AE1998 (0x004D47E0).
             Vec2::new(x, y).perp() * radius / 2.0
         };

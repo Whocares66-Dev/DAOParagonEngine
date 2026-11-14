@@ -1147,7 +1147,7 @@ impl Camera {
         let band = !close && self.scene() > 0.0;
         // `CameraRig::GetOrbitDirection` (0x006C31F0): `Vector3::Normalized` of the orbit's centre less its place, the unit x
         // at a squared length of 1e-6 or under.
-        let dir = crate::angle::normalized(sub(pivot, raw));
+        let dir = crate::math::angle::normalized(sub(pivot, raw));
         // The scene's mode 3 (`UpdateCollisionMode` 0x0076F0B0: the zoom all the way out in a level that is not of rooms)
         // only asks whether the camera's place is in the level (`UpdateTacticalCollision` 0x006C3180), and flags the
         // controller for the wheel (`FlagControllerBlocked` 0x006C2930); a level of rooms (mode 0) asks nothing.
@@ -1198,7 +1198,7 @@ impl Camera {
         let want = length(sub(touch, raw)).min((length(sub(pivot, raw)) - PULL_RADIUS).max(0.0));
         if let Some(was) = self.placed {
             let moved = sub(add(raw, scale(dir, want)), was);
-            if dot(moved, moved) > PULL_EPSILON && dot(crate::angle::normalized(moved), dir) < PULL_BACK_DOT {
+            if dot(moved, moved) > PULL_EPSILON && dot(crate::math::angle::normalized(moved), dir) < PULL_BACK_DOT {
                 return;
             }
         }
@@ -1375,7 +1375,7 @@ impl View {
             let (forward, right) = (flat_forward(self.yaw), flat_right(self.yaw));
             let quarter = margins(SELECTED_MARGIN);
             let along =
-                |axis: [f32; 2]| length(crate::angle::project_onto(extend(moved, 0.0), extend(axis, 0.0))) > 0.0;
+                |axis: [f32; 2]| length(crate::math::angle::project_onto(extend(moved, 0.0), extend(axis, 0.0))) > 0.0;
             let margin = [
                 if along(right) { quarter[0] } else { 0.0 },
                 if along(forward) { quarter[1] } else { 0.0 },
@@ -1465,7 +1465,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         }
         if game.pull_party > 0.0 {
             // The way is normalised in 3D (`Vector3::Normalized`, the CALL at 0x0076FFB0): (1, 0, 0) for one too short.
-            let way = crate::angle::normalized(sub(nearest.0, focus));
+            let way = crate::math::angle::normalized(sub(nearest.0, focus));
             game.pan[0] += way[0] * game.pull_party * dt;
             game.pan[1] += way[1] * game.pull_party * dt;
         }

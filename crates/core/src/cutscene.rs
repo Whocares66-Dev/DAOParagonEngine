@@ -505,9 +505,9 @@ pub const REALIGN_LIMIT_DEGREES: f32 = 10.0;
 pub const REALIGN_HALF: f64 = 0.5;
 
 /// The cosine `RealignOrientation` compares the offsets' dot with (0x007D095B to 0x007D0974): the limit times the degrees' double
-/// at 0x00AF14C0 (0x007D0961, [`crate::angle::RADIANS_PER_DEGREE`]) times 0.5, `_CIcos` of it.
+/// at 0x00AF14C0 (0x007D0961, [`crate::math::angle::RADIANS_PER_DEGREE`]) times 0.5, `_CIcos` of it.
 pub fn realign_cos_limit() -> f32 {
-    let angle = (f64::from(REALIGN_LIMIT_DEGREES) * crate::angle::RADIANS_PER_DEGREE * REALIGN_HALF) as f32;
+    let angle = (f64::from(REALIGN_LIMIT_DEGREES) * crate::math::angle::RADIANS_PER_DEGREE * REALIGN_HALF) as f32;
     f64::from(angle).cos() as f32
 }
 
@@ -1891,10 +1891,10 @@ pub fn skips_when_seeking(kind: u8) -> bool {
 pub fn camera_target_turn(own_local: Vec3, target_local: Vec3, turn_local: Quat) -> Quat {
     let [ox, oy, oz] = own_local;
     let [tx, ty, tz] = target_local;
-    let way = crate::angle::normalized([tx - ox, ty - oy, tz - oz]);
+    let way = crate::math::angle::normalized([tx - ox, ty - oy, tz - oz]);
     Quat::from_yaw_pitch_roll(
-        crate::angle::to_angle(way),
-        crate::angle::elevation(way),
+        crate::math::angle::to_angle(way),
+        crate::math::angle::elevation(way),
         turn_local.roll(),
     )
 }
@@ -1953,8 +1953,8 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
     let lift = d * (p.height_a / LOOK_AT_HEIGHT) - d + p.ground_delta_a;
     let [bx, by, bz] = p.place_b;
     let v = [bx - px, by - py, bz - pz];
-    let forward = crate::angle::y_axis(orientation.to_array());
-    let [hx, hy, _] = crate::angle::project_onto(v, forward);
+    let forward = crate::math::angle::y_axis(orientation.to_array());
+    let [hx, hy, _] = crate::math::angle::project_onto(v, forward);
     let horizontal = hx.hypot(hy);
     let vertical = p.height_b - LOOK_AT_HEIGHT + p.ground_delta_b - lift;
     let angle = (vertical / horizontal).atan();

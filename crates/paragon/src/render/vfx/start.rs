@@ -546,7 +546,14 @@ pub(crate) fn start_effects(
                     e.vectors
                         .first()
                         // The location's facing, as GETFACINGFROMLOCATION reads it from its orientation vector (CALL 0x0065B697).
-                        .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| paragon_core::angle::to_angle(v)))) // CALL 0x0065B697
+                        .map(|&at| {
+                            (
+                                at,
+                                e.vectors
+                                    .get(1)
+                                    .map_or(0.0, |&v| paragon_core::math::angle::to_angle(v)),
+                            )
+                        }) // CALL 0x0065B697
                 });
             starts.push((object, Some(id), row, place));
         };
@@ -592,10 +599,14 @@ pub(crate) fn start_effects(
             if refused {
                 return None;
             }
-            let place = e
-                .vectors
-                .first()
-                .map(|&at| (at, e.vectors.get(1).map_or(0.0, |&v| paragon_core::angle::to_angle(v))));
+            let place = e.vectors.first().map(|&at| {
+                (
+                    at,
+                    e.vectors
+                        .get(1)
+                        .map_or(0.0, |&v| paragon_core::math::angle::to_angle(v)),
+                )
+            });
             Some((target, i64::from(*e.ints.first()?), place, VisualLook::of(&e)))
         })
         .collect();

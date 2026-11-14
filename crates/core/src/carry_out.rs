@@ -229,7 +229,7 @@ pub fn talk_approach(
     }
     // `Vector3::Normalized` of the facing (+0x12C), times (radius + PersonalSpace), from the target's place.
     // A facing too short to have a direction is (1, 0, 0) (0x00451A64), not zero.
-    let way = crate::angle::normalized(facing);
+    let way = crate::math::angle::normalized(facing);
     let out = radius + personal_space;
     let spot: [f32; 3] = std::array::from_fn(|i| target[i] + way[i] * out);
     // 0x00745512 `fcompp`, 0x00745516 `test ah, 5; jp 0x007455ae` (no walk): the spot's squared distance to the target
@@ -391,7 +391,7 @@ pub const FLY_NOT_A_CREATURE: i32 = -1;
 ///
 /// - the distance on the ground: the creature's position less the point (`SUBPS` at 0x007A2BFF), its x and y squared and
 ///   summed, its z multiplied out as `0 * 0` (`FLDZ; FMUL` at 0x007A2C1A), the sum's square root (`_CIsqrt` at 0x007A2C28);
-/// - `to_facing`, the orientation's bearing (`ToAngle` at 0x007A2BEA, [`crate::angle::to_angle`]);
+/// - `to_facing`, the orientation's bearing (`ToAngle` at 0x007A2BEA, [`crate::math::angle::to_angle`]);
 /// - the angle, `SignedAngleBetween` (0x004D4D10, at 0x007A2C8D) of the flat direction of that bearing, (sin -a, cos -a, 0)
 ///   with a in radians by the double 0x00AF14C0 rounded to a float (0x007A2C4F to 0x007A2C89), against the creature's
 ///   orientation vector (+0x130);
@@ -415,12 +415,12 @@ pub fn fly_at(
         return Fly::Failed(FLY_NOT_A_CREATURE); // 0x007A3075
     };
     let point = place.position;
-    let to_facing = crate::angle::to_angle(place.vector()); // CALL 0x004EE570 at 0x007A2BEA
+    let to_facing = crate::math::angle::to_angle(place.vector()); // CALL 0x004EE570 at 0x007A2BEA
     let (dx, dy) = (o.position[0] - point[0], o.position[1] - point[1]);
     let distance = (dx * dx + dy * dy + 0.0 * 0.0).sqrt(); // 0x007A2C12 to 0x007A2C28
-    let radians = (-f64::from(to_facing) * crate::angle::RADIANS_PER_DEGREE) as f32; // FCHS, FMUL double [0x00AF14C0]
+    let radians = (-f64::from(to_facing) * crate::math::angle::RADIANS_PER_DEGREE) as f32; // FCHS, FMUL double [0x00AF14C0]
     let (sin, cos) = radians.sin_cos(); // FSINCOS at 0x007A2C5D
-    let angle = crate::angle::signed_angle_between([sin, cos, 0.0], o.orientation); // CALL 0x004D4D10 at 0x007A2C8D
+    let angle = crate::math::angle::signed_angle_between([sin, cos, 0.0], o.orientation); // CALL 0x004D4D10 at 0x007A2C8D
     let walk_test = !skip_walk_test; // CALL 0x00A5A280 (GetFlag(0)) at 0x007A2D19
     let straight = walk_test && walks(o.position, point); // CALL 0x00A46710 at 0x007A2D84
     fly(

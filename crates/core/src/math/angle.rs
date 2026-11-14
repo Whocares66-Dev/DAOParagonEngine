@@ -1,5 +1,7 @@
 //! Angles by glam's own arithmetic, so the evade's and the aim's angles are the same to the bit.
 
+use super::{Quat, Vec2, Vec3};
+
 /// glam's `acos_approx` (from DirectXMath's `XMScalarAcos`): a 7th-degree minimax approximation, the input clamped to [-1, 1].
 #[allow(clippy::approx_constant)]
 pub(crate) fn acos_approx(v: f32) -> f32 {
@@ -25,6 +27,10 @@ pub(crate) fn acos_approx(v: f32) -> f32 {
     }
 }
 
+/// The half turn callers bring an angle into with [`wrap_degrees`], from its negative to it: the float -180 at 0x00B10810
+/// and its positive twin, as `CameraRig::GetYawDegrees` passes them (0x006C21E4).
+pub const HALF_TURN: f32 = 180.0;
+
 /// `Angle::Wrap` (0x004EDD70): an angle in degrees brought into [`min`, `max`] by adding or taking off whole turns of 360 one
 /// at a time, so an angle already inside is untouched, to the bit, and the ends themselves stay (-180 is -180, not 180). The
 /// steering, turning and look-at callers pass -180 and 180. A value that is not finite is answered as it is (the exe's loop
@@ -46,49 +52,24 @@ pub fn wrap_degrees(mut angle: f32, min: f32, max: f32) -> f32 {
     angle
 }
 
-/// `Vector3::SignedAngleBetweenRadians` (0x004D4CC0) of two unit vectors: [`angle_between_unit`] (CALL 0x004D4B80 at
-/// 0x004D4CCC), negated (`FCHS` at 0x004D4CF7) when the xy cross `b.y * a.x - a.y * b.x` is below 0 (counterclockwise is
-/// positive). The cross stays on the x87 stack, unrounded to a float (0x004D4CD5 to 0x004D4CE4): each product of two floats
-/// is exact in a double, so only its true sign counts; 0 and a NaN cross leave the angle as it is (`TEST AH, 0x5`, `JP`).
+/// [`Vec3::signed_angle_between_radians`] (0x004D4CC0) over arrays.
 pub fn signed_angle_between_radians(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let angle = angle_between_unit(a, b); // CALL 0x004D4B80 at 0x004D4CCC
-    let [ax, ay, bx, by] = [a[0], a[1], b[0], b[1]].map(f64::from);
-    if by * ax - ay * bx < 0.0 { -angle } else { angle }
+    Vec3::from_array(a).signed_angle_between_radians(Vec3::from_array(b))
 }
 
-/// `AngleBetweenUnit` (0x004D4B80) of two unit vectors: the dot (y, then x, then z), 0 or pi where its magnitude reaches 1
-/// (the compare at 0x004D4BB0), else the x87 `acos` (0x008E5ED0) rounded to a float.
-fn angle_between_unit(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let ([ax, ay, az], [bx, by, bz]) = (a, b);
-    let dot = ay * by + ax * bx + az * bz;
-    if dot.abs() >= 1.0 {
-        return if dot < 0.0 { std::f32::consts::PI } else { 0.0 };
-    }
-    f64::from(dot).acos() as f32
-}
-
-/// `Vector3::AngleBetweenRadians` (0x004D4C20): the unsigned angle in radians between two vectors on the ground. Each is
-/// copied with its z 0 (`FLDZ` at 0x004D4C40), `b` normalised first (CALL 0x00451A30 at 0x004D4C5B), then `a` (0x004D4C6E),
-/// by [`normalized`], so one too short is (1, 0, 0); the answer is [`angle_between_unit`] of the two (CALL 0x004D4B80 at
-/// 0x004D4C77). Their z is never read.
+/// [`Vec3::angle_between_radians`] (0x004D4C20) over arrays.
 pub fn angle_between_radians(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let ([ax, ay, _], [bx, by, _]) = (a, b);
-    let b = normalized([bx, by, 0.0]); // CALL 0x00451A30 at 0x004D4C5B
-    let a = normalized([ax, ay, 0.0]); // CALL 0x00451A30 at 0x004D4C6E
-    angle_between_unit(a, b) // CALL 0x004D4B80 at 0x004D4C77
+    Vec3::from_array(a).angle_between_radians(Vec3::from_array(b))
 }
 
-/// `Vector3::AngleBetween` (0x004D4C90): the unsigned angle between two vectors on the ground, in degrees: the radians
-/// ([`angle_between_radians`], CALL 0x004D4C9B) multiplied by the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`], 0x004D4CA0)
-/// and rounded to a float.
+/// [`Vec3::angle_between`] (0x004D4C90) over arrays.
 pub fn angle_between(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let radians = angle_between_radians(a, b); // CALL 0x004D4C9B
-    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+    Vec3::from_array(a).angle_between(Vec3::from_array(b))
 }
 
-/// `Vector3::SignedAngleBetween` (0x004D4D10): the same in degrees (the radians times 57.295826).
+/// [`Vec3::signed_angle_between`] (0x004D4D10) over arrays.
 pub fn signed_angle_between(a: [f32; 3], b: [f32; 3]) -> f32 {
-    signed_angle_between_radians(a, b) * 57.295_826
+    Vec3::from_array(a).signed_angle_between(Vec3::from_array(b))
 }
 
 #[cfg(test)]
@@ -312,123 +293,66 @@ mod tests {
     }
 }
 
-/// The squared length at or under which a vector is no direction: the float 1e-6 `Vector3::Normalized` compares with
-/// (0x00AE7094, at 0x00451A64) and `MovementController::SetDesiredFacing` (0x00A638EA) and `DirectionToTarget`'s normalise
-/// (0x00A637E2) reach it through the same call; the float at 0x00B596B8 is the same value.
-pub const NO_DIRECTION_SQUARED: f32 = 1e-6;
+pub use super::NO_DIRECTION_SQUARED;
 
-/// The squared length of `v`, summed z first, then y and x, as `Vector3::Normalized` (0x00451A64) leaves it.
+/// [`Vec3::length_squared`] over an array.
 pub fn squared_length(v: [f32; 3]) -> f32 {
-    let [x, y, z] = v;
-    z * z + (y * y + x * x)
+    Vec3::from_array(v).length_squared()
 }
 
-/// `Vector3::Normalized` (0x00451A30): the unit vector of `v`, (1, 0, 0) for one whose squared length is 1e-6 (the float at
-/// 0x00AE7094) or less (0x00451A64: the squared length, summed z first then y and x as `FADDP` leaves it, compared with
-/// `FCOM`; a NaN is scaled, as the jump falls). A longer one is scaled by the float reciprocal of its length, `1 / sqrt`
-/// rounded to a float and multiplied in (0x00451AB1 to 0x00451ADA), not divided.
+/// [`Vec3::normalized`] (0x00451A30) over an array.
 pub fn normalized(v: [f32; 3]) -> [f32; 3] {
-    let squared = squared_length(v);
-    if squared <= NO_DIRECTION_SQUARED {
-        return [1.0, 0.0, 0.0];
-    }
-    let k = 1.0 / squared.sqrt();
-    [k * v[0], k * v[1], k * v[2]]
+    Vec3::from_array(v).normalized().to_array()
 }
 
-/// `Vector3::UnitZ` (0x0057C4F0): the static (0, 0, 1) at 0x00C1EED0, written on first use.
-pub const UNIT_Z: [f32; 3] = [0.0, 0.0, 1.0];
+/// [`Vec3::Z`] (0x0057C4F0) as an array.
+pub const UNIT_Z: [f32; 3] = Vec3::Z.to_array();
 
-/// `Vector3::Cross` (0x00451AF0): `a` x `b`, each component a float product difference.
+/// [`Vec3::cross`] (0x00451AF0) over arrays.
 pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    let ([ax, ay, az], [bx, by, bz]) = (a, b);
-    [ay * bz - az * by, az * bx - ax * bz, by * ax - bx * ay]
+    Vec3::from_array(a).cross(Vec3::from_array(b)).to_array()
 }
 
-/// `Vector3::DivideScalar` (0x004D47E0): `v` times the reciprocal of `s`, the reciprocal rounded to a float first
-/// (`FDIVRP` at 0x004D47EE, stored at 0x004D47F0); not a division of each component.
+/// [`Vec3::divide_scalar`] (0x004D47E0) over an array.
 pub fn divide_scalar(v: [f32; 3], s: f32) -> [f32; 3] {
-    let k = 1.0 / s;
-    v.map(|c| c * k)
+    Vec3::from_array(v).divide_scalar(s).to_array()
 }
 
-/// `Vector3::RotateAboutAxis` (0x0053DFA0): `v` turned by `angle` radians about `axis`, right-handed, by the matrix
-/// c I + (1 - c) a a^T + s [a]x. The axis is taken as given, not normalised. The sine and cosine of the float angle are
-/// each rounded to a float (`FSINCOS` at 0x0053DFB7, stored at 0x0053DFBD and 0x0053DFC3), and 1 - c too (0x0053DFD9); the
-/// products and sums after stay in the x87's width, in the exe's order, and each component is rounded to a float once
-/// (0x0053E031, 0x0053E06A, 0x0053E0A9).
+/// [`Vec3::rotate_about_axis`] (0x0053DFA0) over arrays.
 pub fn rotate_about_axis(v: [f32; 3], axis: [f32; 3], angle: f32) -> [f32; 3] {
-    let (s, c) = f64::from(angle).sin_cos();
-    let (s, c) = (f64::from(s as f32), f64::from(c as f32));
-    let k = f64::from((1.0 - c) as f32);
-    let [ax, ay, az] = axis.map(f64::from);
-    let [vx, vy, vz] = v.map(f64::from);
-    let xk = ax * k;
-    let (xy, xz, yz) = (ay * xk, xk * az, ay * k * az);
-    let (xs, ys, zs) = (s * ax, ay * s, az * s);
-    let diagonal = |a: f64| (a * a - 1.0) * k + 1.0;
-    [
-        (diagonal(ax) * vx + (xy - zs) * vy + (ys + xz) * vz) as f32,
-        ((xy + zs) * vx + diagonal(ay) * vy + (yz - xs) * vz) as f32,
-        ((yz + xs) * vy + (xz - ys) * vx + diagonal(az) * vz) as f32,
-    ]
+    Vec3::from_array(v)
+        .rotate_about_axis(Vec3::from_array(axis), angle)
+        .to_array()
 }
 
-/// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first, then z*z', rounded to a float.
+/// [`Vec3::dot`] (0x008D8B60) over arrays.
 pub fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let ([ax, ay, az], [bx, by, bz]) = (a, b);
-    ay * by + ax * bx + az * bz
+    Vec3::from_array(a).dot(Vec3::from_array(b))
 }
 
-/// `Geometry::WithinRadius2D` (0x004EB340): whether a circle of radius `ra` about `a` and one of `rb` about `b` meet on the
-/// ground, edges touching included. The difference is taken in single precision (`SUBPS`, 0x004EB355); dy² + dx² is summed
-/// on the x87 stack, where the squares are exact, plus 0² (`FLDZ`, 0x004EB377), and stored as a float (0x004EB37F); the
-/// radii's sum and its square are left unrounded on the stack (0x004EB365 to 0x004EB389). In when the stored sum is at most
-/// that square (`FCOMPP`, `TEST AH, 0x41`, `JP` at 0x004EB38B to 0x004EB392); a NaN is out.
+/// [`Vec2::within_radius`] (0x004EB340) over arrays.
 pub fn within_radius_2d(a: [f32; 2], ra: f32, b: [f32; 2], rb: f32) -> bool {
-    let (dx, dy) = (f64::from(a[0] - b[0]), f64::from(a[1] - b[1]));
-    let squared = (dy * dy + dx * dx) as f32;
-    let reach = f64::from(ra) + f64::from(rb);
-    f64::from(squared) <= reach * reach
+    Vec2::from_array(a).within_radius(ra, Vec2::from_array(b), rb)
 }
 
-/// `Vector3::ProjectOnto` (0x0076EA20): `a` projected on `b`, `b` scaled by a.b / b.b. The dot is summed y then x then z
-/// (0x0076EA30..0x0076EA46) and the squared length of `b` z last (0x0076EA50..0x0076EA5E), each rounded to a float, and the
-/// quotient (0x0076EA66) rounded to a float before it scales each of `b`'s components (0x0076EA6E..0x0076EA87). No test of
-/// `b`'s length: a zero `b` gives 0/0, NaN.
+/// [`Vec3::project_onto`] (0x0076EA20) over arrays.
 pub fn project_onto(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    let k = dot3(a, b) / squared_length(b);
-    let [bx, by, bz] = b;
-    [k * bx, k * by, k * bz]
+    Vec3::from_array(a).project_onto(Vec3::from_array(b)).to_array()
 }
 
-/// `Quaternion::GetYAxis` (0x004CBD30): +Y turned by the quaternion (x, y, z, w), not normalized first:
-/// (2(xy - wz), 1 - 2(x² + z²), 2(zy + xw)). The loaders give an object this as its orientation vector
-/// (`CCObject::ReadFields` 0x0069AC75, `LoadFromStruct` 0x00698F84, `LoadPlacementFromStruct` 0x00697BD2): tilted where the
-/// quaternion has a pitch or a roll.
+/// [`Quat::y_axis`] (0x004CBD30) over arrays.
 pub fn y_axis(q: [f32; 4]) -> [f32; 3] {
-    let [x, y, z, w] = q;
-    [
-        (x * y - w * z) * 2.0,
-        1.0 - (x * x + z * z) * 2.0,
-        (z * y + x * w) * 2.0,
-    ]
+    Quat::from_array(q).y_axis().to_array()
 }
 
-/// `Vector3::Elevation` (0x004EE5A0): the angle of `v` above the xy plane in degrees. h is the float square root of
-/// y*y + x*x, each product and the sum rounded to a float; atan2 of (z, h) is taken in double precision and rounded to a
-/// float, then multiplied by the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`]) and rounded to a float again.
+/// [`Vec3::elevation`] (0x004EE5A0) over an array.
 pub fn elevation(v: [f32; 3]) -> f32 {
-    let h = (v[1] * v[1] + v[0] * v[0]).sqrt();
-    let radians = f64::from(v[2]).atan2(f64::from(h)) as f32;
-    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+    Vec3::from_array(v).elevation()
 }
 
-/// `Vector3::ToAngle` (0x004EE570): the bearing of `v` on the ground in degrees, atan2(-x, y) taken in double precision and
-/// rounded to a float, then multiplied by the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`]) and rounded again.
+/// [`Vec3::to_angle`] (0x004EE570) over an array.
 pub fn to_angle(v: [f32; 3]) -> f32 {
-    let radians = f64::from(-v[0]).atan2(f64::from(v[1])) as f32;
-    (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+    Vec3::from_array(v).to_angle()
 }
 
 /// The double at 0x00AF14C0 (bytes `00 00 00 C0 45 DF 91 3F`) the exe turns degrees to radians by (`FromYawPitchRoll`
@@ -689,7 +613,9 @@ mod exe_vector_tests {
 mod maths_tests {
     use crate::animation::quat::Quat;
 
-    use crate::angle::{DEGREES_PER_RADIAN, RADIANS_PER_DEGREE, degrees_to_radians, elevation, normalized, to_angle};
+    use crate::math::angle::{
+        DEGREES_PER_RADIAN, RADIANS_PER_DEGREE, degrees_to_radians, elevation, normalized, to_angle,
+    };
 
     /// Vector3::Normalized 0x00451A30: a squared length of 1e-6 or less, zero included, gives (1, 0, 0) (0x00451A64).
     #[test]
@@ -761,7 +687,7 @@ mod maths_tests {
     /// a vector too short for that being (1, 0, 0); the answer in degrees.
     #[test]
     fn vector3_angle_between_0x004d4c90_takes_both_on_the_ground() {
-        use crate::angle::angle_between;
+        use crate::math::angle::angle_between;
         /// Fixture: east, tilted well up.
         const EAST_UP: [f32; 3] = [1.0, 0.0, 5.0];
         /// Fixture: north, tilted well down.

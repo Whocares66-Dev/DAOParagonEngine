@@ -171,7 +171,7 @@ pub fn advance_waypoint(next: usize, len: usize) -> Option<usize> {
 
 /// `Vector3::Normalized` (0x00451A30) of a ground vector: (1, 0) for one whose squared length is not above 1e-6.
 fn normalized_2d(v: [f32; 2]) -> [f32; 2] {
-    let [x, y, _] = crate::angle::normalized([v[0], v[1], 0.0]);
+    let [x, y, _] = crate::math::angle::normalized([v[0], v[1], 0.0]);
     [x, y]
 }
 
@@ -208,7 +208,7 @@ pub struct Advance {
 ///   (0x00A63F99: `NextWaypoint == count`), or when it has no points (0x00A63F84).
 ///
 /// The distance is the squared ground length rounded to a float and its root (0x00A640B9 to 0x00A640F9), and every
-/// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::angle::NO_DIRECTION_SQUARED`]). Distances
+/// direction `Vector3::Normalized` (0x00451A30): (1, 0) for one too short ([`crate::math::angle::NO_DIRECTION_SQUARED`]). Distances
 /// and the aims past a waypoint are across the ground: the exe's aims are three-dimensional with the path's points on the
 /// creature's ground (DistanceToEnd 0x00A63E80), which Paragon's grid heights are not.
 pub fn aim_along_path(
@@ -532,7 +532,7 @@ impl MoveFlags {
 /// - With it: the angle between the move direction and the facing (`Vector3::AngleBetween` 0x004D4C90) and the z of their
 ///   cross product (`Vector3::Cross` 0x00451AF0) read by [`crate::strafe::strafe`] (0x00A6A14C..0x00A6A21C).
 pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
-    use crate::angle::{angle_between, cross, dot3};
+    use crate::math::angle::{angle_between, cross, dot3};
     let mut flags = MoveFlags {
         forward: false,
         backward: false,
@@ -609,8 +609,8 @@ impl DesiredFacing {
 /// (`Vector3::Normalized` 0x00451A30 of (x, y, 0), 0x00A6390D), so one straight up or down is (1, 0, 0).
 pub fn desired_facing_along(direction: [f32; 3]) -> Option<[f32; 3]> {
     let [x, y, _] = direction;
-    let long = crate::angle::squared_length(direction) > crate::angle::NO_DIRECTION_SQUARED;
-    long.then(|| crate::angle::normalized([x, y, 0.0])) // CALL 0x00451A30
+    let long = crate::math::angle::squared_length(direction) > crate::math::angle::NO_DIRECTION_SQUARED;
+    long.then(|| crate::math::angle::normalized([x, y, 0.0])) // CALL 0x00451A30
 }
 
 /// `MovementController::SetDesiredFacing` (0x00A638B0): a `direction` with no desired facing ([`desired_facing_along`])
@@ -635,10 +635,11 @@ pub fn set_desired_facing(
     };
     let [fx, fy, fz] = facing;
     // Summed y, x, then z (0x00A63922..0x00A6393D).
-    let facing_short = (fy * fy + fx * fx) + fz * fz <= crate::angle::NO_DIRECTION_SQUARED;
+    let facing_short = (fy * fy + fx * fx) + fz * fz <= crate::math::angle::NO_DIRECTION_SQUARED;
     // Not over, so a NaN angle is faced as the exe's unordered compare is.
     if !facing_short
-        && crate::angle::angle_between(desired, facing).partial_cmp(&TURN_ANGLE) != Some(std::cmp::Ordering::Greater)
+        && crate::math::angle::angle_between(desired, facing).partial_cmp(&TURN_ANGLE)
+            != Some(std::cmp::Ordering::Greater)
     {
         return DesiredFacing::Faced(desired); // JNZ at 0x00A63969
     }
@@ -1091,8 +1092,8 @@ mod tests {
     fn set_desired_facing_turns_only_over_the_turn_angle() {
         let under = from_north(TURN_ANGLE - 0.01);
         let over = from_north(TURN_ANGLE + 0.01);
-        assert!(crate::angle::angle_between(under, NORTH) <= TURN_ANGLE);
-        assert!(crate::angle::angle_between(over, NORTH) > TURN_ANGLE);
+        assert!(crate::math::angle::angle_between(under, NORTH) <= TURN_ANGLE);
+        assert!(crate::math::angle::angle_between(over, NORTH) > TURN_ANGLE);
         assert!(matches!(
             set_desired_facing(under, NORTH, true, false, false),
             DesiredFacing::Faced(_)
@@ -1342,7 +1343,7 @@ mod tests {
         let last = aim_along_path([0.95, 0.05], &[[0.0, 0.0], [1.0, 0.0]], 1, 0.0, 0.1, [0.0, 1.0]);
         assert_eq!(last.position, [1.0, 0.0]);
         assert!(last.passed && last.done);
-        let [x, y, _] = crate::angle::normalized([1.0 - 0.95, 0.0 - 0.05, 0.0]);
+        let [x, y, _] = crate::math::angle::normalized([1.0 - 0.95, 0.0 - 0.05, 0.0]);
         assert_eq!(last.direction, [x, y], "at the last the aim is at the waypoint itself");
     }
 
@@ -1352,7 +1353,7 @@ mod tests {
     fn a_farther_waypoint_is_stepped_toward_by_the_step() {
         let far = aim_along_path([0.0, 0.0], &[[0.0, 0.0], [3.0, 4.0]], 1, 0.0, 1.0, [0.0, 1.0]);
         assert!(!far.passed && !far.done);
-        let [x, y, _] = crate::angle::normalized([3.0, 4.0, 0.0]);
+        let [x, y, _] = crate::math::angle::normalized([3.0, 4.0, 0.0]);
         assert_eq!(far.position, [x * 1.0, y * 1.0]);
         assert_eq!(far.direction, [x, y]);
     }
@@ -1442,7 +1443,7 @@ mod tests {
         let path = [[0.0, 0.0], [0.0, 10.0]];
         let blended = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [1.0, 0.0], false);
         let a = heading_blend(0.05);
-        let [x, y, _] = crate::angle::normalized([(1.0 - a) * 1.0 + a * 0.0, (1.0 - a) * 0.0 + a * 1.0, 0.0]);
+        let [x, y, _] = crate::math::angle::normalized([(1.0 - a) * 1.0 + a * 0.0, (1.0 - a) * 0.0 + a * 1.0, 0.0]);
         assert_eq!(blended.direction, [x, y]);
         // A direction already along the aim stays.
         let held = advance_along_path([0.0, 0.0], &path, 1, 0.0, 0.05, [0.0, 1.0], false);
@@ -1459,8 +1460,8 @@ mod tests {
         let stop = [[0.0, 0.0], [3.0, 0.0]];
         let early = advance_along_path([2.8, 0.0], &stop, 1, 0.5, 0.01, [0.0, 1.0], true);
         assert!(early.done);
-        let kept = crate::angle::normalized([3.0 - 0.0, 0.0 - 1.0, 0.0]);
-        let [x, y, _] = crate::angle::normalized(kept);
+        let kept = crate::math::angle::normalized([3.0 - 0.0, 0.0 - 1.0, 0.0]);
+        let [x, y, _] = crate::math::angle::normalized(kept);
         assert_eq!(early.direction, [x, y]);
     }
 
@@ -1612,7 +1613,7 @@ mod tests {
             ..follow_input(&STRAIGHT, 10.0)
         };
         let a = advance_along_path([0.0, 0.0], &STRAIGHT, 1, 0.0, 0.1, [1.0, 0.0], false);
-        let [x, y, _] = crate::angle::normalized([a.direction[0], a.direction[1], 0.0]);
+        let [x, y, _] = crate::math::angle::normalized([a.direction[0], a.direction[1], 0.0]);
         let own = follow_path(input).step.unwrap();
         assert_eq!(own.move_dir, [x, y]);
         assert!((own.move_dir[0].hypot(own.move_dir[1]) - 1.0).abs() < 1e-6);
@@ -1847,7 +1848,7 @@ mod tests {
         assert!(ahead.forward && !ahead.backward);
         assert_eq!(ahead.strafe_weight, 1.0);
         let slant = compute_move_flags(&move_input([1.0, 1.0, 0.0], UP, UP, 1.0, true));
-        let angle = crate::angle::angle_between([1.0, 1.0, 0.0], UP);
+        let angle = crate::math::angle::angle_between([1.0, 1.0, 0.0], UP);
         assert!(slant.forward && !slant.backward);
         assert_eq!(slant.strafe_weight, ramp(angle));
         assert!((slant.strafe_weight - 0.5).abs() < 1e-4);
@@ -1883,7 +1884,7 @@ mod tests {
         assert!(back.backward && !back.forward);
         assert_eq!(back.strafe_weight, 1.0);
         let slant = compute_move_flags(&move_input([1.0, -1.0, 0.0], UP, UP, 1.0, true));
-        let angle = crate::angle::angle_between([1.0, -1.0, 0.0], UP);
+        let angle = crate::math::angle::angle_between([1.0, -1.0, 0.0], UP);
         assert!(slant.backward && !slant.forward);
         assert_eq!(slant.strafe_weight, ramp(angle));
         assert!((slant.strafe_weight - 0.5).abs() < 1e-4);

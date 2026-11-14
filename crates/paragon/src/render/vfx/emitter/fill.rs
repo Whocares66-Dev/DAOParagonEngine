@@ -867,7 +867,7 @@ mod tests {
 
     /// `Vector3::RotateAboutAxis` (0x0053DFA0), as InitOrientation turns A and B (0x0057C761, 0x0057C77F).
     fn turned(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
-        Vec3::from_array(paragon_core::angle::rotate_about_axis(
+        Vec3::from_array(paragon_core::math::angle::rotate_about_axis(
             v.to_array(),
             axis.to_array(),
             angle,
@@ -949,7 +949,7 @@ mod tests {
         let p = newborn(Vec3::ZERO, Vec3::X, f32::NAN, (Vec3::X, Vec3::Y));
         let (a, b) = axes_of(&facing(2), &p, &birth_eye());
         assert!(
-            Vec3::from_array(paragon_core::angle::rotate_about_axis(
+            Vec3::from_array(paragon_core::math::angle::rotate_about_axis(
                 [1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
                 f32::NAN

@@ -36,9 +36,9 @@ fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|k| (a[k] - b[k]).powi(2)).sum()
 }
 
-// `Vector3::Normalized` (0x00451A30, called at 0x006A8514): [`crate::angle::normalized`], which gives (1, 0, 0) for a
+// `Vector3::Normalized` (0x00451A30, called at 0x006A8514): [`crate::math::angle::normalized`], which gives (1, 0, 0) for a
 // vector under 1e-3 m long, where the facing test's dot product then takes that vector's x.
-use crate::angle::normalized;
+use crate::math::angle::normalized;
 
 /// The creature's attack target for the move target: `CCCreature::IsWithinCombatApproachRange` (0x006A8380). In combat only;
 /// its attack target (the combat data's +4) must be a creature that still stands; and only a melee fighter (no ranged
@@ -102,11 +102,11 @@ pub fn aim_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> Option<[f32;
 
 /// The yaw (the walker's: `atan2(-x, y)`, 0 along +y) a creature faces for the direction `delta` from it to its aim point
 /// (`DirectionToTarget` 0x00A63770: the 3D delta from `from` to `to` normalised by `Vector3::Normalized`, which gives (1, 0, 0)
-/// where its squared length is at most [`crate::angle::NO_DIRECTION_SQUARED`], 0x00A637E2), so a creature standing on its
+/// where its squared length is at most [`crate::math::angle::NO_DIRECTION_SQUARED`], 0x00A637E2), so a creature standing on its
 /// target's point turns to +x, and a delta that is nearly vertical keeps the direction its plane part has.
 pub fn aim_yaw(from: [f32; 3], to: [f32; 3]) -> f32 {
     let ([fx, fy, fz], [tx, ty, tz]) = (from, to);
-    let [x, y, _] = crate::angle::normalized([tx - fx, ty - fy, tz - fz]);
+    let [x, y, _] = crate::math::angle::normalized([tx - fx, ty - fy, tz - fz]);
     f32::atan2(-x, y)
 }
 

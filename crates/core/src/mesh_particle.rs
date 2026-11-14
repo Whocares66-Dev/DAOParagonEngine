@@ -26,7 +26,7 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
     turn * Quat::from_axis_angle(roll_axis, angle)
 }
 
-use crate::angle::{normalized, rotate_about_axis};
+use crate::math::angle::{normalized, rotate_about_axis};
 
 /// The double at 0x00AF7EB0 (`FMUL` at 0x005ACB38): 1/32767 as a float, widened; a draw's scale to [0, 1].
 pub const MESH_PARTICLE_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;

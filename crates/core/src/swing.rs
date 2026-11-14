@@ -4,7 +4,7 @@
 //! these, plays the clips and draws the arrows.
 
 use crate::World;
-use crate::angle::acos_approx;
+use crate::math::angle::acos_approx;
 use std::time::Duration;
 
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).

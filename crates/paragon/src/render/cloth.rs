@@ -192,7 +192,7 @@ impl GustTrain {
     /// (+0x58) times the block's (+0x18).
     pub fn sample_world_wind(&mut self) {
         let world = Vec3::from_array(self.block.world_direction);
-        self.direction = Vec3::from_array(paragon_core::angle::normalized((self.offset + world).to_array()));
+        self.direction = Vec3::from_array(paragon_core::math::angle::normalized((self.offset + world).to_array()));
         self.base_strength = self.block.world_strength * self.block.strength;
         for (channel, value) in self.axes.iter_mut().zip(self.direction.to_array()) {
             channel.set(value);
@@ -230,10 +230,10 @@ impl GustTrain {
                 let ratio = Vec3::from_array(self.block.gust_axis_ratio);
                 // Normalised by `Vector3::Normalized` (CALL 0x00451A30 at 0x00586A02: (1, 0, 0) when too short), then
                 // scaled by the direction change and kept so (0x00586A0D-0x00586A2F): the offset a later sample adds.
-                let unit = paragon_core::angle::normalized((Vec3::new(r3, r2, r1) * ratio).to_array());
+                let unit = paragon_core::math::angle::normalized((Vec3::new(r3, r2, r1) * ratio).to_array());
                 self.offset = Vec3::from_array(unit) * self.block.gust_direction_change;
                 // The base direction plus the offset, normalised likewise (0x00586A32-0x00586A4A).
-                let turned = paragon_core::angle::normalized((self.offset + self.direction).to_array());
+                let turned = paragon_core::math::angle::normalized((self.offset + self.direction).to_array());
                 for (channel, value) in self.axes.iter_mut().zip(turned) {
                     channel.set(value);
                 }
@@ -1035,7 +1035,7 @@ mod tests {
         train.update(0.016, &mut random);
         assert_eq!(train.direction, Vec3::Y);
         // The offset is kept already scaled by the direction change (0x00586A2F).
-        let turned = paragon_core::angle::normalized((train.offset + Vec3::Y).to_array());
+        let turned = paragon_core::math::angle::normalized((train.offset + Vec3::Y).to_array());
         assert_eq!(targets_of(&train), turned);
     }
 
@@ -1073,7 +1073,7 @@ mod tests {
         assert_eq!(train.sample_in, SAMPLE_INTERVAL);
         assert_eq!(
             train.direction.to_array(),
-            paragon_core::angle::normalized(block().world_direction)
+            paragon_core::math::angle::normalized(block().world_direction)
         );
 
         let mut train = GustTrain::new(block());
@@ -1160,7 +1160,7 @@ mod tests {
             signed_of(s2) * ratio[1],
             signed_of(s1) * ratio[2],
         ];
-        assert_eq!(train.offset.to_array(), paragon_core::angle::normalized(raw));
+        assert_eq!(train.offset.to_array(), paragon_core::math::angle::normalized(raw));
         assert_eq!(signed_of(0), -1.0);
     }
 
@@ -1180,7 +1180,7 @@ mod tests {
         train.sample_world_wind();
         assert_eq!(
             train.direction.to_array(),
-            paragon_core::angle::normalized([0.5, 1.0, 0.0])
+            paragon_core::math::angle::normalized([0.5, 1.0, 0.0])
         );
     }
 

@@ -57,7 +57,7 @@ fn spawn_volume_sphere_sample(
     random: &mut Lcg,
     as_direction: impl Fn(Vec3) -> Vec3,
 ) -> (Vec3, Vec3) {
-    use paragon_core::angle;
+    use paragon_core::math::angle;
     let mut r = v.radius;
     if v.within {
         r *= random.u();
@@ -96,7 +96,7 @@ fn spawn_volume_cylinder_sample(
     random: &mut Lcg,
     as_direction: impl Fn(Vec3) -> Vec3,
 ) -> (Vec3, Vec3) {
-    use paragon_core::angle;
+    use paragon_core::math::angle;
     let axis = v.cylinder_axis;
     let s = (f64::from(random.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
     let h = (f64::from(s) * f64::from(v.cylinder_length) * CYLINDER_HALF) as f32;
@@ -240,7 +240,7 @@ fn spawn_volume_mesh_sample(
         let j = (random.raw() as usize) % (n - 1);
         let t = unit(random);
         let (a, b) = (Vec3::from_array(points[j]), Vec3::from_array(points[i]));
-        let direction = Vec3::from_array(paragon_core::angle::normalized((a - b).to_array()));
+        let direction = Vec3::from_array(paragon_core::math::angle::normalized((a - b).to_array()));
         return (b * t + a * (1.0 - t), as_direction(direction));
     }
     // Whole triples only (the byte span over 6, `IMUL` by 0x2AAAAAAB at 0x0053F5C7).
@@ -300,13 +300,13 @@ fn birth_signed(random: &mut Lcg) -> f32 {
 ///   (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for one at the place).
 /// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a draw s,
 ///   the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis` 0x0053DFA0,
-///   `paragon_core::angle::rotate_about_axis`).
+///   `paragon_core::math::angle::rotate_about_axis`).
 /// - Left as Paragon has them: the node's orientation (+0x490) is the turn of its matrix `now`, and its turned unit x and y
 ///   the matrix's normalised columns, the same turn for a matrix of rotation and scale; the draws are the emitters' own
 ///   `Lcg`, not the exe's shared stream (0x00C31994), in the same order and number; the vectors' w lanes are not kept.
 /// - The speed, a draw always: the float s * SpeedRange (+0x350) + Speed (+0x34C), the direction times it.
 /// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move times the step's float reciprocal
-///   (`DivideScalar` 0x004D47E0, `paragon_core::angle::divide_scalar`), the caller's `inherited`.
+///   (`DivideScalar` 0x004D47E0, `paragon_core::math::angle::divide_scalar`), the caller's `inherited`.
 #[allow(clippy::too_many_arguments)]
 fn object_node_emitter_birth(
     emitter: &Emitter,
@@ -329,7 +329,7 @@ fn object_node_emitter_birth(
         (None, Some((p, d))) => (p, d),
         (None, None) => (at, now.transform_vector3(Vec3::Z)),
     };
-    use paragon_core::angle::{normalized, rotate_about_axis};
+    use paragon_core::math::angle::{normalized, rotate_about_axis};
     let mut direction = aim.map_or(direction, |target| {
         Vec3::from_array(normalized((target - position).to_array()))
     });
@@ -1459,7 +1459,7 @@ mod tests {
             assert_eq!(random.0, expected.0, "the spread's draw and the speed's");
             let want = Vec3::new(0.0, -a.sin(), a.cos());
             assert!((v - want).length() < 1e-5, "{v} against {want}");
-            let exact = paragon_core::angle::rotate_about_axis([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], a);
+            let exact = paragon_core::math::angle::rotate_about_axis([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], a);
             assert_eq!(v.to_array(), exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
         }
     }

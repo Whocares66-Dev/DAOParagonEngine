@@ -2,8 +2,8 @@
 //! 0x0057C7B0): its axes A (+0x40) and B (+0x50), the ways its quad's corners lie from its place, and the normal (+0x60)
 //! they turn about, by the emitter's facing (blueprint +0x334, OrientationBehavior).
 
-use crate::angle::{UNIT_Z, cross, rotate_about_axis, squared_length};
 use crate::animation::quat::Quat;
+use crate::math::angle::{UNIT_Z, cross, rotate_about_axis, squared_length};
 
 /// The particles' update context, the first argument of InitOrientation and UpdateOrientation: the camera's place
 /// (+0x00), forward (+0x10), up (+0x20) and right (+0x30), in the level's space.

@@ -99,13 +99,13 @@ pub fn get_random_point_in_shape(
 /// - Any other shape (0x0081DA65): the origin, with the normal unit z, and no draw. (A null shape writes the same at
 ///   0x0081D1D7 and 0x0081D205, then reads through it at 0x0081D21A.)
 ///
-/// Each normalisation is `Vector3::Normalized` (0x00451A30, [`crate::angle::normalized`]): (1, 0, 0) for one too short.
+/// Each normalisation is `Vector3::Normalized` (0x00451A30, [`crate::math::angle::normalized`]): (1, 0, 0) for one too short.
 pub fn get_random_point_and_normal_in_shape(
     shape: &WorldShape,
     mut draw: impl FnMut() -> u32,
     direction: impl FnOnce() -> [f32; 3],
 ) -> ([f32; 3], [f32; 3]) {
-    use crate::angle::{UNIT_Z, normalized};
+    use crate::math::angle::{UNIT_Z, normalized};
     let sub = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| a[i] - b[i]) };
     // The squared length summed x, y, z on the x87 stack and rounded to a float, then `_CIsqrt` rounded to a float
     // (0x0081D67D-0x0081D69A, 0x0081D8CE-0x0081D8F0).
@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn another_shapes_surface_is_the_origin_facing_unit_z() {
         let (p, n, taken, asked) = surface(WorldShape::Other, &[], [1.0, 1.0, 1.0]);
-        assert_eq!((p, n, taken, asked), ([0.0; 3], crate::angle::UNIT_Z, 0, 0));
+        assert_eq!((p, n, taken, asked), ([0.0; 3], crate::math::angle::UNIT_Z, 0, 0));
         assert_eq!(n, [0.0, 0.0, 1.0]);
     }
 
@@ -708,7 +708,7 @@ mod tests {
         };
         let (p, n, _, _) = surface(shape, &[], [0.0, 1.0, 0.0]);
         assert_eq!((p, n), ([4.0, 5.0, 6.0], [1.0, 0.0, 0.0]));
-        let short = crate::angle::NO_DIRECTION_SQUARED.sqrt() * 0.5;
+        let short = crate::math::angle::NO_DIRECTION_SQUARED.sqrt() * 0.5;
         let tiny = [[0.0, short, 0.0], [0.0, 0.0, short], [short, 0.0, 0.0]];
         let (_, n, _, _) = surface(a_box(tiny), &[1, 0, 0], [0.0; 3]);
         assert_eq!(n, [1.0, 0.0, 0.0]);

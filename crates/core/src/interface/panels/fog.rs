@@ -653,8 +653,11 @@ mod tests {
         let a = stamp_angle(0.25, -0.5);
         let turn = stamp_turn(0.25, -0.5);
         assert_eq!(turn, Quat::from_yaw_pitch_roll(a as f32, 0.0, 0.0));
-        assert_eq!(turn, Quat::from_rotation_z(crate::angle::degrees_to_radians(a as f32)));
-        let r = f64::from(crate::angle::degrees_to_radians(a as f32));
+        assert_eq!(
+            turn,
+            Quat::from_rotation_z(crate::math::angle::degrees_to_radians(a as f32))
+        );
+        let r = f64::from(crate::math::angle::degrees_to_radians(a as f32));
         let [x, y, z] = turn.rotate([1.0, 0.0, 0.0]);
         assert!((f64::from(x) - r.cos()).abs() < 1e-6 && (f64::from(y) - r.sin()).abs() < 1e-6 && z.abs() < 1e-6);
     }
@@ -669,7 +672,7 @@ mod tests {
         // The place (0, 0) turns by 38 degrees, the place (1, 0) (seed bits of 10.0, 0x41200000: the draw 15558) by 78.
         for (place, degrees) in [([0.0, 0.0], 38.0_f32), ([1.0, 0.0], 78.0)] {
             assert_eq!(stamp_angle(place[0], place[1]) as f32, degrees);
-            let (sin, cos) = f64::from(crate::angle::degrees_to_radians(degrees)).sin_cos();
+            let (sin, cos) = f64::from(crate::math::angle::degrees_to_radians(degrees)).sin_cos();
             let [[m00, m01, _], [m10, m11, _]] = stamp_brush(place, 1.0);
             assert!(close(m00, cos) && close(m01, -sin), "{m00} {m01}");
             assert!(close(m10, sin) && close(m11, cos), "{m10} {m11}");
@@ -714,7 +717,7 @@ mod tests {
         // Opaque only in the brush's two rightmost columns of 8.
         let brush: Vec<u8> = (0..64).map(|i| if i % 8 >= 6 { 255 } else { 0 }).collect();
         let mask = g.mask(&brush, 8, 8);
-        let a = f64::from(crate::angle::degrees_to_radians(38.0));
+        let a = f64::from(crate::math::angle::degrees_to_radians(38.0));
         let at = |angle: f64| {
             let (x, y) = (128.0 + 0.4 * 128.0 * angle.cos(), 128.0 - 0.4 * 128.0 * angle.sin());
             mask[(y.round() as usize * MASK + x.round() as usize) * 4 + 3]
@@ -1135,7 +1138,7 @@ mod tests {
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
         g.mark_position(90.0, 90.0);
         let mask = g.mask(brush, w, h);
-        let (sin, cos) = f64::from(crate::angle::degrees_to_radians(stamp_angle(0.0, 0.0) as f32)).sin_cos();
+        let (sin, cos) = f64::from(crate::math::angle::degrees_to_radians(stamp_angle(0.0, 0.0) as f32)).sin_cos();
         let (ox, oy) = (128.0 * (qx * cos - qy * sin), 128.0 * (qx * sin + qy * cos));
         let (x, y) = ((128.0 + ox).round() as usize, (128.0 - oy).round() as usize);
         mask[(y * MASK + x) * 4 + 3]

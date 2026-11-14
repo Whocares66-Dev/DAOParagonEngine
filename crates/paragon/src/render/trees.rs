@@ -38,7 +38,7 @@ use bevy::render::render_resource::{
     Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
 };
 use daolib_sys::{Index, LevelLayout, Room};
-use paragon_core::angle::degrees_to_radians;
+use paragon_core::math::angle::degrees_to_radians;
 use paragon_core::tree_lod::{
     ALPHA_REF_SCALE, billboard_weight, cut_alpha, draw_leaf_instance_alpha_ref, lod_distances, lod_factor, lod_size,
     lod_tag, wind_offset, wind_tag,
@@ -1347,7 +1347,7 @@ mod tests {
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
     use bevy::prelude::*;
-    use paragon_core::angle::RADIANS_PER_DEGREE;
+    use paragon_core::math::angle::RADIANS_PER_DEGREE;
 
     /// A leaf as a test gives it: its centre, its four corners' normals, its card, its wind (two weights, two
     /// matrices).

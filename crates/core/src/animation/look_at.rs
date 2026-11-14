@@ -8,8 +8,8 @@
 //! pitch up positive.
 
 use super::quat::{Quat, Vec3, normalize_or_zero};
-use crate::angle::{RADIANS_PER_DEGREE, elevation, normalized, to_angle};
 use crate::cutscene::Realign;
+use crate::math::angle::{RADIANS_PER_DEGREE, elevation, normalized, to_angle};
 use crate::random::Randoms;
 use crate::world::game::Data;
 use std::f32::consts::{PI, TAU};
@@ -938,7 +938,7 @@ impl Aim {
                 let aim = Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0);
                 let turned = (self.reference.conjugate() * aim).normalize();
                 let (yaw, pitch, _) = turned.to_euler_zxy();
-                let degrees = |radians: f32| (f64::from(radians) * crate::angle::DEGREES_PER_RADIAN) as f32;
+                let degrees = |radians: f32| (f64::from(radians) * crate::math::angle::DEGREES_PER_RADIAN) as f32;
                 Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0)
             }
             (Mode::Automatic, None) => self.neutral,
@@ -1049,9 +1049,17 @@ pub fn controlled_look_offset(view: Option<[f32; 3]>, facing: [f32; 3], free_loo
         return (0.0, 0.0);
     };
     let to_angle = |v: [f32; 3]| f32::atan2(-v[0], v[1]).to_degrees();
-    let elevation = crate::angle::elevation;
-    let pitch = crate::angle::wrap_degrees(elevation(view) - elevation(facing), -180.0, 180.0);
-    let yaw = crate::angle::wrap_degrees(to_angle(view) - to_angle(facing), -180.0, 180.0);
+    let elevation = crate::math::angle::elevation;
+    let pitch = crate::math::angle::wrap_degrees(
+        elevation(view) - elevation(facing),
+        -crate::math::angle::HALF_TURN,
+        crate::math::angle::HALF_TURN,
+    );
+    let yaw = crate::math::angle::wrap_degrees(
+        to_angle(view) - to_angle(facing),
+        -crate::math::angle::HALF_TURN,
+        crate::math::angle::HALF_TURN,
+    );
     if yaw.abs() > 120.0 {
         return (0.0, 0.0);
     }
@@ -1235,7 +1243,7 @@ pub fn update_look_at(updating: bool, dead: bool, far: bool, automatic_aimed: bo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::angle::degrees_to_radians;
+    use crate::math::angle::degrees_to_radians;
 
     /// Fixture: a range of 45 degrees either way.
     const RANGE: f32 = 45.0;
@@ -1899,7 +1907,7 @@ mod tests {
         let d = normalized([0.0, 5.0, 2.0]);
         let want = (reference.conjugate() * Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0)).normalize();
         let (yaw, pitch, _) = want.to_euler_zxy();
-        let degrees = |r: f32| (f64::from(r) * crate::angle::DEGREES_PER_RADIAN) as f32;
+        let degrees = |r: f32| (f64::from(r) * crate::math::angle::DEGREES_PER_RADIAN) as f32;
         let expected = Quat::from_yaw_pitch_roll(clamp_degrees(degrees(yaw)), clamp_degrees(degrees(pitch)), 0.0);
         assert_eq!(aim.recompute_target_rotation(), expected);
         let wrong = (Quat::from_yaw_pitch_roll(to_angle(d), elevation(d), 0.0) * reference.conjugate()).normalize();
@@ -2011,8 +2019,8 @@ mod tests {
 #[cfg(test)]
 // The look-at's contracts, through core's public API. Each test is named for the exe function whose behaviour it holds.
 mod look_at_tests {
-    use crate::angle::{elevation, normalized, to_angle};
     use crate::animation::quat::Quat;
+    use crate::math::angle::{elevation, normalized, to_angle};
     use crate::{Flying, OBJECT_INVALID, ObjectType, Projectile, World, current_area};
 
     use crate::animation::look_at::{

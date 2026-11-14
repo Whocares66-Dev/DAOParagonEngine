@@ -758,7 +758,7 @@ impl Object {
     /// 0x004CBD30 into `SetOrientation`).
     pub fn load_rotation(&mut self, q: [f32; 4]) {
         self.rotation = q;
-        self.orientation = crate::angle::y_axis(q);
+        self.orientation = crate::math::angle::y_axis(q);
     }
 
     /// The quaternion a save writes for it, field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to 0x00697FAD): its model's
@@ -777,19 +777,19 @@ impl Object {
     pub fn saved_rotation(&self) -> [f32; 4] {
         use crate::animation::quat::Quat;
         let v = self.orientation;
-        let yaw = crate::angle::to_angle(v);
+        let yaw = crate::math::angle::to_angle(v);
         match self.kind {
             ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0).to_array(),
             ObjectType::Placeable if self.state.contains_key(NO_MODEL) => {
-                Quat::from_yaw_pitch_roll(yaw, crate::angle::elevation(v), 0.0).to_array()
+                Quat::from_yaw_pitch_roll(yaw, crate::math::angle::elevation(v), 0.0).to_array()
             }
-            ObjectType::Placeable if crate::angle::y_axis(self.rotation) == v => self.rotation,
+            ObjectType::Placeable if crate::math::angle::y_axis(self.rotation) == v => self.rotation,
             ObjectType::Placeable => {
                 let [x, y, z, w] = self.rotation;
                 let model = Quat::from_xyzw(x, y, z, w);
                 Quat::from_yaw_pitch_roll(yaw, model.pitch(), model.roll()).to_array()
             }
-            _ => Quat::from_yaw_pitch_roll(yaw, crate::angle::elevation(v), 0.0).to_array(),
+            _ => Quat::from_yaw_pitch_roll(yaw, crate::math::angle::elevation(v), 0.0).to_array(),
         }
     }
 

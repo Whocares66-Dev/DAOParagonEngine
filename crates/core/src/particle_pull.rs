@@ -12,7 +12,7 @@ pub fn target_pull_direction(delta: [f32; 3], velocity: [f32; 3]) -> [f32; 3] {
     let squared: f32 = delta.iter().map(|c| c * c).sum();
     // SpriteParticle::Update 0x0057BF30: the test is on the squared distance, 1e-12 (0x0057C19C).
     if squared < 1e-12 {
-        crate::angle::normalized(velocity)
+        crate::math::angle::normalized(velocity)
     } else {
         unit(delta)
     }

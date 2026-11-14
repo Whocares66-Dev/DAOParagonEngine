@@ -116,7 +116,7 @@ impl Location {
 
     /// The same place with the orientation vector `v`, kept as it is.
     pub fn with_vector(self, v: [f32; 3]) -> Self {
-        let [x, y, _] = crate::angle::normalized(v);
+        let [x, y, _] = crate::math::angle::normalized(v);
         Self {
             facing: (-x).atan2(y).to_degrees(),
             orientation: Some(v),

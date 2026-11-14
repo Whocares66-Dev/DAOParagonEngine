@@ -272,7 +272,7 @@ impl Flying {
     ) -> (Option<ArrowStop>, bool) {
         // The unit direction to the aim, `Vector3::Normalized` (0x00451A30) as `GetLaunchRotation` (the call at 0x007E7F56) and
         // `UpdateFlying` (0x007E92EF) take it: (1, 0, 0) within a millimetre of it.
-        let toward = |from: [f32; 3]| crate::angle::normalized(std::array::from_fn(|i| aim[i] - from[i]));
+        let toward = |from: [f32; 3]| crate::math::angle::normalized(std::array::from_fn(|i| aim[i] - from[i]));
         if !self.launched {
             self.launched = true;
             if flight.simulation {
@@ -286,7 +286,7 @@ impl Flying {
                 let (sin, cos) = pitch.to_radians().sin_cos();
                 // The yaw is `ToAngle` of the normalized direction (0x007E7F56): (1, 0, 0) within a millimetre of the aim, else
                 // its level part; one straight above or below has none, which `ToAngle` answers 0, along +y.
-                let n = crate::angle::normalized(d);
+                let n = crate::math::angle::normalized(d);
                 let level = n[0].hypot(n[1]);
                 let (hx, hy) = if level > 0.0 {
                     (n[0] / level, n[1] / level)
@@ -412,7 +412,7 @@ const MISS_DISTANCE: f32 = LONGEST_FLIGHT;
 /// min(|d| / 10, 1), at least 0.2 m (0x007E78E9). The destination is p + normalize(a + offset - p) x 1000 (0x007E7941): a fixed
 /// point, never re-aimed.
 pub fn miss_destination(p: [f32; 3], a: [f32; 3], angle_degrees: f32, unit: f32) -> [f32; 3] {
-    use crate::angle::normalized;
+    use crate::math::angle::normalized;
     let cross = |u: [f32; 3], v: [f32; 3]| {
         [
             u[1] * v[2] - u[2] * v[1],
@@ -425,7 +425,7 @@ pub fn miss_destination(p: [f32; 3], a: [f32; 3], angle_degrees: f32, unit: f32)
     let across = normalized(cross(dn.map(|v| -v), [0.0, 0.0, 1.0]));
     // About dn by +angle: across stays at right angles to dn, so the turn is cos t across + sin t (dn x across).
     let turned = cross(dn, across);
-    let angle = crate::angle::degrees_to_radians(angle_degrees);
+    let angle = crate::math::angle::degrees_to_radians(angle_degrees);
     let (sin, cos) = angle.sin_cos();
     let length = d.iter().map(|x| x * x).sum::<f32>().sqrt();
     let size = (unit * (length / MISS_SCATTER_SPAN).min(1.0)).max(MISS_SCATTER_LEAST);
@@ -748,9 +748,14 @@ pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: [f32; 3], facing
     if way.iter().map(|v| v * v).sum::<f32>() < 1e-6 {
         return TurnRun::Done;
     }
-    let desired = crate::angle::to_angle(crate::angle::normalized([way[0], way[1], 0.0]));
+    let desired = crate::math::angle::to_angle(crate::math::angle::normalized([way[0], way[1], 0.0]));
     // `TurnToward` 0x007A51F0: `Angle::Wrap` (0x004EDD70) of the difference to -180 and 180, made absolute.
-    let angle = crate::angle::wrap_degrees(desired - facing, -180.0, 180.0).abs();
+    let angle = crate::math::angle::wrap_degrees(
+        desired - facing,
+        -crate::math::angle::HALF_TURN,
+        crate::math::angle::HALF_TURN,
+    )
+    .abs();
     if angle <= TURN_TOWARD_DONE {
         return TurnRun::Done;
     }
@@ -808,7 +813,7 @@ pub struct PendingTurn {
 /// (0x007A3614 `FLDZ; FCOMP`, `TEST AH, 0x5; JP`) picks 179 and `Cross(UnitZ, d)`; zero, less or NaN picks 180 and
 /// `Cross(d, UnitZ)` (0x007A363B).
 pub fn attack_pending_turn(f: &mut Functions<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
-    use crate::angle::{UNIT_Z, cross, dot3, normalized, to_angle};
+    use crate::math::angle::{UNIT_Z, cross, dot3, normalized, to_angle};
     use crate::world::ObjectType;
     if f.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
         return Err(-3);
@@ -1174,7 +1179,7 @@ pub struct SightRay {
 /// - The start: `start` where the caller gives one (0x0067C789, a use spot's ground, `CCPlaceable::MeleeRingSpot` 0x0074F240),
 ///   as given. Else the attacker's place; for a creature (0x0067C7B1) moved along its right by `shift`: the right is
 ///   normalize(normalize(dir) x (0, 0, 1)) (0x0067C7D7, the cross, 0x0067C827), each `Vector3::Normalized` (0x00451A30,
-///   [`crate::angle::normalized`]) giving (1, 0, 0) for a vector of squared length 1e-6 or less, so a target straight above
+///   [`crate::math::angle::normalized`]) giving (1, 0, 0) for a vector of squared length 1e-6 or less, so a target straight above
 ///   or below shifts it along +x and one at the same place along -y.
 /// - A creature target (0x0067C88C not taken): to its place raised by its own `GetHeight(1)` (0x0067C89A), the start raised by
 ///   the attacker's (0x0067C8AC), mask 0x24; the end is the target's unraised place.
@@ -1195,9 +1200,9 @@ pub fn sight_ray(
         if attacker.kind != ObjectType::Creature {
             return a;
         }
-        let d = crate::angle::normalized(std::array::from_fn(|i| target.position[i] - a[i]));
+        let d = crate::math::angle::normalized(std::array::from_fn(|i| target.position[i] - a[i]));
         // d x (0, 0, 1) = (d.y, -d.x, 0).
-        let right = crate::angle::normalized([d[1], -d[0], 0.0]);
+        let right = crate::math::angle::normalized([d[1], -d[0], 0.0]);
         std::array::from_fn(|i| a[i] + right[i] * shift)
     });
     let ([x, y, z], head) = (from, head_height(attacker));
@@ -1309,9 +1314,9 @@ pub fn point_sight_ray(world: &crate::world::World, creature: u32, point: [f32; 
 /// The ignore id AimWait passes `Combat::LineOfSightToPoint` (-1, 0x007A252D): no object is ignored.
 pub const NO_IGNORE: u32 = u32::MAX;
 
-/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::angle::elevation`]).
+/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees, signed ([`crate::math::angle::elevation`]).
 fn elevation(from: [f32; 3], to: [f32; 3]) -> f32 {
-    crate::angle::elevation(std::array::from_fn(|i| to[i] - from[i]))
+    crate::math::angle::elevation(std::array::from_fn(|i| to[i] - from[i]))
 }
 
 /// The swing's first-run tests after the target is found: striking reach, then the elevation, then `Combat::LineOfSight`
@@ -3318,7 +3323,7 @@ mod tests {
         let k = std::f32::consts::FRAC_1_SQRT_2;
         assert_eq!(
             turned.facing,
-            crate::angle::to_angle(crate::angle::cross(crate::angle::UNIT_Z, [k, k, 0.0]))
+            crate::math::angle::to_angle(crate::math::angle::cross(crate::math::angle::UNIT_Z, [k, k, 0.0]))
         );
     }
 
