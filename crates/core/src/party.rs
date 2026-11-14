@@ -1340,11 +1340,16 @@ pub struct PartyBar {
     /// read -1 and are not listed).
     pub members: Vec<u32>,
     /// `Party.SelectableMemberCount` (+0x154, set at 0x00635F70): the walked members that exist and are alive, counted before
-    /// the +0x604 skip, so each of the (at most four) members walked. The exe also counts only a creature that is `IsPickable` (vslot 0x190: its +0x42C byte with stealth off, else its +0x4F8 attribute); those two fields are not modelled, so every living member
-    /// counts (listed on #169).
+    /// the +0x604 skip, so each of the (at most four) members walked, and only one that is pickable ([`is_pickable`], vslot
+    /// 0x190 at 0x00635D09) and not dead (vslot 0x1D0 answering 0, 0x00635D1D). A member of the party is always pickable (its
+    /// in-party byte, +0x4F8), so in effect the living count.
     pub selectable: usize,
     /// `Party.SelectedCount` (+0x164, 0x00635EDF): the bar's slots whose member is in the selection (+0x184), and the slots whose
-    /// summon is; no summon is modelled, so the members alone.
+    /// summon is; no summon is modelled, so the members alone. The exe's slot flag tests the selection against slot k of the
+    /// bar the last rebuild stored (`GetAddress_0xC` of +0xC8 at 0x00635DDC, read before the new slots are set at 0x00635F18),
+    /// not the member it has just put there. A reorder within the four keeps the count. Only a rebuild that changes which
+    /// ids are on the bar (a join or leave, `RefreshPoolMemberState` 0x006BBCB0) can count differently, and only until the
+    /// next rebuild. Paragon builds the bar as it is read, keeping no earlier bar, so it counts the current slots.
     pub selected: usize,
 }
 
@@ -1360,7 +1365,7 @@ pub fn party_bar(world: &World) -> PartyBar {
         if !is_creature(world, id) {
             continue;
         }
-        if !world.creature_dead(id) {
+        if is_pickable(world, id) && !world.creature_dead(id) {
             bar.selectable += 1;
         }
         bar.selected += usize::from(selection.contains(&id));
@@ -5442,6 +5447,74 @@ mod party_tests {
         assert!(!party_bar(&w).members.contains(&off_bar));
         w.party_state.selection = vec![hero, off_bar];
         assert_eq!(party_bar(&w).selected, 1);
+    }
+
+    /// 0x00635CC2-0x00635D85: slot k takes the k-th member walked, in the active party's order, the leader first; a leader
+    /// set to a follower (`SetPartyLeader` 0x00636180, which rebuilds the bar at 0x0063623B) moves it to slot 0.
+    #[test]
+    fn rebuild_bar_0x00635b60_fills_the_slots_in_the_partys_order() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -3.0, 0.0));
+        let hero = w.hero();
+        assert_eq!(party_bar(&w).members, crate::members_in_order(&w));
+        assert_eq!(party_bar(&w).members, vec![hero, members[0], members[1]]);
+        super::set_leader(&mut w, members[1]);
+        assert_eq!(party_bar(&w).members, vec![members[1], hero, members[0]]);
+    }
+
+    /// 0x00635CB7: the walk stops once four slots are filled, so of six members only the first four have a slot.
+    #[test]
+    fn rebuild_bar_0x00635b60_holds_at_most_four_members() {
+        let (w, members) = party_of(5, Vec3::new(0.0, -3.0, 0.0));
+        let bar = party_bar(&w);
+        assert_eq!(bar.members, vec![w.hero(), members[0], members[1], members[2]]);
+        assert!(!bar.members.contains(&members[3]) && !bar.members.contains(&members[4]));
+        assert_eq!(bar.selectable, 4, "only the walked four are counted");
+    }
+
+    /// 0x00635CF9: a party id with no creature takes no slot, so the member after it takes the slot instead and the
+    /// counts leave it out.
+    #[test]
+    fn rebuild_bar_0x00635b60_gives_a_member_with_no_creature_no_slot() {
+        let (mut w, members) = party_of(4, Vec3::new(0.0, -3.0, 0.0));
+        let hero = w.hero();
+        assert!(w.destroy(members[0]).is_some());
+        let bar = party_bar(&w);
+        assert_eq!(bar.members, vec![hero, members[1], members[2], members[3]]);
+        assert_eq!(bar.selectable, 4);
+    }
+
+    /// 0x00635D1D: a dead member is not selectable but keeps its slot (the +0x604 skip, not the dead test, takes a slot away).
+    #[test]
+    fn rebuild_bar_0x00635b60_keeps_a_dead_members_slot_but_does_not_count_it() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -3.0, 0.0));
+        crate::test_support::set_health(&mut w, members[1], 0.0);
+        let bar = party_bar(&w);
+        assert_eq!(bar.members, vec![w.hero(), members[0], members[1]]);
+        assert_eq!(bar.selectable, 2);
+    }
+
+    /// 0x00635E17, 0x00635EDF: SelectedCount is the bar's slots whose member is in the selection, each slot once, whatever
+    /// the selection's order or size.
+    #[test]
+    fn rebuild_bar_0x00635b60_counts_each_selected_slot_once() {
+        let (mut w, members) = party_of(3, Vec3::new(0.0, -3.0, 0.0));
+        let hero = w.hero();
+        assert_eq!(party_bar(&w).selected, 0, "nothing selected");
+        w.party_state.selection = vec![members[2], hero, members[0]];
+        assert_eq!(party_bar(&w).selected, 3);
+        w.party_state.selection = vec![members[1]];
+        assert_eq!(party_bar(&w).selected, 1);
+    }
+
+    /// 0x00635CAD: with no member in the party the walk is skipped: no slot is filled and both counts are 0.
+    #[test]
+    fn rebuild_bar_0x00635b60_of_an_empty_party_is_empty() {
+        let (mut w, _) = party_of(0, Vec3::new(0.0, -3.0, 0.0));
+        let hero = w.hero();
+        restore_follower_state(&mut w, hero, super::UNAVAILABLE);
+        w.party_state.selection = vec![hero];
+        assert!(crate::members_in_order(&w).is_empty());
+        assert_eq!(party_bar(&w), crate::PartyBar::default());
     }
 
     /// `CCCreature::RestoreState` 0x006A8AC0: the player's character's equipment (+0xBE0) and backpack (Inventory +0x8) are made
