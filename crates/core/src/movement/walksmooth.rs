@@ -150,8 +150,15 @@ impl Smoother {
     }
 
     /// `Pathfinding::Pathfinder::Smooth` (0x00A4C790) over `lo..=hi`: the points removed (negative if re-spacing added
-    /// more). Its tail call on the rest after a break (0x00A4C886) is the loop's next turn. It has no guard on the range
-    /// past the vector: a waypoint outside it is the zero vector (Path::GetWaypoint 0x00A47620).
+    /// more). A run grows from `lo` while its length and the octile distance from `lo` are within [`TOLERANCE`] of each
+    /// other; at the point that breaks it the run is collapsed, that point included, and the rest is smoothed from
+    /// there, both ends shifted by what the collapse removed. A range that never breaks is collapsed whole. Its call of
+    /// itself on the rest (0x00A4C886) is the loop's next turn.
+    ///
+    /// The exe does not clamp the range to the vector (Path::GetWaypoint 0x00A47620 hands it the zero vector outside
+    /// it), and nor does this. Its callers (SmoothWindow 0x00A4CE40, RunLeg 0x00A4D1F0 at 0x00A4D7AA and 0x00A4D806)
+    /// pass the last point's index as `hi`, and its own call passes that index shifted, so a range past the vector is
+    /// not ported: [`Smoother::collapse`] leaves one alone.
     pub fn smooth(&mut self, grid: &WalkGrid, lo: i64, hi: i64) -> i64 {
         let (mut lo, mut hi, mut total) = (lo, hi, 0);
         'again: loop {
@@ -405,8 +412,8 @@ impl Smoother {
         self.settled - self.base > CORNER_LEAD || self.settled == self.tail
     }
 
-    /// The waypoint at `i` as Path::GetWaypoint answers (Smooth, 0x00A4CEE0 and ComputeTailLength read it so): the zero vector
-    /// for an index outside the vector, a negative one too.
+    /// The waypoint at `i` as Path::GetWaypoint answers (Smooth 0x00A4C790, 0x00A4CEE0 and ComputeTailLength read it
+    /// so): the zero vector for an index outside the vector, a negative one too.
     fn waypoint(&self, i: i64) -> Vec3 {
         usize::try_from(i)
             .ok()
@@ -813,7 +820,8 @@ mod tests {
     }
 
     /// 0x00A4C839 and 0x00A4C844: both compares are strict, so an octile distance exactly the run less [`TOLERANCE`]
-    /// keeps the run; a little under it breaks.
+    /// keeps the run; a little under it breaks. (The upper bound has no such case in plain values: an octile distance
+    /// over the run always carries the float sqrt(2), so it is never exactly the run plus the tolerance.)
     #[test]
     fn smooth_does_not_break_at_exactly_the_run_less_the_tolerance() {
         let g = open(40);
@@ -873,18 +881,6 @@ mod tests {
         s.points = pts(&[(1.0, 1.0), (f32::NAN, 1.0), (2.0, 1.0), (3.0, 1.0), (4.0, 1.0)]);
         assert_eq!(s.smooth(&g, 0, 4), 2);
         assert_eq!(s.points, pts(&[(1.0, 1.0), (2.0, 1.0), (4.0, 1.0)]));
-    }
-
-    /// Path::GetWaypoint (0x00A47620): Smooth does not clamp its end to the points, and an index past them is the zero
-    /// vector. Here the leg to it breaks the run there, and Collapse of a range past the points does nothing.
-    #[test]
-    fn smooth_reads_the_zero_vector_past_the_points_and_does_not_clamp_its_end() {
-        let g = open(40);
-        let mut s = small_mover();
-        s.points = pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]);
-        let before = s.points.clone();
-        assert_eq!(s.smooth(&g, 0, 4), 0);
-        assert_eq!(s.points, before);
     }
 
     #[test]
