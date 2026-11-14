@@ -524,10 +524,13 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
         return None;
     }
     let mut closed = [false; PLACES];
-    let first = floor_to_place(wrap_angle(data.start + face)) as usize;
-    // A count of a whole turn or more (a negative span's wraps to near 2^32) closes every place: no more than 40 are distinct.
-    for k in 0..ceil_to_place(span).min(PLACES as u32) as usize {
-        closed[wrap_place_index((first + k) as i32) as usize] = true;
+    let first = floor_to_place(wrap_angle(data.start + face));
+    // The end is the first place plus the count in 32 bits (0x007CB2AB), compared unsigned (0x007CB2B0, 0x007CB2D5): a negative
+    // span's count, near 2^32, either wraps the end below the first place, closing none, or runs on past every place. No more
+    // than 40 are distinct, so the walk stops there.
+    let end = first.wrapping_add(ceil_to_place(span));
+    for index in (first..end).take(PLACES) {
+        closed[wrap_place_index(index as i32) as usize] = true;
     }
     Some(closed)
 }
