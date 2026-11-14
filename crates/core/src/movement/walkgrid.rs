@@ -636,8 +636,9 @@ impl WalkGrid {
         self.direct_flagged(from, to, m, false, false)
     }
 
-    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): the straight-walk test on the walk grid of the location's area.
-    /// `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46721) gives for the location's area (+0x20): none
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): the straight-walk test on the walk grid of the from location's
+    /// area. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46721) gives for that area (the first
+    /// location's +0x20, 0x00A46717; the goal's area is not read): none
     /// answers false (0x00A46728 to 0x00A4674E); otherwise it is the grid the test runs on (stored at +0xDC, 0x00A46733)
     /// and the answer is [`WalkGrid::direct_flagged`]'s (0x00A4BB80) with the two flags as passed.
     pub fn can_walk_straight(
@@ -4023,8 +4024,8 @@ pub(crate) mod tests {
         budget: None,
     };
 
-    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): no grid for the location's area answers false (0x00A46728 to
-    /// 0x00A4674E), whatever the flags.
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): no grid for the from location's area answers false (0x00A46728
+    /// to 0x00A4674E), whatever the flags.
     #[test]
     fn can_walk_straight_0x00a46710_no_grid_answers_false() {
         let (a, b) = (Vec2::new(1.0, 1.0), Vec2::new(4.0, 1.0));

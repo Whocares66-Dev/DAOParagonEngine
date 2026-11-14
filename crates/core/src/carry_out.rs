@@ -1475,7 +1475,8 @@ mod tests {
     }
 
     /// `CSSubActionHandler::Fly` (0x007A2B60) asks `World::CanWalkStraight` (0x00A46710, flags 1 and 1): with no walk grid
-    /// for the location's area it answers false, so a flight with flag 0 clear fails with -4.
+    /// for the creature's area it answers false (`JZ` 0x00A46728), so a flight with flag 0 clear fails with -4 (`JZ`
+    /// 0x007A2D8B). With flag 0 set the test is not asked (`JNZ` 0x007A2D20) and the flight plays.
     #[test]
     fn can_walk_straight_0x00a46710_a_flight_with_no_grid_fails() {
         let (w, c) = flyer(Vec3::new(1.0, 2.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
@@ -1492,6 +1493,38 @@ mod tests {
             fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &|_| None),
             Fly::Failed(-4)
         );
+        let flown = fly_at(&w, c, &to, true, 1.0, &walks, &|_| true, &|_| None);
+        assert_eq!(clip_and_facing(flown), (FLY_TURN_CLIP, 0.0));
+    }
+
+    /// `World::CanWalkStraight` (0x00A46710) finds its grid by the from location's area (+0x20 at 0x00A46717), which Fly
+    /// (0x007A2B60) fills with the creature's own (+0x254 at 0x007A2D29, stored at 0x007A2D51), not the command location's.
+    /// A flight to a location naming another area is tested on the creature's area's grid all the same: it plays over a
+    /// clear line and fails with -4 over a wall.
+    #[test]
+    fn can_walk_straight_0x00a46710_a_flight_is_tested_on_its_creatures_areas_grid() {
+        use crate::movement::walkgrid::{Mover, WalkGrid};
+        let mut grid = WalkGrid::test_grid(vec![0u8; 100], 10);
+        let (from, goal) = (grid.centre(4, 1), grid.centre(4, 8));
+        let (mut w, c) = flyer(from, Vec3::new(0.0, 1.0, 0.0));
+        let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
+        assert_ne!(w.get(c).unwrap().area, elsewhere);
+        let to = crate::Location {
+            area: elsewhere,
+            ..place(goal, 0.0)
+        };
+        let mover = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        let fly_on = |grid: &WalkGrid| {
+            let walks = |a: Vec3, b: Vec3| WalkGrid::can_walk_straight(Some(grid), a.xy(), b.xy(), mover, true, true);
+            fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &|_| None)
+        };
+        assert_eq!(clip_and_facing(fly_on(&grid)).0, FLY_TURN_CLIP);
+        grid.set_kind(4, 4, 7);
+        assert_eq!(fly_on(&grid), Fly::Failed(-4));
     }
 
     /// At s_flyTurnMaxDistance (15 m, 0x00C0F6A8) or further the clip is the flight's (252), whatever the angle and the
