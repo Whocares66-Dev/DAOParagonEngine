@@ -539,17 +539,13 @@ const FULL_TURN: f32 = 360.0;
 
 /// `MeleeRing::FloorToPlace` (0x007CAE30): the place an angle in degrees falls in, `floor(degrees / 9)` (the ring's degrees per
 /// place, +0x14), the quotient a float (0x007CAE3D), floored (`floor` 0x008E6110) and truncated to 64 bits (0x007CAE6B), its low
-/// dword returned: a negative angle's place is the dword of a negative count (-1 is 0xFFFFFFFF), left for the caller to wrap;
-/// one not a number, or past 64 bits, is the integer indefinite's low dword, 0.
+/// dword returned: 360 is place 40, left for the caller to wrap (`WrapPlaceIndex` 0x007CAFF0); one not a number is the integer
+/// indefinite's low dword, 0, as the cast's own 0 is. Every caller (0x007CAFE4, 0x007CB2A4, 0x007CC515) wraps the angle through
+/// `WrapAngle` first, so it is in [0, 360] or not a number: a count past 64 bits, where `FISTP` stores the indefinite and the
+/// cast saturates, is not reached. The control word set to truncate (0x007CAE55..0x007CAE67) and the float round trip
+/// (0x007CAE4D) change nothing of a floored float, a whole number already.
 pub fn floor_to_place(degrees: f32) -> u32 {
-    /// 2^63, the first float past an i64 (`FISTP` stores the integer indefinite from there).
-    const PAST_I64: f32 = i64::MAX as f32;
-    let places = (degrees / STEP).floor();
-    if (-PAST_I64..PAST_I64).contains(&places) {
-        places as i64 as u32
-    } else {
-        0
-    }
+    (degrees / STEP).floor() as i64 as u32
 }
 
 /// `MeleeRing::ArcLength` (0x007CAD50): the degrees clockwise from `start` to `end`. Where the end is below the start
@@ -2609,15 +2605,20 @@ mod tests {
         assert!(creatures_in_ring(&world, target, 10.0, 10.0, false, 0).is_empty());
     }
 
-    /// `MeleeRing::FloorToPlace` 0x007CAE30: a non-negative angle is in place floor(degrees / 9); 360 is place 40, left for
-    /// the caller to wrap.
+    /// `MeleeRing::FloorToPlace` 0x007CAE30: an angle within the turn is in place floor(degrees / 9).
     #[test]
     fn floor_to_place_is_the_nine_degree_place_an_angle_is_in() {
         assert_eq!(floor_to_place(0.0), 0);
         assert_eq!(floor_to_place(8.99), 0);
         assert_eq!(floor_to_place(94.5), 10);
         assert_eq!(floor_to_place(359.99), 39);
+    }
+
+    /// 360, which `WrapAngle` leaves closed, is place 40, one past the last: the caller wraps it (`WrapPlaceIndex` 0x007CAFF0).
+    #[test]
+    fn floor_to_place_of_a_full_turn_is_one_past_the_last_place() {
         assert_eq!(floor_to_place(FULL_TURN), PLACES as u32);
+        assert_eq!(floor_to_place(wrap_angle(720.0)), PLACES as u32);
     }
 
     /// 0x007CAE3D then the floor: an angle on a place's boundary, a whole number of places, begins that place.
@@ -2626,21 +2627,13 @@ mod tests {
         assert_eq!(floor_to_place(STEP), 1);
         assert_eq!(floor_to_place(90.0), 10);
         assert_eq!(floor_to_place(351.0), 39);
-        assert_eq!(floor_to_place(-STEP), u32::MAX);
-    }
-
-    /// 0x007CAE48 floors toward negative infinity and 0x007CAE6B..0x007CAE6F answer the 64-bit count's low dword.
-    #[test]
-    fn floor_to_place_of_a_negative_angle_is_a_negative_places_dword() {
-        assert_eq!(floor_to_place(-0.5), 0xFFFF_FFFF);
-        assert_eq!(floor_to_place(-9.5), 0xFFFF_FFFE);
-        assert_eq!(floor_to_place(-0.5) as i32, -1);
     }
 
     /// 0x007CAE6B: NaN stores the integer indefinite, 0x8000000000000000, whose low dword is 0.
     #[test]
     fn floor_to_place_of_nan_is_place_0() {
         assert_eq!(floor_to_place(f32::NAN), 0);
+        assert_eq!(floor_to_place(wrap_angle(f32::NAN)), 0);
     }
 
     /// `GetBodiesInArc` (0x007CC515) starts at the floored place of the arc's start: a body due north covers places 39, 0 and 1;
