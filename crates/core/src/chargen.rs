@@ -3797,6 +3797,55 @@ mod tests {
         assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(8));
     }
 
+    /// `CCPlayer::CreateParty` (0x0069D200), through `ResetForCharGen` (0x0069E120): a new party object is the player's
+    /// (+0x58, 0x0069D25F), the replaced one gone.
+    #[test]
+    fn create_party_0x0069d200_makes_a_new_party_the_players() {
+        let mut w = crate::World::default();
+        let old = w.party();
+        reset_for_char_gen(&mut w, |_, _| {});
+        let party = w.party();
+        assert_ne!(party, old);
+        assert!(w.get(party).is_some_and(|p| p.kind == crate::ObjectType::Party));
+        assert!(w.get(old).is_none());
+    }
+
+    /// `CCPlayer::CreateParty` (0x0069D200): the new party is as its constructor (0x0063A3C0) leaves it, an empty purse and
+    /// no recipes.
+    #[test]
+    fn create_party_0x0069d200_starts_the_party_empty() {
+        let mut w = crate::World::default();
+        let party = w.party();
+        w.get_mut(party).unwrap().state.insert("money", 40);
+        w.recipes.push(9);
+        reset_for_char_gen(&mut w, |_, _| {});
+        assert_eq!(w.get(w.party()).unwrap().state.get("money").copied().unwrap_or(0), 0);
+        assert!(w.recipes.is_empty());
+    }
+
+    /// `CCPlayer::CreateParty` (0x0069D200): the plot manager made afresh (`EnsurePlotManager` 0x0062EBC0 at 0x0069D26A) keeps
+    /// none of the replaced party's flags, and flags restored after it stay.
+    #[test]
+    fn create_party_0x0069d200_makes_a_fresh_plot_manager() {
+        let mut w = crate::World::default();
+        w.restore_plot("old_plot", [3, 0, 0, 0]);
+        reset_for_char_gen(&mut w, |_, _| {});
+        assert!(w.plots_stored().is_empty());
+        w.restore_plot("new_plot", [1, 0, 0, 0]);
+        assert_eq!(w.plots_stored(), [("new_plot".to_owned(), [1, 0, 0, 0])]);
+    }
+
+    /// `CCPlayer::CreateParty` (0x0069D200): MapZoom 1.0 (FLD1 at 0x0069D26F) and LegendVisible false (push 0 at 0x0069D289).
+    #[test]
+    fn create_party_0x0069d200_resets_the_map_zoom_and_legend() {
+        let mut w = crate::World::default();
+        w.map_zoom = 0.25;
+        w.legend_visible = true;
+        reset_for_char_gen(&mut w, |_, _| {});
+        assert_eq!(w.map_zoom, 1.0);
+        assert!(!w.legend_visible);
+    }
+
     /// `CCParty::GetHero` (0x0062F390) answers the id the party holds as its hero (+0x1F8), as it is: an id whose object is
     /// gone is still answered.
     #[test]
