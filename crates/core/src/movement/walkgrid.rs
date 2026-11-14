@@ -875,10 +875,13 @@ impl WalkGrid {
     ///
     /// The rectangle (0x0074DFB0) is the state's patch turned by the facing as the stamp is: from its first cell's
     /// point less 0.5 m to its last cell's point plus 0.5 m on each axis (`columns - 1` and `rows - 1` cells on, via
-    /// 0x00A49B70). The line from the user to its centre enters it at an edge (0x0074BBC0). A user inside it stays where
-    /// it is (the engine answers -1 and 0x0074F240 returns at once, no free test). Else the spot is that edge point
-    /// pushed away from the centre, along the unit vector from the centre (the user's z less the placeable's counts
-    /// in it, `dz`), by the user's PersonalSpace, the template's InteractRadius and the door's extra: 0.75 of the
+    /// 0x00A49B70). The line from the user to its centre enters it at an edge (0x0074BBC0). A user it meets no edge of
+    /// stays where it is when nearer the centre than the first corner is (the engine answers -1 and 0x0074F240 returns
+    /// at once, no free test); that test is in space: the centre takes the user's z (0x0074E301) and the corner the
+    /// placeable's, the patch's cell height 0 (`WalkPatch` has none), so `dz`, the user's z less the placeable's, adds
+    /// its square to the corner's distance. Else the spot is that edge point pushed away from the centre, along the
+    /// unit vector from the centre in the plane (the edge point and the centre both at the user's z, 0x0074E301 and
+    /// 0x0074E308), by the user's PersonalSpace, the template's InteractRadius and the door's extra: 0.75 of the
     /// patch's long side up to 2.5 m, or 0.25 where the door's local string 12 is set and not "none" (0x0074D250, an area
     /// transition: [`UseRing::area_transition`]). A user nearer the centre than the spot would be stays at the
     /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
@@ -934,11 +937,16 @@ impl WalkGrid {
             .find_map(|(&q0, &q1)| segment_intersection_2d(centre, local_user, q0, q1));
         let Some(edge) = hit else {
             // A user it meets no edge of is inside: it stays where it is (-1) when nearer the centre than the first
-            // corner. Else the engine answers 0, a ring about the placeable 0x0074F240 makes, not made here.
-            return (local_user.distance_squared(centre) < lo.distance_squared(centre)).then_some(user);
+            // corner, in space (`DistanceSquared` 0x0045B080 at 0x0074E598 and 0x0074E5AB): the centre at the user's z
+            // (0x0074E301), the corner at the placeable's. Else the engine answers 0, a ring about the placeable 0x0074F240
+            // makes, not made here.
+            let centre = centre.extend(dz);
+            let inside = local_user.extend(dz).distance_squared(centre) < lo.extend(0.0).distance_squared(centre);
+            return inside.then_some(user);
         };
-        // `Vector3::Normalized` (0x00451A30 at 0x0074E38C).
-        let out = (edge - centre).extend(dz).normalized();
+        // `Vector3::Normalized` (0x00451A30 at 0x0074E38C) of the edge point less the centre, both at the user's z
+        // (0x0074E301, 0x0074E308): a way in the plane.
+        let out = (edge - centre).extend(0.0).normalized();
         let (long, short) = {
             let (c, r) = (patch.columns as f32, patch.rows as f32);
             (c.max(r) * patch.cell, c.min(r) * patch.cell)
@@ -3922,29 +3930,170 @@ pub(crate) mod tests {
     }
 
     /// 0x0074DFB0 over 0x0074BBC0: a user inside the patch's rectangle meets no edge, is nearer the centre than its
-    /// first corner and stays where it is (the answer -1).
+    /// first corner and stays where it is (the answer -1). The test is in space (0x0074E598, 0x0074E5AB) with the centre
+    /// at the user's z (0x0074E301): a user above or below the placeable is no farther from the centre for it, and stays.
     #[test]
     fn use_spot_leaves_a_user_inside_the_rectangle_where_it_is() {
         let g = make(vec![0u8; 400], 20);
-        let ring = UseRing {
+        let user = Vec2::new(5.4, 5.3);
+        for dz in [0.0, 3.0, -3.0] {
+            let spot = spot_of(&g, &one_cell_patch(), Vec2::Y, user, dz, plain_ring(), &|_| true);
+            assert_eq!(spot, Some(user), "dz {dz}");
+        }
+    }
+
+    /// Fixture: the placeable's place in the use-spot tests.
+    const PLACE: Vec2 = Vec2::new(5.0, 5.0);
+
+    /// Fixture: a user of PersonalSpace 0.5 and a placeable of no InteractRadius that is no door.
+    fn plain_ring() -> UseRing {
+        UseRing {
             personal_space: 0.5,
             interact: 0.0,
             door: false,
             area_transition: false,
             retry: false,
+        }
+    }
+
+    /// The use spot of a placeable at [`PLACE`] for a user, the default mover.
+    fn spot_of(
+        g: &WalkGrid,
+        patch: &WalkPatch,
+        facing: Vec2,
+        user: Vec2,
+        dz: f32,
+        ring: UseRing,
+        sees: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
+        g.use_spot(patch, PLACE, facing, user, dz, ring, Mover::default(), sees)
+    }
+
+    fn near(a: Option<Vec2>, b: Vec2) -> bool {
+        a.is_some_and(|a| (a - b).length() < 1e-4)
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): the rectangle runs from the first cell's point less 0.5 m to the last cell's plus
+    /// 0.5 m (CellPosition 0x00A49B70 at the four corner cells) and is turned from +y to the facing (Quaternion::FromTo
+    /// 0x004EDF80) about the placeable. A 2 by 1 patch faced +x has its long side along -y: its rectangle is x 4.75 to 5.75,
+    /// y 3.75 to 5.25, its centre (5.25, 4.5), and a user due east of the centre comes to the east edge x = 5.75.
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_turns_the_rectangle_by_the_facing() {
+        let g = make(vec![0u8; 400], 20);
+        let patch = WalkPatch {
+            columns: 2,
+            ..one_cell_patch()
         };
-        let user = Vec2::new(5.4, 5.3);
-        let spot = g.use_spot(
+        let spot = spot_of(&g, &patch, Vec2::X, Vec2::new(9.0, 4.5), 0.0, plain_ring(), &|_| true);
+        assert!(near(spot, Vec2::new(6.25, 4.5)), "{spot:?}");
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): a line from the centre through a corner meets the edges there (0x0074E286 to
+    /// 0x0074E2F2, the first edge met in order), and the spot is the corner pushed on along the line.
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_a_line_through_a_corner_takes_the_corner() {
+        let g = make(vec![0u8; 400], 20);
+        let spot = spot_of(
+            &g,
             &one_cell_patch(),
-            Vec2::new(5.0, 5.0),
             Vec2::Y,
-            user,
+            Vec2::new(8.25, 8.25),
             0.0,
-            ring,
+            plain_ring(),
+            &|_| true,
+        );
+        let corner = Vec2::new(5.75, 5.75);
+        assert!(near(spot, corner + Vec2::new(1.0, 1.0).normalized() * 0.5), "{spot:?}");
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): the edge point and the centre both take the user's z (0x0074E301, 0x0074E308), so the
+    /// push is along the plane's unit direction whatever the heights: a user 2 m above or below gets the same spot.
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_pushes_in_the_plane_whatever_the_heights() {
+        let g = make(vec![0u8; 400], 20);
+        for dz in [0.0, 2.0, -2.0] {
+            let spot = spot_of(
+                &g,
+                &one_cell_patch(),
+                Vec2::Y,
+                Vec2::new(8.25, 5.25),
+                dz,
+                plain_ring(),
+                &|_| true,
+            );
+            assert!(near(spot, Vec2::new(6.25, 5.25)), "dz {dz}: {spot:?}");
+        }
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): a door's extra push is 0.25 for an area transition (HasLosMask 0x0074D250, the float
+    /// at 0x00AFF3E8), else 0.75 of the patch's long side (0x00AF0C38 x 0x00AE7FE8) up to 2.5 (0x00B03B08); no door, none.
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_a_doors_extra_push() {
+        let g = make(vec![0u8; 400], 20);
+        let user = Vec2::new(9.5, 5.25);
+        let door = |area_transition| UseRing {
+            door: true,
+            area_transition,
+            ..plain_ring()
+        };
+        // One cell of 0.5 m: east edge 5.75, then 0.5 and the extra.
+        let one = |ring| spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, ring, &|_| true);
+        assert!(near(one(plain_ring()), Vec2::new(6.25, 5.25)));
+        assert!(near(one(door(true)), Vec2::new(6.5, 5.25)));
+        assert!(near(one(door(false)), Vec2::new(6.25 + 0.375, 5.25)));
+        // Eight cells long, 4 m: 0.75 of it is 3, held to 2.5. Placed at (1, 5), the rectangle runs x 0.75 to 5.25.
+        let long = WalkPatch {
+            columns: 8,
+            ..one_cell_patch()
+        };
+        let spot = g.use_spot(
+            &long,
+            Vec2::new(1.0, 5.0),
+            Vec2::Y,
+            Vec2::new(9.5, 5.25),
+            0.0,
+            door(false),
             Mover::default(),
             &|_| true,
         );
+        // East edge x = 1 + 4.25 = 5.25, then 0.5 + 2.5.
+        assert!(near(spot, Vec2::new(8.25, 5.25)), "{spot:?}");
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): a line spot strictly farther from the centre than the user (0x0074E44F, `TEST
+    /// AH,0x41`) leaves the user where it is (the answer -1).
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_a_user_nearer_than_the_spot_stays() {
+        let g = make(vec![0u8; 400], 20);
+        // East edge 5.75, the spot would be 6.25.
+        let user = Vec2::new(5.9, 5.25);
+        let spot = spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, plain_ring(), &|_| true);
         assert_eq!(spot, Some(user));
+    }
+
+    /// `GetPatchUseSpot` (0x0074DFB0): the two side spots are the centre along the facing and back by InteractRadius +
+    /// PersonalSpace + 0.5 + |facing . direction| (0x0074E473-0x0074E57B), the facing first negated where that dot is
+    /// negative (0x0074E4B3) so the near spot is on the line's side. With the line spot blocked 0x0074F240 takes the near
+    /// one, and with its retry the far one alone.
+    #[test]
+    fn get_patch_use_spot_0x0074dfb0_the_side_spots_follow_the_facing_turned_to_the_line() {
+        let mut g = make(vec![0u8; 400], 20);
+        let centre = Vec2::new(5.25, 5.25);
+        // The way to the user (3, -1): its dot with the facing +y is -1/sqrt(10), so the facing is turned to -y.
+        let user = Vec2::new(8.25, 4.25);
+        let way = (user - centre).normalized();
+        let line = Vec2::new(5.75, 5.25 + way.y / way.x * 0.5) + way * 0.5;
+        let (row, column) = g.cell_of(line);
+        g.set_kind(row, column, BLOCKED_KIND);
+        let along = 0.5 + 0.0 + 0.5 + way.y.abs();
+        let near_side = spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, plain_ring(), &|_| true);
+        assert!(near(near_side, centre - Vec2::Y * along), "{near_side:?}");
+        let retry = UseRing {
+            retry: true,
+            ..plain_ring()
+        };
+        let far_side = spot_of(&g, &one_cell_patch(), Vec2::Y, user, 0.0, retry, &|_| true);
+        assert!(near(far_side, centre + Vec2::Y * along), "{far_side:?}");
     }
 
     /// A detected trap counts its patch's cells into bits 4-5 and undetecting clears them (0x00A490B0, 0x00A49110); the
