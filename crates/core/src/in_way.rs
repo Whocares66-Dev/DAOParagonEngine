@@ -13,7 +13,7 @@
 //!   active party members, by control and formation slot ([`react`]); its clock is the creature's movement tick
 //!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
 
-use crate::commands::{CommandData, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION, WAIT};
+use crate::commands::{Location, PLAY_ANIMATION, WAIT};
 use crate::math::Vec3;
 use crate::vm::functions::Functions;
 use crate::world::World;
@@ -38,7 +38,7 @@ const PUSH_REACH: f32 = 5.0;
 /// 0x006AC1F0). Nothing reads it: every `CDataArrays::GetFlag` call of the move's handlers pushes another index (0 to 8, 0xA at
 /// 0x00745772, 0xC at 0x007A39F4, 0xD to 0xF), so it only marks the move (no reader
 /// through 0x00A5A280 was found).
-const FLAG_PUSHED: usize = 9;
+pub(crate) const FLAG_PUSHED: usize = 9;
 /// A follow move's flag 12 (0x0069EFE4): its only reader is 0x007A3810 (0x007A39F4).
 pub const FLAG_FOLLOW: usize = 12;
 /// The discriminant's 4 in b² - 4ac (the double 0x00AF0C88, 0x004EE809).
@@ -356,32 +356,30 @@ fn push(
     let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
     };
-    let mut flags = vec![false; FLAG_FOLLOW + 1];
-    (flags[FLAG_RUN], flags[FLAG_PUSHED]) = (true, true);
-    // QueueMoveToLocation (CALL 0x006AC20B) with front 1 and player issued 1 but flag 6 clear: QueueNewCommand raises
+    // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6 clear,
+    // delay 0, front 1, static 0, player issued 1, override 2, flag 9 set, flag 12 clear. QueueNewCommand raises
     // PLAYER_COMMAND_ADDED on the pushed creature's script ahead of the clear, as for any player's command.
-    crate::commands::queue::queue_new_command(
+    crate::party::follow::queue_move_to_location(
         f,
         b,
-        CommandData {
-            kind: MOVE_TO_LOCATION,
-            // Int 0, the click's delay: 0 (0x006AC1F6).
-            ints: vec![1, 0, 0],
-            location: Some(
-                Location {
-                    area,
-                    position: found,
-                    facing,
-                    orientation: None,
-                }
-                .unoriented(),
-            ),
-            flags,
-            player_issued: true,
-            ..CommandData::default()
+        Location {
+            area,
+            position: found,
+            facing,
+            orientation: None,
         },
-        HARD_CLEAR,
-        true,
+        crate::party::follow::QueuedMove {
+            run: true,
+            distance: 0.0,
+            player: false,
+            delay_ms: 0,
+            front: true,
+            is_static: false,
+            player_issued: true,
+            behaviour: HARD_CLEAR,
+            pushed: true,
+            follow: false,
+        },
     )
 }
 
@@ -521,6 +519,7 @@ pub fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION};
     use crate::math::Vec2;
     use crate::world::ObjectType;
 

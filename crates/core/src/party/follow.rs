@@ -514,35 +514,89 @@ pub fn issue_move(f: &mut Functions<'_>, o: u32, spot: Location, run: bool, play
     }
     // The follow's RemoveCommand(20) first (0x007610A8, 0x0073C9E0).
     obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
-    // The follow's new move (0x0069EF30's parameters) also has flag 12 set. Its only reader is 0x007A3810 (0x007A39F4,
-    // DAOLib 4a63d23 PARTY.md): a party mover whose way is blocked by the controlled creature has 0x006A9430(1) called
-    // and the step answers 2, so the follow move ends as done, not blocked (`in_way::judge`). A third maker of moves,
-    // 0x006AC20B (front 1, override 2, flag 9 set), is the push of a party member out of a walker's way (`in_way`).
-    let mut flags = vec![false; 13];
-    (flags[FLAG_RUN], flags[FLAG_PLAYER], flags[crate::in_way::FLAG_FOLLOW]) = (run, player, !player);
-    // QueueNewCommand(20, front 0, static 0, player issued, override -1) for both the follow (0x007610B3-0x007610D0)
-    // and a click (0x006ADF70): with override -1 QueueCommand takes commands.gda's row's AddBehaviorSelf when the current
-    // command is of the same type, else its AddBehavior (0x0073CDD8-0x0073CDEA), read through `data`; neither the owner nor
-    // the player flag chooses. The install's row 20 has 2 in both, a hard clear (ClearAllCommands(1, 0), DAOLib 4a63d23
-    // COMBAT.md "Queuing it clears the queue"): the queued non-static commands freed, a current non-static one ended -2
-    // whatever its sub-action (an animation, a Wait the scripts gave); a static one (an effect's 32) stays current and the
-    // move waits behind it.
+    // The click's (`006ae063`-`006ae08b`: its distance, flag 6 its own argument, the delay, front 0, static 0, player issued 1,
+    // override -1, flags 9 and 12 clear) and the follow's (`007610ad`-`007610d0`: distance 1e-6, flag 6 clear, delay 0, front
+    // 0, static 0, player issued 0, override -1, flag 9 clear, flag 12 set) calls. Flag 12's only reader is 0x007A3810
+    // (0x007A39F4, DAOLib 4a63d23 PARTY.md): a party mover whose way is blocked by the controlled creature has 0x006A9430(1)
+    // called and the step answers 2, so the follow move ends as done, not blocked (`in_way::judge`). With override -1
+    // QueueCommand takes commands.gda's row 20, whose 2 in both columns is a hard clear (ClearAllCommands(1, 0), DAOLib
+    // 4a63d23 COMBAT.md "Queuing it clears the queue"): the queued non-static commands freed, a current non-static one ended
+    // -2 whatever its sub-action; a static one (an effect's 32) stays current and the move waits behind it. Only the click's
+    // is the player's, raising PLAYER_COMMAND_ADDED.
+    queue_move_to_location(
+        f,
+        o,
+        spot,
+        QueuedMove {
+            run,
+            distance: if player { 0.0 } else { FOLLOW_MOVE_DISTANCE },
+            player,
+            delay_ms,
+            front: false,
+            is_static: false,
+            player_issued: player,
+            behaviour: -1,
+            pushed: false,
+            follow: !player,
+        },
+    );
+}
+
+/// The distance the party's follow gives its new moves (`QueueMoveToLocation`'s float 0, the float 1e-6 at 0x00B1CE64,
+/// loaded at 0x007610AD).
+const FOLLOW_MOVE_DISTANCE: f32 = 1e-6;
+
+/// What `CCCreature::QueueMoveToLocation` (0x0069EF30) is given beside the creature and the place, each where it puts it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QueuedMove {
+    /// The data's flag 1 (`0069ef81 PUSH 0x1`), here int 0 too ([`crate::performing::run_flag`]).
+    pub run: bool,
+    /// The data's float 0 (`0069ef9a PUSH 0x0`).
+    pub distance: f32,
+    /// The data's flag 6 (`0069efb6 PUSH 0x6`), [`FLAG_PLAYER`].
+    pub player: bool,
+    /// The data's int 0 (`0069efc4 PUSH 0x0`), the start's delay in milliseconds: here [`MOVE_DELAY`].
+    pub delay_ms: i32,
+    /// QueueNewCommand's front argument.
+    pub front: bool,
+    /// QueueNewCommand's static argument (the record's +0xC).
+    pub is_static: bool,
+    /// QueueNewCommand's player argument (the record's +0x10), which raises PLAYER_COMMAND_ADDED.
+    pub player_issued: bool,
+    /// QueueNewCommand's override: the add behaviour, -1 for commands.gda's row.
+    pub behaviour: i32,
+    /// The data's flag 9 (`0069efd2 PUSH 0x9`), the push's mark.
+    pub pushed: bool,
+    /// The data's flag 12 (`0069efe0 PUSH 0xc`), the follow's ([`crate::in_way::FLAG_FOLLOW`]).
+    pub follow: bool,
+}
+
+/// `CCCreature::QueueMoveToLocation` (0x0069EF30): a new move to `spot` (vector 0 alone: [`Location::unoriented`]) with the
+/// data `m` gives, filed by `QueueNewCommand(20, data, front, static, player issued, override)` (0x0073D000,
+/// [`crate::commands::queue::queue_new_command`]). The exe answers 1 whatever comes of it; false here only where there is no
+/// such object.
+pub fn queue_move_to_location(f: &mut Functions<'_>, o: u32, spot: Location, m: QueuedMove) -> bool {
+    let mut flags = vec![false; crate::in_way::FLAG_FOLLOW + 1];
+    flags[FLAG_RUN] = m.run;
+    flags[FLAG_PLAYER] = m.player;
+    flags[crate::in_way::FLAG_PUSHED] = m.pushed;
+    flags[crate::in_way::FLAG_FOLLOW] = m.follow;
     crate::commands::queue::queue_new_command(
         f,
         o,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            ints: vec![run.into(), 0, delay_ms],
-            location: Some(spot),
+            ints: vec![m.run.into(), 0, m.delay_ms],
+            floats: vec![m.distance],
+            location: Some(spot.unoriented()),
             flags,
-            // QueueMoveToLocation's player argument (0x0069EF30's `e`): 1 from the click (CALL 0x006AE08B), 0 from the
-            // follow (PUSH 0x0 at 0x007610BB, CALL 0x007610D0), so the follow's move raises no PLAYER_COMMAND_ADDED.
-            player_issued: player,
+            is_static: m.is_static,
+            player_issued: m.player_issued,
             ..CommandData::default()
         },
-        -1,
-        false,
-    );
+        m.behaviour,
+        m.front,
+    )
 }
 
 /// The party's follow, its clock moved on by `seconds` (the party update 0x00630F60): planned every
@@ -2501,6 +2555,205 @@ mod tests {
         assert!(near(goal(&w, f[1]).unwrap().1, Vec3::new(x, 10.0 + y, 0.0)));
         assert!(asked.borrow().iter().all(|&(_, toward)| toward == point));
         assert_eq!(asked.borrow().len(), 2);
+    }
+
+    /// `QueueMoveToLocation`'s arguments with nothing set: walked, no distance, no delay, at the back, override 0 (no clear).
+    fn plain_move() -> QueuedMove {
+        QueuedMove {
+            run: false,
+            distance: 0.0,
+            player: false,
+            delay_ms: 0,
+            front: false,
+            is_static: false,
+            player_issued: false,
+            behaviour: 0,
+            pushed: false,
+            follow: false,
+        }
+    }
+
+    /// A place 5 m east, facing 90 degrees.
+    fn east(w: &World, o: u32) -> Location {
+        Location {
+            area: w.get(o).unwrap().area,
+            position: Vec3::new(5.0, 0.0, 0.0),
+            facing: 90.0,
+            orientation: None,
+        }
+    }
+
+    fn queued(w: &World, o: u32) -> Vec<CommandData> {
+        w.get(o).unwrap().commands.iter().cloned().collect()
+    }
+
+    /// `CCCreature::QueueMoveToLocation` 0x0069EF30 (`0069f000 PUSH 0x14`): a MoveToLocation, to the place given.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_queues_a_move_to_location() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
+        let q = queued(&w, f[0]);
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].kind, MOVE_TO_LOCATION);
+        assert_eq!(q[0].location.unwrap().position, Vec3::new(5.0, 0.0, 0.0));
+    }
+
+    /// 0x0069EFAC: the place is the data's vector 0 alone, whatever facing it came with: saved with no vector 1, and the
+    /// arrival turns nowhere.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_keeps_the_place_as_vector_0_alone() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
+        let c = &queued(&w, f[0])[0];
+        assert_eq!(c.to_saved().data.vectors, vec![Vec3::new(5.0, 0.0, 0.0)]);
+        assert_eq!(c.location.unwrap().turn(), None);
+    }
+
+    /// 0x0069EF8D, 0x0069EF9E, 0x0069EFC8: flag 1 the run, float 0 the distance, the start delay where the host reads it.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_keeps_the_run_the_distance_and_the_delay() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        let m = QueuedMove {
+            run: true,
+            distance: 0.5,
+            delay_ms: 250,
+            ..plain_move()
+        };
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
+        let c = &queued(&w, f[0])[0];
+        assert!(c.flag(FLAG_RUN));
+        assert_eq!(c.floats.first(), Some(&0.5));
+        assert_eq!(c.ints[MOVE_DELAY], 250);
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
+        assert!(!queued(&w, f[0])[0].flag(FLAG_RUN));
+    }
+
+    /// 0x0069EFBA, 0x0069EFD6, 0x0069EFE4: flags 6, 9 and 12 are their arguments; no flag other than 1, 6, 9 and 12 is set.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_sets_flags_6_9_and_12_from_their_arguments() {
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        let m = QueuedMove {
+            player: true,
+            pushed: true,
+            follow: true,
+            ..plain_move()
+        };
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
+        let c = &queued(&w, f[0])[0];
+        let set: Vec<usize> = (0..c.flags.len()).filter(|&i| c.flag(i)).collect();
+        assert_eq!(
+            set,
+            vec![FLAG_PLAYER, crate::in_way::FLAG_PUSHED, crate::in_way::FLAG_FOLLOW]
+        );
+        let (mut w, f) = party(1, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
+        let c = &queued(&w, f[0])[0];
+        assert!((0..c.flags.len()).all(|i| !c.flag(i)));
+    }
+
+    /// QueueNewCommand (0x0069F004): front puts the move ahead of what is queued, else behind it; the record keeps static and
+    /// player issued, and a player's raises PLAYER_COMMAND_ADDED on the creature.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_files_it_as_queuenewcommand_is_told() {
+        let wait = CommandData {
+            kind: crate::commands::WAIT,
+            ..CommandData::default()
+        };
+        let (mut w, f) = party(1, Vec3::ZERO);
+        w.add_command(f[0], wait.clone());
+        let spot = east(&w, f[0]);
+        let m = QueuedMove {
+            front: true,
+            is_static: true,
+            player_issued: true,
+            ..plain_move()
+        };
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
+        let q = queued(&w, f[0]);
+        assert_eq!(
+            q.iter().map(|c| c.kind).collect::<Vec<_>>(),
+            vec![MOVE_TO_LOCATION, crate::commands::WAIT]
+        );
+        assert!(q[0].is_static && q[0].player_issued);
+        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
+            .map(|q| (q.event.target, q.event.kind))
+            .collect();
+        assert!(raised.contains(&(f[0], crate::PLAYER_COMMAND_ADDED)));
+        // At the back, not the player's: no event.
+        let (mut w, f) = party(1, Vec3::ZERO);
+        w.add_command(f[0], wait);
+        let spot = east(&w, f[0]);
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, plain_move());
+        let q = queued(&w, f[0]);
+        assert_eq!(
+            q.iter().map(|c| c.kind).collect::<Vec<_>>(),
+            vec![crate::commands::WAIT, MOVE_TO_LOCATION]
+        );
+        assert!(!q[1].is_static && !q[1].player_issued);
+        assert!(!std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::PLAYER_COMMAND_ADDED));
+    }
+
+    /// QueueCommand (0x0073CD10) through QueueNewCommand: override -1 takes commands.gda's row 20 (a hard clear), so a queued
+    /// non-static command is dropped and a static one stays; an override given (the push's 2) is applied with no table.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_clears_by_its_override() {
+        let wait = |is_static| CommandData {
+            kind: crate::commands::WAIT,
+            is_static,
+            ..CommandData::default()
+        };
+        let (mut w, f) = party(1, Vec3::ZERO);
+        w.add_command(f[0], wait(false));
+        w.add_command(f[0], wait(true));
+        let spot = east(&w, f[0]);
+        let m = QueuedMove {
+            behaviour: -1,
+            ..plain_move()
+        };
+        queue_move_to_location(&mut commands(&mut w), f[0], spot, m);
+        let q = queued(&w, f[0]);
+        assert_eq!(
+            q.iter().map(|c| (c.kind, c.is_static)).collect::<Vec<_>>(),
+            vec![(crate::commands::WAIT, true), (MOVE_TO_LOCATION, false)]
+        );
+        let (mut w, f) = party(1, Vec3::ZERO);
+        w.add_command(f[0], wait(false));
+        let spot = east(&w, f[0]);
+        let m = QueuedMove {
+            behaviour: 2,
+            front: true,
+            ..plain_move()
+        };
+        queue_move_to_location(&mut Functions::new(&mut w), f[0], spot, m);
+        assert_eq!(
+            queued(&w, f[0]).iter().map(|c| c.kind).collect::<Vec<_>>(),
+            vec![MOVE_TO_LOCATION]
+        );
+    }
+
+    /// The callers' arguments: the click's move (0x006AE063-0x006AE08B) is the player's, flag 6 set, distance 0, flag 12
+    /// clear; the follow's (0x007610AD-0x007610D0) runs with distance 1e-6 (0x00B1CE64), flag 6 clear and flag 12 set, not the
+    /// player's. Both at the back with commands.gda's row.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_takes_the_clicks_and_the_follows_arguments() {
+        let (mut w, f) = party(2, Vec3::ZERO);
+        let spot = east(&w, f[0]);
+        issue_move(&mut commands(&mut w), f[0], spot, true, true, 300);
+        issue_move(&mut commands(&mut w), f[1], spot, true, false, 0);
+        let click = &queued(&w, f[0])[0];
+        assert!(click.player_issued && click.flag(FLAG_PLAYER) && !click.flag(crate::in_way::FLAG_FOLLOW));
+        assert_eq!((click.floats.first(), click.ints[MOVE_DELAY]), (Some(&0.0), 300));
+        let follow = &queued(&w, f[1])[0];
+        assert!(!follow.player_issued && !follow.flag(FLAG_PLAYER) && follow.flag(crate::in_way::FLAG_FOLLOW));
+        assert!(follow.flag(FLAG_RUN) && !follow.flag(crate::in_way::FLAG_PUSHED));
+        assert_eq!(follow.floats.first(), Some(&FOLLOW_MOVE_DISTANCE));
     }
 
     /// The steering's own-goal filter is against the walk's goal (B+0x30), not where the creature stands (0x00764020): a click
