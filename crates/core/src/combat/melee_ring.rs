@@ -4112,6 +4112,67 @@ mod tests {
         assert_eq!(held_by(&world, target, a, guard), guards);
     }
 
+    /// A world with `target`'s own ring as `ring`, for `MeleeRings::ClearBody` (0x007CBC50) to take a body off.
+    fn with_ring(target: u32, ring: Ring) -> World {
+        let mut world = World::default();
+        world.melee.by_target.insert(target, vec![ring]);
+        world
+    }
+
+    /// `MeleeRing::ClearBodyMargin` 0x007CB200 (0x007CB214..0x007CB23A), from `ClearBody` 0x007CBBF0: every place whose guard
+    /// mark (+0x14) is the id goes back to nobody, not only the first, the last place included.
+    #[test]
+    fn clear_body_margin_frees_every_guard_mark_of_the_id() {
+        let (target, who) = (1, 7);
+        let mut ring = Ring::default();
+        for p in [0, 2, 3, 20, PLACES - 1] {
+            ring.guard[p] = who;
+        }
+        let mut world = with_ring(target, ring);
+        clear_body(&mut world, target, who);
+        assert!(held_by(&world, target, who, |r| r.guard).is_empty());
+        assert_eq!(held_by(&world, target, OBJECT_INVALID, |r| r.guard).len(), PLACES);
+    }
+
+    /// 0x007CB217: a guard mark another body holds is not the id's and stays, as does a place guarded by nobody.
+    #[test]
+    fn clear_body_margin_leaves_another_bodys_guard_marks() {
+        let (target, who, other) = (1, 7, 8);
+        let mut ring = Ring::default();
+        for p in [4, 5, 9, 10] {
+            ring.guard[p] = who;
+        }
+        for p in [6, 7, 11, 12] {
+            ring.guard[p] = other;
+        }
+        let mut world = with_ring(target, ring);
+        clear_body(&mut world, target, who);
+        assert!(held_by(&world, target, who, |r| r.guard).is_empty());
+        assert_eq!(held_by(&world, target, other, |r| r.guard), [6, 7, 11, 12]);
+        assert_eq!(held_by(&world, target, OBJECT_INVALID, |r| r.guard).len(), PLACES - 4);
+    }
+
+    /// 0x007CB22D is the only store, to +0x14: the id's claim (+0x18) and margin (+0x1C) are not its to clear and stay through
+    /// `ClearBody` (0x007CBBF0); the body marks (+0xC, +0x10) go by `ClearBody`'s own pass (0x007CBC19), the guard by this one.
+    #[test]
+    fn clear_body_margin_leaves_the_ids_claim_and_margin() {
+        let (target, who) = (1, 7);
+        let mut ring = Ring::default();
+        ring.claim[1] = who;
+        ring.margin[3] = who;
+        ring.guard[5] = who;
+        ring.body[8] = who;
+        ring.body_distance[8] = 1.5;
+        let mut world = with_ring(target, ring);
+        clear_body(&mut world, target, who);
+        assert_eq!(held_by(&world, target, who, |r| r.claim), [1]);
+        assert_eq!(held_by(&world, target, who, |r| r.margin), [3]);
+        assert!(held_by(&world, target, who, |r| r.guard).is_empty());
+        assert!(held_by(&world, target, who, |r| r.body).is_empty());
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert_eq!(ring.body_distance[8], NO_BODY);
+    }
+
     /// `MeleeRing::ClearNearOnly` 0x007CB1A0 reads no disabled byte (0x007CB1A7..0x007CB1B9): a place the arc closes loses its
     /// mark too, where the wall pass would have let it keep it. [`Tables`]' row 2 closes places 8 to 32 facing +Y and 28 to
     /// 12 facing -Y; marked under both facings, the clear ring then takes every mark off, those inside the arc included.
