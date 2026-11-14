@@ -4,10 +4,11 @@
 # gate.sh train                          the runner: gates everything queued as one train, bisecting a failure
 # gate.sh once <commit>...               one gate over these commits, now
 #
-# The checks (both modes): fmt, the DAOLib pin's rules, the lint (tools/chain/lint.py: guess words, numbers the cited exe
-# function does not hold), core clippy -D warnings, core tests. The train adds clippy -D warnings over the whole workspace
-# and its build and tests (the app)
-# and the PII guard (the game's start, smoke.ps1, is on demand). It cherry-picks each commit onto a fresh origin/master; a conflict where
+# The checks, cheapest first: fmt, the DAOLib pin's rules and the lint (tools/chain/lint.py: guess words, numbers the
+# cited exe function does not hold), which need no build and always run; then clippy (the type-check and its lints, no
+# code generated: a porter's over core, the train's over the whole workspace); then the tests, built and run only when
+# clippy compiled. Any warning of ours fails like an error, but only a compile error stops a later step.
+# The train adds the PII guard (the game's start, smoke.ps1, is on demand). It cherry-picks each commit onto a fresh origin/master; a conflict where
 # both sides only added is kept (resolve_appends.py), any other skips the commit (SKIPPED: rebase it and push again).
 #
 # Config: GATE_WORKTREE (a worktree of this repository the gate owns), GATE_QUEUE (the queue file). DAOLib is the one
@@ -48,6 +49,52 @@ failures() {
         /has overflowed its stack/ {print; next}
         /^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-300
 }
+# The warnings in a clippy log that are ours: a warning whose place is in the repository (a dependency's are capped, and a
+# cargo note has no place). Each is printed with its place; the count is the answer.
+own_warnings() {  # <log>
+    sed 's/\x1b\[[0-9;]*m//g' "$1" | awk '
+        /^warning/ {w = $0; next}
+        /^ +--> / {if (w != "" && $2 ~ /^(crates|tools|native)[\\\/]/) {print w; print; n++}; w = ""; next}
+        /^[^ ]/ {w = ""}
+        END {print n + 0}'
+}
+# The cheapest check that can stop a build: clippy, the type-check and its lints with no code generated. Run with
+# --keep-going and without -D warnings, so its exit says only whether the code compiles: a crate that fails does not
+# hide another's errors, and a lint does not stop the tests. Every compile error is printed and the answer is 1, so no
+# test is built over code that does not compile (the tests' build, its code generation and linking, is the dear part).
+# Every warning of ours is printed too and fails the gate (-D warnings' effect), but the answer is 0: the tests still run.
+clippy_step() {  # <label> <log> <cargo clippy args>...
+    local label=$1 log=$2; shift 2
+    build clippy --keep-going "$@" > "$log" 2>&1
+    if [ $? != 0 ]; then
+        say "$label: does not compile (no tests built)" 1
+        failures < "$log"; echo "(the whole output: $(cd "$(dirname "$log")" && pwd)/$(basename "$log"))"
+        return 1
+    fi
+    local found; found=$(own_warnings "$log")
+    local n; n=$(echo "$found" | tail -1)
+    say "$label: compiles, $n warnings" "$n"
+    [ "$n" = 0 ] || { echo "$found" | sed '$d'; echo "(the whole output: $(cd "$(dirname "$log")" && pwd)/$(basename "$log"))"; }
+    return 0
+}
+# The train's build: the whole workspace with the interface (Ruffle) and the remote control, the full game (the build
+# without Ruffle is the porters', their check's app step). Clippy first; the tests are built and run only when the
+# workspace compiles, and its warnings do not stop them. A failing step's whole log is kept, the newest ten: the next
+# gate writes over it, and a test binary that dies leaves no failed test to name (trains 013754 and 015925).
+workspace_step() {  # <log dir>
+    local dir=$1 failed=""
+    if clippy_step "workspace clippy" "$dir/clippy.log" --workspace --all-targets --features paragon/remote; then
+        build test --workspace --features paragon/remote > "$dir/tests.log" 2>&1
+        local rc=$?; say "workspace tests" $rc
+        [ $rc = 0 ] || { failures < "$dir/tests.log"; failed="$dir/tests.log"; }
+    else
+        failed="$dir/clippy.log"
+    fi
+    [ -n "$failed" ] || return 0
+    local kept; kept="$dir/failed-$(date +%m%d-%H%M%S).log"
+    cp "$failed" "$kept" && echo "(kept: $(cd "$dir" && pwd)/$(basename "$kept"))"
+    ls -t "$dir"/failed-*.log 2>/dev/null | tail -n +11 | xargs -r rm -f
+}
 
 checks() {  # <base> <log dir>: the checks over the working tree against base
     local base=$1 log=$2
@@ -79,12 +126,10 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # The train's workspace step clippies and tests core with the rest (the script commands' types too: the workspace's
     # tests run ldf_types), so the core steps below are a porter's check only: in the train they built and tested core twice.
     [ -n "$GATE_TRAIN" ] && return
-    build clippy -p paragon-core --all-targets -- -D warnings > "$log/clippy.log" 2>&1
-    local rc=$?; say "core clippy" $rc
-    # Every finding, not the first few: whoever fixes them fixes them all in one pass, not one rerun per screenful.
-    [ $rc = 0 ] || grep -E '^(error|warning)|^ +-->' "$log/clippy.log"  # each lint with where it is
+    # The cheapest first: clippy (no code generated); core's tests are built only when core compiles (clippy_step).
+    clippy_step "core clippy" "$log/clippy.log" -p paragon-core --all-targets || return
     build test -p paragon-core > "$log/core-tests.log" 2>&1
-    rc=$?; say "core tests" $rc
+    local rc=$?; say "core tests" $rc
     [ $rc = 0 ] || { failures < "$log/core-tests.log"; echo "(the whole output: $(cd "$log" && pwd)/core-tests.log)"; }
     # The script commands' pops and pushes against script.ldf's declared types (crates/data/tests/ldf_types.rs; it reads the
     # install): run when the patch touches the VM or a file that routes a command (`command ==`, `match command`), the
@@ -96,7 +141,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
         *.rs) grep -qE 'command ==|match command' "$f" 2>/dev/null && touched=1 ;;
         esac
     done
-    if [ -n "$touched" ] && [ $fail = 0 ]; then
+    if [ -n "$touched" ]; then
         build test -p paragon-data --test ldf_types > "$log/ldf-types.log" 2>&1
         rc=$?; say "script commands' types match script.ldf" $rc
         [ $rc = 0 ] || sed 's/\[[0-9;]*m//g' "$log/ldf-types.log" | sed -n '/commands that do not pop/,/^note:/p'
@@ -104,7 +149,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # A porter's check (FIX=1) also type-checks the app: five of one night's six failed gate builds were a batch broken
     # alone in a build or test the core-only check never ran. The gate builds the app itself, so only the porter's check
     # runs this step.
-    if [ "$FIX" = 1 ] && [ $fail = 0 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
+    if [ "$FIX" = 1 ] && [ -n "$(git diff --name-only "$base" -- crates)" ]; then
         build check -p paragon --all-targets --no-default-features --features remote > "$log/app.log" 2>&1
         rc=$?; say "app compiles (no Ruffle, remote on, all targets)" $rc
         [ $rc = 0 ] || failures < "$log/app.log"
@@ -192,21 +237,7 @@ gate_one() {  # <commit>...: one gate over these commits
     if [ -z "$(builds_needed "$B")" ]; then
         echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"
     else
-    # One build of the whole workspace with the interface (Ruffle) and the remote control: every crate and its tests
-    # clippied with warnings as errors, then its tests run. The full check is the full game. The build without Ruffle is
-    # the porters' (their check's app step), so it is not built a second time here.
-    # Both run whatever clippy finds (`;`, not `&&`): a lint must not hide the tests' failures.
-    { build clippy --workspace --all-targets --features paragon/remote -- -D warnings; c=$?
-      build test --workspace --features paragon/remote; t=$?; [ $c = 0 ] && [ $t = 0 ]; } > scratch/gate/tests.log 2>&1
-    workspace=$?; say "workspace clippy and tests" $workspace
-    if [ $workspace != 0 ]; then
-        failures < scratch/gate/tests.log
-        # The step's whole output is kept, the newest ten: the next gate writes over tests.log, and a test binary that
-        # dies leaves no failed test to name (trains 013754 and 015925 said only that `-p paragon --bin paragon` failed).
-        kept="scratch/gate/failed-$(date +%m%d-%H%M%S).log"
-        cp scratch/gate/tests.log "$kept" && echo "(the whole output: $(pwd)/$kept)"
-        ls -t scratch/gate/failed-*.log 2>/dev/null | tail -n +11 | xargs -r rm -f
-    fi
+    workspace_step scratch/gate
     fi
     { git log --format=%B "$B"..HEAD; git log -p --format= "$B"..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
     python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1

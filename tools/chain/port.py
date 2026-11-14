@@ -451,12 +451,39 @@ def run_tests(wt, env, tests):
     return found
 
 
+OWN_PLACE = re.compile(r"^\s+--> (crates|tools|native)[\\/]")
+
+
+def own_warnings(out):
+    """Each warning of a clippy run whose place is in the repository, with its place (a dependency's are capped, and a
+    cargo note has no place)."""
+    found, warning = [], None
+    for line in out.splitlines():
+        if line.startswith("warning"):
+            warning = line
+        elif OWN_PLACE.match(line):
+            if warning:
+                found += [warning, line]
+            warning = None
+        elif line and not line[0].isspace():
+            warning = None
+    return found
+
+
 def batch_check(wt, env, log, tests, since):
-    """The batch's one check, on the worktree as committed: the lint over everything it adds, clippy as the gate runs it
-    over the core crate and any other of CHECKED the batch changes (the agents only type-check, and the first train
-    failed on two lints in their tests), and the tests (run_tests). `since` is where the batch began. None, or what
-    fails: every check is run whatever another found, and all of it is answered together, so one round shows the agents
-    everything (a check that stopped at the first failing kind spent a round, an agent session and a build on each)."""
+    """The batch's one check, on the worktree as committed, cheapest first: clippy's own fixes committed, then the lint
+    over everything the batch adds (no build: it always runs, and after the fixes, so its lines are HEAD's), then clippy
+    over the core crate and any other of CHECKED the batch changes (the type-check and its lints, no code generated;
+    the agents only type-check, and the first train failed on two lints in their tests), then the tests (run_tests),
+    built only when clippy compiled: a test build is the dear part, and over code that does not compile it reports
+    nothing. A warning of ours is a finding, as -D warnings made it, but does not stop the tests. `since` is where the
+    batch began. None, or what fails: all of it answered together, so one round shows the agents everything."""
+    touched = files_of(sh("git", "diff", since, "HEAD", cwd=wt)[1])
+    packages = [p for folder, (p, _, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in touched)]
+    # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
+    for p in packages:
+        cargo("clippy", "-p", p, "--all-targets", "--fix", "--allow-dirty", "--allow-staged", cwd=wt, env=env)
+    commit(wt, env, "the batch's clippy fixes")
     diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
@@ -464,18 +491,18 @@ def batch_check(wt, env, log, tests, since):
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
     if rc:
         found.append("the lint flags:\n" + out[-FINDINGS:])
-    packages = [p for folder, (p, _, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in files_of(diff))]
-    # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
+    compiled = True
     for p in packages:
-        cargo("clippy", "-p", p, "--all-targets", "--fix", "--allow-dirty", "--allow-staged", cwd=wt, env=env)
-    commit(wt, env, "the batch's clippy fixes")
-    for p in packages:
-        clippy = ("clippy", "-p", p, "--all-targets", "--", "-D", "warnings")
+        clippy = ("clippy", "--keep-going", "-p", p, "--all-targets")
         rc, out = cargo(*clippy, cwd=wt, env=env)
         if rc:
-            found.append("clippy fails (cargo %s):\n" % " ".join(clippy) + "\n".join(
-                l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-FINDINGS:])
-    found += run_tests(wt, env, tests)
+            compiled = False
+            found.append("does not compile (cargo %s); no tests were built:\n" % " ".join(clippy) + "\n".join(
+                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-FINDINGS:])
+        elif own_warnings(out):
+            found.append("clippy warns (cargo %s):\n" % " ".join(clippy) + "\n".join(own_warnings(out))[-FINDINGS:])
+    if compiled:
+        found += run_tests(wt, env, tests)
     return "\n\n".join(found) or None
 
 

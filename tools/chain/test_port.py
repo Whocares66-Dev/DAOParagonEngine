@@ -187,6 +187,47 @@ class Rules(unittest.TestCase):
                          ["F 0x1: ported", "", "Contract:", "- A count of zero clears the rows.", "", "Left unported:",
                           "- 0x007AF300: the allocator's own bookkeeping"])
 
+    def batch_check_with(self, clippy_rc, clippy_out, lint_rc=0):
+        """batch_check over fakes: which cargo commands ran, in order, and its answer."""
+        calls = []
+
+        def cargo(*args, cwd=None, env=None):
+            calls.append(args[0] if "--fix" not in args else "clippy --fix")
+            return (clippy_rc, clippy_out) if args[0] == "clippy" else (0, "")
+
+        def sh(*args, cwd=None):
+            if "lint.py" in " ".join(args):
+                calls.append("lint")
+                return lint_rc, "a lint flag" if lint_rc else ""
+            return 0, "diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"
+
+        def run_tests(wt, env, tests):
+            calls.append("tests")
+            return []
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, cargo=cargo, sh=sh, run_tests=run_tests, commit=lambda wt, env, message: None):
+            why = port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
+        return calls, why
+
+    def test_the_batch_check_runs_the_cheapest_first_and_builds_no_test_over_code_that_does_not_compile(self):
+        calls, why = self.batch_check_with(101, "error[E0425]: cannot find value `x`\n  --> crates/core/src/x.rs:1:1\n")
+        self.assertEqual(calls, ["clippy --fix", "lint", "clippy"])
+        self.assertIn("does not compile", why)
+        self.assertIn("crates/core/src/x.rs:1:1", why)
+
+    def test_a_warning_is_a_finding_but_the_tests_still_run(self):
+        calls, why = self.batch_check_with(0, "warning: unused variable: `y`\n  --> crates/core/src/x.rs:2:9\n"
+                                              "warning: `paragon-core` (lib) generated 1 warning\n")
+        self.assertEqual(calls, ["clippy --fix", "lint", "clippy", "tests"])
+        self.assertIn("unused variable", why)
+        self.assertNotIn("generated 1 warning", why)
+
+    def test_a_lint_flag_stops_neither_clippy_nor_the_tests(self):
+        calls, why = self.batch_check_with(0, "", lint_rc=1)
+        self.assertEqual(calls, ["clippy --fix", "lint", "clippy", "tests"])
+        self.assertIn("a lint flag", why)
+
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
 
