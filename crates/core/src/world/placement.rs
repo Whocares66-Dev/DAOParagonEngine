@@ -37,8 +37,14 @@ use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
 
-/// The most the creature's height is taken as (0x0069EE10's default and cap).
+/// The most the creature's height is taken as (0x0069EE10's cap, the double at 0x00B0F310 and the float at 0x00B0F30C).
 const HEIGHT_CAP: f32 = 1.7;
+
+/// `CCCreature::GetControllerHeight` (0x0069EE10): the creature's `GetHeight(0)` (slot 0x1B0) where it is below 1.7, else
+/// 1.7. A NaN height is unordered and takes 1.7 (`TEST AH, 0x5` / `JP` at 0x0069EE28), as `f32::min` does.
+pub fn get_controller_height(height: f32) -> f32 {
+    height.min(HEIGHT_CAP)
+}
 /// The floors of an active party member's height and personal space (0x00B0F280, 0x00B0F284).
 const PARTY_HEIGHT: f32 = 1.426;
 const PARTY_SPACE: f32 = 0.35;
@@ -61,7 +67,7 @@ pub struct Controller {
 impl Controller {
     /// 0x006B1ED0 from the creature's height and personal space.
     pub fn new(height: f32, personal_space: f32) -> Self {
-        let h = height.min(HEIGHT_CAP);
+        let h = get_controller_height(height);
         let radius = (0.6 * personal_space).max(0.1);
         let cylinder = (h - 2.0 * radius - 0.2).max(radius + 0.1);
         Controller {
@@ -272,14 +278,11 @@ fn segment_distance(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3) -> f32 {
 }
 
 impl Functions<'_> {
-    /// A creature's controller by its appearance's Height and PerSpace.
+    /// A creature's controller by its height (`GetControllerHeight` 0x0069EE10 over `GetHeight(0)` 0x006A1A30: the
+    /// appearance's Height, Height_F for a woman, a found 0 kept, 1.8 with no cell) and its appearance's PerSpace.
     pub fn controller_of(&self, object: u32) -> Controller {
         let appearance = self.world.get(object).map_or(0, |o| o.appearance);
-        let height = self
-            .data
-            .and_then(|d| d.m2da_float(crate::combat::attack::TABLE_APPEARANCE, "Height", appearance, ""))
-            .filter(|h| *h > 0.0)
-            .unwrap_or(HEIGHT_CAP);
+        let height = get_controller_height(crate::get_height(self.world, self.data, object, true));
         let space = crate::combat::attack::per_space_of(self.data, appearance);
         // The "big kind": a member of the active party has floors on both (0x006A2CE0).
         if crate::party::in_party(self.world, object) {
@@ -572,6 +575,87 @@ mod tests {
         w.get_mut(c).unwrap().active = false;
         let f = Functions::new(&mut w);
         assert!(!on_position_changed(&f, c, Vec3::ZERO, FAR, true), "no controller");
+    }
+
+    /// `GetControllerHeight` (0x0069EE10): a height below 1.7 is returned as it is (0x0069EE39).
+    #[test]
+    fn a_height_below_the_cap_is_returned_as_it_is() {
+        assert_eq!(get_controller_height(1.5), 1.5);
+        assert_eq!(get_controller_height(0.0), 0.0);
+    }
+
+    /// 0x0069EE2B taken for a height of 1.7 or more: 1.7 (0x00B0F30C).
+    #[test]
+    fn a_height_at_or_over_the_cap_gives_the_cap() {
+        assert_eq!(get_controller_height(HEIGHT_CAP), HEIGHT_CAP);
+        assert_eq!(get_controller_height(3.0), HEIGHT_CAP);
+    }
+
+    /// An unordered compare sets C0 and C2: the parity is even and the JP at 0x0069EE2B is taken, so a NaN gives 1.7.
+    #[test]
+    fn a_nan_height_gives_the_cap() {
+        assert_eq!(get_controller_height(f32::NAN), HEIGHT_CAP);
+    }
+
+    /// A host whose apr_base rows give the Height and Height_F cells as set (None: no cell) and PerSpace 0.5.
+    struct Heights {
+        male: Option<f32>,
+        female: Option<f32>,
+    }
+    impl crate::world::game::Data for Heights {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            match column {
+                "Height" => self.male,
+                "Height_F" => self.female,
+                "PerSpace" => Some(0.5),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The controller of a creature, not in the party, of the given gender under the given host.
+    fn controller_under(data: &Heights, gender: Option<i32>) -> Controller {
+        let mut w = crate::world::World::default();
+        let area = w.module();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        if let Some(g) = gender {
+            w.get_mut(c).unwrap().state.insert("gender", g);
+        }
+        let mut f = Functions::new(&mut w);
+        f.data = Some(data);
+        f.controller_of(c)
+    }
+
+    /// The height capped is `GetHeight(0)` (slot 0x1B0, the 0 pushed at 0x0069EE1C): the apr_base Height, Height_F for a woman
+    /// (gender 2, 0x00748A7C), a found 0 kept, and 1.8 with no cell, which the cap makes 1.7.
+    #[test]
+    fn the_height_capped_is_get_height_zero() {
+        let rows = Heights {
+            male: Some(1.2),
+            female: Some(1.4),
+        };
+        assert_eq!(controller_under(&rows, None), Controller::new(1.2, 0.5));
+        assert_eq!(controller_under(&rows, Some(2)), Controller::new(1.4, 0.5));
+        let zero = Heights {
+            male: Some(0.0),
+            female: None,
+        };
+        assert_eq!(controller_under(&zero, None), Controller::new(0.0, 0.5));
+        let none = Heights {
+            male: None,
+            female: None,
+        };
+        assert_eq!(
+            controller_under(&none, None),
+            Controller::new(crate::floaty_stats::APPEARANCE_HEIGHT, 0.5)
+        );
+        assert_eq!(controller_under(&none, None), Controller::new(HEIGHT_CAP, 0.5));
     }
 
     #[test]
