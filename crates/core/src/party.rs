@@ -4989,6 +4989,51 @@ mod add_to_pool_tests {
 }
 
 #[cfg(test)]
+// `MovementController::ReleaseAnimController` (0x00A630C0), reached only from `~CCCreature` through
+// `CCCreature::ReleaseAnimationState` (0x006A06B0, its JMP at 0x006A0706): the anim controller held (+0x70) is deleted and
+// no longer held, and the byte +0x74 ("drawn", what `CCCreature::SetVisible` stores) is cleared whether one was held or not.
+// In Paragon the anim controller's state is the creature's `Walker`, gone with it, and "drawn" is [`super::drawn`].
+mod release_anim_controller_tests {
+    use super::{drawn, set_visible};
+    use crate::ObjectType;
+    use crate::math::Vec3;
+    use crate::test_support::world;
+
+    /// A creature shown and released holds nothing any more (+0x70 set to 0 at 0x00A630D2): it is gone from the world.
+    #[test]
+    fn release_anim_controller_0x00a630c0_leaves_nothing_held() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(w.destroy(c).is_some());
+        assert!(w.get(c).is_none());
+    }
+
+    /// Releasing with nothing held (the JZ at 0x00A630C8) is no failure: a second release finds nothing and does nothing.
+    #[test]
+    fn release_anim_controller_0x00a630c0_with_nothing_held_does_nothing() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "d", "", area, Vec3::ZERO);
+        assert!(w.destroy(c).is_some());
+        assert!(w.destroy(c).is_none());
+        assert!(!drawn(&w, c));
+        assert!(w.get(other).is_some(), "another creature is untouched");
+    }
+
+    /// The byte +0x74 is cleared either way (0x00A630D9): a creature drawn before its release is not drawn after it.
+    #[test]
+    fn release_anim_controller_0x00a630c0_leaves_the_creature_not_drawn() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(drawn(&w, c), "drawn before the release");
+        w.destroy(c);
+        assert!(!drawn(&w, c));
+    }
+}
+
+#[cfg(test)]
 // The party's contracts: a follower's slot behind its leader (`CCParty::GetFollowerSlot` 0x00631D90) and the place the
 // party asks for it (`GetFollowerWouldBeLocation` 0x00632640); when a follower sets off (`PartyFollow::ShouldMove`
 // 0x00760980, `PartyFollow::Update` 0x00760DC0); and a player's group move (`CCParty::MoveGroupTo` 0x006389F0).
