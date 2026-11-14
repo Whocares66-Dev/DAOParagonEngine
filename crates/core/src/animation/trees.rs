@@ -1283,6 +1283,84 @@ mod weapon_tree_tests {
         assert!(!crate::weapons_drawn(w.get(c).unwrap()));
     }
 
+    /// A creature with the weapon set record and drawn hands given, and its tree orders cleared.
+    fn armed(record: i32, main: bool, off: bool) -> (World, u32) {
+        let mut w = World::default();
+        let module = w.module();
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert(crate::WEAPON_RECORD, record);
+        crate::set_weapons_drawn(o, main, DrawnHand::Main);
+        crate::set_weapons_drawn(o, off, DrawnHand::Off);
+        o.creature.tree_orders.clear();
+        (w, c)
+    }
+
+    /// 0x006A6669, 0x006A6672: drawn weapons and a slot outside the hands raise EquipR then EquipL: both hands drawn, two draws.
+    #[test]
+    fn refresh_wielded_weapons_0x006a6640_redraws_for_a_slot_outside_the_hands() {
+        for slot in [2, 3, 4, 10] {
+            let (mut w, c) = armed(1, true, true);
+            crate::refresh_wielded_weapons(w.get_mut(c).unwrap(), slot);
+            let o = w.get(c).unwrap();
+            assert!(crate::hand_drawn(o, true) && crate::hand_drawn(o, false));
+            assert_eq!(
+                o.creature.tree_orders,
+                [
+                    TreeOrder::WeaponTrees { equip: true },
+                    TreeOrder::WeaponTrees { equip: true }
+                ]
+            );
+        }
+    }
+
+    /// 0x006A6654, 0x006A6659 -> 0x006A6685: drawn weapons and a hand's slot (0 or 1) sheathe both hands, one sheathe of the trees.
+    #[test]
+    fn refresh_wielded_weapons_0x006a6640_sheathes_for_a_hand_slot() {
+        for slot in [0, 1] {
+            let (mut w, c) = armed(1, true, true);
+            crate::refresh_wielded_weapons(w.get_mut(c).unwrap(), slot);
+            let o = w.get(c).unwrap();
+            assert!(!crate::hand_drawn(o, true) && !crate::hand_drawn(o, false));
+            assert_eq!(o.creature.tree_orders, [TreeOrder::WeaponTrees { equip: false }]);
+        }
+    }
+
+    /// 0x006A6663: weapons not drawn sheathe both hands for any slot, a hand drawn alone under WS (1) or DW (3) included.
+    #[test]
+    fn refresh_wielded_weapons_0x006a6640_sheathes_when_not_drawn() {
+        for record in [1, 3] {
+            for slot in [0, 1, 4] {
+                let (mut w, c) = armed(record, true, false);
+                crate::refresh_wielded_weapons(w.get_mut(c).unwrap(), slot);
+                let o = w.get(c).unwrap();
+                assert!(!crate::hand_drawn(o, true) && !crate::hand_drawn(o, false));
+                assert_eq!(o.creature.tree_orders, [TreeOrder::WeaponTrees { equip: false }]);
+            }
+        }
+        let (mut w, c) = armed(-1, false, false);
+        crate::refresh_wielded_weapons(w.get_mut(c).unwrap(), 4);
+        assert_eq!(
+            w.get(c).unwrap().creature.tree_orders,
+            [TreeOrder::WeaponTrees { equip: false }]
+        );
+    }
+
+    /// 0x006A6649: drawn is judged by the record as the item change left it: the main hand alone is drawn for OW (0) and TW (2),
+    /// so the hands are drawn again, but not for WS (1), so they are sheathed.
+    #[test]
+    fn refresh_wielded_weapons_0x006a6640_judges_drawn_by_the_record_now() {
+        for record in [0, 2] {
+            let (mut w, c) = armed(record, true, false);
+            crate::refresh_wielded_weapons(w.get_mut(c).unwrap(), 4);
+            let o = w.get(c).unwrap();
+            assert!(crate::hand_drawn(o, true) && crate::hand_drawn(o, false));
+        }
+        let (mut w, c) = armed(1, true, false);
+        crate::refresh_wielded_weapons(w.get_mut(c).unwrap(), 4);
+        assert!(!crate::hand_drawn(w.get(c).unwrap(), true));
+    }
+
     /// 0x006B790E (not a humanoid: nothing), 0x006B7950 (the WieldModel tree where named), 0x006B79C0 (EquippableSlots & 0x10:
     /// the body overlay is asked at 0.05 and the overlay tree is not applied; else the overlay tree where named), 0x006B79DA.
     #[test]
