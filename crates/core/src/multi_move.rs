@@ -971,12 +971,74 @@ mod tests {
         assert_eq!(slots.primary().next, 0, "the current path is the primary");
     }
 
-    /// `HasAlternatePath` (0x007A23A0): an alternate that exists and is in use is had.
+    /// `CreateAlternatePath` (0x00A63240) sets the in-use byte (+0x1C): the alternate is had (`HasAlternatePath` 0x007A23A0).
     #[test]
-    fn a_created_alternate_path_is_had() {
+    fn create_alternate_path_0x00a63240_puts_the_alternate_in_use() {
         let mut slots = PathSlots::new(vec![1]);
+        assert!(!slots.has_alternate_path());
         slots.create_alternate_path();
         assert!(slots.has_alternate_path());
+    }
+
+    /// `CreateAlternatePath` (0x00A63240) with no alternate makes one with `MovementPath::MovementPath` (0x00A62B20), which
+    /// clears it and `Reset`s it: no route, next 0, no search.
+    #[test]
+    fn create_alternate_path_0x00a63240_makes_a_fresh_alternate() {
+        let mut slots = PathSlots::new(SlotPath {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)],
+            next: 1,
+            ..SlotPath::default()
+        });
+        slots.create_alternate_path();
+        let made = slots.current();
+        assert!(made.path.is_empty());
+        assert_eq!(made.next, 0);
+        assert!(made.search.is_none());
+    }
+
+    /// `CreateAlternatePath` (0x00A63240) makes the alternate the current path (+0x10): what is written to the current one
+    /// goes to the alternate, and the primary is as it was.
+    #[test]
+    fn create_alternate_path_0x00a63240_makes_the_alternate_current() {
+        let primary = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        let mut slots = PathSlots::new(SlotPath {
+            path: primary.clone(),
+            next: 1,
+            ..SlotPath::default()
+        });
+        slots.create_alternate_path();
+        slots.current().path = vec![Vec3::new(5.0, 0.0, 0.0)];
+        slots.current().next = 1;
+        assert_eq!(slots.primary().path, primary);
+        assert_eq!(slots.primary().next, 1);
+        slots.select_primary_path();
+        assert_eq!(slots.current().path, primary, "the written path was the alternate");
+    }
+
+    /// `CreateAlternatePath` (0x00A63240) with an alternate already there (+0x18 not null, 0x00A63268) makes none: the
+    /// alternate keeps its route and next waypoint and is current again after the primary was selected.
+    #[test]
+    fn create_alternate_path_0x00a63240_keeps_an_alternate_already_there() {
+        let ahead = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        let mut slots = two_slots(vec![Vec3::ZERO], ahead.clone());
+        slots.select_primary_path();
+        slots.create_alternate_path();
+        assert_eq!(slots.current().path, ahead);
+        assert_eq!(slots.current().next, 1);
+        assert!(slots.has_alternate_path());
+    }
+
+    /// `CreateAlternatePath` (0x00A63240) again on an alternate in use and current changes nothing: the same alternate, still
+    /// current and in use.
+    #[test]
+    fn create_alternate_path_0x00a63240_twice_changes_nothing() {
+        let ahead = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        let mut slots = two_slots(vec![Vec3::ZERO], ahead.clone());
+        slots.create_alternate_path();
+        assert!(slots.has_alternate_path());
+        assert_eq!(slots.current().path, ahead);
+        assert_eq!(slots.current().next, 1);
+        assert_eq!(slots.primary().path, vec![Vec3::ZERO]);
     }
 
     /// Selecting the primary leaves the alternate's in-use byte, so the alternate is still had.
