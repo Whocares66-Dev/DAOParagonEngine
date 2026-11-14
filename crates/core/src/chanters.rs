@@ -138,7 +138,9 @@ impl Functions<'_> {
         true
     }
 
-    /// ClearChanterBoardMessage: the board freed.
+    /// `Journal::ClearChanterBoard` (0x006F2580), which ClearChanterBoardMessage (0x006F3BC0) runs: with a board, its entries
+    /// and the board freed and the journal's ChanterBoard attribute left empty (its change told to its observers, the
+    /// attribute's slot +0x24 at 0x006F25D7: here the screen's copy, which the host takes again); with none, nothing.
     pub fn clear_chanter_board(&mut self) {
         self.world.chanter_board = None;
     }
@@ -342,6 +344,82 @@ mod tests {
         assert_eq!(
             listed_with(&[], &["lot100pt_bears", "wrd100pt_far_afield"]),
             ["lot100pt_bears", "wrd100pt_far_afield"]
+        );
+    }
+
+    /// `Journal::ClearChanterBoard` (0x006F2580): the board's attribute null afterwards (0x006F25C9), so Accept finds none.
+    #[test]
+    fn clear_chanter_board_leaves_no_board() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        f.show_chanters(3);
+        assert!(f.world.chanter_board.is_some());
+        f.clear_chanter_board();
+        assert!(f.world.chanter_board.is_none());
+        assert!(!f.accept_chanters_quest(0));
+    }
+
+    /// 0x006F25A7, 0x006F25C0: the entries go with the board; a board built after starts with none of them (an entry put on
+    /// by hand is not there again).
+    #[test]
+    fn clear_chanter_board_frees_the_entries_with_the_board() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        f.show_chanters(3);
+        f.world.chanter_board.as_mut().unwrap().entries.push(entry("stale", 1));
+        f.clear_chanter_board();
+        f.show_chanters(3);
+        let refs: Vec<_> = f
+            .world
+            .chanter_board
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .map(|e| e.plot_res_ref.as_str())
+            .collect();
+        assert_eq!(refs, ["lot100pt_bears", "wrd100pt_far_afield"]);
+    }
+
+    /// 0x006F2590: with no board nothing happens; clearing twice is harmless.
+    #[test]
+    fn clear_chanter_board_with_no_board_does_nothing() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        f.clear_chanter_board();
+        assert!(f.world.chanter_board.is_none());
+        f.show_chanters(3);
+        f.clear_chanter_board();
+        f.clear_chanter_board();
+        assert!(f.world.chanter_board.is_none());
+        assert!(f.log.is_empty(), "{:?}", f.log);
+    }
+
+    /// BuildChanterBoard (0x006F46A0) clears first: a board built again after an Accept and a clear reads the journal and
+    /// the tables afresh, the Accepted it was given gone where the journal does not list the plot.
+    #[test]
+    fn a_board_built_after_a_clear_is_built_fresh() {
+        let (mut w, _) = board_world();
+        let mut f = functions(&mut w);
+        f.show_chanters(3);
+        assert!(f.accept_chanters_quest(0));
+        f.clear_chanter_board();
+        // south_threat made visible meanwhile.
+        f.world.set_plot_words("wrd100pt_south_threat", [1 << 6, 0, 0, 0]);
+        f.show_chanters(3);
+        let board = f.world.chanter_board.as_ref().unwrap();
+        let entries: Vec<_> = board
+            .entries
+            .iter()
+            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("lot100pt_bears", false),
+                ("wrd100pt_south_threat", false),
+                ("wrd100pt_far_afield", false)
+            ]
         );
     }
 
