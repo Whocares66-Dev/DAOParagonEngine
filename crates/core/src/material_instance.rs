@@ -356,6 +356,148 @@ pub fn vector(value: &str) -> Option<[f32; 4]> {
     (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
 }
 
+/// The opacity below which `AnimBase::ApplyModelOpacity` raises it (the FLDZ at 0x00A612D3, stored over it at 0x00A612E0).
+pub const MODEL_OPACITY_FLOOR: f32 = 0.0;
+
+/// The opacity from which `AnimBase::ApplyModelOpacity` ends the fade instead (the FLD1 at 0x00A61344).
+pub const MODEL_OPACITY_FULL: f32 = 1.0;
+
+/// What a model's opacity does to each of its meshes' materials.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModelOpacity {
+    /// Below 1: mml_fOpacityMultiplier is the opacity itself (`SetMaterialOpacity` 0x004F4900 -> `SetOpacity` 0x004F43C0
+    /// writes it over the instance's own), the pass blended under mode 4 ([`FadeMode::Model`]).
+    Faded(f32),
+    /// At 1 or more, or NaN: `MaterialStateOverride::End` (0x004F3200): the pass's own state again, the multiplier
+    /// [`ENDED_MULTIPLIER`].
+    Ended,
+}
+
+/// `AnimBase::ApplyModelOpacity` (0x00A61280): a model given an opacity. Below 0 it is 0 (0x00A612D5-0x00A612E0; a NaN is
+/// kept, the FCOM being unordered); below 1 every mesh is faded to it, else every mesh's fade ends (the FCOMP at 0x00A61346,
+/// whose JNZ at 0x00A6134F takes the end for 1, more, or a NaN). A mesh is faded only from idle or from mode 4 already
+/// (`IsIdle` 0x004F25B0, `SetMaterialOpacity`'s mode test 0x004F4907): Paragon's model fades and its roof cutoff never
+/// share a mesh. Not drawn here: the nodes' flag 0x10 (Umbra's occluder property, 0x0053AD40) and the caller's 0x80000,
+/// the object's flag 0x4000 (slots 0x9C and 0xA0, its Umbra proxy) and the last opacity kept at 0x00C4C150, none of which
+/// Paragon has a reader of.
+pub fn apply_model_opacity(opacity: f32) -> ModelOpacity {
+    let opacity = if opacity < MODEL_OPACITY_FLOOR {
+        MODEL_OPACITY_FLOOR
+    } else {
+        opacity
+    };
+    if opacity < MODEL_OPACITY_FULL {
+        ModelOpacity::Faded(opacity)
+    } else {
+        ModelOpacity::Ended
+    }
+}
+
+/// Which of the game's static shaders a [`DaoStatic`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticVariant {
+    /// Static1.psh: opaque.
+    Opaque = 0,
+    /// Static1_Alpha.psh: blended by the diffuse texture's alpha.
+    Alpha = 1,
+    /// Static1_Punch.psh: cut out where the diffuse texture's alpha is under 0.3.
+    Punch = 2,
+    /// Black.psh.
+    Black = 3,
+    /// Prop1.psh: no lightmap; the room probe's irradiance and an emissive mask.
+    Prop = 4,
+    /// PropAlpha1.psh: Prop1 blended by the diffuse texture's alpha.
+    PropAlpha = 5,
+    /// Prop1_Punch.psh: Prop1 cut out where the diffuse texture's alpha times the opacity is under 0.3.
+    PropPunch = 6,
+    /// Static1_Relief.psh: Static1 with the uv walked through a height map (smpReliefMap) first.
+    Relief = 7,
+    /// Static3.psh: the far level meshes' vertex-lit shader (static.mat's LOD3): lightmap, the
+    /// lamps and sun worked out at the vertices, no normal map or highlight.
+    Static3 = 8,
+    /// Static3_Alpha.psh: Static3 with the diffuse texture's alpha times the opacity as its alpha (static.mat's LOD3Punch).
+    Static3Alpha = 9,
+}
+
+/// Which of the game's lighting models a static shader is, `DaoStaticParams::variant`'s z: the shader model and detail
+/// level it belongs to (Static.mat's Default semantic picks Static1.psh at detail 2 and 3, Static1_Fast.psh at 1 and
+/// SM2_Static3.psh at 0, through `SelectTechnique` 0x005073C0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticModel {
+    /// The shader model 3 listings at detail 2 and 3.
+    Full = 0,
+    /// Static1_Fast.psh (detail 1): Static1.psh with the points' and the dynamic light's highlights left out and the
+    /// shadow's maps read once.
+    Fast = 1,
+    /// The SM2_ shaders (detail 0): half-lambert diffuse from the first lamp and the sun, no normal map, no shadow.
+    Sm2 = 2,
+}
+
+/// A static pixel shader of the game's: its [`StaticVariant`] and [`StaticModel`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StaticShader {
+    pub variant: StaticVariant,
+    pub model: StaticModel,
+}
+
+impl StaticShader {
+    /// The shader a pixel shader of the game's is, by its name in lower case.
+    pub fn of(pixel_shader: &str) -> Option<Self> {
+        let (name, model) = match pixel_shader.strip_prefix("sm2_") {
+            Some(rest) => (rest, StaticModel::Sm2),
+            None if pixel_shader == "static1_fast.psh" => ("static1.psh", StaticModel::Fast),
+            None => (pixel_shader, StaticModel::Full),
+        };
+        let variant = match name {
+            "static3_alpha.psh" => StaticVariant::Static3Alpha,
+            // SM2_Static1_Relief.psh's listing is SM2_Static1.psh's to the instruction (the walk is SM3's alone).
+            other => StaticVariant::of(other)?,
+        };
+        Some(Self { variant, model })
+    }
+}
+
+impl StaticVariant {
+    /// The variant drawing with a pixel shader of the game's, by its name in lower case.
+    pub fn of(pixel_shader: &str) -> Option<Self> {
+        match pixel_shader {
+            "static1.psh" => Some(Self::Opaque),
+            "static1_alpha.psh" => Some(Self::Alpha),
+            "static1_punch.psh" => Some(Self::Punch),
+            "black.psh" => Some(Self::Black),
+            "prop1.psh" => Some(Self::Prop),
+            "propalpha1.psh" => Some(Self::PropAlpha),
+            "prop1_punch.psh" => Some(Self::PropPunch),
+            "static1_relief.psh" => Some(Self::Relief),
+            "static3.psh" => Some(Self::Static3),
+            _ => None,
+        }
+    }
+}
+
+/// Which of the game's terrain pixel shaders a [`DaoTerrain`] is, `DaoTerrainParams::model`'s x.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerrainModel {
+    /// Terrain1.psh with Terrain2.vsh (detail 2 and 3).
+    Terrain1 = 0,
+    /// Terrain3.psh with Terrain3.vsh (LowLod, and HighLod at detail 1).
+    Terrain3 = 1,
+    /// SM2_Terrain3.psh with SM2_Terrain3.vsh (every semantic at detail 0).
+    Sm2Terrain3 = 2,
+}
+
+impl TerrainModel {
+    /// The model drawing with a pixel shader of the game's, by its name in lower case.
+    pub fn of(pixel_shader: &str) -> Option<Self> {
+        match pixel_shader {
+            "terrain1.psh" => Some(Self::Terrain1),
+            "terrain3.psh" => Some(Self::Terrain3),
+            "sm2_terrain3.psh" => Some(Self::Sm2Terrain3),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

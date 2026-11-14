@@ -16,28 +16,12 @@ use paragon_core::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, OBJECT_INVALID,
     PLAY_ANIMATION, Subaction, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
 };
+use paragon_core::{direction, facing_of_direction};
 
 /// SavegameTacticEntryTargetObjectID and ConditionObjectID where the row names no object: 0. The row's constructor
 /// (0x007AD310) zeroes both and only the GUI sets them (DAOLib dev/PARTY.md), and the rows of the original's saves hold 0.
 /// A 0xFFFFFFFF, which an earlier Paragon wrote, reads as none too.
 const NO_OBJECT: u32 = 0;
-
-/// A SCRIPT facing in degrees as an orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y. A location's
-/// facing here is the engine angle, so it goes through `paragon_core::mirror_facing` on the way.
-fn direction(facing: f32) -> [f32; 3] {
-    let a = facing.to_radians();
-    [-a.sin(), -a.cos(), 0.0]
-}
-
-/// The facing of an orientation vector: atan2(-x, -y) in degrees, a zero vector as (1, 0, 0).
-fn facing_of_direction(v: [f32; 3]) -> f32 {
-    let (x, y) = if v[0] * v[0] + v[1] * v[1] <= 1e-6 {
-        (1.0, 0.0)
-    } else {
-        (v[0], v[1])
-    };
-    (-x).atan2(-y).to_degrees()
-}
 
 /// A command of a save as the script world keeps it. `area` is the owner's, and `facing` its own: the exe's
 /// command keeps no area, and a move that saved no orientation does not turn.

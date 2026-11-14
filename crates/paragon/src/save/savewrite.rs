@@ -12,16 +12,8 @@
 
 use bevy::ecs::world::World;
 use daolib_sys::save::{Meta, Save, SavedCreature, SavedItem, find_save};
+use paragon_core::tag_of;
 use std::path::{Path, PathBuf};
-
-/// A saved tag is "" where it equals the template's resref (the loader maps "" back to it).
-fn tag_of(tag: &str, template: &str) -> String {
-    if tag.eq_ignore_ascii_case(template) {
-        String::new()
-    } else {
-        tag.to_owned()
-    }
-}
 
 fn item_quirks(items: &mut [SavedItem]) {
     for i in items {
@@ -493,12 +485,6 @@ pub fn save_own(world: &mut World, file: &str, name: &str, any: bool) -> Result<
 mod tests {
     use super::*;
     use daolib_sys::save::{SavedArea, SavedPlaceable};
-
-    #[test]
-    fn a_tag_equal_to_the_template_is_saved_empty() {
-        assert_eq!(tag_of("GEN00FL_Alistair", "gen00fl_alistair"), "");
-        assert_eq!(tag_of("alistair", "gen00fl_alistair"), "alistair");
-    }
 
     #[test]
     fn a_deactivating_object_is_saved_inactive_and_an_equal_tag_empty() {

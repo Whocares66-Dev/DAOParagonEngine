@@ -23,6 +23,7 @@ use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Index, Layout, LevelLayout, LightmapPart, Mao, Materials, Model, Room, Usage};
+use paragon_core::animation::character::{is_stump, takes_morph_skin, tint_slot};
 use paragon_core::material_instance::{TextureRequest, add_texture_request};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
@@ -6272,41 +6273,6 @@ pub fn draw_sitters(
             .remove::<crate::creature::model_lod::ModelLods>();
         commands.entity(entity).insert(ClipRest(built.rest.clone()));
         info!("portrait sitter {}: {} meshes", sitter.file, built.drawn);
-    }
-}
-
-/// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation
-/// stump, its texture a gore cap and a bloodied band) is loaded with every humanoid head, and the
-/// engine hides its NeckM1..NeckM9 nodes after each head build (0x006A6B90: flag 0x400 on each
-/// head part's <part>M1..M9 node, the neck's set while CAppearance+0x5D is 0; lib-agent-2,
-/// 2026-10-18). Decapitation (animation event 28, 0x006AAC20, which sets +0x5D and shows the stump in place of the face,
-/// eyes, hair, beard, lashes and helmet, 0x006A6CA5) is `node_events::update_head_part_visibility`.
-fn is_stump(node: &str) -> bool {
-    node.strip_prefix("NeckM")
-        .or_else(|| node.strip_prefix("neckm"))
-        .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
-}
-
-/// The tint slot a head part takes by its name, as lib-agent read the slots: 0 skin (the face and
-/// the neck), 2 the eyes, 3 the hair.
-/// Whether a mesh node takes the head morph's skin: the chest's (`ArmorM1`, `RobeM1` or `ClothesM1`), `GlovesM1` and
-/// `BootsM1`, the nodes 0x006B7400 sets `mml_vTintMaskColours` on (0x006A1090 over its name table; DAOLib
-/// dev/CHARACTERS.md).
-fn takes_morph_skin(node: &str) -> bool {
-    ["armorm1", "robem1", "clothesm1", "glovesm1", "bootsm1"]
-        .iter()
-        .any(|n| node.eq_ignore_ascii_case(n))
-}
-
-fn tint_slot(part: &str) -> Option<usize> {
-    if part.contains("_har_") {
-        Some(3)
-    } else if part.contains("_uem_") {
-        Some(2)
-    } else if part.contains("_uhm_") || part.contains("_uhf_") || part.contains("_hed_") {
-        Some(0)
-    } else {
-        None
     }
 }
 

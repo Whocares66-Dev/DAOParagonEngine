@@ -248,3 +248,23 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     }
     Some(id)
 }
+
+/// A saved tag is "" where it equals the template's resref (the loader maps "" back to it).
+pub fn tag_of(tag: &str, template: &str) -> String {
+    if tag.eq_ignore_ascii_case(template) {
+        String::new()
+    } else {
+        tag.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tag_equal_to_the_template_is_saved_empty() {
+        assert_eq!(tag_of("GEN00FL_Alistair", "gen00fl_alistair"), "");
+        assert_eq!(tag_of("alistair", "gen00fl_alistair"), "alistair");
+    }
+}

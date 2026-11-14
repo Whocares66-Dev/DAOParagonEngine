@@ -5,6 +5,7 @@ use crate::render::material::{DaoCharacter, DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
+pub(crate) use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
 #[derive(Component)]
@@ -30,43 +31,8 @@ pub(crate) struct FadeAssets<'w> {
     characters: ResMut<'w, Assets<DaoCharacter>>,
 }
 
-/// The opacity below which `AnimBase::ApplyModelOpacity` raises it (the FLDZ at 0x00A612D3, stored over it at 0x00A612E0).
-pub(crate) const MODEL_OPACITY_FLOOR: f32 = 0.0;
-/// The opacity from which `AnimBase::ApplyModelOpacity` ends the fade instead (the FLD1 at 0x00A61344).
-pub(crate) const MODEL_OPACITY_FULL: f32 = 1.0;
 /// The mml_fOpacityMultiplier `MaterialStateOverride::End` leaves (the FLD1 at 0x004F3289), whatever the material had.
 pub(crate) const ENDED_MULTIPLIER: f32 = 1.0;
-
-/// What a model's opacity does to each of its meshes' materials.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ModelOpacity {
-    /// Below 1: mml_fOpacityMultiplier is the opacity itself (`SetMaterialOpacity` 0x004F4900 -> `SetOpacity` 0x004F43C0
-    /// writes it over the instance's own), the pass blended under mode 4 ([`FadeMode::Model`]).
-    Faded(f32),
-    /// At 1 or more, or NaN: `MaterialStateOverride::End` (0x004F3200): the pass's own state again, the multiplier
-    /// [`ENDED_MULTIPLIER`].
-    Ended,
-}
-
-/// `AnimBase::ApplyModelOpacity` (0x00A61280): a model given an opacity. Below 0 it is 0 (0x00A612D5-0x00A612E0; a NaN is
-/// kept, the FCOM being unordered); below 1 every mesh is faded to it, else every mesh's fade ends (the FCOMP at 0x00A61346,
-/// whose JNZ at 0x00A6134F takes the end for 1, more, or a NaN). A mesh is faded only from idle or from mode 4 already
-/// (`IsIdle` 0x004F25B0, `SetMaterialOpacity`'s mode test 0x004F4907): Paragon's model fades and its roof cutoff never
-/// share a mesh. Not drawn here: the nodes' flag 0x10 (Umbra's occluder property, 0x0053AD40) and the caller's 0x80000,
-/// the object's flag 0x4000 (slots 0x9C and 0xA0, its Umbra proxy) and the last opacity kept at 0x00C4C150, none of which
-/// Paragon has a reader of.
-pub(crate) fn apply_model_opacity(opacity: f32) -> ModelOpacity {
-    let opacity = if opacity < MODEL_OPACITY_FLOOR {
-        MODEL_OPACITY_FLOOR
-    } else {
-        opacity
-    };
-    if opacity < MODEL_OPACITY_FULL {
-        ModelOpacity::Faded(opacity)
-    } else {
-        ModelOpacity::Ended
-    }
-}
 
 impl FadeAssets<'_> {
     /// One mesh at `alpha`: its own copies made at the first fade, blended and under the render state `mode` (the caller's)
@@ -216,6 +182,7 @@ mod tests {
     use crate::render::state::Draw;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::render_resource::{BlendFactor, CompareFunction, Face};
+    use paragon_core::material_instance::{MODEL_OPACITY_FLOOR, MODEL_OPACITY_FULL};
 
     /// Fixture: a pass's own state, opaque and depth-written.
     fn pass() -> Draw {

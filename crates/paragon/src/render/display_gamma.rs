@@ -24,6 +24,8 @@ use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
 use bevy::shader::ShaderRef;
 use bevy::ui_render::ui_pass;
+#[cfg_attr(not(feature = "gui"), allow(unused_imports))] // the options menu's (ui/options_menu.rs)
+pub use paragon_core::screenshot::gamma_of_slider;
 
 /// The gamma `GetGamma` gives for the option now; 1 is the identity.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -54,12 +56,6 @@ impl FullscreenMaterial for DisplayGamma {
         // Not in PostProcess: ui_pass runs after that set.
         system.after(ui_pass).before(upscaling)
     }
-}
-
-/// `CClientOptions::GetGamma` (0x005DDB00): the option's slider value as the gamma.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
-pub fn gamma_of_slider(x: f32) -> f32 {
-    if x < 0.5 { x + 0.5 } else { (x - 0.5) * 4.0 + 1.0 }
 }
 
 pub struct DisplayGammaPlugin;
@@ -99,14 +95,6 @@ pub fn give_cameras_the_ramp(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_slider_runs_from_a_half_to_three_through_gamma_one_at_its_default() {
-        assert_eq!(gamma_of_slider(0.5), 1.0);
-        assert_eq!(gamma_of_slider(0.0), 0.5);
-        assert_eq!(gamma_of_slider(1.0), 3.0);
-        assert!(gamma_of_slider(0.25) < 1.0);
-    }
 
     /// The ramp on the game's camera after a frame, as 1 / gamma; none where the picture is left as it is.
     fn ramp_after_a_frame(app: &mut App, camera: Entity) -> Option<f32> {

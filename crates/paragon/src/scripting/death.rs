@@ -368,11 +368,12 @@ pub(super) fn die(
 mod tests {
     use super::*;
     use crate::render::material::{DaoCharacter, DaoCharacterParams};
-    use crate::render::material_fade::{ENDED_MULTIPLIER, MODEL_OPACITY_FLOOR};
+    use crate::render::material_fade::ENDED_MULTIPLIER;
     use crate::render::render_path::{PathMaterials, Vanilla};
     use crate::render::state::{Draw, FadeMode};
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::render_resource::{CompareFunction, Face};
+    use paragon_core::material_instance::MODEL_OPACITY_FLOOR;
 
     /// Fixture: a pass's own state, opaque and depth-written.
     fn pass() -> Draw {

@@ -5,6 +5,7 @@ use crate::render::vfx::emitter::{Lcg, Live, Particle, WorldShape};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
+use paragon_core::emitter::{box_axis_of, box_face_of};
 use paragon_core::particle_orientation::{Axes, Eye};
 
 /// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (lib-agent-2's emat2 note): on
@@ -114,24 +115,6 @@ fn spawn_volume_cylinder_sample(
 
 /// A draw's scale to [0, 1] for the box's corner shares (the double 1/32767 at 0x00AF7EB0, loaded at 0x0053E7D3).
 const BOX_UNIT_SCALE: f64 = 1.0 / 32767.0;
-/// The reciprocal the box divides its draws by a third with (`MOV EAX, 0xaaaaaaab` at 0x0053E871 and 0x0053E9E5): the high
-/// word of a draw times it is two thirds of the draw.
-const BOX_THIRDS: u64 = 0xAAAA_AAAB;
-
-/// The face a draw picks, the draw's remainder by six as 0x0053E871-0x0053E880 takes it: the high word of the product
-/// shifted right by 2 is the sixth, which tripled and doubled (`LEA EDX, [EDX + EDX*0x2]`, `ADD EDX, EDX`) is taken off.
-fn box_face_of(draw: u32) -> u32 {
-    let sixth = ((u64::from(draw) * BOX_THIRDS) >> u32::BITS) as u32 >> 2; // `SHR EDX, 0x2` at 0x0053E878
-    let half = sixth + sixth + sixth;
-    draw - (half + half)
-}
-
-/// The axis a draw picks, the draw's remainder by three as 0x0053E9E5-0x0053E9F1 takes it: the high word shifted right by 1
-/// is the third, which tripled (`LEA EAX, [EDX + EDX*0x2]`) is taken off.
-fn box_axis_of(draw: u32) -> u32 {
-    let third = ((u64::from(draw) * BOX_THIRDS) >> u32::BITS) as u32 >> 1;
-    draw - (third + third + third)
-}
 
 /// `GraphicsStructures::SpawnVolumeBox::Sample` (0x0053E790): three draws place the point between the corners (+0x10 min,
 /// +0x20 max; min + (max - min) * u, u = rand / 32767 as a float). Five draws always: the fourth picks a face rand % 6 (each

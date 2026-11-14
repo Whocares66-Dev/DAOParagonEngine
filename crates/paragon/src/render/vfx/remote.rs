@@ -6,6 +6,7 @@ use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+pub(crate) use paragon_core::emitter::decal_file;
 
 /// An owner whose character materials carry an effect's remote material (`remote_materials`).
 #[derive(Component)]
@@ -153,20 +154,6 @@ pub(crate) fn remote_materials(
             set(owner, &none);
             commands.entity(owner).try_remove::<RemoteOn>();
         }
-    }
-}
-
-/// The file of a remote material's decal: the model's `MMHRemoteMaterialDecalName`, which `ApplyRemoteMaterial`
-/// (0x00546350) sets as the figure's materials' `mml_tRMPDecal` (`SetTextureParameter`): White.dds for most models,
-/// rock_body for Rock Armor's fxa_crt_pet_c, whose figure Paragon drew white for a decal taken as white. A model that
-/// names none gives an empty name, taken as default_missing.dds. INFERRED (#169): that an empty name is looked up like
-/// any other; no model of the install is known to have the Tint field and no name.
-pub(crate) fn decal_file(name: &str) -> String {
-    let name = name.trim().to_ascii_lowercase();
-    match name.as_str() {
-        "" => "default_missing.dds".to_owned(),
-        n if n.ends_with(".dds") => name,
-        _ => format!("{name}.dds"),
     }
 }
 

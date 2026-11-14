@@ -234,6 +234,7 @@ pub use interface::mode_effects::{LoadKind, LoadRequest, accepts_load_request};
 pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // CCArea's X-sorted object list, nearest objects, teams, door pairs and id pool (World triage): the app's wiring
 // calls them.
+pub use commands::{direction, facing_of_direction};
 pub use interface::explore_actions::{
     ActionHost, CURSOR_ATTACK, CURSOR_CHEST, CURSOR_CONVERSE, CURSOR_EXAMINE, CURSOR_INVALID, CURSOR_STANDARD,
     KIND_ATTACK, KIND_DESELECT, KIND_INVALID, KIND_ITEM, KIND_NONE, KIND_SELECT, KIND_TALK, KIND_USE,
@@ -272,7 +273,7 @@ pub use items::loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,
     fill_body_bag, lootable_body_bag,
 };
-pub use items::saved::{Holding, SavedItem, position_to_location, restore_item};
+pub use items::saved::{Holding, SavedItem, position_to_location, restore_item, tag_of};
 pub use items::{
     GuiItemMove, ItemData, ItemProps, ItemTemplate, NO_ON_HIT_PROPERTY, PropertyVfx, SLOT_MAIN, SLOT_OFFHAND,
     TemplateItem, TemplateItems, destroy_item, drop_item_gui, equip_item, equip_item_gui, equip_sound_row,

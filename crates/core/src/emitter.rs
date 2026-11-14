@@ -215,6 +215,271 @@ pub fn on_contact(point: [f32; 3], normal: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| point[i] + (f64::from(-normal[i]) * CONTACT_OFFSET) as f32)
 }
 
+/// The engine's export tags (core's effect::Parameter) the clips drive.
+pub mod tag {
+    pub const ROTATION: u32 = 0;
+    pub const TRANSLATION: u32 = 1;
+    pub const GOB_ROTATION: u32 = 4;
+    pub const GOB_TRANSLATION: u32 = 5;
+    pub const LIFE: u32 = 6;
+    pub const LIFE_RANGE: u32 = 7;
+    pub const BIRTH_RATE: u32 = 8;
+    pub const BIRTH_RATE_RANGE: u32 = 9;
+    pub const INITIAL_SPEED: u32 = 10;
+    pub const INITIAL_SPEED_RANGE: u32 = 11;
+    pub const ACCELERATION: u32 = 12;
+    pub const GRAVITY: u32 = 13;
+    pub const ROTATION_SPEED: u32 = 14;
+    pub const ROTATION_SPEED_RANGE: u32 = 15;
+    pub const SPAWN_SPREAD_X: u32 = 16;
+    pub const SPAWN_SPREAD_Y: u32 = 17;
+    pub const MOVEMENT_SPREAD_X: u32 = 18;
+    pub const MOVEMENT_SPREAD_Y: u32 = 19;
+    pub const MOVEMENT_DELAY: u32 = 20;
+    pub const SCALE_RANGE: u32 = 21;
+    pub const TARGET_ATTRACTION: u32 = 22;
+    pub const TARGET_RADIUS: u32 = 23;
+    pub const COLOUR_MULTIPLIER: u32 = 28;
+    pub const SCALE_X_MULTIPLIER: u32 = 29;
+    pub const SCALE_Y_MULTIPLIER: u32 = 30;
+    pub const LIGHT_COLOUR: u32 = 24;
+    pub const LIGHT_RADIUS: u32 = 25;
+    /// The node's own scale (node +0x110; GetExportValue 0x0055DBE0, DAOLib SCENE.md section 9).
+    pub const SCALE: u32 = 27;
+    pub const ROTATIONAL_ACCELERATION: u32 = 31;
+    pub const WORLD_AXIS_ACCELERATION: u32 = 32;
+    pub const REMOTE_TINT: u32 = crate::remote_material::REMOTE_TINT_CHANNEL;
+    pub const REMOTE_FALLOFF: u32 = crate::remote_material::REMOTE_FALLOFF_CHANNEL;
+    pub const REMOTE_ALPHA: u32 = crate::remote_material::REMOTE_ALPHA_CHANNEL;
+    pub const SPLAT_COLOUR_MULTIPLIER: u32 = 37;
+    /// The bounding box's lower corner (`MinBBox`: 0x0055D80C).
+    pub const MIN_BBOX: u32 = 2;
+    /// The bounding box's upper corner (`MaxBBox`: 0x0055D823).
+    pub const MAX_BBOX: u32 = 3;
+    /// The GOB's scale (`GOBScale`: 0x0055D7F5).
+    pub const GOB_SCALE: u32 = 26;
+    /// A material's colour (`MaterialColor`: 0x0055DABE).
+    pub const MATERIAL_COLOUR: u32 = 36;
+
+    /// GraphicsStructures::GetExportValueId (0x0055D770): the tag an export's value name stands for, in any case; none
+    /// (the exe's -1, 0x0055DAD9) for a name it does not know. Each name is tried in the exe's order, its tag the
+    /// `MOV EAX` of its branch.
+    pub fn get_export_value_id(name: &str) -> Option<u32> {
+        const NAMES: [(&str, u32); 38] = [
+            ("Rotation", ROTATION),                              // 0x0055D785
+            ("Translation", TRANSLATION),                        // 0x0055D799
+            ("Scale", SCALE),                                    // 0x0055D7B0
+            ("GOBRotation", GOB_ROTATION),                       // 0x0055D7C7
+            ("GOBTranslation", GOB_TRANSLATION),                 // 0x0055D7DE
+            ("GOBScale", GOB_SCALE),                             // 0x0055D7F5
+            ("MinBBox", MIN_BBOX),                               // 0x0055D80C
+            ("MaxBBox", MAX_BBOX),                               // 0x0055D823
+            ("Life", LIFE),                                      // 0x0055D83A
+            ("LifeRange", LIFE_RANGE),                           // 0x0055D851
+            ("Birthrate", BIRTH_RATE),                           // 0x0055D868
+            ("BirthrateRange", BIRTH_RATE_RANGE),                // 0x0055D87F
+            ("InitialSpeed", INITIAL_SPEED),                     // 0x0055D896
+            ("InitialSpeedRange", INITIAL_SPEED_RANGE),          // 0x0055D8AD
+            ("Acceleration", ACCELERATION),                      // 0x0055D8C4
+            ("GravityMultiplier", GRAVITY),                      // 0x0055D8DB
+            ("InitialRotationSpeed", ROTATION_SPEED),            // 0x0055D8F2
+            ("InitialRotationSpeedRange", ROTATION_SPEED_RANGE), // 0x0055D909
+            ("RotationalAcceleration", ROTATIONAL_ACCELERATION), // 0x0055D920
+            ("SpawnSpreadX", SPAWN_SPREAD_X),                    // 0x0055D937
+            ("SpawnSpreadY", SPAWN_SPREAD_Y),                    // 0x0055D94E
+            ("MovementSpreadX", MOVEMENT_SPREAD_X),              // 0x0055D965
+            ("MovementSpreadY", MOVEMENT_SPREAD_Y),              // 0x0055D97C
+            ("InvMovementSpreadUpdateDelay", MOVEMENT_DELAY),    // 0x0055D993
+            ("ScaleRange", SCALE_RANGE),                         // 0x0055D9AA
+            ("TargetAttraction", TARGET_ATTRACTION),             // 0x0055D9C1
+            ("TargetRadius", TARGET_RADIUS),                     // 0x0055D9D8
+            ("AgeMapColorMultiplier", COLOUR_MULTIPLIER),        // 0x0055D9EF
+            ("AgeMapScaleXMultiplier", SCALE_X_MULTIPLIER),      // 0x0055DA06
+            ("AgeMapScaleYMultiplier", SCALE_Y_MULTIPLIER),      // 0x0055DA1D
+            ("WorldAxisAcceleration", WORLD_AXIS_ACCELERATION),  // 0x0055DA34
+            ("Color", LIGHT_COLOUR),                             // 0x0055DA4B
+            ("Radius", LIGHT_RADIUS),                            // 0x0055DA62
+            ("RemoteMaterialTintColor", REMOTE_TINT),            // 0x0055DA79
+            ("RemoteMaterialFresnelFalloff", REMOTE_FALLOFF),    // 0x0055DA90
+            ("RemoteMaterialAlpha", REMOTE_ALPHA),               // 0x0055DAA7
+            ("MaterialColor", MATERIAL_COLOUR),                  // 0x0055DABE
+            ("SplatColorMultiplier", SPLAT_COLOUR_MULTIPLIER),   // 0x0055DAD6: 0x26 - 1
+        ];
+        NAMES
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|&(_, id)| id)
+    }
+}
+
+/// m2da_base's Visual Effects, vfx_base (the table `GetRowPriority` asks `GdaStore::FindTable` for, 0x007E9CB0).
+pub const VISUAL_EFFECTS: i32 = 8;
+
+/// The hash of the name of vfx_base's Priority, the immediate the exe hands the table's getter (0x007E9CC8).
+pub const PRIORITY_HASH: u32 = 0x76E5_BBCB;
+
+/// `CCVisualEffect::GetRowPriority` (0x007E9CA0): vfx_base's Priority of the row with this ID, read by the table's int
+/// getter by row ID and column hash (its slot +0x28, `CALL EDX` at 0x007E9CD0, the one `GETHASHEDM2DAINT` 0x00654700
+/// calls); 0, the value the answer starts at (0x007E9CA6), where the install has no such table (`JZ` at 0x007E9CB9) or
+/// the getter writes none (no such row or column).
+///
+/// Left: the exe reaches its table store through the global at 0x00C1D090 (0x007E9CA1), and `FindTable` (0x004DF580)
+/// loads a table's worksheet on its first use (0x004DF5FC); here the tables are the host's `Data`. The getter's own
+/// answer is dropped (nothing reads EAX after 0x007E9CD0), as `unwrap_or` drops it here.
+pub fn get_row_priority(data: &dyn crate::Data, row: u32) -> i32 {
+    data.m2da_int_hashed(VISUAL_EFFECTS, PRIORITY_HASH as i32, row as i32)
+        .unwrap_or(0)
+}
+
+/// The model of ModelName1 to 3 an owner of a size takes, and its scale (0x007EA550): the first
+/// unless size and Size1 are both above 0; then the one whose Size is nearest (a tie the smaller,
+/// one larger than all the last), scaled by size over its Size. ModelName2 and 3 count only with
+/// Size1 above 0 (the row loader, 0x007E9E00).
+pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32)> {
+    let (first, s0) = sizes.first()?;
+    let mut chosen = (first.clone(), *s0);
+    if size > 0.0 && *s0 > 0.0 && sizes.len() > 1 && size > *s0 {
+        for i in 1..sizes.len() {
+            let (name, s) = &sizes[i];
+            if size <= *s {
+                let (below, sb) = &sizes[i - 1];
+                chosen = if s - size < size - sb {
+                    (name.clone(), *s)
+                } else {
+                    (below.clone(), *sb)
+                };
+                break;
+            }
+            if i == sizes.len() - 1 {
+                chosen = (name.clone(), *s);
+            }
+        }
+    }
+    let ratio = if size > 0.0 && chosen.1 > 0.0 {
+        size / chosen.1
+    } else {
+        1.0
+    };
+    Some((chosen.0.trim().to_owned(), ratio))
+}
+
+/// The cutoff opacity (+0x4E0) of an effect's emitters, the emitters of its emitter groups among them
+/// (`ObjectNodeEmitterGroup::SetEmitterCutoffOpacity` 0x0053D790 writes the opacity it is given into each emitter of
+/// the group's list, +0x240, as the visitor 0x00466F40 writes it into a lone emitter's): for an effect whose owner has
+/// Object flag bit 8 (`cut_away`) the scene's cutoff (`scene`, EclipseUmbraScene +0x48, which 0x004670C0 holds at 1
+/// while the level's cutoff system is off), whatever it is; for any other the opacity is never written, 1. An effect's
+/// emitters are one list here, a group's with the rest, so every emitter of the effect takes the one value.
+pub fn emitter_cutoff_opacity(cut_away: bool, scene: f32) -> f32 {
+    if cut_away { scene } else { 1.0 }
+}
+
+/// The fade's direction while it fades in (the `FLD1` FadeIn stores, 0x0053DCD0).
+pub const FADING_IN: f32 = 1.0;
+
+/// The fade's direction while it fades out (the float at 0x00AE2E00, stored by FadeOut at 0x0053DCC5).
+pub const FADING_OUT: f32 = -1.0;
+
+/// The fade at its full (the `FLD1` at 0x0053F0A6), which is also its start (0x00542010).
+pub const FULL_FADE: f32 = 1.0;
+
+/// An emitter's distance fade: its amount (+0x4F4), its direction (+0x4F8) and whether the emitter is hidden for it (the
+/// node's flag 0x400). The constructor (0x00541E00) starts it full and still (0x00542024, 0x00542037), and shown
+/// (0x00541E77).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DistanceFade {
+    pub amount: f32,
+    direction: f32,
+    pub hidden: bool,
+}
+
+impl Default for DistanceFade {
+    fn default() -> Self {
+        Self {
+            amount: FULL_FADE,
+            direction: 0.0,
+            hidden: false,
+        }
+    }
+}
+
+impl DistanceFade {
+    /// `GraphicsStructures::ObjectNodeEmitter::FadeIn` (0x0053DCD0): turned toward full while below it.
+    pub fn fade_in(&mut self) {
+        if self.amount < FULL_FADE {
+            self.direction = FADING_IN;
+        }
+    }
+
+    /// `GraphicsStructures::ObjectNodeEmitter::FadeOut` (0x0053DCB0): turned toward 0 while above it.
+    pub fn fade_out(&mut self) {
+        if self.amount > 0.0 {
+            self.direction = FADING_OUT;
+        }
+    }
+
+    /// `GraphicsStructures::ObjectNodeEmitter::UpdateDistanceFade` (0x0053F070): `dt` seconds of the fade the way it is
+    /// turned. Fading in, the emitter is shown, the fade gains `dt` while below full, and at full or past it it is set to
+    /// full and is still. Fading out, it loses `dt` while above 0, and at 0 or below it is set to 0, is still and the
+    /// emitter is hidden. Still, nothing changes.
+    ///
+    /// Left: the exe passes a changed flag word on to Umbra's culler (SyncUmbraProperties 0x0053AD40, at 0x0053F09F and
+    /// 0x0053F143). Paragon has no Umbra: `simulate_emitters` reads `hidden` each frame to fill and show the mesh.
+    pub fn update_distance_fade(&mut self, dt: f32) {
+        if self.direction > 0.0 {
+            self.hidden = false;
+            if self.amount < FULL_FADE {
+                self.amount += dt;
+            }
+            if self.amount >= FULL_FADE {
+                self.direction = 0.0;
+                self.amount = FULL_FADE;
+            }
+        } else if self.direction < 0.0 {
+            if self.amount > 0.0 {
+                self.amount -= dt;
+            }
+            if self.amount <= 0.0 {
+                self.direction = 0.0;
+                self.amount = 0.0;
+                self.hidden = true;
+            }
+        }
+    }
+}
+
+/// The reciprocal the box divides its draws by a third with (`MOV EAX, 0xaaaaaaab` at 0x0053E871 and 0x0053E9E5): the high
+/// word of a draw times it is two thirds of the draw.
+pub const BOX_THIRDS: u64 = 0xAAAA_AAAB;
+
+/// The face a draw picks, the draw's remainder by six as 0x0053E871-0x0053E880 takes it: the high word of the product
+/// shifted right by 2 is the sixth, which tripled and doubled (`LEA EDX, [EDX + EDX*0x2]`, `ADD EDX, EDX`) is taken off.
+pub fn box_face_of(draw: u32) -> u32 {
+    let sixth = ((u64::from(draw) * BOX_THIRDS) >> u32::BITS) as u32 >> 2; // `SHR EDX, 0x2` at 0x0053E878
+    let half = sixth + sixth + sixth;
+    draw - (half + half)
+}
+
+/// The axis a draw picks, the draw's remainder by three as 0x0053E9E5-0x0053E9F1 takes it: the high word shifted right by 1
+/// is the third, which tripled (`LEA EAX, [EDX + EDX*0x2]`) is taken off.
+pub fn box_axis_of(draw: u32) -> u32 {
+    let third = ((u64::from(draw) * BOX_THIRDS) >> u32::BITS) as u32 >> 1;
+    draw - (third + third + third)
+}
+
+/// The file of a remote material's decal: the model's `MMHRemoteMaterialDecalName`, which `ApplyRemoteMaterial`
+/// (0x00546350) sets as the figure's materials' `mml_tRMPDecal` (`SetTextureParameter`): White.dds for most models,
+/// rock_body for Rock Armor's fxa_crt_pet_c, whose figure Paragon drew white for a decal taken as white. A model that
+/// names none gives an empty name, taken as default_missing.dds. INFERRED (#169): that an empty name is looked up like
+/// any other; no model of the install is known to have the Tint field and no name.
+pub fn decal_file(name: &str) -> String {
+    let name = name.trim().to_ascii_lowercase();
+    match name.as_str() {
+        "" => "default_missing.dds".to_owned(),
+        n if n.ends_with(".dds") => name,
+        _ => format!("{name}.dds"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -859,5 +1124,501 @@ mod tests {
             v,
             crate::angle::rotate_about_axis([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], angle)
         );
+    }
+
+    #[test]
+    fn a_model_by_its_owners_size() {
+        let rings = [
+            ("SR_PTY".to_owned(), 0.35),
+            ("SR_PTY_M".to_owned(), 1.3),
+            ("SR_PTY_L".to_owned(), 2.1),
+        ];
+        // lib-agent-2's worked cases: at 0.70 the small ring at twice; at 1.0 the medium at 0.77.
+        let (m, r) = model_for_size(&rings, 0.7).unwrap();
+        assert_eq!((m.as_str(), (r * 100.0).round()), ("SR_PTY", 200.0));
+        let (m, r) = model_for_size(&rings, 1.0).unwrap();
+        assert_eq!((m.as_str(), (r * 100.0).round()), ("SR_PTY_M", 77.0));
+        assert_eq!(model_for_size(&rings, 9.0).unwrap().0, "SR_PTY_L");
+        assert_eq!(model_for_size(&rings, 0.0).unwrap(), ("SR_PTY".to_owned(), 1.0));
+        // One model, scaled all the same (the berserk crust on a giant spider).
+        assert_eq!(
+            model_for_size(&[("fxa_berserk_c".to_owned(), 0.35)], 0.7).unwrap().1,
+            2.0
+        );
+        // Size1 0: the first alone, unscaled.
+        assert_eq!(
+            model_for_size(&[(" fxe_x".to_owned(), 0.0), ("b".to_owned(), 1.0)], 3.0).unwrap(),
+            ("fxe_x".to_owned(), 1.0)
+        );
+    }
+
+    /// Tables of the test's own: each cell (table, column hash, row ID, value), read by the int getter by row ID and
+    /// column hash. Any other table, column or row reads none, as a missing one does.
+    struct Cells(Vec<(i32, u32, i32, i32)>);
+
+    impl crate::Data for Cells {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
+            self.0
+                .iter()
+                .find(|c| (c.0, c.1, c.2) == (table, column as u32, row))
+                .map(|c| c.3)
+        }
+    }
+
+    /// A vfx_base of (row ID, Priority) rows.
+    fn vfx_base(rows: &[(i32, i32)]) -> Cells {
+        Cells(
+            rows.iter()
+                .map(|&(id, p)| (VISUAL_EFFECTS, PRIORITY_HASH, id, p))
+                .collect(),
+        )
+    }
+
+    /// 0x007E9CA0: a row's priority is its Priority cell in vfx_base (table 8, 0x007E9CB0) by the column hash 0x76E5BBCB
+    /// (0x007E9CC8), as stored: a negative one and 0 too (0x007E9CD2).
+    #[test]
+    fn get_row_priority_0x007e9ca0_reads_the_rows_priority_cell() {
+        assert_eq!(VISUAL_EFFECTS, 8);
+        assert_eq!(PRIORITY_HASH, 0x76E5_BBCB);
+        let table = vfx_base(&[(5, 30), (6, -4), (7, 0)]);
+        assert_eq!(get_row_priority(&table, 5), 30);
+        assert_eq!(get_row_priority(&table, 6), -4);
+        assert_eq!(get_row_priority(&table, 7), 0);
+    }
+
+    /// 0x007E9CA0: the row is found by its ID (passed as it is, 0x007E9CC4), not its position: a table whose rows are
+    /// 100 and 200 answers each its own and nothing at positions 0 and 1.
+    #[test]
+    fn get_row_priority_0x007e9ca0_finds_the_row_by_its_id_not_its_position() {
+        let table = vfx_base(&[(100, 11), (200, 22)]);
+        assert_eq!(get_row_priority(&table, 100), 11);
+        assert_eq!(get_row_priority(&table, 200), 22);
+        assert_eq!(get_row_priority(&table, 0), 0);
+        assert_eq!(get_row_priority(&table, 1), 0);
+    }
+
+    /// 0x007E9CA0: a row ID the table has not gives 0, the value the answer starts at (0x007E9CA6).
+    #[test]
+    fn get_row_priority_0x007e9ca0_gives_0_for_a_row_the_table_has_not() {
+        let table = vfx_base(&[(5, 30)]);
+        assert_eq!(get_row_priority(&table, 9), 0);
+        assert_eq!(get_row_priority(&table, u32::MAX), 0);
+    }
+
+    /// 0x007E9CA0: a vfx_base without the Priority column gives 0 (0x007E9CA6), whatever its row holds under another.
+    #[test]
+    fn get_row_priority_0x007e9ca0_gives_0_without_the_priority_column() {
+        let table = Cells(vec![(VISUAL_EFFECTS, 0x1234, 5, 30)]);
+        assert_eq!(get_row_priority(&table, 5), 0);
+    }
+
+    /// 0x007E9CA0: with no table 8 any row gives 0 (`JZ` at 0x007E9CB9); another table's cell under the same hash
+    /// gives nothing.
+    #[test]
+    fn get_row_priority_0x007e9ca0_gives_0_without_the_table() {
+        let other = Cells(vec![(9, PRIORITY_HASH, 5, 30)]);
+        assert_eq!(get_row_priority(&other, 5), 0);
+        assert_eq!(get_row_priority(&Cells(Vec::new()), 5), 0);
+    }
+
+    fn ids(names: &[&str]) -> Vec<Option<u32>> {
+        names.iter().map(|n| tag::get_export_value_id(n)).collect()
+    }
+
+    #[test]
+    fn export_ids_of_the_node_and_its_box() {
+        assert_eq!(
+            ids(&[
+                "Rotation",
+                "Translation",
+                "Scale",
+                "GOBRotation",
+                "GOBTranslation",
+                "GOBScale",
+                "MinBBox",
+                "MaxBBox"
+            ]),
+            [
+                tag::ROTATION,
+                tag::TRANSLATION,
+                tag::SCALE,
+                tag::GOB_ROTATION,
+                tag::GOB_TRANSLATION,
+                tag::GOB_SCALE,
+                tag::MIN_BBOX,
+                tag::MAX_BBOX
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["Rotation", "Scale", "GOBScale", "MaxBBox"]),
+            [0, 27, 26, 3].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_of_life_birth_speed_and_rotation() {
+        assert_eq!(
+            ids(&[
+                "Life",
+                "LifeRange",
+                "Birthrate",
+                "BirthrateRange",
+                "InitialSpeed",
+                "InitialSpeedRange",
+                "Acceleration",
+                "GravityMultiplier",
+                "InitialRotationSpeed",
+                "InitialRotationSpeedRange",
+                "RotationalAcceleration",
+            ]),
+            [
+                tag::LIFE,
+                tag::LIFE_RANGE,
+                tag::BIRTH_RATE,
+                tag::BIRTH_RATE_RANGE,
+                tag::INITIAL_SPEED,
+                tag::INITIAL_SPEED_RANGE,
+                tag::ACCELERATION,
+                tag::GRAVITY,
+                tag::ROTATION_SPEED,
+                tag::ROTATION_SPEED_RANGE,
+                tag::ROTATIONAL_ACCELERATION,
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["Life", "InitialRotationSpeedRange", "RotationalAcceleration"]),
+            [6, 15, 31].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_of_spread_scale_range_and_target() {
+        assert_eq!(
+            ids(&[
+                "SpawnSpreadX",
+                "SpawnSpreadY",
+                "MovementSpreadX",
+                "MovementSpreadY",
+                "InvMovementSpreadUpdateDelay",
+                "ScaleRange",
+                "TargetAttraction",
+                "TargetRadius",
+            ]),
+            [
+                tag::SPAWN_SPREAD_X,
+                tag::SPAWN_SPREAD_Y,
+                tag::MOVEMENT_SPREAD_X,
+                tag::MOVEMENT_SPREAD_Y,
+                tag::MOVEMENT_DELAY,
+                tag::SCALE_RANGE,
+                tag::TARGET_ATTRACTION,
+                tag::TARGET_RADIUS,
+            ]
+            .map(Some)
+        );
+        assert_eq!(ids(&["SpawnSpreadX", "TargetRadius"]), [16, 23].map(Some));
+    }
+
+    #[test]
+    fn export_ids_of_age_map_world_axis_and_light() {
+        assert_eq!(
+            ids(&[
+                "AgeMapColorMultiplier",
+                "AgeMapScaleXMultiplier",
+                "AgeMapScaleYMultiplier",
+                "WorldAxisAcceleration",
+                "Color",
+                "Radius",
+            ]),
+            [
+                tag::COLOUR_MULTIPLIER,
+                tag::SCALE_X_MULTIPLIER,
+                tag::SCALE_Y_MULTIPLIER,
+                tag::WORLD_AXIS_ACCELERATION,
+                tag::LIGHT_COLOUR,
+                tag::LIGHT_RADIUS,
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["AgeMapColorMultiplier", "WorldAxisAcceleration", "Color", "Radius"]),
+            [28, 32, 24, 25].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_of_materials_and_splats() {
+        assert_eq!(
+            ids(&[
+                "RemoteMaterialTintColor",
+                "RemoteMaterialFresnelFalloff",
+                "RemoteMaterialAlpha",
+                "MaterialColor",
+                "SplatColorMultiplier",
+            ]),
+            [
+                tag::REMOTE_TINT,
+                tag::REMOTE_FALLOFF,
+                tag::REMOTE_ALPHA,
+                tag::MATERIAL_COLOUR,
+                tag::SPLAT_COLOUR_MULTIPLIER,
+            ]
+            .map(Some)
+        );
+        assert_eq!(
+            ids(&["RemoteMaterialTintColor", "MaterialColor", "SplatColorMultiplier"]),
+            [33, 36, 37].map(Some)
+        );
+    }
+
+    #[test]
+    fn export_ids_ignore_case() {
+        assert_eq!(
+            tag::get_export_value_id("splatcolormultiplier"),
+            Some(tag::SPLAT_COLOUR_MULTIPLIER)
+        );
+        assert_eq!(tag::get_export_value_id("ROTATION"), Some(tag::ROTATION));
+        assert_eq!(tag::get_export_value_id("gobScale"), Some(tag::GOB_SCALE));
+        assert_eq!(tag::get_export_value_id("minbbox"), Some(tag::MIN_BBOX));
+    }
+
+    #[test]
+    fn export_ids_match_whole_names() {
+        assert_eq!(
+            ids(&["Rotations", "Rot", "ScaleRangeX", "Rotation ", " Scale"]),
+            [None; 5]
+        );
+        // A longer name is its own, not the shorter one it begins with.
+        assert_eq!(tag::get_export_value_id("ScaleRange"), Some(tag::SCALE_RANGE));
+        assert_eq!(tag::get_export_value_id("GOBRotation"), Some(tag::GOB_ROTATION));
+    }
+
+    #[test]
+    fn unknown_export_names_have_no_id() {
+        assert_eq!(ids(&["", "Opacity", "Colour", "SplatColor"]), [None; 4]);
+    }
+
+    /// `SetEmitterCutoffOpacity` (0x0053D790) stores the opacity it is given into each emitter's +0x4E0 as it is
+    /// (0x0053D7DC): no clamp and no scale, at 0, between, at 1 and past either end.
+    #[test]
+    fn a_cut_away_effects_emitters_take_the_scenes_cutoff_as_given() {
+        for scene in [0.0, 0.12, 0.5, 1.0, 1.5, -0.25] {
+            assert_eq!(emitter_cutoff_opacity(true, scene), scene);
+        }
+    }
+
+    /// The loop (0x0053D7D7-0x0053D7E4) stores the one float loaded at 0x0053D7D3 into every emitter of the group's
+    /// list: each emitter of the effect, however many, has the same value.
+    #[test]
+    fn every_emitter_of_a_cut_away_effect_takes_the_same_cutoff() {
+        let scene = 0.3;
+        let emitters: Vec<f32> = (0..5).map(|_| emitter_cutoff_opacity(true, scene)).collect();
+        assert_eq!(emitters, vec![scene; 5]);
+    }
+
+    /// The visitor calls it only for an owner whose flags have bit 8 (TEST AL, 0x8 at 0x00466FBD): any other
+    /// effect's emitters are never written and stay at 1 whatever the scene's cutoff.
+    #[test]
+    fn an_effect_not_cut_away_keeps_its_emitters_at_one() {
+        for scene in [0.0, 0.5, 1.0] {
+            assert_eq!(emitter_cutoff_opacity(false, scene), 1.0);
+        }
+    }
+
+    /// A fade of `amount`, turned `direction`, shown.
+    fn fade_at(amount: f32, direction: f32) -> DistanceFade {
+        DistanceFade {
+            amount,
+            direction,
+            hidden: false,
+        }
+    }
+
+    #[test]
+    fn an_emitter_past_its_reach_fades_out_by_the_frame_step() {
+        let mut fade = fade_at(1.0, 0.0);
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.9375, FADING_OUT));
+        fade.update_distance_fade(0.03125);
+        assert_eq!(fade, fade_at(0.90625, FADING_OUT));
+    }
+
+    #[test]
+    fn an_emitter_past_its_reach_already_faded_out_stays_at_0() {
+        let mut fade = fade_at(0.0, 0.0);
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.0, 0.0));
+    }
+
+    #[test]
+    fn an_emitter_within_its_reach_fades_in_by_the_frame_step() {
+        let mut fade = fade_at(0.0, 0.0);
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(0.0625, FADING_IN));
+        fade.update_distance_fade(0.03125);
+        assert_eq!(fade, fade_at(0.09375, FADING_IN));
+    }
+
+    #[test]
+    fn an_emitter_within_its_reach_already_faded_in_stays_at_1() {
+        let mut fade = fade_at(1.0, 0.0);
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(1.0, 0.0));
+    }
+
+    #[test]
+    fn a_fade_in_past_1_ends_at_exactly_1() {
+        let mut fade = fade_at(0.984375, FADING_IN);
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(1.0, 0.0));
+        // Then it is let back out from 1, not from above it.
+        fade.fade_out();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade.amount, 0.9375);
+    }
+
+    #[test]
+    fn a_fade_out_past_0_ends_at_exactly_0() {
+        let mut fade = fade_at(0.015625, FADING_OUT);
+        fade.update_distance_fade(0.0625);
+        assert_eq!((fade.amount, fade.direction), (0.0, 0.0));
+        // Then it is let back in from 0, not from below it.
+        fade.fade_in();
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade.amount, 0.0625);
+    }
+
+    /// A fade of `amount`, turned `direction`, hidden.
+    fn hidden_at(amount: f32, direction: f32) -> DistanceFade {
+        DistanceFade {
+            hidden: true,
+            ..fade_at(amount, direction)
+        }
+    }
+
+    #[test]
+    fn a_fade_turned_in_gains_the_step_below_full() {
+        let mut fade = fade_at(0.25, FADING_IN);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(0.75, FADING_IN));
+    }
+
+    #[test]
+    fn a_fade_turned_in_stops_at_full_and_is_still() {
+        let mut fade = fade_at(0.75, FADING_IN);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "past full it is full");
+        let mut fade = fade_at(0.5, FADING_IN);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "at full exactly");
+        let mut fade = fade_at(FULL_FADE, FADING_IN);
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "already full, it gains nothing");
+    }
+
+    #[test]
+    fn a_fade_turned_in_shows_the_emitter_on_every_step() {
+        let mut fade = hidden_at(0.0, FADING_IN);
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(0.25, FADING_IN));
+        let mut fade = hidden_at(FULL_FADE, FADING_IN);
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "shown even when already full");
+        let mut fade = hidden_at(0.0, FADING_IN);
+        fade.update_distance_fade(0.0);
+        assert_eq!(fade, fade_at(0.0, FADING_IN), "shown with no time gone");
+    }
+
+    #[test]
+    fn a_fade_turned_out_loses_the_step_above_zero() {
+        let mut fade = fade_at(0.75, FADING_OUT);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, fade_at(0.25, FADING_OUT), "still shown and still turned out");
+    }
+
+    #[test]
+    fn a_fade_turned_out_stops_at_zero_still_and_hidden() {
+        let mut fade = fade_at(0.25, FADING_OUT);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, hidden_at(0.0, 0.0), "past 0 it is 0");
+        let mut fade = fade_at(0.5, FADING_OUT);
+        fade.update_distance_fade(0.5);
+        assert_eq!(fade, hidden_at(0.0, 0.0), "at 0 exactly");
+        let mut fade = fade_at(0.0, FADING_OUT);
+        fade.update_distance_fade(0.25);
+        assert_eq!(
+            fade,
+            hidden_at(0.0, 0.0),
+            "already at 0, it loses nothing and is hidden"
+        );
+    }
+
+    #[test]
+    fn a_still_fade_changes_nothing() {
+        for fade in [
+            fade_at(0.5, 0.0),
+            fade_at(0.0, 0.0),
+            fade_at(FULL_FADE, 0.0),
+            hidden_at(0.0, 0.0),
+            hidden_at(0.5, 0.0),
+        ] {
+            let mut stepped = fade;
+            stepped.update_distance_fade(0.25);
+            assert_eq!(stepped, fade);
+        }
+    }
+
+    #[test]
+    fn each_frame_steps_the_way_the_frame_before_turned_the_fade() {
+        // UpdateEmitters steps, then turns (0x00467420 before 0x0046748E or 0x00467576).
+        let mut fade = DistanceFade::default();
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0), "a new emitter is full, still and shown");
+        // Frame 1, far: the step finds it still, then it is turned out.
+        fade.update_distance_fade(0.25);
+        fade.fade_out();
+        assert_eq!(
+            fade,
+            fade_at(FULL_FADE, FADING_OUT),
+            "not moved on the frame it is turned"
+        );
+        // Frame 2, near: the step follows frame 1's turn, then it is turned in.
+        fade.update_distance_fade(0.25);
+        fade.fade_in();
+        assert_eq!(fade, fade_at(0.75, FADING_IN));
+        // Frame 3, near: it gains, stops at full, and a fade in leaves it still.
+        fade.update_distance_fade(0.25);
+        fade.fade_in();
+        assert_eq!(fade, fade_at(FULL_FADE, 0.0));
+    }
+
+    #[test]
+    fn a_hidden_emitter_stays_hidden_until_the_step_after_it_is_turned_in() {
+        // Faded out: hidden and still, so a fade out no longer turns it (FadeOut 0x0053DCB0 needs a fade above 0).
+        let mut fade = fade_at(0.25, FADING_OUT);
+        fade.update_distance_fade(0.25);
+        fade.fade_out();
+        assert_eq!(fade, hidden_at(0.0, 0.0));
+        // The frame it comes near: the step finds it still, so it is hidden yet; then it is turned in.
+        fade.update_distance_fade(0.25);
+        fade.fade_in();
+        assert_eq!(fade, hidden_at(0.0, FADING_IN));
+        // The next frame's step shows it.
+        fade.update_distance_fade(0.25);
+        assert_eq!(fade, fade_at(0.25, FADING_IN));
     }
 }
