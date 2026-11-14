@@ -1816,15 +1816,14 @@ mod tests {
         assert!(!play_overlay_animation(Sampling::Additive, false, true));
     }
 
-    /// 0x00696B99: the `JP` jumps on an unordered compare, so a NaN weight declines too; a caller's `weight != 0.0` is true
-    /// for a NaN, which is the `weighted` that declines.
+    /// 0x00696B99: the `JP` passes only a weight equal to 0.0, so unforced the weight alone decides an override or additive
+    /// clip: the same clip is played without weight and declined with it.
     #[test]
-    fn play_overlay_animation_unforced_declines_a_nan_weight() {
-        let weight = f32::NAN;
-        assert!(!play_overlay_animation(Sampling::Override, false, weight != 0.0));
-        // Only exactly 0 lets it through.
-        let weight = 0.0_f32;
-        assert!(play_overlay_animation(Sampling::Override, false, weight != 0.0));
+    fn play_overlay_animation_unforced_turns_on_the_weight_alone() {
+        for sampling in [Sampling::Override, Sampling::Additive] {
+            assert!(play_overlay_animation(sampling, false, false));
+            assert!(!play_overlay_animation(sampling, false, true));
+        }
     }
 
     /// 0x00696B7E: forced, the weight is not read: an override or additive clip with weight is played.
