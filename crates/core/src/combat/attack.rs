@@ -596,7 +596,7 @@ pub fn per_space_of(data: Option<&dyn crate::world::game::Data>, appearance: i32
 
 /// The distance between centres a melee attack strikes from: both personal spaces (a non-creature's 0.0) and 1.2 m.
 pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
-    per_space(f, attacker) + space_of_target(f, target) + MELEE_REACH
+    ranged_spaces(f, attacker, target) + MELEE_REACH
 }
 
 /// The range a creature's attack shoots from, where it has a ranged weapon (`HasRangedWeapon` 0x006A2AD0: a humanoid
@@ -631,7 +631,7 @@ pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return false;
     };
-    let spaces = per_space(f, attacker) + space_of_target(f, target);
+    let spaces = ranged_spaces(f, attacker, target);
     let d = (a.position.x - t.position.x).hypot(a.position.y - t.position.y);
     (spaces..=range).contains(&d)
 }
@@ -673,9 +673,12 @@ pub fn ability_projectile(f: &Functions<'_>, caster: u32, ability: &crate::comba
     f.ability_projectile(caster, ability)
 }
 
-/// Both personal spaces, the least distance of a ranged approach (a target that is not a creature has none).
+/// `CCObject::PersonalSpaces` (0x00695320): the sum of both objects' slot 39 ([`space_of_target`]), the least distance of a
+/// ranged approach. Each side is asked alike (0x00695336, 0x00695351): one gone (the pointer null, 0x0069532C, 0x00695347)
+/// or no creature adds 0.0. The exe adds the first's space to a 0.0 constant (0x00695338, the double at 0x00ADE210), which
+/// only turns a -0.0 space into +0.0: not written here, as the callers only compare the sum with a distance or add to it.
 pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
-    per_space(f, attacker) + space_of_target(f, target)
+    space_of_target(f, attacker) + space_of_target(f, target)
 }
 
 /// An object's slot 39 as `CCObject::PersonalSpaces` (`0x00695320`) sums it: a creature's `PerSpace`, 0.0 for any other object
@@ -2725,14 +2728,50 @@ mod tests {
         assert!((reach(&f, attacker, chest) - (0.35 + MELEE_REACH)).abs() < 1e-6);
     }
 
-    /// `CCObject::PersonalSpaces` (0x00695320): a null object (0x00695347 JZ past the call) counts 0.0, the sum then the other's
-    /// space alone (the FLDZ seed at 0x00695321).
+    /// `CCObject::PersonalSpaces` (0x00695320): a first object gone (0x0069532C JZ past its call) adds nothing, the sum the
+    /// second's space alone.
     #[test]
-    fn personal_spaces_0x00695320_a_missing_object_counts_zero() {
+    fn personal_spaces_0x00695320_a_missing_first_adds_nothing() {
+        let (mut world, _, _, target) = fight(1, 0);
+        world.get_mut(target).unwrap().appearance = 9;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wolves);
+        assert_eq!(ranged_spaces(&f, OBJECT_INVALID, target), 0.45);
+    }
+
+    /// `CCObject::PersonalSpaces` (0x00695320): a second object gone (0x00695347 JZ past its call) adds nothing, the sum the
+    /// first's space alone; both gone, the 0.0 seed (FLDZ 0x00695321).
+    #[test]
+    fn personal_spaces_0x00695320_a_missing_second_adds_nothing() {
         let (mut world, _, attacker, _) = fight(1, 0);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Wolves);
         assert_eq!(ranged_spaces(&f, attacker, OBJECT_INVALID), 0.35);
+        assert_eq!(ranged_spaces(&f, OBJECT_INVALID, OBJECT_INVALID), 0.0);
+    }
+
+    /// `CCObject::PersonalSpaces` (0x00695320) asks its first object as it asks the second (0x00695336, 0x00695351): a
+    /// placeable first adds 0.0 (0x0083A430) whatever its appearance, the sum the same with the two swapped. The melee
+    /// reach and the ranged reach built on it (`InMeleeReach` 0x006A3D00, `InStrikingReach` 0x006A3DC0) count it so too.
+    #[test]
+    fn personal_spaces_0x00695320_asks_the_first_as_the_second() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().appearance = 9;
+        let area = world.get(attacker).unwrap().area;
+        let lever = world.add(ObjectType::Placeable, "l", "l", area, Vec3::new(1.0, 0.0, 0.0));
+        world.get_mut(lever).unwrap().appearance = 9;
+        let target_at = world.get(target).unwrap().position;
+        world.get_mut(lever).unwrap().position = Vec3::new(target_at.x + 0.6, target_at.y, target_at.z);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wolves);
+        assert_eq!(ranged_spaces(&f, lever, target), 0.45);
+        assert_eq!(ranged_spaces(&f, target, lever), 0.45);
+        assert_eq!(ranged_spaces(&f, lever, lever), 0.0);
+        assert!((reach(&f, lever, target) - (0.45 + MELEE_REACH)).abs() < 1e-6);
+        // 0.6 m apart: beyond the target's space alone (0.45), in reach whichever is first; the placeable's row would
+        // have made the least distance 0.9.
+        assert!(in_ranged_reach(&f, lever, target, 10.0));
+        assert!(in_ranged_reach(&f, target, lever, 10.0));
     }
 
     /// Slot 39 of a non-creature (0x0083A430: `fldz; ret`) reads and writes no memory: the object asked is as it was, and
