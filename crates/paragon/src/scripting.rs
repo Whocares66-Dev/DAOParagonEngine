@@ -626,6 +626,12 @@ impl Plugin for ScriptPlugin {
                     #[cfg(feature = "gui")]
                     tutorial_option,
                 ),
+            )
+            // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip set
+            // weighs its clips.
+            .add_systems(
+                PostUpdate,
+                body_overlay::step_weight.before(crate::creature::clipset::advance),
             );
     }
 }

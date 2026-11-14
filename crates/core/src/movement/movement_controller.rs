@@ -13,7 +13,9 @@ use super::controller::Slide;
 use super::motion::Lean;
 use super::transition::{Held, fast_turn, turns_left};
 use super::walkgrid::PathSearch;
-use super::{DesiredFacing, LeafPhase, Motion, MoveWeights, TURN_ANGLE, advance_waypoint, set_desired_facing};
+use super::{
+    DesiredFacing, LeafPhase, Motion, MoveShare, MoveTweens, TURN_ANGLE, advance_waypoint, set_desired_facing,
+};
 use crate::math::{Vec2, Vec3};
 
 /// The controller's state for one creature. The fields the exe has are named with their offsets; the rest are Paragon's
@@ -118,12 +120,16 @@ pub struct MovementController<N = ()> {
     /// bit 0x40. The constructor (0x00A69EC0) sets it 0 (`FLDZ`, then `FST` to +0xE8 at 0x00A69FE0), so the first input is
     /// compared with a height of 0.
     pub anim_z: f32,
-    /// The movement tree's weights as the animation has them (`crate::movement::MoveWeights`: each moves toward the
-    /// controller's target at 4 a second). Mode 8 (a stop) sets no weights, so they stand through it; they are zeroed once the
-    /// tree has faded in idle (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0; also `HardStop`, `SetCombat` and
-    /// the constructor), and `OnEnterMotionMode` 0x00A6A830 (whose `ActivateTree` 0x00A69CC0 sets the tree's own weight) leaves
-    /// them. Paragon blends by ratio, so the exe's rise from 0 shows as the mode's own fade-in: a walk begins at its targets.
-    pub weights: Option<MoveWeights>,
+    /// The movement tree's weights as the animation has them ([`MoveTweens`]: each moves toward the controller's target at 4
+    /// a second, stepped by the tree every frame). Mode 8 (a stop) sets no weights, so they go on to the last targets through
+    /// it; they are zeroed once the tree has faded in idle (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0;
+    /// also `HardStop`, `SetCombat` and the constructor), and `OnEnterMotionMode` 0x00A6A830 (whose `ActivateTree` 0x00A69CC0
+    /// sets the tree's own weight) leaves them. Paragon blends by ratio, so the exe's rise from 0 shows as the mode's own
+    /// fade-in: a walk begins at its targets.
+    pub weights: Option<MoveTweens>,
+    /// The cycles the move plays and which of the tree's weights each one's share is made of ([`MoveShare`]), as the last
+    /// controller frame left them: the app weighs them by the weights each frame, after the tree has stepped them.
+    pub move_shares: Vec<(N, MoveShare)>,
     /// The start clip is locked (`MovementAnimController` +0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock`): the
     /// controller stopping does not cut it.
     pub start_locked: bool,
@@ -179,6 +185,7 @@ impl<N> Default for MovementController<N> {
             slope: None,
             anim_z: 0.0,
             weights: None,
+            move_shares: Vec::new(),
             start_locked: false,
             search: None,
             model_lod: None,

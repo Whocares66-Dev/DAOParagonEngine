@@ -25,14 +25,16 @@ const BLEND_RATE: f32 = 3.0;
 /// The longest step the engine takes (0x008107F0: min(now - last, 0.1 s)).
 pub(crate) const MOST_STEP: f32 = 0.1;
 
-/// An object's frame delta (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340): the real delta clamped to the
-/// most, then scaled; the game clock's is 0 while paused, the real one's goes on. The object's own double +0x2E8 is
-/// taken as 1 (nothing here sets it).
+/// An object's frame delta (core's `scene_object::frame_delta`, `Object::GetFrameDelta` 0x005502D0) from the animation
+/// manager's two (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340): the real delta clamped to the most,
+/// then scaled; the game clock's is 0 while paused, the real one's goes on. The object's own speed (+0x2E8) is the one its
+/// constructor gives, which nothing changes.
 pub(crate) fn object_delta(game: &Time<Virtual>, real: &Time<Real>, real_clock: bool) -> f32 {
-    if !real_clock && game.is_paused() {
-        return 0.0;
-    }
-    real.delta_secs().min(MOST_STEP) * game.relative_speed()
+    use paragon_core::scene_object::{ANIMATION_SPEED, PAUSE_ANIMATE, frame_delta};
+    let real_delta = real.delta_secs().min(MOST_STEP) * game.relative_speed();
+    let game_delta = if game.is_paused() { 0.0 } else { real_delta };
+    let flags = if real_clock { PAUSE_ANIMATE } else { 0 };
+    frame_delta(flags, game_delta, real_delta, ANIMATION_SPEED)
 }
 
 /// An effect playing: its asset, its phase and the time in it, the object it is on, its nodes.

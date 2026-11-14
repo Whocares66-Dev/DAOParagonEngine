@@ -64,30 +64,31 @@ pub(super) fn attach(mut commands: Commands, creatures: Query<Entity, (With<Perf
     }
 }
 
-/// Works out each creature's slots, asks when they change, and plays the overlay clip at the weight they give.
+/// Works out each creature's slots, asks when they change, and makes the overlay clip; [`step_weight`] weighs it.
 pub(super) fn overlay(
-    time: Res<Time>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: crate::audio::creature_sound::NamedClips,
-    mut creatures: Query<(
-        &ScriptObject,
-        &mut BodyOverlay,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut ClipSet,
-        &AnimationGraphHandle,
-        &crate::world::level::ClipRest,
-        &crate::world::level::ClipTree,
-    )>,
+    mut creatures: Query<
+        (
+            &ScriptObject,
+            &mut BodyOverlay,
+            &mut Performer,
+            &mut AnimationPlayer,
+            &AnimationGraphHandle,
+            &crate::world::level::ClipRest,
+            &crate::world::level::ClipTree,
+        ),
+        With<ClipSet>,
+    >,
 ) {
     let data = InstallData::new(&install.0, None);
     let (global_13, global_14) = (
         paragon_core::global_float(Some(&data), GLOBAL_SLOT0, GLOBAL_COLUMN, 0.1),
         paragon_core::global_float(Some(&data), GLOBAL_SLOT1, GLOBAL_COLUMN, 0.2),
     );
-    for (object, mut overlay, mut performer, mut player, mut set, graph, rest, tree) in &mut creatures {
+    for (object, mut overlay, mut performer, mut player, graph, rest, tree) in &mut creatures {
         // The ask `ApplyWieldModelTrees` made at an equip, taken (the world is only written where there is one).
         let wield = world.0.get(object.0).is_some_and(|o| o.creature.wield_overlay_ask);
         if wield && let Some(o) = world.0.get_mut(object.0) {
@@ -133,8 +134,21 @@ pub(super) fn overlay(
                 player.play(node).repeat().set_weight(0.0);
             }
         }
+    }
+}
+
+/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the overlay's entry: its tween stepped every frame by the creature's
+/// frame delta, the animation clock's game step (none while the game is paused, slowed with the time scale; movement/walk.rs
+/// `step_move_weights` says why a world creature's is that), with the animation's update, and the clip weighed at what it
+/// comes to.
+pub(super) fn step_weight(
+    step: Res<crate::frame::AnimationStep>,
+    mut creatures: Query<(&mut BodyOverlay, &mut ClipSet)>,
+) {
+    let dt = step.0.max(0.0);
+    for (mut overlay, mut set) in &mut creatures {
         if let Some(node) = overlay.node {
-            let weight = overlay.asks.tween.update(time.delta_secs());
+            let weight = overlay.asks.tween.update(dt);
             set.set_override(node, weight);
         }
     }

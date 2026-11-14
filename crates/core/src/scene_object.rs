@@ -41,6 +41,23 @@ const FLAG_0X100_LOW_BIT: u32 = 1;
 pub const FLAG_0X100: u32 = FLAG_0X100_LOW_BIT << FLAG_0X100_SHIFT;
 /// A renderable node's own flag word's bit 0x200: hidden (the object's flags 1 and 2 decide it).
 pub const NODE_HIDDEN: u32 = 0x200;
+/// The object's flag 0x2000: its animation is timed by the animation manager's real clock, which goes on while the game is
+/// paused (`GetFrameDelta` 0x005502D0: the word shifted down 13 at 0x005502E3 and inverted at 0x005502E6 is the `game`
+/// argument of `AnimationManager::GetFrameDelta` 0x00810340). An effect's PauseAnimate row sets it (0x007EA9CA).
+pub const PAUSE_ANIMATE: u32 = 0x2000;
+/// The object's own animation speed (+0x2E8, a double) as its constructor leaves it: the `FLD1` at 0x0054FD5C. Only
+/// `Object::SetAnimationSpeed` (0x0054F830) writes it otherwise, and no function of the exe calls that (a creature's
+/// `SetAnimationSpeed`, slot 0x58, is `CCCreature`'s at 0x006A3700, which writes the creature's own +0xA94).
+pub const ANIMATION_SPEED: f64 = 1.0;
+
+/// An object's animation frame delta (`Object::GetFrameDelta` 0x005502D0, which `ModelAnimationTree::UpdateWeights` 0x00814340
+/// inlines at 0x00814348..0x0081437A to step its weight tweens): the animation manager's delta of the frame, its real clock's
+/// (+0x80) for an object with [`PAUSE_ANIMATE`] and its game clock's (+0x88) otherwise (`AnimationManager::GetFrameDelta`
+/// 0x00810340), times the object's animation speed (the `FMUL` of +0x2E8 at 0x005502F3 and 0x0081436B), stored as a float.
+pub fn frame_delta(flags: u32, game: f32, real: f32, speed: f64) -> f32 {
+    let delta = if flags & PAUSE_ANIMATE != 0 { real } else { game };
+    (f64::from(delta) * speed) as f32
+}
 
 /// What `OnFlagsChanged` (0x005489A0) asks of the nodes and the proxy after a change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,6 +483,33 @@ pub fn has_same_node_counts<T: PartialEq>(own: &[T], other: &[T]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `GetFrameDelta` 0x005502D0 (inlined by `UpdateWeights` 0x00814340): the game clock's delta, 0 while the game is
+    /// paused, unless the object's flag 0x2000 takes the real clock's, which goes on; whatever else the word holds; times the
+    /// object's speed.
+    #[test]
+    fn frame_delta_0x005502d0_is_the_clock_flag_0x2000_picks_times_the_speed() {
+        /// Fixture: a frame of the real clock.
+        const REAL: f32 = 0.02;
+        /// Fixture: the game clock's frame, slowed.
+        const GAME: f32 = 0.016;
+        assert_eq!(
+            frame_delta(0, 0.0, REAL, ANIMATION_SPEED),
+            0.0,
+            "paused, the game clock stands"
+        );
+        assert_eq!(
+            frame_delta(PAUSE_ANIMATE, 0.0, REAL, ANIMATION_SPEED),
+            REAL,
+            "the real clock goes on"
+        );
+        assert_eq!(
+            frame_delta(SHOWN | VISIBLE | PROXY_ONLY, GAME, REAL, ANIMATION_SPEED),
+            GAME
+        );
+        assert_eq!(frame_delta(0, GAME, REAL, 0.5), GAME / 2.0);
+        assert_eq!(frame_delta(PAUSE_ANIMATE, GAME, REAL, 0.0), 0.0);
+    }
 
     /// 0x00543C2C-0x00543C92: the effect object is attached at the owner's node named GOB (0x00AF83B8), wherever it is
     /// in the walk.

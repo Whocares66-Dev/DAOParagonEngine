@@ -22,7 +22,7 @@ use paragon_core::movement::transition::{
 };
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
-    FollowPathInput, Motion, MoveInput, aim_along_path, anim_move_flags, compute_move_flags, controller_ms,
+    FollowPathInput, Motion, MoveInput, MoveShare, aim_along_path, anim_move_flags, compute_move_flags, controller_ms,
     follow_path, is_run_speed, move_rate, ms_seconds, step_length,
 };
 use std::sync::{Arc, RwLock};
@@ -83,7 +83,11 @@ impl Plugin for WalkPlugin {
             // After the placeables' clips have posed their nodes and the transforms are propagated.
             .add_systems(
                 PostUpdate,
-                crate::movement::ground::kinematic_shapes.after(bevy::transform::TransformSystems::Propagate),
+                (
+                    crate::movement::ground::kinematic_shapes.after(bevy::transform::TransformSystems::Propagate),
+                    // The movement tree's weights stepped with the animation, before the clip set weighs its clips.
+                    step_move_weights.before(crate::creature::clipset::advance),
+                ),
             );
     }
 }
@@ -1413,7 +1417,9 @@ fn walk(
         // The walk and run cycles (animmove, the engine's movement tree): both play at one rate
         // from the speed, and weigh in by it: the run as speed over Game_RunSpeed once the speed is
         // past the walk speed, the walk as the rest, so a creature accelerating passes through the
-        // two. The pause stops while they play; a start clip holds them back until it ends.
+        // two. The pause stops while they play; a start clip holds them back until it ends. The cycles weighed by the tree's
+        // weights are recorded afresh each frame the controller runs.
+        walker.move_shares.clear();
         if let Some(mut player) = player.filter(|_| !walker.held.is_some_and(|h| h.kind == Kind::Start)) {
             // The combat movement tree's strafe leaves weigh by the angle between the move direction and the facing while a
             // move target holds (`ComputeMoveFlags` 0x00A6A0B0, `UpdateStrafeWeights` 0x00A6B9B0, `UpdatePlayRate` 0x00A6B5D0:
@@ -1464,72 +1470,64 @@ fn walk(
             // In combat the tree's one run leaf takes all (blend 1) whatever the flag; a creature with a walk alone walks.
             let blended =
                 walker.walk.is_some() && walker.run.is_some() && walker.walk != walker.run && (run || !combat);
-            let run_weight = if flags.backward || blended || run { set.run } else { 1.0 };
-            // A weight not set this frame stands where it was (a move not forward sets no `runf`; one in combat no lean).
-            let kept = walker.weights.unwrap_or(paragon_core::movement::MoveWeights {
-                run: 0.0,
-                straight: 1.0,
-                left: 0.0,
-                right: 0.0,
-            });
-            let straight = set.run_forward.unwrap_or(kept.straight);
-            let (left, right) = set.run_lean.unwrap_or((kept.left, kept.right));
-            // The weights go to those targets at 4 a second (`SetNodeWeight`'s blend 4.0, 0x00ADEF1C): a lean collapsing or a
-            // run dropping to a walk fades over the quarter second, its clip playing on while it has weight. A creature not
-            // walking has none, and the next walk begins at its targets.
-            let target = paragon_core::movement::MoveWeights {
-                run: run_weight,
-                straight,
-                left,
-                right,
-            };
-            let paragon_core::movement::MoveWeights {
-                run: run_weight,
-                straight,
-                left,
-                right,
-            } = match walker.weights.as_mut() {
-                Some(w) if walking => {
-                    w.slew(target, frame_dt);
-                    *w
-                }
-                // Not walking: a stop (mode 8) sets no weights and they stand; idle with the tree faded zeroes them
-                // (`DeactivateWhenFaded` 0x00A69DF0).
-                Some(_) => {
-                    if walker.motion == Motion::Idle && walker.held.is_none() {
-                        walker.weights = None;
+            let run_target = if flags.backward || blended || run { set.run } else { 1.0 };
+            // The controller's `SetNodeWeight`s at 4 a second (blend 4.0, 0x00ADEF1C; core's `MoveTweens`), each a tween the
+            // tree steps every frame (`step_move_weights`): a lean collapsing or a run dropping to a walk fades over the quarter
+            // second, its clip playing on while it has weight. A weight not set this frame (a move not forward sets no `runf`;
+            // one in combat no lean) goes on to the target it last had. A creature not walking sets none (a stop, mode 8); idle
+            // with the tree faded zeroes them (`DeactivateWhenFaded` 0x00A69DF0), and the next walk begins at its targets.
+            if walking {
+                match walker.weights.as_mut() {
+                    Some(w) => w.set(run_target, set.run_forward, set.run_lean),
+                    None => {
+                        // The tree's rest where the controller sets nothing: all of `runf`, no lean.
+                        let (left, right) = set.run_lean.unwrap_or((0.0, 0.0));
+                        let first = paragon_core::movement::MoveWeights {
+                            run: run_target,
+                            straight: set.run_forward.unwrap_or(1.0),
+                            left,
+                            right,
+                        };
+                        walker.weights = Some(paragon_core::movement::MoveTweens::at(first));
                     }
-                    target
                 }
-                None => {
-                    walker.weights = walking.then_some(target);
-                    target
-                }
-            };
-            // The shares the exe gives the cycles (they total 1 while leaning). The clip set weighs the others relative to
+            } else if walker.motion == Motion::Idle && walker.held.is_none() {
+                walker.weights = None;
+            }
+            // The weights as the tree has them now, before this frame's step: a clip is played while its weight or the one
+            // it was just given is above 0.
+            let now = walker
+                .weights
+                .as_ref()
+                .map(paragon_core::movement::MoveTweens::weights)
+                .unwrap_or_default();
+            let (left_target, right_target) = set.run_lean.unwrap_or((0.0, 0.0));
+            // The cycles' shares (they total 1 while leaning) are the tree's weights after its step, which
+            // `step_move_weights` gives the clip set from what is recorded here. The clip set weighs the others relative to
             // the main clip's, which the fades leave what they leave (ClipSet::set_shares; the exe's own weights are
-            // absolute; review of #368, finding 2).
+            // absolute; review of #368, finding 2). The strafe's leaves are not the tree's tweens and go in as they are.
             let mut shares: Vec<(AnimationNodeIndex, f32)> = Vec::new();
             let mut phase: Option<f32> = None;
             if let Some((left_node, right_node)) = walker.run_lean {
-                for (node, weight) in [(left_node, left), (right_node, right)] {
+                for (node, weight, share) in [
+                    (left_node, now.left.max(left_target), MoveShare::LeanLeft),
+                    (right_node, now.right.max(right_target), MoveShare::LeanRight),
+                ] {
                     if walking && weight > 0.0 {
                         if !player.is_playing_animation(node) {
                             player.play(node).repeat();
                         }
                         if let Some(active) = player.animation_mut(node) {
                             active.set_speed(rate);
-                            shares.push((node, weight * run_weight));
+                            walker.move_shares.push((node, share));
                         }
                     } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
                         player.stop(node);
                     }
                 }
             }
-            for (node, weight) in [
-                (walker.walk, (if blended { 1.0 - run_weight } else { 1.0 }) * straight),
-                (walker.run, run_weight * straight),
-            ] {
+            let run_weight = now.run.max(run_target);
+            for (node, share) in [(walker.walk, MoveShare::Walk { blended }), (walker.run, MoveShare::Run)] {
                 let Some(node) = node else { continue };
                 let wanted = walking
                     && (Some(node) == cycle || (blended && (Some(node) != walker.run || run || run_weight > 0.0)));
@@ -1542,7 +1540,7 @@ fn walk(
                     }
                     if let Some(active) = player.animation_mut(node) {
                         active.set_speed(rate);
-                        shares.push((node, weight));
+                        walker.move_shares.push((node, share));
                     }
                 } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
                     player.stop(node);
@@ -1733,6 +1731,39 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
 /// `MovementController::CornerFactor` (0x00A63450), the rule in paragon_core::movement.
 pub(crate) fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
     paragon_core::movement::slope_factor(normal.core(), facing.core())
+}
+
+/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the movement tree: every frame, whether or not the controller ran (a
+/// throttled frame, `CCCreature::ThrottleUpdate` 0x006A5200; a stop; a held world), the tree's weight tweens step by the
+/// creature's frame delta, and the cycles the controller last chose are weighed by what the weights come to. It runs with the
+/// animation's update, after the frame's time scale is taken (`EclipseGame::FrameStep` 0x004025C0 runs
+/// `AnimationManager::Update` 0x0080E280 after `FrameUpdate`), before the clip set weighs its clips.
+///
+/// The delta is `Object::GetFrameDelta` (0x005502D0, core's `scene_object::frame_delta`): a world creature's object never
+/// has the real clock's flag 0x2000, which only the paperdoll's and character creation's figures are given
+/// (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600, `GUIPaperdoll::CommandCreateCreature::Execute` 0x007C0BF0,
+/// `ScriptBackend::ForScript_PreloadCharGen` 0x007C0480), and no function changes its speed from its constructor's 1.0, so
+/// its delta is the animation clock's game step ([`crate::frame::AnimationStep`]): none while the game is paused, and slowed
+/// with the time scale in the frame the scale is set.
+pub fn step_move_weights(
+    step: Res<crate::frame::AnimationStep>,
+    mut walkers: Query<(&mut Walker, Option<&mut ClipSet>), Without<crate::conversation::cutscene::Acting>>,
+) {
+    let dt = step.0.max(0.0);
+    for (mut walker, set) in &mut walkers {
+        let Some(tweens) = walker.weights.as_mut() else {
+            continue;
+        };
+        let weights = tweens.update(dt);
+        if let Some(mut set) = set {
+            set.add_shares(
+                walker
+                    .move_shares
+                    .iter()
+                    .map(|&(node, share)| (node, share.of(weights))),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2139,5 +2170,96 @@ mod safe_location_tests {
         assert!(g.is_free(spot.xy(), 0.5));
         assert_ne!((spot.x, spot.y), (at.x, at.y));
         assert_eq!(search(&g, 1.0), SafeSearch::Nothing);
+    }
+}
+
+#[cfg(test)]
+mod tree_weight_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use paragon_core::movement::{MoveTweens, MoveWeights, WEIGHT_RATE};
+
+    /// Fixture: a frame of the animation clock, 50 Hz.
+    const FRAME: f32 = 0.02;
+    /// Fixture: the walk cycle's node.
+    const WALK: usize = 2;
+    /// Fixture: the run cycle's node.
+    const RUN: usize = 3;
+
+    /// A walker whose run is fading in from a walk: the controller set `paramRun` to 1 once and has not run since (a
+    /// throttled frame), its walk and run cycles weighed by the tree.
+    fn fading_to_a_run() -> Walker {
+        let mut tweens = MoveTweens::at(MoveWeights {
+            run: 0.0,
+            straight: 1.0,
+            left: 0.0,
+            right: 0.0,
+        });
+        tweens.set(1.0, None, None);
+        Walker {
+            controller: paragon_core::movement::movement_controller::MovementController {
+                weights: Some(tweens),
+                move_shares: vec![
+                    (AnimationNodeIndex::new(WALK), MoveShare::Walk { blended: true }),
+                    (AnimationNodeIndex::new(RUN), MoveShare::Run),
+                ],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// One frame of the tree's step at the animation clock's `step`: the run's weight after it, and the shares the clip set
+    /// was given.
+    fn one_frame(step: f32) -> (f32, Vec<(AnimationNodeIndex, f32)>) {
+        let mut world = World::new();
+        world.insert_resource(crate::frame::AnimationStep(step));
+        let walker = world.spawn((fading_to_a_run(), ClipSet::default())).id();
+        world.run_system_once(step_move_weights).unwrap();
+        let run = world.get::<Walker>(walker).unwrap().weights.unwrap().weights().run;
+        let shares = world.get::<ClipSet>(walker).unwrap().shares().to_vec();
+        (run, shares)
+    }
+
+    /// `UpdateWeights` (0x00814340) steps the tree's tweens every frame by the creature's frame delta, the animation clock's
+    /// game step, whether or not the controller ran: the run fades in at 4 a second on a frame with no controller, and the
+    /// cycles are weighed by the stepped weights.
+    #[test]
+    fn the_tree_steps_its_weights_by_the_animation_clock_without_the_controller() {
+        let (run, shares) = one_frame(FRAME);
+        assert!((run - WEIGHT_RATE * FRAME).abs() < 1e-6, "{run}");
+        assert_eq!(
+            shares,
+            vec![
+                (AnimationNodeIndex::new(WALK), 1.0 - run),
+                (AnimationNodeIndex::new(RUN), run),
+            ]
+        );
+    }
+
+    /// The game clock's step is 0 while the game is paused (`AnimationManager::Update` 0x0080E280 leaves +0x88 at 0): the
+    /// fade stands, and the cycles keep the weights they had.
+    #[test]
+    fn a_paused_game_holds_the_tree_weights() {
+        let (run, shares) = one_frame(0.0);
+        assert_eq!(run, 0.0);
+        assert_eq!(
+            shares,
+            vec![
+                (AnimationNodeIndex::new(WALK), 1.0),
+                (AnimationNodeIndex::new(RUN), 0.0),
+            ]
+        );
+    }
+
+    /// The time scale slows the animation clock's step in the frame it is set (0x0080E280: `min(now - last, 0.1) x scale`),
+    /// and the fade with it: at a quarter's scale the run fades in a quarter as far.
+    #[test]
+    fn the_time_scale_slows_the_tree_weights() {
+        /// Fixture: a deathblow's slow motion, a quarter of the speed.
+        const QUARTER: f32 = 0.25;
+        let (full, _) = one_frame(FRAME);
+        let (slowed, _) = one_frame(FRAME * QUARTER);
+        assert!((slowed - full * QUARTER).abs() < 1e-6, "{slowed} against {full}");
     }
 }

@@ -380,6 +380,18 @@ impl ClipSet {
         self.shares.clear();
         self.shares.extend_from_slice(shares);
     }
+
+    /// More shares for this frame beside those set ([`set_shares`](Self::set_shares)): the movement cycles', weighed by the
+    /// movement tree's weights once they are stepped (movement/walk.rs `step_move_weights`).
+    pub fn add_shares(&mut self, shares: impl IntoIterator<Item = (AnimationNodeIndex, f32)>) {
+        self.shares.extend(shares);
+    }
+
+    /// The shares asked for this frame.
+    #[cfg(test)]
+    pub(crate) fn shares(&self) -> &[(AnimationNodeIndex, f32)] {
+        &self.shares
+    }
 }
 
 /// The weights of a set's clips from their tweens, advanced a frame (`WeightTween::Update`). Bevy's blend weighs by a ratio,

@@ -11,7 +11,7 @@ pub const MODE_SCALE: i32 = 2;
 /// What `Apply` asks of the animation object.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Applied {
-    /// First time: add the overlay clip (vtable slot 23: weight 1.0 is its scale, the weight and the blend time) and
+    /// First time: add the overlay clip (vtable slot 23: weight 1.0 is its scale, the weight and the blend) and
     /// report whether it was added through [`WeightRequests::clip_added`].
     AddClip { weight: f32, blend: f32 },
     /// Afterwards: `AnimBase::SetWeightById`.
@@ -45,8 +45,8 @@ impl WeightRequests {
     }
 
     /// `AnimWeightRequests::SetRequest` (0x007F4D10): file `weight` and `mode` under `slot` (the list grows to hold it) and
-    /// apply, with the blend time `blend` (negative: the animation's own). `attached` is whether the animation object has a
-    /// request target at all (`Apply` returns at once without).
+    /// apply, with the blend `blend` (a rate in units a second, `SetLinear` 0x00815130; negative: the animation's own).
+    /// `attached` is whether the animation object has a request target at all (`Apply` returns at once without).
     pub fn set_request(&mut self, slot: usize, mode: i32, weight: f32, blend: f32, attached: bool) -> Option<Applied> {
         if self.slots.len() <= slot {
             self.slots.resize(slot + 1, (0.0, 0));
@@ -70,7 +70,7 @@ impl WeightRequests {
 }
 
 /// The blend `SetCombatTrees` (0x006A7F30) asks both slots again with (`SetBodyOverlayWeightSlot0(3.0)` 0x006A6D90 and
-/// `...Slot1(3.0)` 0x006A6F60, the float 0x00AE7130): the overlay's weight fades over it as the combat trees go on or off,
+/// `...Slot1(3.0)` 0x006A6F60, the float 0x00AE7130): the overlay's weight fades at it, units a second, as the combat trees go on or off,
 /// the combat flag (`CCCreature` +0xB29) being what gives both slots 0 while set.
 pub const COMBAT_TREES_BLEND: f32 = 3.0;
 
@@ -480,13 +480,19 @@ mod tests {
         );
         o.clip_made(true, 0.2, BLEND);
         assert_eq!(o.ask(0.2, 0.1, false, false), Step::None);
-        // Taken off: the weight goes back to slot 1's alone, over the blend.
+        // Taken off: the weight goes back to slot 1's alone, at the blend: `SetWeight`'s blend is a rate (`SetLinear`
+        // 0x00815130), so the tenth from the clip's 0 takes two seconds at 0.05 a second, half of it in the first.
         assert_eq!(o.ask(0.0, 0.1, false, false), Step::None);
-        let mut w = o.tween.weight();
         for _ in 0..10 {
-            w = o.tween.update(0.1);
+            o.tween.update(0.1);
         }
-        assert!((w - 0.1).abs() < 1e-6, "{w}");
+        let w = o.tween.weight();
+        assert!((w - 0.05).abs() < 1e-5, "half way in a second: {w}");
+        for _ in 0..11 {
+            o.tween.update(0.1);
+        }
+        let w = o.tween.weight();
+        assert!((w - 0.1).abs() < 1e-6, "there in two: {w}");
     }
 
     /// An equip's ask of slot 0 (0x006B79C0) goes out whatever the weights are: a clip that could not be made is tried again

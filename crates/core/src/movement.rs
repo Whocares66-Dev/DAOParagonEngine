@@ -15,6 +15,7 @@ pub mod transition;
 pub mod walkgrid;
 pub mod walksmooth;
 
+use crate::animation::clip_set::WeightTween;
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
 use std::cmp::Ordering;
@@ -429,8 +430,8 @@ pub fn follow_path(input: FollowPathInput<'_>) -> FollowPath {
 /// controller calls it each frame, so a weight moves toward its target by at most 4 a second.
 pub const WEIGHT_RATE: f32 = 4.0;
 
-/// The movement tree's four weights the controller sets each frame (`UpdateMotionWeights`): the run's share of the walk and run
-/// cycles (`paramRun`; `paramWalk` is the rest), and the lean group's `runf` (`straight`), `runleanl` and `runleanr`.
+/// The movement tree's four weights the controller sets (`UpdateMotionWeights`): the run's share of the walk and run cycles
+/// (`paramRun`; `paramWalk` is the rest), and the lean group's `runf` (`straight`), `runleanl` and `runleanr`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveWeights {
     pub run: f32,
@@ -439,17 +440,85 @@ pub struct MoveWeights {
     pub right: f32,
 }
 
-impl MoveWeights {
-    /// Each weight moved toward its target by at most [`WEIGHT_RATE`] x `dt` (the tween's frame, `UpdateWeights` 0x008151F0).
-    pub fn slew(&mut self, target: MoveWeights, dt: f32) {
-        let step = WEIGHT_RATE * dt;
-        let go = |from: f32, to: f32| from + (to - from).clamp(-step, step);
-        *self = MoveWeights {
-            run: go(self.run, target.run),
-            straight: go(self.straight, target.straight),
-            left: go(self.left, target.left),
-            right: go(self.right, target.right),
-        };
+/// The movement tree's four weights as the tree holds them: each its entry's `WeightTween`, which the controller sets
+/// (`SetNodeWeight(name, weight, `[`WEIGHT_RATE`]`, 0)` of `UpdateMotionWeights` 0x00A6B7A0 and `SetRunLeanWeights`
+/// 0x00A69BD0: `ModelAnimationTree::SetWeight` 0x00813740, `SetLinear` 0x00815130) and the tree steps once a frame by its
+/// owner's frame delta (`UpdateWeights` 0x00814340, [`crate::scene_object::frame_delta`]), whether or not the controller ran.
+/// A weight the controller does not set in a frame (`runf` on a move not forward, the lean in combat) goes on to the target
+/// it was last given.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MoveTweens {
+    run: WeightTween,
+    straight: WeightTween,
+    left: WeightTween,
+    right: WeightTween,
+}
+
+impl MoveTweens {
+    /// The weights standing at `w`, going nowhere (`SetImmediate` 0x00815100 of each).
+    pub fn at(w: MoveWeights) -> Self {
+        Self {
+            run: WeightTween::at(w.run),
+            straight: WeightTween::at(w.straight),
+            left: WeightTween::at(w.left),
+            right: WeightTween::at(w.right),
+        }
+    }
+
+    /// The controller's `SetNodeWeight`s of a frame at [`WEIGHT_RATE`]: `paramRun` always, `runf` where the move is forward
+    /// (`straight`) and the lean pair where the lean is set (`lean`); each fade begun afresh from the weight it has.
+    pub fn set(&mut self, run: f32, straight: Option<f32>, lean: Option<(f32, f32)>) {
+        self.run.set_weight(run, WEIGHT_RATE);
+        if let Some(straight) = straight {
+            self.straight.set_weight(straight, WEIGHT_RATE);
+        }
+        if let Some((left, right)) = lean {
+            self.left.set_weight(left, WEIGHT_RATE);
+            self.right.set_weight(right, WEIGHT_RATE);
+        }
+    }
+
+    /// `UpdateWeights` (0x00814340): each tween a frame on by `dt`, the owner's frame delta (`WeightTween::Update` 0x008151F0
+    /// at 0x008143A7).
+    pub fn update(&mut self, dt: f32) -> MoveWeights {
+        self.run.update(dt);
+        self.straight.update(dt);
+        self.left.update(dt);
+        self.right.update(dt);
+        self.weights()
+    }
+
+    /// The weights the tweens have now.
+    pub fn weights(&self) -> MoveWeights {
+        MoveWeights {
+            run: self.run.weight(),
+            straight: self.straight.weight(),
+            left: self.left.weight(),
+            right: self.right.weight(),
+        }
+    }
+}
+
+/// Which of the movement tree's weights a cycle's share is made of, as the app weighs the cycles against one another (its
+/// blend is by ratio; the exe's tree multiplies down its groups): the walk the rest of the run's (or all, where walk and run
+/// are not blended), the run the run's, each times `runf`; a lean side its weight times the run's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveShare {
+    Walk { blended: bool },
+    Run,
+    LeanLeft,
+    LeanRight,
+}
+
+impl MoveShare {
+    /// The share these weights give.
+    pub fn of(self, w: MoveWeights) -> f32 {
+        match self {
+            MoveShare::Walk { blended } => (if blended { 1.0 - w.run } else { 1.0 }) * w.straight,
+            MoveShare::Run => w.run * w.straight,
+            MoveShare::LeanLeft => w.left * w.run,
+            MoveShare::LeanRight => w.right * w.run,
+        }
     }
 }
 
@@ -1802,34 +1871,86 @@ mod tests {
         assert!(!is_run_speed(3.4, 3.5));
     }
 
-    /// The tree's weights go to their targets at 4 a second, not at once (`SetNodeWeight` with blend 4.0).
+    /// The tree's weights go to their targets at 4 a second, not at once (`SetNodeWeight` with blend 4.0: `SetLinear`
+    /// 0x00815130 takes it as units a second), stepped by the frame's delta (`UpdateWeights` 0x00814340).
     #[test]
-    fn the_movement_weights_slew_at_four_a_second() {
-        let mut w = MoveWeights {
+    fn the_movement_weights_go_at_four_a_second() {
+        /// Fixture: a 60 Hz frame, a step of 1/15 of a unit.
+        const FRAME: f32 = 1.0 / 60.0;
+        let mut w = MoveTweens::at(MoveWeights {
             run: 1.0,
             straight: 1.0,
             left: 0.0,
             right: 0.0,
-        };
-        let target = MoveWeights {
-            run: 0.0,
-            straight: 0.5,
-            left: 0.5,
-            right: 0.0,
-        };
-        // 60 Hz: a step of 1/15 of a unit each.
-        w.slew(target, 1.0 / 60.0);
-        assert!((w.run - (1.0 - 4.0 / 60.0)).abs() < 1e-6, "{}", w.run);
-        assert!((w.straight - (1.0 - 4.0 / 60.0)).abs() < 1e-6);
-        assert!((w.left - 4.0 / 60.0).abs() < 1e-6);
-        assert_eq!(w.right, 0.0);
+        });
+        w.set(0.0, Some(0.5), Some((0.5, 0.0)));
+        let now = w.update(FRAME);
+        assert!((now.run - (1.0 - WEIGHT_RATE * FRAME)).abs() < 1e-6, "{}", now.run);
+        assert!((now.straight - (1.0 - WEIGHT_RATE * FRAME)).abs() < 1e-6);
+        assert!((now.left - WEIGHT_RATE * FRAME).abs() < 1e-6);
+        assert_eq!(now.right, 0.0);
         // A quarter of a second takes a full unit; none passes its target.
         for _ in 0..15 {
-            w.slew(target, 1.0 / 60.0);
+            w.set(0.0, Some(0.5), Some((0.5, 0.0)));
+            w.update(FRAME);
         }
-        assert_eq!(w.run, 0.0);
-        assert_eq!(w.straight, 0.5);
-        assert_eq!(w.left, 0.5);
+        let now = w.weights();
+        assert_eq!((now.run, now.straight, now.left), (0.0, 0.5, 0.5));
+    }
+
+    /// The tree steps its tweens every frame whether or not the controller set them (`UpdateWeights` 0x00814340 runs from the
+    /// animation's update, the controller's `SetNodeWeight`s from the creature's): a weight set once goes on to its target on
+    /// the frames after, and one the controller leaves unset (`runf` on a move not forward, the lean in combat) goes on to the
+    /// target it last had, not held where it stood.
+    #[test]
+    fn the_movement_weights_go_on_between_the_controllers_sets() {
+        /// Fixture: a tenth of a second, four tenths of a unit.
+        const TENTH: f32 = 0.1;
+        let mut w = MoveTweens::at(MoveWeights {
+            run: 0.0,
+            straight: 1.0,
+            left: 0.0,
+            right: 0.0,
+        });
+        w.set(1.0, Some(0.0), Some((1.0, 0.0)));
+        w.update(TENTH);
+        // The controller sets only the run from here (a move not forward, in combat).
+        w.set(1.0, None, None);
+        let now = w.update(TENTH);
+        assert!(
+            (now.straight - 0.2).abs() < 1e-6,
+            "runf goes on toward its 0: {}",
+            now.straight
+        );
+        assert!(
+            (now.left - 0.8).abs() < 1e-6,
+            "the lean goes on toward its 1: {}",
+            now.left
+        );
+        // No set at all (a throttled frame, a stop): the tree's step alone ends the fades.
+        let now = w.update(TENTH);
+        assert_eq!((now.run, now.straight, now.left), (1.0, 0.0, 1.0));
+        // A frame of no time (the game paused) moves nothing.
+        w.set(0.0, Some(1.0), Some((0.0, 1.0)));
+        assert_eq!(w.update(0.0), w.weights());
+        assert_eq!(w.weights().run, 1.0);
+    }
+
+    /// A cycle's share is made of the tree's weights: the walk the rest of the run's times `runf` (all of `runf` where walk
+    /// and run are not blended), the run the run's times `runf`, a lean side its weight times the run's.
+    #[test]
+    fn the_cycles_shares_are_made_of_the_tree_weights() {
+        let w = MoveWeights {
+            run: 0.75,
+            straight: 0.5,
+            left: 0.25,
+            right: 0.5,
+        };
+        assert_eq!(MoveShare::Walk { blended: true }.of(w), 0.125);
+        assert_eq!(MoveShare::Walk { blended: false }.of(w), 0.5);
+        assert_eq!(MoveShare::Run.of(w), 0.375);
+        assert_eq!(MoveShare::LeanLeft.of(w), 0.1875);
+        assert_eq!(MoveShare::LeanRight.of(w), 0.375);
     }
 
     fn move_input(m: Vec3, d: Vec3, f: Vec3, speed: f32, strafing: bool) -> MoveInput {

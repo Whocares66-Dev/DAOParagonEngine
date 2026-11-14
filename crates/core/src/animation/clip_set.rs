@@ -61,25 +61,40 @@ impl WeightTween {
     }
 
     /// `ModelAnimationTree::SetWeight` (0x00813740), on the node's entry's tween: a blend of [`BLEND_IMMEDIATE`] is
-    /// `SetImmediate` (the compare at 0x008137A3, the call at 0x008137B8); any other is `SetLinear` over `blend` seconds.
+    /// `SetImmediate` (the compare at 0x008137A3, the call at 0x008137B8); any other is `SetLinear` with the blend as it is,
+    /// a rate in units a second ([`set_linear_rate`](Self::set_linear_rate)).
     pub fn set_weight(&mut self, target: f32, blend: f32) {
         if blend == BLEND_IMMEDIATE {
             self.set_immediate(target);
         } else {
-            self.set_linear(target, Duration::from_secs_f32(blend.max(0.0)));
+            self.set_linear_rate(target, blend);
         }
     }
 
-    /// `SetLinear`: a target already reached is `SetImmediate`; a zero length (blend code -1.0 in the callers, which choose
-    /// `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813740) is immediate too.
-    pub fn set_linear(&mut self, target: f32, blend: Duration) {
-        if self.weight == target || blend.is_zero() {
+    /// `SetLinear` (0x00815130) as the exe has it: a target already reached is `SetImmediate` (the compare at 0x00815139);
+    /// else mode 1 from the weight it has, the rate of the way stored as `blend / |target - weight|` (the `FDIV` at
+    /// 0x00815184) and `Update` (0x008151F0) taking the share of the way as the elapsed time times it. So `blend` is a rate in
+    /// units a second (the fade lasts `|target - weight| / blend`), and a blend of 0 or below never moves the weight
+    /// (`Update` lerps only for a share above 0).
+    pub fn set_linear_rate(&mut self, target: f32, blend: f32) {
+        if self.weight == target {
             self.set_immediate(target);
             return;
         }
         self.target = target;
-        self.rate = 1.0 / blend.as_secs_f32();
+        self.rate = blend;
         self.shape = Shape::Linear;
+    }
+
+    /// `SetLinear` given the time a whole unit of weight takes, as the clip set's callers hold their blends: the rate is one
+    /// over it ([`set_linear_rate`](Self::set_linear_rate)); a zero length (blend code -1.0 in the callers, which choose
+    /// `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813740) is immediate.
+    pub fn set_linear(&mut self, target: f32, blend: Duration) {
+        if blend.is_zero() {
+            self.set_immediate(target);
+            return;
+        }
+        self.set_linear_rate(target, 1.0 / blend.as_secs_f32());
     }
 
     /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0, its CALL at 0x0081384B): a target the weight
@@ -327,6 +342,31 @@ mod tests {
         assert_eq!(t.weight(), 0.0);
         assert!((t.update(0.5) - 0.5).abs() < 1e-6);
         assert_eq!(t.update(0.5), 1.0);
+    }
+
+    /// `SetLinear` 0x00815130 stores `blend / |target - weight|` (the `FDIV` at 0x00815184): `SetWeight`'s blend is a rate in
+    /// units a second, not a length of time. A blend of 4 moves the weight 4 a second, so a whole unit in a quarter second and
+    /// a tenth of one in a fortieth; a blend of 0.05 takes two seconds over a tenth of a unit.
+    #[test]
+    fn set_weight_takes_its_blend_as_a_rate() {
+        /// Fixture: the movement tree's blend, four units a second.
+        const FOUR_A_SECOND: f32 = 4.0;
+        /// Fixture: a slow blend, a twentieth of a unit a second.
+        const SLOW: f32 = 0.05;
+        let mut t = WeightTween::at(0.0);
+        t.set_weight(1.0, FOUR_A_SECOND);
+        assert!(
+            (t.update(0.125) - 0.5).abs() < EPSILON,
+            "half way in an eighth of a second"
+        );
+        assert_eq!(t.update(0.125), 1.0, "the whole way in a quarter");
+        let mut slow = WeightTween::at(0.2);
+        slow.set_weight(0.1, SLOW);
+        assert!((slow.update(1.0) - 0.15).abs() < EPSILON, "half the tenth in a second");
+        assert_eq!(slow.update(1.5), 0.1, "the tenth in two, and held");
+        let mut still = WeightTween::at(0.0);
+        still.set_weight(1.0, 0.0);
+        assert_eq!(still.update(10.0), 0.0, "a blend of 0 never moves");
     }
 
     /// The immediate blend replaces a fade under way: the weight is the target and the old fade does not carry on.
