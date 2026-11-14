@@ -2302,6 +2302,204 @@ mod tests {
         assert!(should_move(&crate::world::game::human_spaces(&mut w), f[0], hero, 0));
     }
 
+    /// Tables whose every appearance has this personal space (apr_base's `PerSpace`).
+    struct Spaces(f32);
+
+    impl crate::world::game::Data for Spaces {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `should_move` with every personal space 0.5 m.
+    fn moves_with_half_metre_spaces(w: &mut World, follower: u32, leader: u32, slot: usize) -> bool {
+        let mut f = Functions::new(w);
+        f.data = Some(&Spaces(0.5));
+        should_move(&f, follower, leader, slot)
+    }
+
+    /// `should_move` with a humanoid's personal space (0.35 m).
+    fn moves(w: &mut World, follower: u32) -> bool {
+        let leader = w.hero();
+        should_move(&crate::world::game::human_spaces(w), follower, leader, 0)
+    }
+
+    /// `ShouldMove` (0x00760A6C-0x00760AC2): the start distance is the follower's personal space (slot 0x9C), the slot's
+    /// length (`GetSlotLength`), 2 m (0x00C0D230) and, for a standing leader, 2 m more (0x00AE7108); a follower nearer than
+    /// that is not moved, even one the leader does not perceive.
+    #[test]
+    fn should_move_0x00760980_starts_past_its_personal_space_the_slots_length_and_two_margins() {
+        // Slot 2's length is 2.5: standing 0.5 + 2.5 + 2 + 2 = 7, walking 0.5 + 2.5 + 2 = 5.
+        assert_eq!(slot_length(2), 2.5);
+        let standing = 0.5 + slot_length(2) + MARGIN + MARGIN;
+        let (mut w, f) = party(1, Vec3::new(0.0, -(standing - 0.1), 0.0));
+        let hero = w.hero();
+        assert!(!moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        assert!(
+            !moves_with_half_metre_spaces(&mut w, f[0], hero, 2),
+            "unperceived, but near"
+        );
+        w.get_mut(hero).unwrap().creature.perceived.push(f[0]);
+        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -(standing + 0.1), 0.0);
+        assert!(moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
+        // A walking leader, its path ending where it stands: 2 m less.
+        w.party_state.motion.insert(
+            hero,
+            Motion {
+                destination: Vec3::ZERO,
+                direction: Vec2::new(0.0, 1.0),
+            },
+        );
+        let walking = 0.5 + slot_length(2) + MARGIN;
+        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -(walking - 0.1), 0.0);
+        assert!(!moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
+        w.get_mut(f[0]).unwrap().position = Vec3::new(0.0, -(walking + 0.1), 0.0);
+        assert!(moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
+    }
+
+    /// `ShouldMove` (0x00760ABD `TEST AH, 0x41`): a follower exactly at the start distance is past it.
+    #[test]
+    fn should_move_0x00760980_moves_exactly_at_the_start_distance() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -7.0, 0.0));
+        let hero = w.hero();
+        assert!(moves_with_half_metre_spaces(&mut w, f[0], hero, 2));
+    }
+
+    /// `ShouldMove` (0x00760AFC-0x00760B04): a leader on a Deathblow (0x26) moves no follower, not even one it does not
+    /// perceive, idle and far.
+    #[test]
+    fn should_move_0x00760980_the_leaders_deathblow_holds_every_follower() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        assert!(moves(&mut w, f[0]));
+        w.get_mut(hero).unwrap().current = Some(CommandData {
+            kind: DEATHBLOW,
+            ..CommandData::default()
+        });
+        assert!(!moves(&mut w, f[0]));
+    }
+
+    /// `ShouldMove` (0x00760BB2): an idle follower in the leader's area, alive and out of a fight, is moved, perceived or not.
+    #[test]
+    fn should_move_0x00760980_moves_an_idle_follower() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        assert!(moves(&mut w, f[0]));
+    }
+
+    /// `ShouldMove` (0x00760C53 `CMP EAX, 0xE`): a follower playing an animation, under way or queued with none begun, is
+    /// moved while perceived.
+    #[test]
+    fn should_move_0x00760980_moves_a_follower_playing_an_animation() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let animation = CommandData {
+            kind: PLAY_ANIMATION,
+            ..CommandData::default()
+        };
+        w.get_mut(f[0]).unwrap().commands.push_back(animation.clone());
+        assert!(moves(&mut w, f[0]), "queued");
+        w.get_mut(f[0]).unwrap().commands.clear();
+        w.get_mut(f[0]).unwrap().current = Some(animation);
+        assert!(moves(&mut w, f[0]), "under way");
+    }
+
+    /// `ShouldMove` (0x00760BC1-0x00760C0A): a move holds the follower only with the player's flag (6), read from the current
+    /// move while it has sub-actions left, else from the queue's first.
+    #[test]
+    fn should_move_0x00760980_reads_a_moves_player_flag_from_the_queue_once_its_walk_is_done() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let walk = |id: u64, player: bool| {
+            let mut c = CommandData {
+                id,
+                kind: MOVE_TO_LOCATION,
+                ..CommandData::default()
+            };
+            c.set_flag(FLAG_PLAYER, player);
+            c
+        };
+        w.get_mut(f[0]).unwrap().current = Some(walk(1, false));
+        assert!(moves(&mut w, f[0]), "not the player's");
+        w.get_mut(f[0]).unwrap().current = Some(walk(1, true));
+        assert!(!moves(&mut w, f[0]), "the player's, under way");
+        w.get_mut(f[0]).unwrap().finished = Some((1, 0));
+        w.get_mut(f[0]).unwrap().commands.push_back(walk(2, true));
+        assert!(!moves(&mut w, f[0]), "its walk done: the queue's first is the player's");
+        w.get_mut(f[0]).unwrap().commands[0] = walk(2, false);
+        assert!(
+            moves(&mut w, f[0]),
+            "its walk done: the queue's first is not the player's"
+        );
+    }
+
+    /// `ShouldMove` (0x00760C58): a follower doing any other command is moved only as the far-behind tail says: not while the
+    /// leader perceives it, yes once it does not.
+    #[test]
+    fn should_move_0x00760980_another_command_moves_only_far_behind() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(f[0]).unwrap().current = Some(CommandData {
+            kind: crate::commands::WAIT,
+            ..CommandData::default()
+        });
+        assert!(!moves(&mut w, f[0]));
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        assert!(moves(&mut w, f[0]));
+    }
+
+    /// `ShouldMove` (0x00760B93-0x00760BA6): a follower whose combat data's state is set, idle, is not moved while perceived;
+    /// the tail asks only that neither is in combat (state 1), so a state of 2 is moved once out of perception.
+    #[test]
+    fn should_move_0x00760980_a_follower_with_combat_data_set_moves_only_far_behind() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(f[0]).unwrap().state.insert("combat_state", 2);
+        assert!(!moves(&mut w, f[0]));
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        assert!(moves(&mut w, f[0]));
+    }
+
+    /// `ShouldMove` (0x00760C0C-0x00760C41): far behind, a follower is moved only with the leader out of combat
+    /// (`IsInCombat` 0x006A2580, state 1), itself out of combat, and alive.
+    #[test]
+    fn should_move_0x00760980_far_behind_needs_neither_in_combat_and_the_follower_alive() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        w.get_mut(f[0]).unwrap().current = Some(CommandData {
+            kind: crate::commands::WAIT,
+            ..CommandData::default()
+        });
+        assert!(moves(&mut w, f[0]));
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        assert!(!moves(&mut w, f[0]), "the leader in combat");
+        w.get_mut(hero).unwrap().state.insert("combat_state", 0);
+        w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
+        assert!(!moves(&mut w, f[0]), "the follower in combat");
+        w.get_mut(f[0]).unwrap().state.insert("combat_state", 0);
+        w.set_dead_for_test(f[0], true);
+        assert!(!moves(&mut w, f[0]), "the follower dead");
+    }
+
+    /// `ShouldMove` (0x00760B06-0x00760B12): a follower in another area than the leader, idle, is not moved while perceived,
+    /// and is once it is not.
+    #[test]
+    fn should_move_0x00760980_a_follower_in_another_area_moves_only_far_behind() {
+        let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        let other = w.add(ObjectType::Area, "other", "", w.module(), Vec3::ZERO);
+        w.get_mut(f[0]).unwrap().area = other;
+        assert!(!moves(&mut w, f[0]));
+        w.get_mut(hero).unwrap().creature.perceived.clear();
+        assert!(moves(&mut w, f[0]));
+    }
+
     /// `PartyFollow::Update` (0x00760DC0) leaves a follower whose spot is at most `NEAR` away by `Distance2D` (CALL
     /// 0x0067A000 at 0x00760FFF), which is on the ground alone: one far above its spot is not sent, one farther on the
     /// ground is.
