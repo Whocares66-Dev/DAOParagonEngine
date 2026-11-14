@@ -135,4 +135,79 @@ mod tests {
         update_threat(&mut table, 7, 2.0);
         assert_eq!(table, [(7, 2.0, 0.0)]);
     }
+
+    // `ThreatTable::Sort` (0x00741A60), reached as `UpdateThreatTable` (0x00741D80) reaches it at 0x00741E9A: a change of 0
+    // to an enemy already listed leaves its threat as it is and sorts the table.
+
+    #[test]
+    fn sort_0x00741a60_orders_the_whole_table_most_hated_first_by_stored_plus_proximity() {
+        // Totals 10, 35, 20, 1: enemy 2's proximity puts it first though its stored threat is the second lowest.
+        let mut table = vec![(1, 10.0, 0.0), (2, 5.0, 30.0), (3, 20.0, 0.0), (4, 0.0, 1.0)];
+        update_threat(&mut table, 4, 0.0);
+        assert_eq!(table, [(2, 5.0, 30.0), (3, 20.0, 0.0), (1, 10.0, 0.0), (4, 0.0, 1.0)]);
+    }
+
+    #[test]
+    fn sort_0x00741a60_keeps_entries_of_equal_totals_in_their_order() {
+        // Enemies 1, 2 and 4 all total 10, made of stored and proximity differently: the insertion sort (0x00741610) moves
+        // an entry ahead only when its total is strictly greater, so they stay 1, 2, 4.
+        let mut table = vec![(1, 5.0, 5.0), (2, 10.0, 0.0), (3, 1.0, 0.0), (4, 0.0, 10.0)];
+        update_threat(&mut table, 3, 0.0);
+        assert_eq!(table, [(1, 5.0, 5.0), (2, 10.0, 0.0), (4, 0.0, 10.0), (3, 1.0, 0.0)]);
+    }
+
+    #[test]
+    fn sort_0x00741a60_moves_each_entry_whole_and_keeps_the_size() {
+        let mut table = vec![(1, 1.0, 2.0), (2, 3.0, 4.0), (3, 0.0, 0.0)];
+        update_threat(&mut table, 1, 0.0);
+        assert_eq!(table, [(2, 3.0, 4.0), (1, 1.0, 2.0), (3, 0.0, 0.0)]);
+    }
+
+    #[test]
+    fn sort_0x00741a60_leaves_a_single_entry_as_it_is() {
+        let mut table = vec![(9, 3.0, 4.0)];
+        update_threat(&mut table, 9, 0.0);
+        assert_eq!(table, [(9, 3.0, 4.0)]);
+    }
+
+    #[test]
+    fn update_threat_sorts_after_raising_an_entry_so_it_moves_ahead() {
+        // 0x00741E8F stores the raised threat before the sort at 0x00741E9A.
+        let mut table = vec![(1, 10.0, 0.0), (2, 5.0, 0.0)];
+        update_threat(&mut table, 2, 6.0);
+        assert_eq!(table, [(2, 11.0, 0.0), (1, 10.0, 0.0)]);
+    }
+
+    #[test]
+    fn update_threat_sorts_a_new_enemy_into_place() {
+        let mut table = vec![(1, 10.0, 0.0), (2, 5.0, 0.0)];
+        update_threat(&mut table, 3, 7.0);
+        assert_eq!(table, [(1, 10.0, 0.0), (3, 7.0, 0.0), (2, 5.0, 0.0)]);
+    }
+
+    #[test]
+    fn update_threat_sorts_before_it_erases_the_old_last_index() {
+        // Six entries: the newcomer is appended and sorted first (0x00741E9A), then index 5 is erased (0x00741EAA), which
+        // after the sort holds enemy 5, not the newcomer nor the least hated.
+        let mut table = vec![
+            (1, 60.0, 0.0),
+            (2, 50.0, 0.0),
+            (3, 40.0, 0.0),
+            (4, 30.0, 0.0),
+            (5, 20.0, 0.0),
+            (6, 10.0, 0.0),
+        ];
+        update_threat(&mut table, 7, 100.0);
+        assert_eq!(
+            table,
+            [
+                (7, 100.0, 0.0),
+                (1, 60.0, 0.0),
+                (2, 50.0, 0.0),
+                (3, 40.0, 0.0),
+                (4, 30.0, 0.0),
+                (6, 10.0, 0.0)
+            ]
+        );
+    }
 }
