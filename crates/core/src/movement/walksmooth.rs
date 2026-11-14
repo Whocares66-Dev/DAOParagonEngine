@@ -182,8 +182,17 @@ impl Smoother {
             let mut added = 0;
             if far(p0, p1, 2.0 * SMOOTH_SIZE) {
                 let k = (distance_2d(p0, p1) / SMOOTH_SIZE) as i64;
+                // Each component `p1 - (p1 - p0) * j / (k + 1)`, the count and `j` stored as floats (0x00A4C3D2,
+                // 0x00A4C3EC), the difference, product and quotient kept on the x87 stack and only the point stored
+                // as floats (0x00A4C3D6 to 0x00A4C42C). Inserted at `lo + 1` each time, so `j = k` ends nearest `p0`.
+                let count = f64::from((k + 1) as f32);
                 for j in 1..=k {
-                    let point = p1 - (p1 - p0) * (j as f32 / (k + 1) as f32);
+                    let j = f64::from(j as f32);
+                    let lerp = |a: f32, b: f32| {
+                        let (a, b) = (f64::from(a), f64::from(b));
+                        (b - (b - a) * j / count) as f32
+                    };
+                    let point = Vec3::new(lerp(p0.x, p1.x), lerp(p0.y, p1.y), lerp(p0.z, p1.z));
                     self.points.insert(lo as usize + 1, point);
                 }
                 added = k;
@@ -483,6 +492,123 @@ mod tests {
         s.points = pts(&[(2.0, 2.0), (2.5, 2.0), (3.0, 2.0)]);
         assert_eq!(s.collapse(&g, 0, 2), 1);
         assert_eq!(s.points.len(), 2);
+    }
+
+    fn small_mover() -> Smoother {
+        Smoother::new(
+            Mover {
+                size: 0.25,
+                class: 0,
+                budget: None,
+            },
+            true,
+        )
+    }
+
+    /// 0x00A4C2B8: a range of fewer than two steps is left as it is and nothing is counted.
+    #[test]
+    fn collapse_of_a_range_under_two_steps_returns_zero_and_changes_nothing() {
+        let g = open(30);
+        let mut s = small_mover();
+        s.points = pts(&[(2.0, 2.0), (2.5, 2.3), (3.0, 2.0)]);
+        let before = s.points.clone();
+        assert_eq!(s.collapse(&g, 0, 1), 0);
+        assert_eq!(s.collapse(&g, 1, 1), 0);
+        assert_eq!(s.collapse(&g, 2, 1), 0);
+        assert_eq!(s.points, before);
+    }
+
+    /// 0x00A4C318 to 0x00A4C333, 0x00A4C44E: a clear line erases the interior, keeps both ends and returns n - 1.
+    #[test]
+    fn collapse_erases_the_interior_of_a_clear_short_line_and_returns_the_count_removed() {
+        let g = open(30);
+        let mut s = small_mover();
+        s.points = pts(&[(2.0, 2.0), (2.5, 2.3), (3.0, 2.0), (3.5, 2.1), (4.0, 2.0)]);
+        assert_eq!(s.collapse(&g, 0, 4), 3);
+        assert_eq!(s.points, pts(&[(2.0, 2.0), (4.0, 2.0)]));
+    }
+
+    /// IsFartherThan2D (0x00A4C020) with 2 * SMOOTH_SIZE is strict: ends exactly that far apart are not re-spaced.
+    #[test]
+    fn collapse_does_not_respace_ends_exactly_twice_the_smooth_size_apart() {
+        let g = open(30);
+        let mut s = small_mover();
+        let end = 2.0 + 2.0 * SMOOTH_SIZE;
+        s.points = pts(&[(2.0, 2.0), (3.0, 2.2), (end, 2.0)]);
+        assert_eq!(s.collapse(&g, 0, 2), 1);
+        assert_eq!(s.points, pts(&[(2.0, 2.0), (end, 2.0)]));
+    }
+
+    /// The re-spacing test is in x and y alone: ends far apart only in height are not re-spaced.
+    #[test]
+    fn collapse_does_not_respace_ends_far_apart_only_in_height() {
+        let g = open(30);
+        let mut s = small_mover();
+        let (a, b) = (Vec3::new(2.0, 2.0, 0.0), Vec3::new(3.0, 2.0, 100.0));
+        s.points = vec![a, Vec3::new(2.5, 2.2, 50.0), b];
+        assert_eq!(s.collapse(&g, 0, 2), 1);
+        assert_eq!(s.points, vec![a, b]);
+    }
+
+    /// 0x00A4C384 to 0x00A4C453: k = trunc(Distance2D / SMOOTH_SIZE) points from p0 to p1, each component
+    /// `p1 - ((p1 - p0) * j) / (k + 1)` rounded to a float once, the last inserted (j = k) next to p0; n - 1 - k returned.
+    #[test]
+    fn collapse_respaces_a_long_clear_line_from_p0_to_p1_in_x_y_and_z_and_returns_the_net_count() {
+        let g = open(30);
+        let mut s = small_mover();
+        let (p0, p1) = (Vec3::new(2.0, 2.0, 0.0), Vec3::new(12.0, 2.0, 3.0));
+        s.points = vec![p0, Vec3::new(7.0, 2.5, 1.0), p1];
+        let k = (10.0 / SMOOTH_SIZE) as i64;
+        assert_eq!(k, 5);
+        assert_eq!(s.collapse(&g, 0, 2), 1 - k);
+        assert_eq!(s.points.len() as i64, 2 + k);
+        assert_eq!((s.points[0], s.points[(k + 1) as usize]), (p0, p1));
+        let exe = |a: f32, b: f32, j: i64| {
+            let (a, b) = (f64::from(a), f64::from(b));
+            (b - (b - a) * j as f64 / (k + 1) as f64) as f32
+        };
+        for i in 1..=k {
+            let j = k + 1 - i;
+            let want = Vec3::new(exe(p0.x, p1.x, j), exe(p0.y, p1.y, j), exe(p0.z, p1.z, j));
+            assert_eq!(s.points[i as usize], want, "point {i}");
+        }
+        // Evenly spaced and in order from p0 to p1.
+        assert!(
+            s.points
+                .windows(2)
+                .all(|w| w[1].x > w[0].x && (w[1].x - w[0].x - 10.0 / 6.0).abs() < 1e-4)
+        );
+        assert!(s.points.windows(2).all(|w| (w[1].z - w[0].z - 0.5).abs() < 1e-6));
+    }
+
+    /// 0x00A4C45F to 0x00A4C48C: a blocked line splits at mid = hi - n / 2, collapses lo..=mid, then the rest shifted by
+    /// what the first half removed, and returns the sum.
+    #[test]
+    fn collapse_of_a_blocked_line_splits_at_hi_less_half_and_shifts_the_second_half() {
+        // A wall of kind 8 at x 3 to 3.5 from y 0 to 4.
+        let mut g = open(30);
+        for r in 0..8 {
+            g.set_kind(r, 6, 8);
+        }
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.5), (1.0, 2.5), (1.0, 3.5), (2.0, 5.0), (4.5, 5.0), (4.5, 1.5)]);
+        let p = s.points.clone();
+        assert!(!s.walks(&g, p[0], p[5]));
+        assert!(s.walks(&g, p[0], p[3]));
+        assert!(!s.walks(&g, p[3], p[5]));
+        // mid = 5 - 5 / 2 = 3: 0..=3 drops two points, then 1..=3 (D, E, F) is blocked and keeps its bend.
+        assert_eq!(s.collapse(&g, 0, 5), 2);
+        assert_eq!(s.points, vec![p[0], p[3], p[4], p[5]]);
+    }
+
+    /// The points outside the range keep their values and order.
+    #[test]
+    fn collapse_leaves_the_points_outside_its_range_alone() {
+        let g = open(30);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (2.0, 2.0), (2.5, 2.2), (3.0, 2.0), (5.0, 5.0)]);
+        assert_eq!(s.collapse(&g, 1, 3), 1);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (2.0, 2.0), (3.0, 2.0), (5.0, 5.0)]));
     }
 
     #[test]
