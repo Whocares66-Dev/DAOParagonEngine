@@ -22,7 +22,7 @@ fn clock() -> Clock {
 /// The grid of a level's layout (`<level>.arl`), read by DAOLib's `navigation::GridOf`.
 pub fn read(arl: &[u8]) -> daolib_sys::Result<WalkGrid> {
     let grid = daolib_sys::Grid::parse(arl)?;
-    let [x, y, _] = grid.base;
+    let [x, y, z] = grid.base;
     let levels = grid
         .levels
         .into_iter()
@@ -52,6 +52,7 @@ pub fn read(arl: &[u8]) -> daolib_sys::Result<WalkGrid> {
         rows: grid.rows,
         cell_size: grid.cell_size,
         base: Vec2::new(x, y),
+        base_z: z,
         cells: grid.cells,
         heights: grid.heights,
         height_unit: grid.height_unit,

@@ -214,6 +214,9 @@ pub struct Grid {
     pub cell_size: f32,
     /// Cell (0, 0)'s corner in the level's space.
     pub base: Vec2,
+    /// The z of the grid's base point (field 0xC12's third float, the engine's grid +0x8, the load 0x00A48900 at
+    /// 0x00A48B22): not the floor's, but what `CellPosition` (0x00A49B70) answers off the grid.
+    pub base_z: f32,
     /// A byte a cell: its kind the low four bits.
     pub cells: Vec<u8>,
     /// A height a cell, in `height_unit` metres above z = 0.
@@ -329,6 +332,8 @@ pub struct WalkGrid {
     padding: f32,
     /// The corner of cell (row 0, column 0), in the level's space (x, y).
     pub base: Vec2,
+    /// The base point's z (Grid +0x8, [`Grid::base_z`]).
+    base_z: f32,
     bytes: Vec<u8>,
     /// AreaGridSoundData, a byte a cell: the footstep surface (low nibble) and the vegetation (high).
     sounds: Arc<Vec<i8>>,
@@ -372,6 +377,7 @@ impl WalkGrid {
             cell: grid.cell_size,
             padding: grid.padding,
             base: grid.base,
+            base_z: grid.base_z,
             bytes: grid.cells,
             sounds: Arc::new(grid.sounds),
             light_subsets: Arc::new(grid.light_subsets),
@@ -576,10 +582,13 @@ impl WalkGrid {
     }
 
     /// `Pathfinding::Grid::CellPosition` (0x00A49B70) with no trace (`useTrace` 0): the cell's middle as
-    /// [`WalkGrid::centre_of`] takes it, at the cell's height (`CellHeight` 0x00A492D0, 0x00A49BC9). Off the grid the exe
-    /// answers the grid's base corner with the grid's own z (+0x8); the layout's base is kept in x and y only, so z is
-    /// [`WalkGrid::height`]'s 0 there.
+    /// [`WalkGrid::centre_of`] takes it, at the cell's height (`CellHeight` 0x00A492D0, 0x00A49BC9). Off the grid the
+    /// answer is the grid's base point as copied in first (0x00A49B76-0x00A49B8D), its z the base's own (+0x8), not a
+    /// height. Every caller passes `useTrace` 0, so `TraceGround` (0x00A49890, 0x00A49BE1) is never reached.
     pub fn cell_position(&self, row: i32, column: i32) -> Vec3 {
+        if self.index(row, column).is_none() {
+            return self.base.extend(self.base_z);
+        }
         self.centre_of(row, column).extend(self.height(row, column))
     }
 
@@ -2895,6 +2904,7 @@ pub(crate) mod tests {
             cell: 0.5,
             padding: TEST_PADDING,
             base: Vec2::ZERO,
+            base_z: 0.0,
             bytes,
             sounds: Arc::new(Vec::new()),
             light_subsets: Arc::new(Vec::new()),
@@ -3405,12 +3415,65 @@ pub(crate) mod tests {
         assert_eq!(read, [0.0625, 0.125, 0.1875, 0.25, 0.3125, 0.375]);
     }
 
-    /// `CellPosition` (0x00A49B70) takes its z from `CellHeight` (0x00A49BC9): the cell's height, negative included.
+    /// A grid as the host hands it over ([`WalkGrid::new`]): 2 rows by 3 columns of half-metre cells, its base point
+    /// (100, 10, 5), its padding an eighth of a metre, heights in sixteenths of a metre, for `CellPosition`'s tests.
+    fn placed(heights: Vec<i16>) -> WalkGrid {
+        WalkGrid::new(Grid {
+            columns: 3,
+            rows: 2,
+            cell_size: 0.5,
+            base: Vec2::new(100.0, 10.0),
+            base_z: 5.0,
+            cells: vec![0; 6],
+            heights,
+            height_unit: 0.0625,
+            padding: 0.125,
+            ..Grid::default()
+        })
+    }
+
+    /// `CellPosition` (0x00A49B70): a cell off the grid (row at or past the rows, column at or past the columns, either
+    /// negative) answers the grid's base point as copied in first (0x00A49B76-0x00A49B8D), its z the base's own (+0x8).
     #[test]
-    fn cell_position_0x00a49b70_z_is_the_cell_height() {
-        let g = heighted(2, 3, vec![0, 0, 0, 0, 0, -32]);
+    fn cell_position_0x00a49b70_off_the_grid_answers_the_base_point() {
+        let g = placed(vec![16; 6]);
+        for (row, column) in [(2, 0), (0, 3), (-1, 0), (0, -1), (-1, -1), (5, 5)] {
+            assert_eq!(
+                g.cell_position(row, column),
+                Vec3::new(100.0, 10.0, 5.0),
+                "({row}, {column})"
+            );
+        }
+    }
+
+    /// `CellPosition` (0x00A49B70): x is column * cell + padding + base x (0x00A49BA9-0x00A49BB4); the row plays no part.
+    #[test]
+    fn cell_position_0x00a49b70_x_is_the_column_times_the_cell_plus_padding_and_base() {
+        let g = placed(vec![0; 6]);
+        assert_eq!(g.cell_position(0, 0).x, 100.125);
+        assert_eq!(g.cell_position(0, 2).x, 101.125);
+        assert_eq!(g.cell_position(1, 2).x, 101.125);
+    }
+
+    /// `CellPosition` (0x00A49B70): y is row * cell + padding + base y (0x00A49BB6-0x00A49BC2); the column plays no part.
+    #[test]
+    fn cell_position_0x00a49b70_y_is_the_row_times_the_cell_plus_padding_and_base() {
+        let g = placed(vec![0; 6]);
+        assert_eq!(g.cell_position(0, 0).y, 10.125);
+        assert_eq!(g.cell_position(1, 0).y, 10.625);
+        assert_eq!(g.cell_position(1, 2).y, 10.625);
+    }
+
+    /// `CellPosition` (0x00A49B70) with no trace takes its z from `CellHeight` (0x00A49BC9): the cell's stored height in
+    /// sixteenths, negative included, not the base's z; on a grid with no heights 0 (`CellHeight` 0x00A492DD).
+    #[test]
+    fn cell_position_0x00a49b70_z_is_the_cell_height_not_the_base() {
+        let g = placed(vec![0, 0, 0, 0, 8, -32]);
         assert_eq!(g.cell_position(1, 2).z, -2.0);
+        assert_eq!(g.cell_position(1, 1).z, 0.5);
         assert_eq!(g.cell_position(0, 0).z, 0.0);
+        let bare = placed(Vec::new());
+        assert_eq!(bare.cell_position(1, 2), Vec3::new(101.125, 10.625, 0.0));
     }
 
     /// `CellHeightDifference` (0x00A49320): a grid with no heights (+0x40 null) answers `s_infinityCellHeight`
