@@ -1227,6 +1227,97 @@ fn a_cooldown_is_kept_only_for_an_ability_the_creature_has() {
     assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
 }
 
+/// `CooldownManager::FindOrCreate` (0x0071D6D0), from AddAbility: an ability with no entry gets a new one
+/// (`CooldownEntry` 0x0071A8F0, both timers 0.0), so it has no cooldown left once given.
+#[test]
+fn find_or_create_gives_a_new_ability_no_cooldown() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+}
+
+/// FindOrCreate puts the entry on the abilities list (push_back 0x0071D784), the entry SetCooldown (0x0071D630) needs:
+/// before AddAbility a SetCooldown does nothing, after it the cooldown is kept.
+#[test]
+fn find_or_create_makes_the_entry_set_cooldown_needs() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
+}
+
+/// FindOrCreate reuses the entry `Find` (0x0071C250) finds, the cooling list's too, with its timers as they are: an
+/// ability removed (`Remove` 0x0071C7E0 leaves a cooling entry) and given back still cooling keeps what was left.
+#[test]
+fn find_or_create_keeps_a_cooling_entry_of_an_ability_given_back() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    w.now = 2.0;
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(4.0)]);
+    // Given back after it ran out: none left.
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
+    w.now = 10.0;
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+}
+
+/// An ability given while its entry is already listed is not listed again (`Contains` 0x0071D774): its cooldown is left
+/// as it was, not started over.
+#[test]
+fn find_or_create_leaves_a_listed_entry_as_it_is() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("")]);
+    call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(6.0)]);
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(10)]);
+    assert_eq!(call(&mut w, c, HAS_ABILITY, &[O(c), I(10)]), [I(0)]);
+}
+
+/// The entry is the ability's exactly and its tag's without case (`Find` 0x0071C288, `EqualsNoCase` 0x0071C292): an item
+/// ability's cooldown set under one case of its tag is read under another, and is not the empty tag's or another tag's.
+#[test]
+fn find_or_create_matches_the_tag_without_case() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    w.party_state.item_abilities.insert(
+        c,
+        vec![crate::party::item_abilities::ItemInstance {
+            ability: 10,
+            tag: "Ring".into(),
+            item: 1,
+        }],
+    );
+    call(&mut w, c, SET_COOLDOWN, &[O(c), I(10), F(6.0), s("RING")]);
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("ring")]),
+        [F(6.0)]
+    );
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("amulet")]),
+        [F(0.0)]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(11), s("ring")]),
+        [F(0.0)]
+    );
+}
+
 #[test]
 fn cooldowns_expire() {
     let mut w = World::default();
