@@ -281,7 +281,7 @@ def work(it, k, wt, env):
         save(i, rec)
         log = os.path.join(folder(i), "%s.%d.jsonl" % (name, len(rec.get("answers", []))))
         a, cost, turns, minutes, rec["session"] = ask(prompt, wt, env, k["model"], log, rec.get("session"), SCHEMA,
-                                                      str(k.get("effort", "")), TOOLS, int(k.get("turns", 80)))
+                                                      str(k.get("effort", "")), TOOLS, int(k.get("turns", 80)), k.get("mcp"))
         v = a.get("verdict")
         if v not in VERDICTS and port.STOP:  # cut short by a usage limit or the service: the same stage again next run
             save(i, rec)
@@ -375,7 +375,7 @@ def check_batch(b, k, wt, env):
             log = os.path.join(folder(i), "fix.%d.jsonl" % n)
             a, cost, turns, minutes, r["session"] = ask(FIX.format(path=path, files=" ".join(r["files"]), report=out[-port.FINDINGS:]),
                                                         wt, env, k["model"], log, r["session"], SCHEMA, str(k.get("effort", "")), TOOLS,
-                                                        int(k.get("turns", 80)))
+                                                        int(k.get("turns", 80)), k.get("mcp"))
             r.update(cost=max(r.get("cost", 0.0), cost), turns=r.get("turns", 0) + turns)
             r.setdefault("answers", []).append({"stage": "fix-pass-%d" % n, **a})
             fold(wt, env, recs, owner=i)

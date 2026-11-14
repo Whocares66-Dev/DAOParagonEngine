@@ -85,6 +85,16 @@ class Kinds(unittest.TestCase):
         self.assertNotIn("# The driver", p)
 
 
+class Mcp(unittest.TestCase):
+    def test_a_kinds_servers_are_cut_from_the_projects_mcp_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = drive.port.mcp_config(["ghilana"], os.path.join(d, "x.mcp.json"))
+            self.assertEqual(list(json.load(open(path, encoding="utf-8"))["mcpServers"]), ["ghilana"])
+
+    def test_the_issue_kind_reads_the_game_through_ghilana(self):
+        self.assertEqual(drive.kind("issue")["mcp"], ["ghilana"])
+
+
 class Bash(unittest.TestCase):
     def test_the_gate_runs_under_gits_bash_not_windows_own(self):
         self.assertTrue(os.path.isabs(drive.BASH))
@@ -120,7 +130,7 @@ class Verdicts(Records):
         """The item through its stages with these answers; (its record, the prompts, the patched calls)."""
         prompts, sessions = [], []
 
-        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80):
+        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80, mcp=None):
             prompts.append(prompt)
             sessions.append(session)
             return answers.pop(0), 0.5, 3, 1.0, "s1"
@@ -198,7 +208,7 @@ class Resume(Records):
         prompts = []
 
         def ask(answer_):
-            def f(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80):
+            def f(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80, mcp=None):
                 prompts.append((prompt, session))
                 return answer_, 0.2, 1, 0.5, "s1"
             return f
