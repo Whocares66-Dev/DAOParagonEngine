@@ -71,10 +71,20 @@ use crate::world::World;
 /// `WithinBand` (`0x007A3090`, DAOLib dev/TURN_BASED.md, "Why an attacker with a ring offset is never in
 /// reach at its place"): the flat distance between `a` and `b` (z ignored) lies from `least` less 0.05 (not
 /// below 0) to `most` plus 0.05 (the double at `0x00AF70B0`).
+///
+/// The exe's arithmetic: the squared distance is summed on the x87 and stored as a float, its root stored as a float; both
+/// bounds are taken against the double slack and compared unrounded, so they are kept in `f64` here (0.05 as a float is a
+/// hair above the double, and a distance of exactly that float is out of a band of most 0). A NaN `least` is kept, not
+/// clamped (the clamp is taken only where 0 is above it), so nothing is within it.
 pub fn within_band(a: Vec2, b: Vec2, most: f32, least: f32) -> bool {
-    const SLACK: f32 = 0.05;
-    let d = (b.x - a.x).hypot(b.y - a.y);
-    (least - SLACK).max(0.0) <= d && d <= most + SLACK
+    /// The band's slack, the double at `0x00AF70B0`.
+    const SLACK: f64 = 0.05;
+    let (dx, dy) = (f64::from(b.x - a.x), f64::from(b.y - a.y));
+    let squared = (dx * dx + dy * dy) as f32;
+    let d = f64::from(f64::from(squared).sqrt() as f32);
+    let low = f64::from(least) - SLACK;
+    let low = if low < 0.0 { 0.0 } else { low };
+    d <= f64::from(most) + SLACK && low <= d
 }
 
 /// Whether a melee approach's walk has arrived: the move update (`0x007A9130`) answers 1 by `WithinBand` of
@@ -1494,15 +1504,121 @@ mod tests {
         assert!((5..=8).contains(&held), "{held}");
     }
 
-    /// `WithinBand` (0x007A3090): flat, 0.05 either side of the band, the lower bound not below 0.
+    /// The float just above `x`.
+    fn float_above(x: f32) -> f32 {
+        f32::from_bits(x.to_bits() + 1)
+    }
+
+    /// The float just below `x` (positive `x`).
+    fn float_below(x: f32) -> f32 {
+        f32::from_bits(x.to_bits() - 1)
+    }
+
+    /// `WithinBand` (0x007A3090): the distance is flat; places differing only in height are 0 apart (the z term is a zero
+    /// squared, 0x007A30BD), so with a band of most 0 they are within it, and a 3-4 step in x and y with a height apart is 5.
     #[test]
-    fn the_band_is_flat_and_slack() {
-        assert!(within_band(Vec2::new(0.0, 0.0), Vec2::new(1.25, 0.0), 1.2, 0.0));
-        assert!(!within_band(Vec2::new(0.0, 0.0), Vec2::new(1.26, 0.0), 1.2, 0.0));
+    fn within_band_ignores_height() {
+        let a = Vec3::new(1.0, 2.0, 0.0);
+        assert!(within_band(a.xy(), Vec3::new(1.0, 2.0, 40.0).xy(), 0.0, 0.0));
+        let b = Vec3::new(4.0, 6.0, -7.0);
+        assert!(within_band(a.xy(), b.xy(), 5.0, 5.0));
+        assert!(!within_band(a.xy(), b.xy(), 4.9, 0.0));
+    }
+
+    /// `WithinBand` (0x007A3090): the distance is the root of dx² + dy², 3 and 4 apart making 5, inside a band of exactly 5.
+    #[test]
+    fn within_band_distance_is_the_root_of_the_squares() {
+        let (a, b) = (Vec2::new(1.0, 2.0), Vec2::new(4.0, 6.0));
+        assert!(within_band(a, b, 5.0, 5.0));
+        assert!(!within_band(a, b, 4.9, 0.0));
+        assert!(!within_band(a, b, 6.0, 5.1));
+    }
+
+    /// `WithinBand` (0x007A3090): the top edge is most + 0.05 and holds; 1.25 is in a band of most 1.2 (1.2 as a float, plus
+    /// the double 0.05, is a hair above 1.25), the float above it is not.
+    #[test]
+    fn within_band_top_edge_is_most_plus_slack() {
+        let o = Vec2::ZERO;
+        assert!(within_band(o, Vec2::new(1.25, 0.0), 1.2, 0.0));
+        assert!(!within_band(o, Vec2::new(float_above(1.25), 0.0), 1.2, 0.0));
+        assert!(!within_band(o, Vec2::new(1.26, 0.0), 1.2, 0.0));
+    }
+
+    /// `WithinBand` (0x007A3090): the slack is the double 0.05 (0x00AF70B0), not rounded to a float. With most 0, a distance
+    /// of 0.05 as a float (a hair above the double) is out, the float below it in.
+    #[test]
+    fn within_band_slack_is_the_double_not_the_float() {
+        let o = Vec2::ZERO;
+        assert!(!within_band(o, Vec2::new(0.05, 0.0), 0.0, 0.0));
+        assert!(within_band(o, Vec2::new(float_below(0.05), 0.0), 0.0, 0.0));
+        assert!(!within_band(o, Vec2::new(0.0, 0.05), 0.0, 0.0));
+    }
+
+    /// `WithinBand` (0x007A3090): the bottom edge is least − 0.05 (in the double); with least 1, 0.95 as a float (below the
+    /// edge) is out and the float above it in.
+    #[test]
+    fn within_band_bottom_edge_is_least_less_slack() {
+        let o = Vec2::ZERO;
+        assert!(!within_band(o, Vec2::new(0.95, 0.0), 2.0, 1.0));
+        assert!(within_band(o, Vec2::new(float_above(0.95), 0.0), 2.0, 1.0));
+        assert!(!within_band(o, Vec2::new(0.5, 0.0), 2.0, 1.0));
+    }
+
+    /// `WithinBand` (0x007A3090): a bottom edge below 0 is 0 (0x007A30E7), so a distance of 0 is in a band whose least is 0,
+    /// 0.04 or negative.
+    #[test]
+    fn within_band_bottom_edge_is_clamped_to_zero() {
+        let p = Vec2::new(3.0, -2.0);
+        assert!(within_band(p, p, 1.0, 0.0));
+        assert!(within_band(p, p, 1.0, 0.04));
+        assert!(within_band(p, p, 1.0, -5.0));
+        assert!(!within_band(p, p, 1.0, 0.2));
+    }
+
+    /// `WithinBand` (0x007A3090): a NaN least is not clamped (the unordered compare skips it, 0x007A30F0), so nothing is in.
+    #[test]
+    fn within_band_nan_least_holds_nothing() {
+        let o = Vec2::ZERO;
+        assert!(!within_band(o, o, 10.0, f32::NAN));
+        assert!(!within_band(o, Vec2::new(1.0, 0.0), 10.0, f32::NAN));
+    }
+
+    /// `WithinBand` (0x007A3090): a NaN most holds nothing (the unordered FCOMPP at 0x007A3113 answers out).
+    #[test]
+    fn within_band_nan_most_holds_nothing() {
+        let o = Vec2::ZERO;
+        assert!(!within_band(o, o, f32::NAN, 0.0));
+        assert!(!within_band(o, Vec2::new(1.0, 0.0), f32::NAN, 0.0));
+    }
+
+    /// `WithinBand` (0x007A3090): the two edges are tested apart and ANDed (0x007A3121); a least above most leaves the band
+    /// empty, with no swap.
+    #[test]
+    fn within_band_inverted_band_is_empty() {
+        let o = Vec2::ZERO;
+        for d in [0.0, 1.0, 2.0, 3.0, 4.0] {
+            assert!(!within_band(o, Vec2::new(d, 0.0), 1.0, 3.0), "{d}");
+        }
+    }
+
+    /// `WithinBand` (0x007A3090): swapping the two places gives the same answer.
+    #[test]
+    fn within_band_is_symmetric() {
+        let (a, b) = (Vec2::new(-1.5, 2.0), Vec2::new(0.5, 3.25));
+        for (most, least) in [(1.0, 0.0), (3.0, 2.0), (2.5, 2.0), (2.0, 2.3)] {
+            assert_eq!(
+                within_band(a, b, most, least),
+                within_band(b, a, most, least),
+                "{most} {least}"
+            );
+        }
+    }
+
+    /// The move update's arrival (`0x007A9130`): `WithinBand` of the ring place with most 0 and least 0, the slack alone.
+    #[test]
+    fn on_place_is_the_slack_alone() {
         assert!(on_place(Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.05)));
         assert!(!on_place(Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.06)));
-        assert!(!within_band(Vec2::new(0.0, 0.0), Vec2::new(0.5, 0.0), 2.0, 1.0));
-        assert!(within_band(Vec2::new(0.0, 0.0), Vec2::new(0.95, 0.0), 2.0, 1.0));
     }
 
     /// Reach: centres within both spaces, and the place within 1.2 + 0.05 of the attacker.
