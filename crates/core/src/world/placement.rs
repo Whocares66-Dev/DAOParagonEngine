@@ -507,13 +507,21 @@ impl Functions<'_> {
         self.snap_to_ground(object, at, true)
     }
 
-    /// 0x006B1790 with its `forced` flag: unforced the search runs only on an overlap (ControllerOverlaps 0x006B1600).
+    /// `CCCreature::SnapToGround` (0x006B1790) with its `forced` flag: nothing for a creature with no physics controller
+    /// (+0x770, the JZ at 0x006B17A4: `at` as given); else the ground's z (`RefreshGroundCache` 0x006954C0, +0x1C0), and the
+    /// search (NearestFree for a moving creature, else GetSafeLocation) where the flag is set or the capsule overlaps there
+    /// (ControllerOverlaps 0x006B1600) and the creature is in an area (slot 0xA0 `GetArea`, the JZ at 0x006B1801); the spot it
+    /// finds, else the ground point.
     fn snap_to_ground(&self, object: u32, at: Vec3, forced: bool) -> Vec3 {
+        if !self.has_controller(object) {
+            return at;
+        }
         let mut ground = at;
         if let Some(z) = self.data.and_then(|d| d.ground_height(at)) {
             ground.z = z;
         }
         if (forced || self.placement_overlaps(object, ground))
+            && self.world.area(object).is_some()
             && let Some(Some(spot)) = self.data.and_then(|d| {
                 let toward = self.toward(object);
                 let reach = if toward.is_some() {
@@ -1222,7 +1230,7 @@ mod tests {
             }
         }
         let mut world = crate::World::default();
-        let hero = world.hero();
+        let (hero, _) = hero_in_an_area(&mut world);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Void);
         assert_eq!(
@@ -1233,6 +1241,185 @@ mod tests {
             f.snap_placement_forced(hero, Vec3::new(9.0, 9.0, 0.0)),
             Vec3::new(1.0, 2.0, 0.0)
         );
+    }
+
+    /// Fixture: the ground's z under the [`Snap`] host.
+    const SNAP_GROUND: f32 = 3.0;
+    /// Fixture: the spot the [`Snap`] host's search answers.
+    const FOUND: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+
+    /// A host for SnapToGround: the ground at [`SNAP_GROUND`], the level's shapes overlapping the capsule or not, a search
+    /// answering `answer`; each search's point, reach and direction recorded.
+    struct Snap {
+        overlap: bool,
+        answer: Option<Vec3>,
+        asked: std::sync::Mutex<Vec<(Vec3, f32, Option<Vec2>)>>,
+    }
+    impl Snap {
+        fn new(overlap: bool, answer: Option<Vec3>) -> Self {
+            Snap {
+                overlap,
+                answer,
+                asked: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+        fn asked(&self) -> Vec<(Vec3, f32, Option<Vec2>)> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+    impl crate::world::game::Data for Snap {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
+            Some(SNAP_GROUND)
+        }
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(self.overlap)
+        }
+        fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
+            Some(false)
+        }
+        fn snap_location(&self, at: Vec3, reach: f32, toward: Option<Vec2>, _: &SafeProbe) -> Option<Option<Vec3>> {
+            self.asked.lock().unwrap().push((at, reach, toward));
+            Some(self.answer)
+        }
+    }
+
+    /// Fixture: where a snapped creature is put.
+    const PUT: Vec3 = Vec3::new(9.0, 9.0, 0.0);
+    /// Fixture: [`PUT`] on the [`Snap`] host's ground.
+    const PUT_GROUNDED: Vec3 = Vec3::new(9.0, 9.0, SNAP_GROUND);
+
+    /// 0x006B1790 tests +0x770 first (JZ 0x006B17A4 to the return): a creature with no controller is left as given, no ground
+    /// z taken and no search, forced or not.
+    #[test]
+    fn snap_to_ground_leaves_a_creature_with_no_controller_as_given() {
+        let mut world = crate::World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        world.get_mut(hero).unwrap().active = false;
+        let host = Snap::new(true, Some(FOUND));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&host);
+        assert_eq!(f.snap_placement(hero, PUT), PUT);
+        assert_eq!(f.snap_placement_forced(hero, PUT), PUT);
+        assert!(host.asked().is_empty());
+    }
+
+    /// RefreshGroundCache (0x006954C0) gives the z (+0x1C0 at 0x006B17D1); with no overlap there nothing is searched and the
+    /// creature lands on the ground point.
+    #[test]
+    fn snap_to_ground_takes_the_grounds_z_and_searches_nothing_without_an_overlap() {
+        let mut world = crate::World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        let host = Snap::new(false, Some(FOUND));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&host);
+        assert_eq!(f.snap_placement(hero, PUT), PUT_GROUNDED);
+        assert!(host.asked().is_empty());
+    }
+
+    /// Unforced, the search runs only on ControllerOverlaps' hit (0x006B17E4, JZ 0x006B1979); the flag skips the test
+    /// (JNZ 0x006B17DB), so a forced snap searches with no overlap.
+    #[test]
+    fn snap_to_ground_searches_on_an_overlap_or_when_forced() {
+        let mut world = crate::World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        let clear = Snap::new(false, Some(FOUND));
+        let blocked = Snap::new(true, Some(FOUND));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&clear);
+        assert_eq!(f.snap_placement(hero, PUT), PUT_GROUNDED);
+        assert_eq!(f.snap_placement_forced(hero, PUT), FOUND);
+        f.data = Some(&blocked);
+        assert_eq!(f.snap_placement(hero, PUT), FOUND);
+        assert_eq!(f.snap_placement_forced(hero, PUT), FOUND);
+    }
+
+    /// GetArea (slot 0xA0) answering 0 skips the search (JZ 0x006B1801): a creature in no area lands on the ground point,
+    /// forced or overlapping.
+    #[test]
+    fn snap_to_ground_searches_nothing_for_a_creature_in_no_area() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        let host = Snap::new(true, Some(FOUND));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&host);
+        assert_eq!(f.snap_placement_forced(hero, PUT), PUT_GROUNDED);
+        assert!(host.asked().is_empty());
+    }
+
+    /// A standing creature's search is GetSafeLocation (0x006B18E0) about the ground point within [`SNAP_REACH`] (0x00B0F298).
+    #[test]
+    fn a_standing_creatures_snap_asks_get_safe_location_within_ten_metres_of_the_ground_point() {
+        let mut world = crate::World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        let host = Snap::new(true, Some(FOUND));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&host);
+        f.snap_placement(hero, PUT);
+        assert_eq!(host.asked(), vec![(PUT_GROUNDED, SNAP_REACH, None)]);
+        assert_eq!(SNAP_REACH, 10.0);
+    }
+
+    /// A moving creature's search is NearestFree (0x006B18A9) within [`NEAREST_FREE_REACH`] (FLD1 at 0x006B1896), aimed at
+    /// minus its normalised movement direction; a zero one normalises to (1, 0, 0). One held by a scene is standing.
+    #[test]
+    fn a_moving_creatures_snap_asks_nearest_free_against_its_movement() {
+        let mut world = crate::World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        world.moving.insert(hero);
+        world.move_direction.insert(hero, Vec2::new(0.0, 4.0));
+        let host = Snap::new(true, Some(FOUND));
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&host);
+            assert_eq!(f.snap_placement(hero, PUT), FOUND);
+        }
+        world.move_direction.insert(hero, Vec2::ZERO);
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&host);
+            f.snap_placement(hero, PUT);
+        }
+        world.frozen.insert(hero);
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&host);
+            f.snap_placement(hero, PUT);
+        }
+        assert_eq!(
+            host.asked(),
+            vec![
+                (PUT_GROUNDED, NEAREST_FREE_REACH, Some(Vec2::new(0.0, -1.0))),
+                (PUT_GROUNDED, NEAREST_FREE_REACH, Some(Vec2::new(-1.0, 0.0))),
+                (PUT_GROUNDED, SNAP_REACH, None),
+            ]
+        );
+        assert_eq!(NEAREST_FREE_REACH, 1.0);
+    }
+
+    /// The search's spot is SetPosition's (0x006B18FD); a search that answers none skips it (JZ 0x006B18E7), the creature on
+    /// the ground point.
+    #[test]
+    fn snap_to_ground_takes_the_searchs_spot_and_the_ground_point_when_it_finds_none() {
+        let mut world = crate::World::default();
+        let (hero, _) = hero_in_an_area(&mut world);
+        let found = Snap::new(true, Some(FOUND));
+        let none = Snap::new(true, None);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&found);
+        assert_eq!(f.snap_placement(hero, PUT), FOUND);
+        f.data = Some(&none);
+        assert_eq!(f.snap_placement(hero, PUT), PUT_GROUNDED);
+        assert_eq!(f.snap_placement_forced(hero, PUT), PUT_GROUNDED);
     }
 
     /// Fixture: a place inside the plate trigger of [`plate`].
