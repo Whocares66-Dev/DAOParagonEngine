@@ -3016,7 +3016,7 @@ mod tests {
 
     /// A world whose active party is the hero and one follower `f`, made ACTIVE by `SetFollowerState` (0x0063B9A0).
     /// A creature of the default world given a follower state.
-    fn follower(w: &mut World, tag: &str, state: i32) -> u32 {
+    fn tagged_follower(w: &mut World, tag: &str, state: i32) -> u32 {
         let f = w.add(ObjectType::Creature, tag, "", w.module(), Vec3::ZERO);
         set_follower_state(w, f, state);
         f
@@ -3027,8 +3027,8 @@ mod tests {
     #[test]
     fn write_to_save_0x006343a0_the_pool_list_begins_with_the_active_party_in_its_order() {
         let mut w = World::default();
-        let a = follower(&mut w, "a", ACTIVE);
-        let b = follower(&mut w, "b", ACTIVE);
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let b = tagged_follower(&mut w, "b", ACTIVE);
         assert_eq!(write_to_save(&w).pool, [a, b]);
         set_leader(&mut w, b);
         assert_eq!(write_to_save(&w).pool, [b, a]);
@@ -3039,10 +3039,10 @@ mod tests {
     #[test]
     fn write_to_save_0x006343a0_the_pools_others_follow_each_creature_once() {
         let mut w = World::default();
-        let p = follower(&mut w, "p", AVAILABLE);
-        let a = follower(&mut w, "a", ACTIVE);
-        let q = follower(&mut w, "q", AVAILABLE);
-        let b = follower(&mut w, "b", ACTIVE);
+        let p = tagged_follower(&mut w, "p", AVAILABLE);
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let q = tagged_follower(&mut w, "q", AVAILABLE);
+        let b = tagged_follower(&mut w, "b", ACTIVE);
         assert_eq!(write_to_save(&w).pool, [a, b, p, q]);
     }
 
@@ -3051,7 +3051,7 @@ mod tests {
     fn write_to_save_0x006343a0_the_hero_is_not_in_the_pool_list() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = follower(&mut w, "a", ACTIVE);
+        let a = tagged_follower(&mut w, "a", ACTIVE);
         assert!(members(&w).contains(&hero) && pool(&w).contains(&hero));
         assert_eq!(write_to_save(&w).pool, [a]);
         // Out of the active party it is still in the pool, and still not written.
@@ -3063,8 +3063,8 @@ mod tests {
     #[test]
     fn write_to_save_0x006343a0_an_id_with_no_object_is_passed_over() {
         let mut w = World::default();
-        let a = follower(&mut w, "a", ACTIVE);
-        let b = follower(&mut w, "b", ACTIVE);
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let b = tagged_follower(&mut w, "b", ACTIVE);
         w.party_state.joined.insert(1, 9999);
         w.party_state.pooled.insert(0, 9998);
         assert_eq!(write_to_save(&w).pool, [a, b]);
@@ -3075,7 +3075,7 @@ mod tests {
     fn write_to_save_0x006343a0_the_leader_is_the_partys() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = follower(&mut w, "a", ACTIVE);
+        let a = tagged_follower(&mut w, "a", ACTIVE);
         assert_eq!(write_to_save(&w).leader, hero);
         set_leader(&mut w, a);
         assert_eq!(write_to_save(&w).leader, a);
@@ -3086,7 +3086,7 @@ mod tests {
     fn write_to_save_0x006343a0_the_selection_is_the_controlled_creature() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = follower(&mut w, "a", ACTIVE);
+        let a = tagged_follower(&mut w, "a", ACTIVE);
         w.party_state.selection = vec![a];
         let written = write_to_save(&w);
         assert_eq!(written.selected, a);
@@ -3138,8 +3138,8 @@ mod tests {
     #[test]
     fn write_to_save_0x006343a0_approval_records_keep_id_value_and_description() {
         let mut w = World::default();
-        let a = follower(&mut w, "a", AVAILABLE);
-        let b = follower(&mut w, "b", AVAILABLE);
+        let a = tagged_follower(&mut w, "a", AVAILABLE);
+        let b = tagged_follower(&mut w, "b", AVAILABLE);
         // The record of `b` was made first.
         for (f, seq, approval, desc) in [(b, 0, -12, 371), (a, 1, 55, 372)] {
             let state = &mut w.get_mut(f).unwrap().state;
