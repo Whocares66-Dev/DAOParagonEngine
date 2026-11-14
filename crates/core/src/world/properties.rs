@@ -422,10 +422,12 @@ fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
 /// and its total), MODIFIER the modifier; a depletable's current then within its new total.
 pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: f32) {
     match kind {
-        // CreatureProperties::SetBase (0x0066C870): nothing for an id the set holds no property for (0x0066C893, 0x0066C8E6).
-        TOTAL | BASE if holds_no_property(rows, property) => return,
+        // CreatureProperties::SetBase (0x0066C870) and SetCurrent (0x0066C960): nothing for an id the set holds no property for
+        // (0x0066C893, 0x0066C8E6; 0x0066C983, 0x0066C9BE).
+        TOTAL | BASE | CURRENT if holds_no_property(rows, property) => return,
         TOTAL | BASE => _ = o.properties.insert((property, BASE), value),
         MODIFIER => _ = o.properties.insert((property, MODIFIER), value),
+        // The property's slot +0x2C: a depletable's SetCurrent (0x0079C8D0) stores the value within its minimum and its total.
         CURRENT if row(rows, property).kind == Kind::Depletable => {
             o.properties.insert((property, CURRENT), value);
         }
@@ -1236,6 +1238,126 @@ mod tests {
             assert!(!w.get(c).unwrap().properties.contains_key(&(id, BASE)));
         }
         assert!(w.party_properties.is_empty());
+    }
+
+    /// Fixture: rows() with a depletable heroic row (`HEROIC_FIRST + 6`, Min 0, Max 100) and a simple party row
+    /// (`PARTY_FIRST + 3`), read into the world; rows() has no row 8. Health's total is its base (CON 10, no share).
+    fn set_current_world() -> (World, i32, i32) {
+        let (heroic, party) = (HEROIC_FIRST + 6, PARTY_FIRST + 3);
+        let row = |kind| Row {
+            kind,
+            min: 0.0,
+            max: 100.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut r = rows();
+        r.insert(heroic, row(Kind::Depletable));
+        r.insert(party, row(Kind::Simple));
+        let w = World {
+            property_rows: Some(Arc::new(r)),
+            ..Default::default()
+        };
+        (w, heroic, party)
+    }
+
+    /// A creature in `set_current_world` with CON 10 and Health's base 50, so its total is 50.
+    fn health_fifty(w: &mut World) -> u32 {
+        let c = creature(w);
+        let mut f = Functions::new(w);
+        f.set_property(c, 6, BASE, 10.0);
+        f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
+        c
+    }
+
+    /// `CreatureProperties::SetCurrent` (0x0066C960): an own depletable id the set holds has its current set through its slot
+    /// +0x2C (`CreaturePropertyDepletable::SetCurrent` 0x0079C8D0), the value as given when within its minimum and total.
+    #[test]
+    fn set_current_0x0066c960_sets_an_own_depletables_current() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 20.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 20.0);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 50.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 50.0);
+    }
+
+    /// `CreatureProperties::SetCurrent` (0x0066C960) into `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): `Math::Clamp`
+    /// (0x0079C2D0) of the value within the minimum (+0x78) and the total, the minimum 1 for an immortal creature's Health.
+    #[test]
+    fn set_current_0x0066c960_clamps_within_the_minimum_and_the_total() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 80.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 50.0);
+        crate::world::creature::set_immortal(&mut w, c, 1);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, -5.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 1.0);
+        crate::world::creature::set_immortal(&mut w, c, 0);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, -5.0);
+        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 0.0);
+    }
+
+    /// `CreatureProperties::SetCurrent` (0x0066C960): an id from 1000 to 1999 sets the creature's own heroic property (+0x10,
+    /// index id - 1000, 0x0066C9B6), another creature's left at its default; an id of 2000 or more goes to the party set
+    /// (0x0066C9F5), whose properties are all simple, so no current is stored.
+    #[test]
+    fn set_current_0x0066c960_routes_heroic_ids_to_the_creature_and_party_ids_to_the_party_set() {
+        let (mut w, heroic, party) = set_current_world();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        Functions::new(&mut w).set_property(a, heroic, BASE, 60.0);
+        Functions::new(&mut w).set_property(a, heroic, CURRENT, 30.0);
+        assert_eq!(property_current(&w, a, heroic), 30.0);
+        assert_eq!(property_current(&w, b, heroic), 0.0);
+        Functions::new(&mut w).set_property(a, party, CURRENT, 30.0);
+        assert!(w.party_properties.is_empty());
+        assert_eq!(property_current(&w, a, party), -1.0);
+    }
+
+    /// `CreatureProperties::SetCurrent` (0x0066C960): an id its routed set holds no property for, own (0x0066C983), heroic
+    /// (0x0066C9BE) or party (0x0066C9FD), is written nowhere and still reads 0.0; so is Mana/Stamina (8) where the table has
+    /// no row for it, though `row` makes up a depletable for it without a table.
+    #[test]
+    fn set_current_0x0066c960_writes_nothing_for_an_id_the_set_lacks() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        for id in [NO_ROW, HEROIC_FIRST + 40, NO_PARTY_ROW, MANA_STAMINA] {
+            Functions::new(&mut w).set_property(c, id, CURRENT, 7.0);
+            assert!(!w.get(c).unwrap().properties.contains_key(&(id, CURRENT)));
+            assert_eq!(property_current(&w, c, id), MISSING_PROPERTY);
+        }
+        assert!(w.party_properties.is_empty());
+    }
+
+    /// `CreatureProperties::SetCurrent` (0x0066C960) on a simple or attribute property: no current is kept, so its current
+    /// still reads `CreatureProperty::GetCurrent`'s -1 (0x00795940).
+    #[test]
+    fn set_current_0x0066c960_of_a_property_not_depletable_stores_nothing() {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        /// Fixture: rows()'s simple property.
+        const SIMPLE: i32 = 15;
+        /// Fixture: rows()'s attribute with no engine link.
+        const ATTRIBUTE: i32 = 3;
+        for id in [SIMPLE, ATTRIBUTE] {
+            Functions::new(&mut w).set_property(c, id, CURRENT, 7.0);
+            assert!(!w.get(c).unwrap().properties.contains_key(&(id, CURRENT)));
+            assert_eq!(property_current(&w, c, id), NON_DEPLETABLE_CURRENT);
+        }
+    }
+
+    /// `CreatureProperties::SetCurrent` (0x0066C960): only the current (+0x5C, 0x0079C8F4) is written; the base, the modifier
+    /// and so the total are as they were.
+    #[test]
+    fn set_current_0x0066c960_leaves_the_base_modifier_and_total() {
+        let (mut w, _, _) = set_current_world();
+        let c = health_fifty(&mut w);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, MODIFIER, 5.0);
+        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 10.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 50.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 5.0);
+        assert_eq!(property_total(&w, c, crate::combat::HEALTH), 55.0);
     }
 
     /// `CreatureProperties::SetBase` (0x0066C870) on a depletable: `CreaturePropertyDepletable::SetBase` (0x0079C860) sets the
