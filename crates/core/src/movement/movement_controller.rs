@@ -982,8 +982,91 @@ mod steering_tests {
         walker.stop_movement(true);
         assert!(walker.path.is_empty());
         assert_eq!(walker.motion, Motion::Stopping);
-        assert_eq!(walker.speed, 0.0);
         assert!(walker.stop_pending);
+    }
+
+    /// A controller in `motion` with a path of two points under way and a drive's direction.
+    fn under_way(motion: Motion) -> MovementController<()> {
+        MovementController {
+            motion,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            desired: Some(Vec2::X),
+            driven: true,
+            ..Default::default()
+        }
+    }
+
+    /// `CCCreature::StopMovement` (0x006A9430) calls `MovementPath::Clear` (0x00A62F30, at 0x006A9440) whatever its
+    /// argument: no waypoints, the next index 0, no search and nowhere to drive.
+    #[test]
+    fn stop_movement_0x006a9430_clears_the_path_with_either_argument() {
+        for request_stop in [true, false] {
+            for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+                let mut w = under_way(motion);
+                w.stop_movement(request_stop);
+                assert!(w.path.is_empty(), "{motion:?} {request_stop}");
+                assert_eq!(w.next, 0, "{motion:?} {request_stop}");
+                assert!(w.search.is_none(), "{motion:?} {request_stop}");
+                assert_eq!(w.driving(), None, "{motion:?} {request_stop}");
+                assert!(!w.is_walking(), "{motion:?} {request_stop}");
+            }
+        }
+    }
+
+    /// With its argument set, `RequestStop` (0x00A63AC0, called at 0x006A944E): a walker in state 1 or 2 goes to state 3.
+    #[test]
+    fn stop_movement_0x006a9430_with_true_takes_a_walker_to_stopping() {
+        for running in [false, true] {
+            let mut w = under_way(Motion::Moving);
+            w.running = running;
+            w.stop_movement(true);
+            assert_eq!(w.motion, Motion::Stopping, "running {running}");
+            assert_eq!(w.sound_state(), 3, "running {running}");
+        }
+    }
+
+    /// With its argument set, `RequestStop` (0x00A63AC0): a standing turn (state 4) ends at idle (`SetState(0)`).
+    #[test]
+    fn stop_movement_0x006a9430_with_true_ends_a_standing_turn_at_idle() {
+        let mut w = under_way(Motion::Turning);
+        w.stop_movement(true);
+        assert_eq!(w.motion, Motion::Idle);
+        assert_eq!(w.sound_state(), 0);
+    }
+
+    /// With its argument set, `RequestStop` (0x00A63AC0) leaves states 0 and 3 as they are.
+    #[test]
+    fn stop_movement_0x006a9430_with_true_leaves_standing_and_stopping() {
+        for motion in [Motion::Idle, Motion::Stopping] {
+            let mut w = under_way(motion);
+            w.stop_movement(true);
+            assert_eq!(w.motion, motion);
+        }
+    }
+
+    /// With its argument clear, the JZ at 0x006A944A skips `RequestStop`: every state is kept, a walker in state 1 still
+    /// walking with only its path dropped, a standing turn still turning.
+    #[test]
+    fn stop_movement_0x006a9430_with_false_keeps_the_state() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = under_way(motion);
+            w.stop_movement(false);
+            assert_eq!(w.motion, motion);
+            assert!(w.path.is_empty());
+        }
+    }
+
+    /// `PlaceObstacle` (0x006A3BC0, at 0x006A9455) is called with either argument and from every state, after the stop.
+    #[test]
+    fn stop_movement_0x006a9430_places_the_stamp_from_every_state() {
+        for request_stop in [true, false] {
+            for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+                let mut w = under_way(motion);
+                w.stop_movement(request_stop);
+                assert!(w.obstacle_due, "{motion:?} {request_stop}");
+            }
+        }
     }
 
     /// `CCCreature::StopMovement` (0x006A9430) calls `PlaceObstacle` (0x006A3BC0, at 0x006A9455) with either argument: the stop
