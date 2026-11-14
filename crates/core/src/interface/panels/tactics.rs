@@ -2337,13 +2337,57 @@ mod tests {
     #[test]
     fn party_tactics_handle_message_save_preset_copies_only_equal_lengths() {
         let mut t = panel(2, 2);
+        let rows = t.entries.clone();
         save_preset(&mut t, 0);
         assert_eq!((t.custom[0][0].command, t.custom[0][1].command), (1, 2));
-        assert_eq!((t.preset_type, t.preset_index, t.dirty), (1, 0, false));
+        assert_eq!(t.entries, rows, "the list is the source");
         let mut t = panel(2, 3);
         save_preset(&mut t, 1);
         assert_eq!(t.custom[1].len(), 3);
         assert_eq!(t.custom[1][0].command, 10, "not resized, not copied");
-        assert_eq!((t.preset_type, t.preset_index), (1, 1));
+        assert_eq!(t.entries.len(), 2);
+    }
+
+    /// `HandleMessage_SavePresetMessage` (0x007AE780): a slot past the custom ones (0x007AE7AF) changes nothing at all (a negative
+    /// one, 0x007AE78E, never reaches `save_preset`: the screen's handler drops it as no `usize`).
+    #[test]
+    fn party_tactics_handle_message_save_preset_slot_out_of_range_changes_nothing() {
+        for slot in [3, 9] {
+            let mut t = panel(2, 2);
+            t.preset_index = 2;
+            t.preset_type = 1;
+            let before = t.clone();
+            save_preset(&mut t, slot);
+            assert_eq!(t, before, "slot {slot}");
+        }
+    }
+
+    /// `HandleMessage_SavePresetMessage` (0x007AE780), slot in range: PresetIndex the slot (0x007AE7FA), PresetType 1 (0x007AE811) and
+    /// Dirty 0 (0x007AE81C), also where unequal lengths copied nothing.
+    #[test]
+    fn party_tactics_handle_message_save_preset_makes_the_slot_the_clean_preset() {
+        for custom_rows in [2, 3] {
+            let mut t = panel(2, custom_rows);
+            assert!(t.dirty);
+            save_preset(&mut t, 2);
+            assert_eq!(
+                (t.preset_index, t.preset_type, t.dirty),
+                (2, 1, false),
+                "{custom_rows} rows"
+            );
+        }
+    }
+
+    /// `HandleMessage_SavePresetMessage` (0x007AE780) writes neither Enabled nor any slot but the one saved to.
+    #[test]
+    fn party_tactics_handle_message_save_preset_leaves_enabled_and_other_slots() {
+        for enabled in [false, true] {
+            let mut t = panel(2, 2);
+            t.enabled = enabled;
+            let others = (t.custom[0].clone(), t.custom[2].clone());
+            save_preset(&mut t, 1);
+            assert_eq!(t.enabled, enabled);
+            assert_eq!((t.custom[0].clone(), t.custom[2].clone()), others);
+        }
     }
 }
