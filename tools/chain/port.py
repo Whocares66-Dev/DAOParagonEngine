@@ -597,15 +597,23 @@ def onto_master(wt, env, groups, model, log):
     sh("git", "checkout", "-q", "--detach", "-f", new_base, cwd=wt)
     new = {}
     for c in olds:
-        rc, _ = sh("git", "-c", "merge.conflictStyle=diff3", "-c", "core.autocrlf=true", "cherry-pick", c, cwd=wt)
+        rc, out = sh("git", "-c", "merge.conflictStyle=diff3", "-c", "core.autocrlf=true", "cherry-pick", c, cwd=wt)
         if rc:
             files = unmerged(wt)
+            r = owner.get(c)
+            # A pick that never began (no CHERRY_PICK_HEAD: a missing object, a worktree it would overwrite) is no empty
+            # pick: it fails its function and drops the commit, as gate.sh's train guards the same way.
+            if sh("git", "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD", cwd=wt)[0] != 0:
+                new[c] = None
+                if r:
+                    last = (out.strip().splitlines() or ["(no output)"])[-1]
+                    r["failed"] = "its commit %s could not be picked onto master: %s" % (c[:8], last)
+                continue
             if not files and sh("git", "diff", "--cached", "--quiet", cwd=wt)[0] == 0:
                 sh("git", "cherry-pick", "--skip", cwd=wt)  # already on master in another form
                 new[c] = None
                 continue
             ok = files and sh(sys.executable, os.path.join(HERE, "resolve_appends.py"), *files, cwd=wt)[0] == 0
-            r = owner.get(c)
             if not ok and r and r.get("session") and not STOP:
                 subj = sh("git", "log", "-1", "--format=%s", c, cwd=wt)[1].strip()
                 ask(STAGES["rebase"].format(subject=subj, files=" ".join(files)), wt, env, r.get("model", model),
@@ -620,7 +628,12 @@ def onto_master(wt, env, groups, model, log):
                 if r:
                     r["failed"] = "its commit %s conflicts with master in %s, and was not resolved" % (c[:8], " ".join(files))
                 continue
-            sh("git", "add", "-A", "--", *files, cwd=wt)
+            # Everything the resolution changed is the resolution's: an edit beside the conflict (a call site of what master
+            # renamed) lands in the commit, or the next pick cannot begin. As commit() does, only crates and dev: a
+            # scratch file elsewhere is thrown away.
+            sh("git", "add", "-A", "--", *[p for p in ("crates", "dev") if os.path.isdir(os.path.join(wt, p))], *files, cwd=wt)
+            sh("git", "checkout", "-q", "--", ".", cwd=wt)
+            sh("git", "clean", "-fdq", cwd=wt)
             if sh("git", "-c", "core.editor=true", "cherry-pick", "--continue", cwd=wt)[0] != 0:
                 sh("git", "cherry-pick", "--skip", cwd=wt)  # resolved to nothing: master holds it already
                 new[c] = None

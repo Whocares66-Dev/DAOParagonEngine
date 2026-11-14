@@ -297,6 +297,7 @@ class Rules(unittest.TestCase):
             (["0x00000015"], "end of 0x00000014"), (["0x00000021", "0x00000022"], "base"), (["0x00000031"], "base")])
 
 
+NL = chr(10)
 TESTS_OF = "fn go() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn there_before() {}\n}\n"
 
 
@@ -400,6 +401,38 @@ class OntoMaster(unittest.TestCase):
         self.assertEqual(results["0x1"]["commits"], [])
         self.assertIsNone(results["0x1"]["failed"])
         self.assertEqual(self.git("rev-parse", "HEAD"), m)
+
+
+    def test_a_pick_that_cannot_begin_fails_its_function_and_is_not_taken_for_an_empty_one(self):
+        m = self.master("crates/core/src/y.rs", "fn y() {}" + NL)
+        results = self.batch("crates/core/src/new.rs", "fn new() {}" + NL)
+        real = port.sh
+
+        def sh(*cmd, **kw):  # an untracked file in the way: git refuses the pick before it begins
+            if "cherry-pick" in cmd and not any(a.startswith("--") for a in cmd[cmd.index("cherry-pick") + 1:]):
+                self.write("crates/core/src/new.rs", "in the way" + NL)
+            return real(*cmd, **kw)
+
+        with mock.patch.object(port, "sh", sh):
+            self.onto(m, results)
+        self.assertEqual(results["0x1"]["commits"], [])
+        self.assertIn("could not be picked", results["0x1"]["failed"])
+
+    def test_a_resolutions_edit_in_another_file_lands_in_the_commit(self):
+        self.write("crates/core/src/caller.rs", "fn caller() { go(); }" + NL)
+        self.base = self.commit("a caller")
+        m = self.master("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let a = 1; }"))
+        results = self.batch("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let b = 2; }"))
+
+        def ask(*a, **k):
+            self.write("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let a = 1; let b = 2; }"))
+            self.write("crates/core/src/caller.rs", "fn caller() { go(); go(); }" + NL)
+
+        self.onto(m, results, ask)
+        self.assertEqual(len(results["0x1"]["commits"]), 1)
+        changed = self.git("show", "--name-only", "--format=", results["0x1"]["commits"][0]).split()
+        self.assertIn("crates/core/src/caller.rs", changed)
+        self.assertEqual(self.git("status", "--porcelain", "--untracked-files=no"), "")
 
 
 if __name__ == "__main__":
