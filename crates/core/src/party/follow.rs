@@ -162,9 +162,11 @@ pub fn forward(facing: f32) -> Vec2 {
 /// A follower's slot behind `leader` as the exe counts it (0x00631D90, checked by lib-agent-2):
 /// with i its index in the active party, i - 1, the one at index 0 taking the leader's (L - 1, L
 /// -1 for a leader outside it); one not in the party count - 1 + j, j its index among the
-/// non-party followers' list (+0x260) as it stands, every id in it counted, a party member's or one naming no creature
-/// too (`VectorIndexOf` 0x0063C4B0 at 0x00631DDD); -1 in neither (0x00631DE4 `JL` on that index, then `OR EAX, -1`).
-/// Negative is past the table, as the exe's unsigned compare takes it.
+/// non-party followers' list (+0x260) as it stands, every id in it counted, one naming no creature too
+/// (`VectorIndexOf` 0x0063C4B0 at 0x00631DDD); -1 in neither (0x00631DE4 `JL` on that index, then `OR EAX, -1`).
+/// Negative is past the table, as the exe's unsigned compare takes it. A creature in both lists (the exe would count it
+/// by its party index, 0x00631DAF and 0x00631DBA returning before the search) is not a case here: the list takes no
+/// pool member (`add_non_party_follower`, 0x006342E0) and one in it is no party member ([`crate::party::in_party`]).
 pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     let party = members_in_order(world);
     let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
@@ -1850,34 +1852,18 @@ mod tests {
 
     #[test]
     fn get_follower_slot_0x00631d90_counts_every_id_before_a_non_party_follower() {
-        // The party [hero, f0] (size 2); the list at +0x260 [chest, MISSING, f0, dog]: the dog at index 3 has 2 - 1 + 3.
-        let (mut w, f) = party(1, Vec3::ZERO);
+        // The party [hero, f0] (size 2); the list at +0x260 [chest, MISSING, dog]: the dog at index 2 has 2 - 1 + 2.
+        let (mut w, _) = party(1, Vec3::ZERO);
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let chest = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
-        w.party_state.non_party.extend([chest, MISSING, f[0], dog]);
-        assert_eq!(slot_raw(&w, dog, hero), 4);
-        assert_eq!(slot_of(&w, dog, hero), Some(4));
+        w.party_state.non_party.extend([chest, MISSING, dog]);
+        assert_eq!(slot_raw(&w, dog, hero), 3);
+        assert_eq!(slot_of(&w, dog, hero), Some(3));
         // The ids that are no creature have their own index's slot all the same: the exe asks nothing of the id.
         assert_eq!(slot_of(&w, chest, hero), Some(1));
         assert_eq!(slot_of(&w, MISSING, hero), Some(2));
-    }
-
-    #[test]
-    fn get_follower_slot_0x00631d90_counts_a_member_in_both_lists_by_its_party_index() {
-        // 0x00631DAF and 0x00631DBA return before the +0x260 search (0x00631DDD): the party [hero, f0, f1], the list
-        // [dog, f1, hero]. By the list f1 would have 3 - 1 + 1 and the hero 3 - 1 + 2.
-        let (mut w, f) = party(2, Vec3::ZERO);
-        let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
-        let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
-        w.party_state.non_party.extend([dog, f[1], hero]);
-        assert_eq!(slot_raw(&w, f[1], hero), 1);
-        assert_eq!(slot_of(&w, f[1], hero), Some(1));
-        assert_eq!(slot_raw(&w, hero, f[1]), 1);
-        assert_eq!(slot_raw(&w, hero, hero), -1);
-        assert_eq!(slot_of(&w, hero, hero), None);
     }
 
     #[test]
