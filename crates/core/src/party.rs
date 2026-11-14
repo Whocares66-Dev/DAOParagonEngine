@@ -1201,7 +1201,6 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     // on it (`CCTriggerAudioMusicVolume` 0x00799A80 and 0x00799380; the script, trap and transition triggers' slots are
     // no-ops, 0x00455850), and those the host keeps, so it is told by this count.
     world.party_state.selection_serial += 1;
-    let new = controlled(world);
     // `RefreshInputEffectGroups` (0x0069F200) on the creature selected: only where the id's creature was found.
     if is_creature(world, o) {
         world.party_state.input_group_refreshes.push(o);
@@ -1211,30 +1210,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     if o != crate::vm::value::OBJECT_INVALID && o != leader(world) {
         crate::tutorials::queue_training_event(world, SELECTED_ANOTHER);
     }
-    // `CCPlayer::SetControlled` (0x0069D540) does nothing for a null creature (0x0069D554): no AI level is refreshed and no
-    // area is made current when the selection is left with no creature.
-    if new != old && is_creature(world, new) {
-        let area_of = |world: &World, o: u32| {
-            world
-                .get(o)
-                .filter(|c| c.kind == ObjectType::Creature)
-                .map(|c| c.area)
-                .filter(|&a| world.get(a).is_some())
-        };
-        let (was_in, now_in) = (area_of(world, old), area_of(world, new));
-        update_ai_level(world, old);
-        update_ai_level(world, new);
-        // `CCPlayer::SetControlled` (0x0069D540) for a creature that is found: where the two areas differ (0x0069D5D2), the
-        // new area is made the current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E3).
-        if was_in != now_in {
-            if let Some(area) = now_in {
-                set_current(world, area);
-            }
-            if let Some(area) = was_in {
-                set_current(world, area);
-            }
-        }
-    }
+    set_controlled(world, old);
     // The follow's catch-up is reset (`PartyFollow::ResetCatchUp`, at 0x00636B91), whatever the id.
     follow::reset_catch_up(world);
     // 1 only where the id's creature was found (the byte set at 0x00636B1B, after 0x00636A9F; the answer returned at
@@ -1309,9 +1285,11 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
 pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) -> bool {
     let world = &mut *f.world;
     // The Shift path takes a selected creature out whether or not it is still selectable (0x00639EB9, then 0x00639ED7),
-    // where more than one id is stored (+0x184's size, an id whose creature is gone counted too).
-    if add && selection(world).contains(&o) {
-        if world.party_state.selection.len() > 1 {
+    // where more than one is selected (+0x184's size, 0x00639EBB-0x00639ED4): the selection as read, the exe's list holding
+    // no id whose creature is gone ([`deselect`]).
+    let selected = selection(world);
+    if add && selected.contains(&o) {
+        if selected.len() > 1 {
             deselect(world, o);
         }
         return true;
@@ -1335,18 +1313,60 @@ pub fn select(f: &mut crate::vm::functions::Functions<'_>, o: u32, add: bool) ->
     true
 }
 
-/// `CCParty::Deselect` (0x00639DB0): nothing for a creature not selected (its own `VectorContains` test, then the
-/// creature looked up); with more than one selected it is taken out, else the selection cycles to the next character
-/// (`CycleSelection(1)`). Its callers need not test the selection first. The count is of the stored ids (+0x184, its size
-/// at 0x00639DE6-0x00639DF8), an id whose creature is gone counted too, and only `o` is taken out (`VectorRemoveValue` at
-/// 0x00639E13). Its answer (whether it acted) no caller reads.
-pub fn deselect(world: &mut World, o: u32) {
-    if !selection(world).contains(&o) {
+/// `CCPlayer::SetControlled` (0x0069D540), as the selection's observer runs it on every change of the selection with the
+/// selection's first (`CCParty::OnSelectionChanged` 0x00637220 -> `CCParty::SetControlled` 0x0062F260): `old` is the
+/// creature controlled before the change. Nothing for a null creature (0x0069D554: the selection left with none, so no AI
+/// level is refreshed and no area made current) or the one already controlled (0x0069D55C). Else the old and the new
+/// creature's AI levels are given again (slot 0x154, 0x0069D5C2 and 0x0069D5CE), and where their areas differ (0x0069D5D2)
+/// the new area is made the current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E9).
+fn set_controlled(world: &mut World, old: u32) {
+    let new = controlled(world);
+    if new == old || !is_creature(world, new) {
         return;
     }
-    if world.party_state.selection.len() > 1 {
-        world.party_state.selection.retain(|&c| c != o);
+    let area_of = |world: &World, o: u32| {
+        world
+            .get(o)
+            .filter(|c| c.kind == ObjectType::Creature)
+            .map(|c| c.area)
+            .filter(|&a| world.get(a).is_some())
+    };
+    let (was_in, now_in) = (area_of(world, old), area_of(world, new));
+    update_ai_level(world, old);
+    update_ai_level(world, new);
+    if was_in != now_in {
+        if let Some(area) = now_in {
+            set_current(world, area);
+        }
+        if let Some(area) = was_in {
+            set_current(world, area);
+        }
+    }
+}
+
+/// `CCParty::Deselect` (0x00639DB0): nothing for a creature not selected (its own `VectorContains` test at 0x00639DC5, then
+/// the creature looked up, 0x00639DD9); with more than one selected (0x00639DF5) it is taken out (0x00639E13, 0x00639E2C),
+/// else the selection cycles to the next character (`CycleSelection(1)`, 0x00639DFE). Its callers need not test the
+/// selection first. Taken out, the selected creatures' observer runs (slot +0x24 at 0x00639E38, `OnSelectionChanged`
+/// 0x00637220): where it was the first, control passes to the next first ([`set_controlled`]).
+///
+/// The selection counted and kept is the one read ([`selection`]: the creatures that exist). The exe's two lists hold no
+/// id whose creature is gone: a member destroyed is taken out of them (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`
+/// 0x006377E0), and the observer rebuilds the ids from the creatures (`RebuildSelectionIds` 0x00634260). Paragon's stored
+/// list drops such an id only when read, so it is not counted here and goes as the list is written.
+///
+/// Not ported: its answer (AL 1 where it acted, 0x00639E05 and 0x00639E3C, else 0), which no caller reads (0x00639EE0,
+/// 0x006A5F6A, 0x00712D81, 0x007AB4C7); the second list (+0x194, 0x00639E2C), the selection being kept once.
+pub fn deselect(world: &mut World, o: u32) {
+    let s = selection(world);
+    if !s.contains(&o) {
+        return;
+    }
+    if s.len() > 1 {
+        let old = controlled(world);
+        world.party_state.selection = s.into_iter().filter(|&c| c != o).collect();
         world.party_state.selection_changed = true;
+        set_controlled(world, old);
     } else {
         select_next(world, 1);
     }
@@ -3180,16 +3200,18 @@ mod tests {
         assert_eq!(controlled(&w), hero);
     }
 
-    /// 0x00639EBB-0x00639ED4: Shift's count is of the stored ids, a gone one too: the creature and a gone id selected, Shift
-    /// takes the creature out and the gone id stays.
+    /// 0x00639EBB-0x00639ED7: Shift's count is of the selected creatures. The exe's list holds no id whose creature is gone
+    /// (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`; `RebuildSelectionIds` 0x00634260), so an id left in Paragon's stored
+    /// list by a destroyed creature is not counted: the one creature selected stays, with no Deselect and no cycle.
     #[test]
-    fn select_0x00639e50_shift_counts_the_stored_ids_a_gone_one_too() {
+    fn select_0x00639e50_shift_does_not_count_an_id_with_no_creature() {
         let (mut w, _, a, _) = hero_a_b();
         /// Fixture: an id no object has.
         const GONE: u32 = 0x7FFF_0000;
         w.party_state.selection = vec![a, GONE];
         select(&mut Functions::new(&mut w), a, true);
-        assert_eq!(w.party_state.selection, [GONE]);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
     }
 
     /// `AppendToSelection` 0x006355A0 (from 0x00639EF0) pushes onto the stored list as it is: an id whose creature is gone
@@ -4907,18 +4929,34 @@ mod tests {
         assert!(!w.party_state.selection_changed);
     }
 
-    /// 0x00639E0C-0x00639E13: one of several selected is taken out, the rest in their order; control stays with the first
-    /// unless it was the first taken out, when the next first has it.
+    /// 0x00639E0C-0x00639E13: one of several selected, not the first, is taken out, the rest in their order; control stays
+    /// with the first and the change is marked.
     #[test]
     fn deselect_0x00639db0_takes_one_of_several_out() {
         let (mut w, hero, a, b) = hero_a_b();
         assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a, b], true));
+        w.party_state.selection_changed = false;
         deselect(&mut w, a);
         assert_eq!(selection(&w), [hero, b]);
         assert_eq!(controlled(&w), hero);
+        assert!(w.party_state.selection_changed);
+    }
+
+    /// 0x00639E38: the observer run after the removal (`OnSelectionChanged` 0x00637220 -> `CCPlayer::SetControlled`
+    /// 0x0069D540) passes control to the new first when the first was taken out: both AI levels are chosen again (slot 0x154
+    /// at 0x0069D5C2 and 0x0069D5CE), the new first the controlled one's and the old a member's.
+    #[test]
+    fn deselect_0x00639db0_the_first_taken_out_passes_control_and_the_ai_levels() {
+        let (mut w, hero, a, b) = hero_a_b();
+        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a, b], true));
+        update_all_ai_levels(&mut w);
+        assert_eq!(ai_level(&w, hero), AI_CONTROLLED);
+        assert_eq!(ai_level(&w, a), AI_MEMBER);
         deselect(&mut w, hero);
-        assert_eq!(selection(&w), [b]);
-        assert_eq!(controlled(&w), b);
+        assert_eq!(selection(&w), [a, b]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(ai_level(&w, a), AI_CONTROLLED);
+        assert_eq!(ai_level(&w, hero), AI_MEMBER);
     }
 
     /// 0x00639DFA-0x00639DFE: the only one selected is not dropped: `CycleSelection(1)` gives the selection to the next
@@ -4934,17 +4972,37 @@ mod tests {
         assert_eq!(selection(&alone), [h]);
     }
 
-    /// 0x00639DE6-0x00639DF8: the count is of the stored ids, a gone one too: the creature and a gone id selected, the
-    /// creature is taken out with no cycle, the gone id left alone, so nobody is controlled.
+    /// 0x00639DE6-0x00639DFE: the count is of the selected creatures. The exe's list holds no id whose creature is gone
+    /// (`~CCCreature` 0x006BAFE0 -> `CCParty::Remove`; `RebuildSelectionIds` 0x00634260), so an id left in Paragon's stored
+    /// list by a destroyed creature is not counted: the one creature selected cycles on, and somebody stays controlled.
     #[test]
-    fn deselect_0x00639db0_counts_the_stored_ids_a_gone_one_too() {
-        let (mut w, _, a, _) = hero_a_b();
+    fn deselect_0x00639db0_does_not_count_an_id_with_no_creature() {
+        let (mut w, _, a, b) = hero_a_b();
         /// Fixture: an id no object has.
         const GONE: u32 = 0x7FFF_0000;
         w.party_state.selection = vec![a, GONE];
         deselect(&mut w, a);
-        assert_eq!(w.party_state.selection, [GONE]);
-        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert_eq!(selection(&w), [b]);
+        assert_eq!(controlled(&w), b);
+    }
+
+    /// The death's sub-action (0x007AAC10, CALL at 0x007AB4C2) deselects a creature of the party: [`on_death`] for the hero,
+    /// the only one selected, hands control to the next character; a creature outside the party is left selected.
+    #[test]
+    fn deselect_0x00639db0_a_party_death_hands_control_on() {
+        let (mut w, hero, a, _) = hero_a_b();
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        let area = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
+        assert!(crate::party::selection::set_selection_list(
+            &mut w,
+            &[a, stranger],
+            true
+        ));
+        on_death(&mut w, stranger);
+        assert_eq!(selection(&w), [a, stranger]);
     }
 
     #[test]
