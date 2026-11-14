@@ -3869,6 +3869,31 @@ mod tests {
     }
 
     #[test]
+    fn controlled_creature_id_0x00606f10_is_the_controlled_creature_not_the_hero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        set_selection(&mut w, a, false);
+        assert_eq!(controlled(&w), a);
+        // GetMainControlled reads the same field the callers of 0x00606F10 do.
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(a)]);
+        // Several selected: the first is the controlled one.
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(controlled(&w), a);
+    }
+
+    #[test]
+    fn controlled_creature_id_0x00606f10_is_minus_one_with_nobody_controlled() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert_eq!(controlled(&w), u32::MAX); // the engine's -1
+        assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
+    }
+
+    #[test]
     fn an_empty_selection_means_nobody_is_controlled() {
         let mut w = World::default();
         let hero = w.hero();
