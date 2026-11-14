@@ -458,6 +458,66 @@ mod tests {
         assert!(instance_of(&world, idle, POULTICE, "pot").is_some());
     }
 
+    /// Fixture: the creature holding the instances.
+    const WHO: u32 = 7;
+    /// Fixture: another ability.
+    const OTHER: i32 = 200_012;
+
+    /// A world where `WHO` holds `list`, in that order.
+    fn holding(list: &[(i32, &str, u32)]) -> World {
+        let mut world = World::default();
+        world.party_state.item_abilities.insert(
+            WHO,
+            list.iter()
+                .map(|&(ability, tag, item)| ItemInstance {
+                    ability,
+                    tag: tag.into(),
+                    item,
+                })
+                .collect(),
+        );
+        world
+    }
+
+    fn found(world: &World, ability: i32, tag: &str) -> Option<u32> {
+        instance_of(world, WHO, ability, tag).map(|i| i.item)
+    }
+
+    /// `AbilityInstance::FindInList` (0x0062A300): with an empty tag (its length tested at 0x0062A367) the first instance of
+    /// the ability in list order is returned (0x0062A39B), whatever its tag.
+    #[test]
+    fn find_in_list_0x0062a300_takes_the_first_instance_of_the_ability_for_no_tag() {
+        let world = holding(&[(OTHER, "pot", 1), (POULTICE, "tag_a", ITEM_A), (POULTICE, "", ITEM_B)]);
+        assert_eq!(found(&world, POULTICE, ""), Some(ITEM_A));
+    }
+
+    /// `AbilityInstance::FindInList` (0x0062A300): with a tag, an instance of the ability is returned only where its tag
+    /// (+0xC8) equals the asked one without case (`EqualsNoCase`, 0x0062A37B); one of another tag is passed over.
+    #[test]
+    fn find_in_list_0x0062a300_matches_the_tag_without_case() {
+        let world = holding(&[(POULTICE, "tag_a", ITEM_A), (POULTICE, "Tag_B", ITEM_B)]);
+        assert_eq!(found(&world, POULTICE, "TAG_B"), Some(ITEM_B));
+        assert_eq!(found(&world, POULTICE, "tag_A"), Some(ITEM_A));
+        assert_eq!(found(&world, POULTICE, "tag_c"), None);
+    }
+
+    /// `AbilityInstance::FindInList` (0x0062A300): an instance of another ability is never returned (0x0062A35D), even with
+    /// the tag asked; with no match the answer is null (0x0062A395).
+    #[test]
+    fn find_in_list_0x0062a300_passes_over_other_abilities() {
+        let world = holding(&[(OTHER, "pot", ITEM_A)]);
+        assert_eq!(found(&world, POULTICE, "pot"), None);
+        assert_eq!(found(&world, POULTICE, ""), None);
+        assert_eq!(found(&world, OTHER, "pot"), Some(ITEM_A));
+    }
+
+    /// `AbilityInstance::FindInList` (0x0062A300): an empty list is not walked (`size` 0, 0x0062A313) and finds none.
+    #[test]
+    fn find_in_list_0x0062a300_finds_none_in_an_empty_list() {
+        assert_eq!(found(&holding(&[]), POULTICE, ""), None);
+        assert_eq!(found(&World::default(), POULTICE, ""), None);
+    }
+
     #[test]
     fn joining_the_pool_copies_the_heros() {
         let (mut world, ..) = party();
