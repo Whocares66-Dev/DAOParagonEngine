@@ -1704,6 +1704,43 @@ mod tests {
     }
 
     #[test]
+    fn the_sides_flip_once_the_flip_timer_passes_its_minimum() {
+        // 0x0062EB50: the timer +0x228 above 0x00C1CED0 turns the byte +0x450 over, either way.
+        let mut w = World::default();
+        w.party_state.follow.since_flip = FLIP_EVERY + 0.01;
+        flip_sides(&mut w);
+        assert!(w.party_state.follow.swapped);
+        w.party_state.follow.since_flip = FLIP_EVERY + 0.01;
+        flip_sides(&mut w);
+        assert!(!w.party_state.follow.swapped);
+    }
+
+    #[test]
+    fn a_flip_puts_the_next_plan_off_and_restarts_the_flip_timer() {
+        // 0x0062EB72: +0x224 takes -0.5 (0x00AE7100); 0x0062EB7D: +0x228 takes 0.
+        let mut w = World::default();
+        w.party_state.follow.timer = 0.3;
+        w.party_state.follow.since_flip = 1.0;
+        flip_sides(&mut w);
+        assert_eq!(w.party_state.follow.timer, -PERIOD);
+        assert_eq!(w.party_state.follow.since_flip, 0.0);
+    }
+
+    #[test]
+    fn no_flip_at_or_under_the_minimum() {
+        // 0x0062EB63: the JP skips everything when the timer is not above the minimum, equal included.
+        for since in [FLIP_EVERY, 0.1] {
+            let mut w = World::default();
+            w.party_state.follow.timer = 0.3;
+            w.party_state.follow.since_flip = since;
+            flip_sides(&mut w);
+            assert!(!w.party_state.follow.swapped);
+            assert_eq!(w.party_state.follow.timer, 0.3);
+            assert_eq!(w.party_state.follow.since_flip, since);
+        }
+    }
+
+    #[test]
     fn a_slots_offset_takes_the_sides_the_party_has() {
         // PlaceParty's arrival (0x006C73C0 -> SlotLocation 0x007605B0): slot 0 on the left, slot 1 on the right; swapped
         // (the byte +0x450 being 0) they trade, as do 3 and 4; the middle slot stays; past the table the last slot.
