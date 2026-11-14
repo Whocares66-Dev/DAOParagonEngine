@@ -49,10 +49,15 @@ pub fn weight(distance: f32) -> f32 {
     180.0 * (1.0 - t) + 720.0 * t
 }
 
-/// An axis's step toward its target, degrees.
+/// The distance, degrees, under which an axis is put on its target rather than slewed (the float at 0x00B0F2A4 that
+/// `UpdateBodyTilt` 0x006A7AE0 compares each axis's distance with, 0x006A7BAC and 0x006A7C4C).
+pub const ON_TARGET: f32 = 1e-6;
+
+/// An axis's step toward its target, degrees (`UpdateBodyTilt` 0x006A7AE0, 0x006A7B86 to 0x006A7CBA): within [`ON_TARGET`]
+/// it is put on the target, else it moves toward it by `w * rate * dt`, not past it.
 pub fn step(current: f32, target: f32, w: f32, rate: f32, dt: f32) -> f32 {
     let d = target - current;
-    if d.abs() < 1e-6 {
+    if d.abs() < ON_TARGET {
         return target;
     }
     current + d.signum() * (w * rate * dt).min(d.abs())
@@ -591,6 +596,82 @@ mod tests {
         assert_eq!(rate(true, false, true), RATE_WALKING);
         assert_eq!(rate(false, false, true), RATE_ROOT_MOTION);
         assert_eq!(rate(false, false, false), 1.0);
+    }
+
+    /// UpdateBodyTilt 0x006A7AE0 calls UpdateTerrainTilt 0x006A7520 first (0x006A7AE6): a mark set before the update is slewed
+    /// toward on that very update.
+    #[test]
+    fn cccreature_update_body_tilt_takes_the_target_before_it_slews() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(false);
+        let (pitch, roll) = tilt
+            .update(GameMode::Explore, true, 1.0, 0.01, || (-10.0, 10.0))
+            .unwrap();
+        assert!(pitch < 0.0 && pitch > -10.0, "{pitch}");
+        assert!(roll > 0.0 && roll < 10.0, "{roll}");
+    }
+
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BCD, 0x006A7C57): with the snap flag set both axes go on the target whatever the
+    /// distance, rate and time, no time at all too.
+    #[test]
+    fn cccreature_update_body_tilt_snaps_both_axes_whatever_the_rate_and_time() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(true);
+        assert_eq!(
+            tilt.update(GameMode::Explore, true, 0.0, 0.0, || (80.0, -170.0)),
+            Some((80.0, -170.0))
+        );
+    }
+
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BAC, 0x006A7C4C): an axis nearer its target than ON_TARGET (0x00B0F2A4) is put on it
+    /// exactly, whatever the weight; one farther moves by the weight.
+    #[test]
+    fn cccreature_update_body_tilt_puts_an_axis_within_on_target_on_it() {
+        let target = 5.0 + ON_TARGET / 2.0;
+        assert_eq!(step(5.0, target, 0.0, 1.0, 0.01), target);
+        assert_eq!(step(5.0, 5.0, 0.0, 1.0, 0.01), 5.0);
+        assert_eq!(step(0.0, 4.0 * ON_TARGET, 0.0, 1.0, 0.01), 0.0, "no weight, no move");
+    }
+
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7BD6 to 0x006A7CA8): min(weight * rate * dt, distance) toward the target, down when it is
+    /// below, never past it.
+    #[test]
+    fn cccreature_update_body_tilt_slews_down_and_up_without_passing() {
+        assert!((step(10.0, 0.0, 180.0, 1.0, 0.01) - 8.2).abs() < 1e-4);
+        assert!((step(-10.0, 0.0, 180.0, 1.0, 0.01) + 8.2).abs() < 1e-4);
+        assert_eq!(step(10.0, 9.0, 720.0, 1.0, 1.0), 9.0);
+        assert_eq!(step(-10.0, -9.0, 720.0, 1.0, 1.0), -9.0);
+    }
+
+    /// UpdateBodyTilt 0x006A7AE0: the pitch slews by its weight (+0xB38), the roll by its own (+0xB3C): a near pitch arrives
+    /// while a far roll, with the heavier weight, is still moving.
+    #[test]
+    fn cccreature_update_body_tilt_slews_each_axis_by_its_own_weight() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(false);
+        let (pitch, roll) = tilt
+            .update(GameMode::Explore, true, 1.0, 0.01, || (1.0, 100.0))
+            .unwrap();
+        assert_eq!(pitch, 1.0);
+        // weight(100) = 180 * 80 / 180 + 720 * 100 / 180 = 480 degrees a second.
+        assert!((roll - weight(100.0) * 0.01).abs() < 1e-4, "{roll}");
+        assert!((weight(100.0) - 480.0).abs() < 1e-3);
+    }
+
+    /// UpdateBodyTilt 0x006A7AE0 (0x006A7CC4 to 0x006A7CE8): with neither axis changed the model is not set; it is set when
+    /// either moves.
+    #[test]
+    fn cccreature_update_body_tilt_leaves_the_model_when_nothing_moves() {
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(true);
+        assert_eq!(
+            tilt.update(GameMode::Explore, true, 1.0, 0.01, || (0.0, 3.0)),
+            Some((0.0, 3.0))
+        );
+        assert_eq!(tilt.update(GameMode::Explore, true, 1.0, 0.01, || unreachable!()), None);
+        let mut level = Tilt::default();
+        level.mark_placement_dirty(false);
+        assert_eq!(level.update(GameMode::Explore, true, 1.0, 0.01, || (0.0, 0.0)), None);
     }
 
     /// CCCreature::OnOrientationChanged 0x006A0190 (MarkPlacementDirty(0) at 0x006A019C): a new facing marks the tilt with no
