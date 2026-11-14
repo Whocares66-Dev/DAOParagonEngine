@@ -6710,6 +6710,104 @@ pub(crate) mod tests {
         assert_eq!(g.find_child_entrance((1, 0), 0), None);
     }
 
+    /// The block `BlockOfCell` (0x00A49C70) puts a cell in on an open grid of `rows` by `columns` whose first level has
+    /// blocks of `block_cells` a side, `level_columns` by `level_rows` of them; none off the grid. Read through
+    /// `RegionOfCell` (0x00A4BA20), which answers region 0 for any cell of a block of exactly one entrance: each block in
+    /// turn is given the one entrance, the others none.
+    fn block_at(
+        (rows, columns): (i32, i32),
+        (block_cells, level_columns, level_rows): (i32, i32, i32),
+        (row, column): (i32, i32),
+    ) -> Option<u32> {
+        let count = (level_columns * level_rows) as u32;
+        let found: Vec<u32> = (0..count)
+            .filter(|&marked| {
+                let mut g = make(vec![0u8; (rows * columns) as usize], rows);
+                (g.rows, g.columns) = (rows, columns);
+                g.levels = Arc::new(vec![GridLevel {
+                    block_cells,
+                    columns: level_columns,
+                    rows: level_rows,
+                    blocks: (0..count)
+                        .map(|b| {
+                            if b == marked {
+                                vec![Entrance {
+                                    column: 0,
+                                    row: 0,
+                                    edges: Vec::new(),
+                                    parent: -1,
+                                }]
+                            } else {
+                                Vec::new()
+                            }
+                        })
+                        .collect(),
+                }]);
+                g.region_of(row, column) == Some(0)
+            })
+            .collect();
+        assert!(found.len() <= 1, "a cell is in one block at most: {found:?}");
+        found.first().copied()
+    }
+
+    /// An 8-row by 12-column grid of 4-cell blocks, 3 by 2 of them.
+    const BLOCK_GRID: (i32, i32) = (8, 12);
+    const BLOCK_LEVEL: (i32, i32, i32) = (4, 3, 2);
+
+    /// 0x00A49C75-0x00A49C77: a column below zero is no block.
+    #[test]
+    fn block_of_cell_0x00a49c70_negative_column_has_no_block() {
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (0, -1)), None);
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (5, -1)), None);
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (5, 0)), Some(3));
+    }
+
+    /// 0x00A49C7D-0x00A49C7F: a row below zero is no block.
+    #[test]
+    fn block_of_cell_0x00a49c70_negative_row_has_no_block() {
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (-1, 0)), None);
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (-1, 5)), None);
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (0, 5)), Some(1));
+    }
+
+    /// 0x00A49C84-0x00A49C87 (JGE against the grid's columns, +0x20): the last column has a block, the count has none.
+    #[test]
+    fn block_of_cell_0x00a49c70_column_at_the_count_has_no_block() {
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (5, 11)), Some(5));
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (5, 12)), None);
+    }
+
+    /// 0x00A49C89-0x00A49C8C (JGE against the grid's rows, +0x24): the last row has a block, the count has none.
+    #[test]
+    fn block_of_cell_0x00a49c70_row_at_the_count_has_no_block() {
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (7, 5)), Some(4));
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (8, 5)), None);
+    }
+
+    /// 0x00A49C8F-0x00A49CA1: column / block cells + (row / block cells) * the level's columns (this+4), each division
+    /// truncated; the multiplier is the level's own count, whatever the grid's width.
+    #[test]
+    fn block_of_cell_0x00a49c70_is_column_over_side_plus_row_over_side_times_level_columns() {
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (0, 0)), Some(0));
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (3, 3)), Some(0));
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (3, 4)), Some(1));
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (4, 3)), Some(3));
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (6, 9)), Some(5));
+        // A level of 7 columns over the same grid: row 5 is block row 1, so 1 * 7 + 1 / 4.
+        assert_eq!(block_at(BLOCK_GRID, (4, 7, 2), (5, 1)), Some(7));
+        assert_eq!(block_at(BLOCK_GRID, (4, 7, 2), (5, 9)), Some(9));
+    }
+
+    /// 0x00A49C84 / 0x00A49C89: the column is held to the columns and the row to the rows, on a grid that is not square.
+    #[test]
+    fn block_of_cell_0x00a49c70_row_and_column_each_meet_their_own_count() {
+        // 8 rows by 12 columns: column 9 is past the rows but on the grid.
+        assert_eq!(block_at(BLOCK_GRID, BLOCK_LEVEL, (1, 9)), Some(2));
+        // 12 rows by 8 columns: row 9 is past the columns but on the grid, column 8 is off it.
+        assert_eq!(block_at((12, 8), (4, 2, 3), (9, 1)), Some(4));
+        assert_eq!(block_at((12, 8), (4, 2, 3), (1, 8)), None);
+    }
+
     /// Fixture: the first level's block side in cells for the super cost's tests.
     const SUPER_TEST_BLOCK_CELLS: i32 = 4;
 
