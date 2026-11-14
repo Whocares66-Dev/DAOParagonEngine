@@ -644,6 +644,10 @@ pub enum Hud {
     Down,
 }
 
+/// The load kind whose loading mode keeps the HUD over it: the loading object's slot 0x34 compared with 3 (`CMP AX, 0x3` at
+/// 0x0060BCDA in `OnGameModeChanged` 0x0060BC60).
+pub const LOADING_KIND_HUD_KEPT: i32 = 3;
+
 /// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) does with the HUD. Explore and combat show it; the GUI mode and
 /// creation keep it over one of the twelve panels (`IsFullScreenPanelShown` 0x00606DB0), as does the GUI mode with a box up
 /// (+0x1FA) and a save's load (the loading mode's state 3), with the floaty layer and the alerts hidden; the GUI mode with
@@ -654,7 +658,7 @@ pub fn hud_on_mode(mode: super::GameMode, panel: bool, popup: bool, loading_kind
         GameMode::Explore | GameMode::Combat => Hud::Up,
         GameMode::Gui | GameMode::CharGen if panel => Hud::Panel,
         GameMode::Gui if popup => Hud::Panel,
-        GameMode::Loading if loading_kind == 3 => Hud::Panel,
+        GameMode::Loading if loading_kind == LOADING_KIND_HUD_KEPT => Hud::Panel,
         _ => Hud::Down,
     }
 }

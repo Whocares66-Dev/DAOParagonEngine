@@ -504,6 +504,9 @@ fn main() -> AppExit {
                     "inventory",
                     "characterrecord",
                     "levelup",
+                    // The book the full-screen screens are read in: its backing (scene 0x3B, layer 2, under the pages) and
+                    // its front (0x3C, layer 4).
+                    "bookback",
                     "bookfront",
                     "tooltips",
                     "load_town",

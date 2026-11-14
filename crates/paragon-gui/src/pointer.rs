@@ -107,6 +107,71 @@ pub fn scene_b(movie: &str) -> u8 {
 /// The bit of `b` that plays the outro on hide (`GUIScene::Close`/`Hide`, 0x00A55910; the Saving and Loading scenes).
 pub const SCENE_B_OUTRO: u8 = 4;
 
+/// The HUD's layer: `GUIArmyControl::GUIArmyControl` 0x0072B1C0 builds its scene with layer 1 (the minimap's and the portraits'
+/// too, DAOLib dev/GUI.md's scene table).
+pub const LAYER_HUD: u8 = 1;
+/// The book's backing: `GUIBookback::GUIBookback` 0x007178B0 builds scene 0x3B with layer 2.
+pub const LAYER_BOOK_BACK: u8 = 2;
+/// The full-screen screens: `GUIInventory::GUIInventory` 0x007329E0 builds its scene with layer 3 (the record's, the journal's,
+/// the map's and the rest of the book's screens too).
+pub const LAYER_SCREEN: u8 = 3;
+/// Over the screens: `GUIItemExamine::GUIItemExamine` 0x00720460 builds its scene with layer 4 (the navbar's, the quickbar's and
+/// the book's front too).
+pub const LAYER_OVER_SCREEN: u8 = 4;
+/// `GUIConversation::GUIConversation` 0x007336E0 builds its scene with layer 5 (the death screen's, the Escape menu's and the
+/// save and load screen's too).
+pub const LAYER_CONVERSATION: u8 = 5;
+/// `GUIOptions::GUIOptions` 0x0072EA80 builds its scene with layer 6 (the credits' and the login's too).
+pub const LAYER_OPTIONS: u8 = 6;
+/// `GUIPopupLayer::GUIPopupLayer` 0x00709C30 builds its scene with layer 7 (the alerts' too).
+pub const LAYER_POPUP: u8 = 7;
+/// `GUITooltips::GUITooltips` 0x00725410 builds its scene with layer 8 (the loading screens' and the saving screen's too).
+pub const LAYER_TOP: u8 = 8;
+
+/// A scene's layer (`GUIScene(name, filename, layer, b, flags)`'s third argument, the movie record's +0x2C; DAOLib dev/GUI.md
+/// "Table of the 61 scenes", checked from the constructors), by the scene's movie. `abilities` is the skills' and the spells'
+/// movie (scenes 0x0D and 0x0A, both the screens' layer). The floaty layer is 0 (`GUIFloatyLayer` 0x00724FE0), as are movies
+/// that are not a scene's.
+pub fn scene_layer(movie: &str) -> u8 {
+    match movie {
+        "minimap" | "portraits" | "armycontrol" | "mainui" => LAYER_HUD,
+        "bookback" => LAYER_BOOK_BACK,
+        "characterrecord" | "chargen" | "inventory" | "journal" | "abilities" | "spellstalents" | "skills" | "map"
+        | "worldmap" | "startmenu2" | "chanters" | "tactics" | "partypicker" | "fademap" | "store" | "itemupgrade"
+        | "crafting" | "levelup" => LAYER_SCREEN,
+        "navbar" | "quickbar" | "itemexamine" | "bookfront" => LAYER_OVER_SCREEN,
+        "conversation" | "cutscene" | "deathscreen" | "mainmenu" | "saveload" | "slideshow" | "prccontentmanager"
+        | "guiscreenshots" => LAYER_CONVERSATION,
+        "optionsmenu"
+        | "login"
+        | "purchaseconfirm"
+        | "loginnewaccount"
+        | "guicommunityfeatures"
+        | "credits"
+        | "newgame" => LAYER_OPTIONS,
+        "contextmenu"
+        | "popuplayer"
+        | "notifications"
+        | "loginconnecting"
+        | "loginviewtos"
+        | "guiachievementunlocked"
+        | "contentinstalling"
+        | "purchasingcontent" => LAYER_POPUP,
+        "debug" | "debugoptions" | "load_town" | "load_light" | "load_fade" | "load_custom" | "savescreen"
+        | "tooltips" => LAYER_TOP,
+        _ => 0,
+    }
+}
+
+/// The movies in the manager's set's order (`GuiMovieSet`, sorted by `LayerLess` 0x00510900: the layer compared with `<`), which
+/// is the order they are drawn in and the hit list's (front last). `GuiMovieSet::Insert` (0x005145C0) puts a movie after those
+/// of its layer already in the set, so within a layer the one opened last is in front: the sort is stable, and the host's
+/// list gives each layer's movies in the order they open (the HUD's at the game's start, a screen's when it is shown, and of
+/// two screens of a layer the one pushed over the other later: the load screen after the Escape menu).
+pub fn in_layer_order(movies: &mut [String]) {
+    movies.sort_by_key(|m| scene_layer(m));
+}
+
 /// `GuiMovie::SendMouseMove` 0x00518860: where the move goes (the off-screen point is sent at 0x005188FD).
 /// The pointer's own point when `inside` is set, the movie's state is
 /// not 1 (finished) and neither coordinate is -1 (0x00518890, 0x00518895, 0x005188A0, 0x005188A8); otherwise `OFF_SCREEN`.
@@ -503,6 +568,34 @@ mod tests {
         };
         over_world.forget(2);
         assert!(!over_world.over_interface(true));
+    }
+
+    /// `GuiMovieSet::LayerLess` (0x00510900) orders the set by layer: the book's backing (2) under the inventory's pages (3),
+    /// which multiply with it, and the navbar (4) over them, so a click on it is the navbar's; the tooltips (8) over all.
+    #[test]
+    fn layer_less_0x00510900_puts_the_book_under_the_pages_and_the_navbar_over_them() {
+        let mut movies: Vec<String> = ["tooltips", "navbar", "inventory", "bookback", "floatylayer", "minimap"]
+            .map(str::to_owned)
+            .to_vec();
+        in_layer_order(&mut movies);
+        assert_eq!(
+            movies,
+            ["floatylayer", "minimap", "bookback", "inventory", "navbar", "tooltips"]
+        );
+    }
+
+    /// `GuiMovieSet::Insert` (0x005145C0) puts a movie after those of its layer already there: the sort keeps the list's order
+    /// within a layer (the quickbar and navbar, opened with the HUD, under the book's front and the item examine, opened later).
+    #[test]
+    fn insert_0x005145c0_keeps_the_open_order_within_a_layer() {
+        let mut movies: Vec<String> = ["quickbar", "conversation", "navbar", "bookfront", "itemexamine"]
+            .map(str::to_owned)
+            .to_vec();
+        in_layer_order(&mut movies);
+        assert_eq!(
+            movies,
+            ["quickbar", "navbar", "bookfront", "itemexamine", "conversation"]
+        );
     }
     use std::cell::RefCell;
 

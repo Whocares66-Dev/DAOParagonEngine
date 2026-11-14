@@ -341,16 +341,19 @@ fn convert_ahead(index: Arc<daolib_sys::Index>, movies: Vec<String>) {
 
 impl Plugin for GuiPlugin {
     fn build(&self, app: &mut App) {
+        // The movies in the manager's set's order, by their scenes' layers: drawn and hit in that order.
+        let mut names = self.0.clone();
+        pointer::in_layer_order(&mut names);
         let shared = Shared::default();
-        shared.0.frames.lock().unwrap().resize(self.0.len(), None);
+        shared.0.frames.lock().unwrap().resize(names.len(), None);
         if let Some(install) = app.world().get_resource::<crate::world::level::Install>() {
-            convert_ahead(install.0.clone(), self.0.clone());
+            convert_ahead(install.0.clone(), names.clone());
         }
         app.init_non_send::<Movies>()
             .init_non_send::<Lend>()
             .insert_resource(shared.clone())
             .add_plugins(crate::ui::picture::PicturePlugin)
-            .insert_resource(MovieNames(self.0.clone()))
+            .insert_resource(MovieNames(names.clone()))
             .init_resource::<GuiCalls>()
             .add_message::<SelectionChanged>()
             .init_resource::<Messages>()
@@ -745,7 +748,9 @@ pub(crate) fn screen_open(name: &str, tree: &Tree) -> bool {
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
         "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
         "mainmenu" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
+        // Scenes 0x3C and 0x3B, each its own movie (BookBack under the book's pages by its layer, BookFront over them).
         "bookfront" => tree.bookback.front_up,
+        "bookback" => tree.bookback.back_up,
         // After the start-up movies (video.rs).
         "startmenu2" => tree.front_end == 0 && !tree.movie_playing,
         "chargen" => tree.front_end == 1,
@@ -971,12 +976,6 @@ struct Movie {
     /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's whatever
     /// the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
     held: [bool; 3],
-    /// The book under the inventory's pages: when it was asked for, and whether it has begun.
-    book: Option<f32>,
-    book_begun: bool,
-    /// What the book's black backing was last set to (`GUIBookback.ShowBlack`).
-    book_black: Option<bool>,
-    book_back: Option<bool>,
     /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
     art_hidden: bool,
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui_paperdoll.rs).
@@ -1070,10 +1069,6 @@ fn spawn_nodes(
             last_press: [None; 3],
             double: [false; 3],
             held: [false; 3],
-            book: None,
-            book_begun: false,
-            book_black: None,
-            book_back: None,
             art_hidden: false,
             picture_bound: false,
             drawn: false,
@@ -3232,11 +3227,6 @@ fn drive(
                 movie.last_press = [None; 3];
                 movie.double = [false; 3];
                 movie.held = [false; 3];
-                // Made again with the screen: the book under it too.
-                movie.book = None;
-                movie.book_begun = false;
-                movie.book_black = None;
-                movie.book_back = None;
                 movie.art_hidden = false;
                 movie.picture_bound = false;
                 movie.drawn = false;
@@ -3285,7 +3275,7 @@ fn drive(
                             .map(|p| p.png());
                     }
                     let file = url.rsplit('/').next().unwrap_or("");
-                    // A movie loaded into a movie (the fonts', the book under the inventory's pages): its pictures resolved too.
+                    // A movie loaded into a movie (the fonts'): its pictures resolved too.
                     converted(&install, &file.replace(".swf", ".gfx"))
                         .ok()
                         .map(|s| s.as_ref().clone())
@@ -3465,52 +3455,6 @@ fn drive(
             let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
             let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
             tree.0.lock().unwrap().map_motion = Some((travelling, animating));
-        }
-        // The inventory's pages blend (multiply) with the book they are read in, which the game draws under them as another
-        // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
-        if screen_of(&movie.name).book() {
-            if movie.book.is_none() {
-                movie.book = Some(movie.elapsed);
-                gui.invoke(
-                    "_root",
-                    "createEmptyMovieClip",
-                    &[ExternalValue::String("daoBook".into()), ExternalValue::Number(-16384.0)],
-                );
-                gui.invoke(
-                    "_root.daoBook",
-                    "loadMovie",
-                    &[ExternalValue::String("bookback.swf".into())],
-                );
-            } else if !movie.book_begun && gui.resolves("_root.daoBook.Background_mc") {
-                // The book is begun once the movie loaded into its clip is there (the load is the player's, a frame or
-                // more after `loadMovie`, longer for a movie converted as it opens); until then a set on it is lost.
-                movie.book_begun = true;
-                // Its own root, so what it does to `_root` (a jump to its intro) is to itself.
-                gui.set_variable("_root.daoBook._lockroot", ExternalValue::Bool(true));
-                gui.invoke("_root.daoBook", "StartSceneFromGame", &[]);
-                // The book movie's own `GUISystem.InitMovie` made its class the scene class of the classes the two movies
-                // share: this movie's is put back, as its page turns (`SceneManager.PlayScene`) need it.
-                let class = screen_of(&movie.name).class();
-                gui.invoke("_global", "daoSceneClass", &[ExternalValue::String(class.into())]);
-            }
-            // `GUIBookback.ShowBlack` shows or hides the black backing (BookBack.as's observer, made by an init function that
-            // runs as the clip is made, which a movie loaded in has been before it is started, so it is answered here).
-            if movie.book_begun {
-                // Scene 0x3B shown or hidden (HideBookBack, 0x00717120).
-                let back = tree.0.lock().unwrap().bookback.back_up;
-                // Kept as done only when the set took.
-                if movie.book_back != Some(back)
-                    && gui.set_variable_took("_root.daoBook._visible", ExternalValue::Bool(back))
-                {
-                    movie.book_back = Some(back);
-                }
-                let black = tree.0.lock().unwrap().bookback.show_black;
-                if movie.book_black != Some(black)
-                    && gui.set_variable_took("_root.daoBook.Background_mc._visible", ExternalValue::Bool(black))
-                {
-                    movie.book_black = Some(black);
-                }
-            }
         }
         // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
         // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.

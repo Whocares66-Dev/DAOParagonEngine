@@ -407,7 +407,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005FBD50,ModuleResourceManager::SwitchTextureQuality,cannot,False,False,b3-1113-120723-18144,1.17,1.9
 0x005FCE80,ModuleResourceManager::LoadModuleResources,cannot,False,False,b3-1112-225827-10424,2.61,1.8
 0x006031C0,ECResMan::ReloadChangedResources,cannot,False,False,b3-1112-232147-10424,1.33,2.0
+0x00606720,GUI::DragonAgeGUISystem::HandleMessage_ToggleMainInterfaceMessage,same,False,,fork-guisystem,,
 0x00606840,GUI::DragonAgeGUISystem::HandleMessage_UpdateFloatyLayerStageSizeMessage,changed,True,True,b5-1113-112805-18144,0.92,5.3
+0x00606860,GUI::DragonAgeGUISystem::HandleMessage_GoToQuestMessage,same,False,,fork-guisystem,,
+0x00606910,GUI::DragonAgeGUISystem::HandleMessage_GoToCodexMessage,same,False,,fork-guisystem,,
+0x006069C0,GUI::DragonAgeGUISystem::HandleMessage_GoToJournalPRCTabMessage,same,False,,fork-guisystem,,
+0x00606A70,GUI::DragonAgeGUISystem::HandleMessage_GoToItemMessage,same,False,,fork-guisystem,,
+0x00606C60,GUI::DragonAgeGUISystem::SetFollowerForGui,same,False,,fork-guisystem,,
+0x00606CA0,GUI::DragonAgeGUISystem::ShowHud,same,False,,fork-guisystem,,
+0x00606D50,GUI::DragonAgeGUISystem::HideHud,same,False,,fork-guisystem,,
+0x00606DB0,GUI::DragonAgeGUISystem::IsFullScreenPanelShown,changed,False,,fork-guisystem,,
 0x00607EA0,GUI::StartDraggingMessage::CreateDefault,changed,False,True,b5-1112-161730-46344,0.79,2.7
 0x00607F10,GUI::StopDraggingMessage::CreateDefault,changed,False,True,b5-1112-161730-46344,0.71,2.8
 0x0060A0A0,GUI::StartDraggingMessage::GetType,changed,False,True,b6-1112-161730-46344,0.88,4.2
@@ -418,11 +427,15 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060A200,GUI::StopDraggingMessage::Clone,changed,False,True,b3-1112-163235-48472,0.58,2.5
 0x0060A270,GUI::StopDraggingMessage::InitType,changed,False,True,b3-1112-163235-48472,0.54,2.7
 0x0060A290,GUI::StopDraggingMessage::GetName,changed,False,True,b3-1112-163235-48472,0.53,2.3
+0x0060B430,GUI::DragonAgeGUISystem::HandleMessage_GoToGuiWithFollowerMessage,changed,True,,fork-guisystem,,
 0x0060B960,GUI::DragonAgeGUISystem::HandleMessage_ShowItemSplitDialogMessage,changed,True,True,b2-1113-130003-18144,1.23,10.1
 0x0060B9C0,GUI::DragonAgeGUISystem::HandleMessage_SetSoundSetMessage,changed,True,False,b3-1113-003510-46964,1.63,6.1
+0x0060BA20,GUI::DragonAgeGUISystem::HandleMessage_TestSoundSetMessage,changed,True,,fork-guisystem,,
 0x0060BA80,GUI::DragonAgeGUISystem::ShowPendingDialogBox,changed,True,False,b4-1112-213158-10424,5.66,10.4
+0x0060BB60,GUI::DragonAgeGUISystem::HandleMessage_ShowDialogBoxMessage,same,False,,fork-guisystem,,
 0x0060BDE0,GUI::DragonAgeGUISystem::ClampToMapRadius,changed,True,False,b2-1112-205952-10424,2.18,8.0
 0x0060C670,GUI::DragonAgeGUISystem::HandleMessage_ShowContainerGUIMessage,changed,True,False,b5-1112-204331-10424,2.18,4.8
+0x0060C700,GUI::DragonAgeGUISystem::HandleMessage_GoToLevelUpMessage,same,False,,fork-guisystem,,
 0x0060CA10,GUI::WorldToMapPosition,changed,True,True,b2-1112-205952-10424,1.0,3.9
 0x0060DD80,GUI::DragData::DragData,changed,False,True,b6-1112-213836-10424,1.61,2.7
 0x0060E690,GUI::DragData::`scalar deleting destructor'`adjustor{28}',changed,False,True,b3-1112-163235-48472,0.51,2.8
@@ -430,11 +443,18 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060E6B0,GUI::DragData::`scalar deleting destructor'`adjustor{8}',changed,False,True,b1-1112-163341-48472,0.61,4.5
 0x0060E6C0,GUI::DragData::~DragData,changed,False,True,b1-1112-163341-48472,0.56,2.4
 0x0060E820,GUI::DragData::`scalar deleting destructor',same,False,True,b1-1112-163341-48472,0.37,1.6
+0x0060ED40,GUI::DragonAgeGUISystem::HandleMessage_InvokeCallbackMessage,changed,True,,fork-guisystem,,
+0x0060F240,GUI::DragonAgeGUISystem::PopAllFullScreens,same,False,,fork-guisystem,,
+0x0060F270,GUI::DragonAgeGUISystem::HandleMessage_PopGUIScreenMessage,same,False,,fork-guisystem,,
+0x0060F2A0,GUI::DragonAgeGUISystem::HandleMessage_ToggleFullScreenGUIMessage,same,False,,fork-guisystem,,
+0x0060F3C0,GUI::DragonAgeGUISystem::HandleMessage_SelectPreviousCharacterMessage,same,False,,fork-guisystem,,
 0x0060F5E0,GUI::DragonAgeGUISystem::HandleMessage_StopDraggingMessage,changed,True,True,b2-1112-213226-10424,1.75,7.8
 0x0060F9A0,GUI::DragonAgeGUISystem::RegisterHandler_StartDraggingMessage,changed,True,True,b1-1112-163341-48472,1.18,37.0
 0x0060FA30,GUI::DragonAgeGUISystem::RegisterHandler_StopDraggingMessage,changed,False,True,b1-1112-163341-48472,0.78,3.4
 0x0060FAF0,GUI::DragonAgeGUISystem::HandleMessage_HideGUIScreenMessage,changed,True,True,b2-1112-214109-10424,2.53,8.0
 0x00610B50,GUI::DragonAgeGUISystem::GetShowBookBack,changed,False,True,b6-1112-213836-10424,1.15,4.3
+0x00610D20,GUI::DragonAgeGUISystem::HandleMessage_PushGUIScreenMessage,changed,True,,fork-guisystem,,
+0x00611780,GUI::DragonAgeGUISystem::HandleMessage_DisplayLastFullScreenGUIMessage,changed,False,,fork-guisystem,,
 0x006117B0,GUI::DragonAgeGUISystem::HandleMessage_CycleFullScreenGUILeftMessage,changed,True,True,b1-1113-132805-18144,1.43,5.9
 0x00611890,GUI::DragonAgeGUISystem::HandleMessage_CycleFullScreenGUIRightMessage,changed,False,True,b1-1113-132805-18144,0.72,2.9
 0x00611960,Messages::RegisterText<GUI::InvokeCallbackMessage>,changed,False,True,b1-1113-120321-18144,1.03,5.6
@@ -559,6 +579,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00715F70,GuiFSCommand::FirstPrereqOf,changed,True,True,b2-1112-182430-48028,1.84,5.5
 0x00716A00,GUI::GUIBookback::SetShowBlack,changed,False,True,b6-1112-215604-10424,1.3,4.1
 0x00716A20,GUI::GUIBookback::SetShowContents,changed,False,True,b6-1112-215604-10424,0.75,2.4
+0x00716A40,GUI::GUIBookback::HandleMessage_ShowBookContentsMessage,same,False,,verified-by-hand,,
 0x007170C0,GUI::GUIBookback::HandleMessage_ShowBookFrontMessage,changed,False,True,b6-1112-215604-10424,1.0,2.6
 0x00717120,GUI::GUIBookback::HandleMessage_HideBookBackMessage,changed,False,True,b6-1112-221915-10424,0.73,2.5
 0x00717150,GUI::GUIBookback::~GUIBookback,changed,False,True,b6-1112-163902-48472,0.51,3.0

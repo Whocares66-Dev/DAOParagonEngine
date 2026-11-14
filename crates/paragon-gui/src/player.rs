@@ -574,9 +574,15 @@ impl Gui {
         }
     }
 
-    /// Whether a clip's path resolves in the movie (`daoGet` answers something).
+    /// Whether a path resolves in the movie (`FUN_00930D20`, the target `GFxMovieRoot::SetVariable` 0x0095A3B0 needs): `daoGet`
+    /// answers something. A clip crosses the external interface as null (Ruffle's conversion of a display object), so a null
+    /// is a clip when it has a target (`_target`, which only a clip has); otherwise it is a variable set to null, no target.
     pub fn resolves(&mut self, path: &str) -> bool {
-        !matches!(self.get_variable(path), Value::Undefined | Value::Null)
+        match self.get_variable(path) {
+            Value::Undefined => false,
+            Value::Null => matches!(self.get_variable(&format!("{path}._target")), Value::String(_)),
+            _ => true,
+        }
     }
 
     /// A font for text that names it (the game's `$BodyFont` is "Dragon Text", `$TitleFont` is "Nogard"): the TTF
@@ -1867,6 +1873,20 @@ mod hit_tests {
         assert!(!g.is_ready(), "nothing run as the view is made");
         g.tick(0.0);
         assert!(g.is_ready(), "the first advance runs the first frame");
+    }
+
+    /// `GFxMovieRoot::SetVariable` 0x0095A3B0 sets a variable on a clip that resolves: `_root.Filename`, the engine's record
+    /// name every movie is given at its start, takes (a clip reads as null through the external interface, and every set on
+    /// a clip's variable was refused as unresolved); a path under no clip does not.
+    #[test]
+    fn set_variable_0x0095a3b0_takes_on_the_root_clip() {
+        let mut g = gui((1024, 768), (1280, 1024));
+        g.tick(0.0);
+        assert!(g.resolves("_root"));
+        assert!(g.set_variable_took("_root.Filename", Value::String("navbar".into())));
+        assert_eq!(g.get_variable("_root.Filename"), Value::String("navbar".into()));
+        assert!(!g.resolves("_root.NoSuchClip"));
+        assert!(!g.set_variable_took("_root.NoSuchClip._visible", Value::Bool(false)));
     }
 
     /// Under 1024 by 768 the view's scale makes the stage 1024 by 768 (`view_scale`): the viewport's middle is the stage's.
