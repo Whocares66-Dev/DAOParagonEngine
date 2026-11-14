@@ -4497,7 +4497,7 @@ fn load_equip_item_list_merges_a_refused_item_onto_a_stack() {
     assert_eq!(w.get(held[0]).unwrap().item.as_ref().unwrap().stack, 2);
 }
 
-/// Equip's answer is not read (0x006BCD8E jumps past the backpack's add): an item the slot test passes and Equip refuses
+/// Equip's answer is ignored (0x006BCD8E jumps past the backpack's add): an item the slot test passes and Equip refuses
 /// (slot 32, whose bit is slot 0's for `CanEquipItemInSlot`'s shift, 0x006AF660, but no slot of the equipment) is neither worn
 /// nor put in the backpack; the next entry is still equipped.
 #[test]
