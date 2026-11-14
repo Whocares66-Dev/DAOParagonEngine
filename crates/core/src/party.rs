@@ -5541,6 +5541,41 @@ mod tests {
         assert!(!w.slice.list(0).contains(&p));
     }
 
+    /// A trigger and an area of effect hold level 0 from their making too (`SetAILevel(this, 0)` at 0x0079B20B and
+    /// 0x007E6085), so `AIMaster::ClearAILevel` (0x0064B240) takes each off list 0 and leaves it at -1, where a later
+    /// frame does not list it again.
+    #[test]
+    fn clear_ai_level_0x0064b240_takes_a_new_trigger_and_area_of_effect_off_level_0() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let t = w.add(ObjectType::Trigger, "t", "", here, Vec3::ZERO);
+        let a = w.add(ObjectType::AreaOfEffect, "a", "", here, Vec3::ZERO);
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        for o in [t, a] {
+            assert!(w.slice.list(0).contains(&o), "made at level 0");
+            clear_ai_level(&mut w, o);
+            assert_eq!(held_ai_level(&w, o), -1);
+            assert!(!w.slice.list(0).contains(&o));
+        }
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        assert!(!w.slice.list(0).contains(&t) && !w.slice.list(0).contains(&a));
+    }
+
+    /// `AIMaster::SetAILevel` (0x0064B400) clears the level held before it lists the new one (CALL at 0x0064B420), reading
+    /// the same +0x2B0: a new placeable moved to level 2 leaves list 0, on which it was made.
+    #[test]
+    fn clear_ai_level_0x0064b240_set_ai_level_moves_a_new_placeable_off_level_0() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        assert!(w.slice.list(0).contains(&p), "made at level 0");
+        store_ai_level(&mut w, p, 2);
+        assert!(!w.slice.list(0).contains(&p));
+        assert_eq!(w.slice.list(2), &[p]);
+        assert_eq!(held_ai_level(&w, p), 2);
+    }
+
     /// `AIMaster::SetAILevel` (0x0064B400): `CMP EDI, 4; JA` at 0x0064B40C is unsigned, so a level above 4 and -1 alike
     /// return 0 before anything is touched: the object keeps its level and its place, no list changes.
     #[test]
