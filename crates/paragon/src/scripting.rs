@@ -18,8 +18,6 @@ pub(crate) mod commands;
 pub(crate) mod death;
 pub(crate) mod install_data;
 pub(crate) mod interact;
-pub(crate) mod move_update;
-pub(crate) mod multi_move;
 pub(crate) mod performer;
 pub(crate) mod plots;
 pub(crate) mod route;
@@ -46,9 +44,6 @@ use performer::{
     trace_clips,
 };
 use std::sync::Arc;
-
-/// script.ldf's `COMMAND_FAILED`.
-const FAILED: i32 = -1;
 
 /// The world as the scripts see it.
 #[derive(Resource, Default)]

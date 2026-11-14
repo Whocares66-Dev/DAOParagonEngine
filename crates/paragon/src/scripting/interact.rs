@@ -1,5 +1,6 @@
-//! The interact command (type 37) carried out on a creature's entity (GitHub #360 item 1): its reposition, then the sync
-//! animation of sub-action 53 (0x007A6EA0). What is pure, the placement and the phases, is `paragon_core::interact`.
+//! The interact command (type 37) carried out on a creature's entity (GitHub #360 item 1): the sync animation of sub-action 53
+//! (0x007A6EA0) played, and the end handler's snap to the ground. What is pure, the start, the reposition, the turn, the
+//! placement and the phases, is `paragon_core::interact` (its `Interacting`), which core's command step runs.
 //!
 //! The reading (GOG 1.05, two readings reconciled by paragon-agent-2): the start (`Commands::InteractStart` 0x00743690)
 //! walks the creature to the placeable's table-123 spot within 0.1 m and turns it to the row's facing, or approaches the
@@ -19,136 +20,19 @@
 
 use super::attack::Body;
 use super::install_data::InstallData;
-use super::performer::{BLEND, Performer, TRANSITION_BLEND};
-use super::{FAILED, ScriptTrace, ScriptWorld};
+use super::performer::{BLEND, TRANSITION_BLEND};
+use super::{ScriptTrace, ScriptWorld};
 use crate::creature::clipset::PAUSE_ROW;
-use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
-use paragon_core::interact::{self, Interaction, Step};
-use paragon_core::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
+use paragon_core::interact::{self, Step};
+use paragon_core::{LOOPING, ObjectType};
 use std::time::Duration;
 
 /// The animation tables' number (anim_base): a row's `Type` bit 0 says it loops.
 const TABLE_ANIMATIONS: i32 = 0;
 
-use paragon_core::interact::{Stage, Turn};
 /// COMMAND_FAILED_TARGET_DESTROYED and COMMAND_FAILED_INVALID_DATA.
 use paragon_core::{INVALID_DATA, TARGET_DESTROYED};
-
-/// An interact command under way on a creature.
-pub(super) struct Interacting {
-    pub(super) command: u64,
-    pub(super) partner: u32,
-    /// The walk's goal, kept for the debug line saying where the walk ended against it.
-    spot: Option<Vec3>,
-    pub(super) stage: Stage,
-    turn: Option<Turn>,
-    sequence: Interaction,
-    /// When the phase playing is over.
-    ends: f32,
-}
-
-/// The walk a start asks for: its goal, and the range of the partner it stops within (sub-actions 14 and 15, 0.1 m).
-pub(super) struct Walk {
-    pub(super) goal: Vec3,
-}
-
-/// The start (0x00743690): the command's state and the walk it queues, or the status it ends with at once (a start that
-/// finds no partner data completes with success; a partner gone is the approach's or the animation's -7).
-pub(super) fn begin(
-    world: &paragon_core::World,
-    install: &daolib_sys::Index,
-    object: u32,
-    command: &CommandData,
-) -> Result<(Interacting, Option<Walk>), i32> {
-    let Some(&partner) = command.objects.first() else {
-        return Err(SUCCESSFUL);
-    };
-    let (Some(p), Some(me)) = (world.get(partner), world.get(object)) else {
-        return Err(TARGET_DESTROYED);
-    };
-    let data = InstallData::new(install, None);
-    let (id, ..) = interact::asks(command);
-    let row = (p.kind == ObjectType::Placeable)
-        .then(|| interact::sync_placement(&data, id))
-        .flatten()
-        .map(|r| (r, p.position, p.orientation));
-    let per_space = paragon_core::per_space_of(Some(&data), me.appearance);
-    let choice = interact::reposition(command.flag(interact::FLAG_SKIP), row, me.position, per_space);
-    let (stage, turn, goal) = interact::plan_start(choice, p.position);
-    let walk = goal.map(|goal| Walk { goal: goal.glam() });
-    let st = Interacting {
-        command: command.id,
-        partner,
-        spot: walk.as_ref().map(|w| w.goal),
-        stage,
-        turn,
-        sequence: Interaction::default(),
-        ends: 0.0,
-    };
-    Ok((st, walk))
-}
-
-/// Sub-action 53's first run: the controller off (interaction count 0, +0x778; +0x420, manual placement).
-pub(super) fn switch_off(world: &mut ScriptWorld, object: u32) {
-    controller(world, object, 0);
-}
-
-fn controller(world: &mut ScriptWorld, object: u32, count: i32) {
-    paragon_core::movement::set_controller_interaction_count(&mut world.0, object, count); // SetControllerInteractionCount 0x0069EBB0
-}
-
-/// The walk is done (or none was needed): the turn, then the animation.
-pub(super) fn after_walk(
-    world: &mut ScriptWorld,
-    object: u32,
-    performer: &mut Performer,
-    walker: &mut crate::world::level::Walker,
-    here: Vec3,
-    partner_goal: Option<paragon_core::math::Vec3>,
-) {
-    let Some(st) = performer.interact.as_mut() else { return };
-    match st.stage {
-        Stage::Walking => {
-            // Debug: where the interaction's walk ended against its spot (the 0.25 m against vanilla's 0.15 m, #376).
-            if let Some(spot) = st.spot {
-                debug!(
-                    "interaction walk ended: object {object} at {:?}, spot {:?}, flat distance {:.3} m, path end {:?}",
-                    here,
-                    spot,
-                    here.truncate().distance(spot.truncate()),
-                    walker.path.last()
-                );
-            }
-            // The turn to the partner is `TurnToObject`'s (0x007A69E0): its position for a ranged owner, else its strike point
-            // ([`paragon_core::turn_goal`]); none where the partner is gone or the owner dead (-1).
-            let partner = partner_goal.map(|g| g.xy());
-            let Some(way) = interact::turn_way(st.turn, partner, Vec2::new(here.x, here.y).core()) else {
-                // Sub-action 39: the object gone, -1.
-                world.0.complete(object, FAILED);
-                return;
-            };
-            match way {
-                Some(a) => {
-                    st.stage = Stage::Turning;
-                    performer.moving = true;
-                    // CommandTurn's way: the standing turn is the movement controller's, the walk done once faced.
-                    walker.running = false;
-                    walker.turning = Some(a);
-                }
-                None => {
-                    st.stage = Stage::Playing;
-                    controller(world, object, 0);
-                }
-            }
-        }
-        Stage::Turning => {
-            st.stage = Stage::Playing;
-            controller(world, object, 0);
-        }
-        Stage::Playing => {}
-    }
-}
 
 /// One step of the animation under way (sub-action 53). Whether the command ended (its status given to the world).
 pub(super) fn tick(
@@ -160,7 +44,7 @@ pub(super) fn tick(
     trace_lines: &mut ScriptTrace,
     motions: &mut Vec<super::attack::MotionAsk>,
 ) -> bool {
-    let Some(mut st) = body.performer.interact.take() else {
+    let Some(mut st) = body.performer.carrying.interact.take() else {
         return true;
     };
     let Some(command) = world.0.get(object).and_then(|o| o.current.clone()) else {
@@ -264,7 +148,7 @@ pub(super) fn tick(
             return true;
         }
     }
-    body.performer.interact = Some(st);
+    body.performer.carrying.interact = Some(st);
     false
 }
 
@@ -277,15 +161,8 @@ pub(super) fn finish(
     ground: Option<&crate::movement::ground::Ground>,
     began: bool,
 ) {
-    controller(world, object, 1);
+    interact::set_controller(&mut world.0, object, true);
     if began && let Some(g) = ground {
         at.translation.z = g.height(at.translation.to_array());
-    }
-}
-
-impl Interacting {
-    /// Whether sub-action 53 has begun (the controller off, manual placement set).
-    pub(super) fn playing(&self) -> bool {
-        self.stage == Stage::Playing
     }
 }

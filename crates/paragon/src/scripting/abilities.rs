@@ -79,14 +79,7 @@ pub(super) fn tick_approach(
             casting.approach.tick_in_update(update_ms);
         }
         if let Some(mut performer) = performer {
-            if let Some(attack) = performer.attack.as_mut() {
-                attack.approach.tick_in_update(update_ms);
-            }
-            let p = &mut *performer;
-            let searched = p.searching.as_mut().and_then(|s| s.then.timer_mut());
-            if let Some(timer) = searched.or(p.approach_timer.as_mut()) {
-                timer.tick_in_update(update_ms);
-            }
+            performer.carrying.tick_approach(update_ms);
         }
     }
 }
@@ -423,7 +416,10 @@ impl<X> CarrierHost for Host<'_, '_, X> {
             grid: self.grid.as_deref_mut().map(|g| &mut g.0),
             walker: &mut body.walker.controller,
             strafes,
-            blocked: body.performer.as_deref_mut().map_or(&mut unblocked, |p| &mut p.blocked),
+            blocked: body
+                .performer
+                .as_deref_mut()
+                .map_or(&mut unblocked, |p| &mut p.carrying.blocked),
             view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
             look_ahead,
             stop_left,
@@ -1393,10 +1389,10 @@ mod cast_end_tests {
 
 #[cfg(test)]
 mod approach_timer_tests {
-    use super::super::route::{Searching, Then};
     use super::*;
     use bevy::animation::graph::AnimationNodeIndex;
     use paragon_core::approach::Approach;
+    use paragon_core::carry_out::{Searching, Then};
 
     /// A move to an object's countdown (+0xCEC) runs by the creature's update in its statue block (`TickApproachTimer`
     /// 0x006A2D10), its search's while the path is searched and the walk's after, and `ApproachTimedOut` (0x007A2210) reads it
@@ -1415,15 +1411,15 @@ mod approach_timer_tests {
             .add_systems(Update, tick_approach);
         let timer = Some(Approach::new(0.0, Some(TIMEOUT_S)));
         let mut searching = Performer::new(AnimationNodeIndex::new(0), Default::default());
-        searching.searching = Some(Searching {
+        searching.carrying.searching = Some(Searching {
             command: 1,
-            goal: Vec3::ZERO,
+            goal: paragon_core::math::Vec3::ZERO,
             range: (0.0, 0.0),
             calls: 0,
             then: Then::Object { timer },
         });
         let mut walking = Performer::new(AnimationNodeIndex::new(0), Default::default());
-        walking.approach_timer = timer;
+        walking.carrying.approach_timer = timer;
         /// Fixture: the searching creature's id.
         const SEARCHING: u32 = 1;
         /// Fixture: the walking creature's id.
@@ -1439,14 +1435,18 @@ mod approach_timer_tests {
                 Performer::new(AnimationNodeIndex::new(0), Default::default()),
             ))
             .id();
-        app.world_mut().get_mut::<Performer>(off_turn).unwrap().approach_timer = timer;
+        app.world_mut()
+            .get_mut::<Performer>(off_turn)
+            .unwrap()
+            .carrying
+            .approach_timer = timer;
         app.insert_resource(super::super::world_pass::PassCreature {
             entities: vec![a, b],
             ..Default::default()
         });
         let timer_of = |app: &mut App, e: Entity| {
             let mut p = app.world_mut().get_mut::<Performer>(e).unwrap();
-            let p = &mut *p;
+            let p = &mut p.carrying;
             let searched = p.searching.as_mut().and_then(|s| match &mut s.then {
                 Then::Object { timer } => *timer,
                 _ => None,

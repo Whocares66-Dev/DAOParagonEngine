@@ -126,7 +126,7 @@ impl Attacking<'_> {
     /// One frame of a creature's attack (core's `AttackState::carry_out`), this frame and `body` its host. The state is
     /// the performer's between frames and the rule's own while it runs.
     pub(super) fn carry_out(&mut self, object: u32, body: &mut Body<'_>) {
-        let Some(state) = body.performer.attack.take() else {
+        let Some(state) = body.performer.carrying.attack.take() else {
             return;
         };
         let mut attacker = Caster {
@@ -156,7 +156,7 @@ impl Attacking<'_> {
         let left = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             state.carry_out(f, &mut host, object)
         });
-        body.performer.attack = left;
+        body.performer.carrying.attack = left;
     }
 
     /// The shooter's arrows away, each a frame of its flight (0x007E9170, DAOLib dev/COMBAT.md:152): it re-reads its aim, moves

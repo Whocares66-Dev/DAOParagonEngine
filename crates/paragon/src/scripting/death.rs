@@ -199,8 +199,8 @@ pub(super) fn die(
             (Some(_), true) if !restarted.contains(&object.0) => {}
             (_, true) => {
                 commands.entity(entity).remove::<Casting>();
-                performer.until = None;
-                performer.attack = None;
+                performer.carrying.until = None;
+                performer.carrying.attack = None;
                 // A death in a start clip must not become a stop clip over the corpse: the creature's death notice hard-stops
                 // its movement controller (`SEffectsHolder_OnDeath` 0x006B3620 calls `MovementController::HardStop` 0x00A63AF0,
                 // state 0 at once).

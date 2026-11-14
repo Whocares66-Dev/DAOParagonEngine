@@ -8,7 +8,6 @@ pub(super) mod effects;
 use super::abilities::cast_events;
 use super::attack::Body;
 use super::install_data::InstallData;
-use super::route::Searching;
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use bevy::platform::collections::HashMap;
@@ -16,10 +15,8 @@ use bevy::prelude::*;
 use effects::Pose;
 use paragon_core::GameMode;
 use paragon_core::cast::MISSING_NODE_MS;
-use paragon_core::swing::{AttackState, CombatAnimTable, SwingEvents};
-use paragon_core::{
-    AnimationStep, CommandData, LOOPING, PLAY_ANIMATION, PlayingAnimation, SUCCESSFUL, USE_ABILITY, World,
-};
+use paragon_core::swing::{CombatAnimTable, SwingEvents};
+use paragon_core::{AnimationStep, CommandData, LOOPING, PLAY_ANIMATION, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
 
 /// A creature's clips by animation row, as its animation set finds them (`paragon_core::performing::ClipCache`, which holds the
@@ -28,16 +25,6 @@ use std::time::Duration;
 /// controller's +0xF9, `Performer::in_combat`). A row loaded for one order is not the other's; a row the figure was built
 /// with (its idle, walk, draw and swings, chosen by their trees when it was made) is the same in both.
 pub type ClipCache = paragon_core::performing::ClipCache<AnimationNodeIndex>;
-
-/// A walk to a placeable's use spot under way (ApproachMelee 0x007AA560, sub-action 4): the placeable, the spot (its floor the
-/// grid cell's height, for slot 33's arrival 0x0074D0A0), and whether a use follows the arrival (sub-action 21,
-/// CommandUseObject's; a move to the placeable, `MoveToObjectStart` 0x00746F00, adds sub-action 4 alone and ends with the walk).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Using {
-    pub(super) target: u32,
-    pub(super) spot: Vec3,
-    pub(super) uses: bool,
-}
 
 /// A creature's animations for its commands: its pause, and each animation it has a clip for
 /// by its row of the animation tables (graph node, seconds); and when what it is doing ends.
@@ -52,71 +39,17 @@ pub struct Performer {
     borrowed_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
     /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
     pub walk: Option<(AnimationNodeIndex, f32)>,
-    pub(super) until: Option<f32>,
-    /// Its PlayAnimation under way, stepped each time `until` is reached (paragon_core's
-    /// PlayingAnimation).
-    pub(super) animation: Option<PlayingAnimation>,
-    /// When its animation's step in hand began and how many seconds it lasts (`step_animation`), for the sub-action a save
-    /// keeps of it (`commands::live_subactions`).
-    pub(super) step: Option<(f32, f32)>,
-    /// The sub-action record a load put back for its animation, whose bytes a save taken now keeps as read.
-    pub(super) kept: Option<paragon_core::Subaction>,
-    /// Whether what it is doing is a move along its walker's path, done when the path is.
-    pub(super) moving: bool,
-    /// Its attack command under way (S5, `Attacking::carry_out`).
-    pub(super) attack: Option<AttackState>,
-    /// The placeable whose use spot it walks to (ApproachMelee, sub-action 4), and what follows the walk's end.
-    pub(super) using: Option<Using>,
-    /// A move to an object's approach countdown (+0xCEC), only where the command's float 5 is above 0: armed at the
-    /// approach's first run (`ApproachMelee` 0x007AA6A8, `ApproachRanged` 0x007AA312), ticked by the creature's own update
-    /// ([`super::abilities::tick_approach`]) and read by `ApproachTimedOut` (0x007A2210) for COMMAND_FAILED_TIMEOUT (-10).
-    pub(super) approach_timer: Option<paragon_core::approach::Approach>,
-    /// The one a start-conversation command walks to, and the dialog named, spoken to when the
-    /// walk ends.
-    pub(super) talking: Option<(u32, String)>,
-    /// A talk whose first step has run (`carry_out::talk_waits`, sub-action 12's flag 0, 0x007A3700): spoken on the next.
-    pub(super) talk_due: Option<(u32, String)>,
-    /// The creature a move to an object or a talk follows (`move_update::Follow`).
-    pub(super) follow: Option<super::move_update::Follow>,
+    /// Its command as it is carried out: what the sub-actions keep between its updates (core's `Carrying`, which
+    /// `paragon_core::carry_out::step_commands` runs).
+    pub carrying: paragon_core::carry_out::Carrying,
     /// Which hands' weapons the figure hangs drawn, (main, off): the combat block's bytes as `hang_weapons` last put them.
     pub(super) hung: (bool, bool),
-    /// #34: where its move to a location is going, so a move retargeted in place (the party
-    /// follow's, a click's) is found its way again.
-    pub(super) goal: Option<Vec3>,
     /// #34: its run cycle and the rate it plays at (its running speed over the cycle's), for a
     /// move that runs (the follow's always, a click's as the party's toggle says).
     pub run: Option<(AnimationNodeIndex, f32)>,
-    /// #34: when a move to a location whose start a group move put off (paragon-core's
-    /// MOVE_DELAY) sets off.
-    pub(super) start_at: Option<f32>,
-    /// A walk's path search still answering 4, still searching (RequestPath 0x0073EA80, once an update from the move
-    /// update 0x007A9130): the goal it keeps, the calls it has had and what the walk is for; asked again each update
-    /// until its answer is due ([`super::route::step_search`], `Route::call`).
-    pub(super) searching: Option<Searching>,
-    /// A walk's path still being made longer by the search's later calls ([`super::route::grow_path`]).
-    pub(super) growing: Option<super::route::Growing>,
-    /// Its walk through several places under way (sub-action 52, `super::multi_move`).
-    pub(super) points: Option<super::multi_move::Points>,
     /// The appearance row (apr_base) its figure was last built with: the movement controller's +0xE8, which
     /// `MovementController::SetAppearanceType` (0x00A63D10) compares a new build's with ([`Performer::refigure`]).
     pub(crate) appearance_row: i32,
-    /// How long its move has stood (the move update's counter, `paragon_core::Stall`): a walker its controller holds
-    /// against a wall or a creature fails its move as the engine's does (#72).
-    pub(super) stall: paragon_core::Stall,
-    /// The band that ends its walk (`move_update::Band`: vector 1 and float 2 of the move update 0x007A9130), where the walk
-    /// has one; a turn or a walk with none ends with its path.
-    pub(super) band: Option<super::move_update::Band>,
-    /// A move to a location's turn to its orientation (sub-action 42) begun: the command ends after it.
-    pub(super) turned: bool,
-    /// A conversation's walk to the spot before its target: the place it turns to face after the walk (sub-action 40,
-    /// `CSSubActionHandler::TurnToPoint` 0x007A6AF0), before it speaks (`carry_out::TalkApproach::ToSpot`).
-    pub(super) talk_face: Option<Vec3>,
-    /// Its movement controller's blocked state, a creature in its way (`[creature+0xA40]`'s +0 and +4, 0x007A3A20): ticked
-    /// each frame (0x006BB890), read by its walks' move update (`paragon_core::in_way`).
-    pub(super) blocked: paragon_core::in_way::Blocked,
-    /// Where a walk dropped by a wait for a creature in its way was going (0x006A2A20 zeroes the path, the sub-action keeps
-    /// its goal): its search afresh goes there.
-    pub(super) held: Option<Vec3>,
     /// Its stances: exploring's pause and walk, and combat's (its combat trees' pause and run, and
     /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
     pub exploring: Option<Stance>,
@@ -157,8 +90,6 @@ pub struct Performer {
     pub additive: std::collections::HashSet<AnimationNodeIndex>,
     /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
     pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
-    /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
-    pub(super) deferred: Option<CommandData>,
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     pub(super) evade_for: Option<u32>,
@@ -172,8 +103,6 @@ pub struct Performer {
     pub(super) blow: Option<Blow>,
     /// The pose of an effect it stands under (`effect_poses`).
     pub(super) pose: Option<Pose>,
-    /// The interact command (type 37) under way: its reposition and sync animation (`interact`).
-    pub(super) interact: Option<super::interact::Interacting>,
 }
 
 /// Whether the animation table's row has DisableLookAt set (`GdaTables::GetAnimDisableLookAt` 0x005CA660, read by
@@ -225,8 +154,8 @@ pub(super) fn sheathing(
 ) {
     let wait = paragon_core::performing::sheathing_wait(command);
     if !waited && wait > 0.0 {
-        performer.deferred = Some(command.clone());
-        performer.until = Some(now + wait);
+        performer.carrying.deferred = Some(command.clone());
+        performer.carrying.until = Some(now + wait);
         return;
     }
     let (was, combat_state) = world.get(object).map_or((false, 0), |o| {
@@ -251,7 +180,7 @@ pub(super) fn sheathing(
     }
     let step = play_stance(world, performer, player, transitions, object, drawn, combat_state, now); // CALL 0x007A2883
     match step {
-        Some(seconds) => performer.until = Some(now + seconds),
+        Some(seconds) => performer.carrying.until = Some(now + seconds),
         None => world.complete(object, SUCCESSFUL),
     }
 }
@@ -588,7 +517,7 @@ pub(super) fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&Scrip
                 continue;
             }
             let Some(o) = world.0.get(target) else { continue };
-            let swinging = performer.attack.as_ref().is_some_and(|a| {
+            let swinging = performer.carrying.attack.as_ref().is_some_and(|a| {
                 a.target == attacker
                     && a.swing
                         .as_ref()
@@ -804,9 +733,9 @@ pub(super) fn deathblow(
         });
         if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
             let p = &mut *c.1;
-            p.attack = None;
-            p.until = None;
-            p.moving = false;
+            p.carrying.attack = None;
+            p.carrying.until = None;
+            p.carrying.moving = false;
             p.blow = Some(Blow {
                 command,
                 until: now + cast_len,
@@ -938,13 +867,13 @@ pub(crate) fn hard_stop(
 /// `MovementController::SetState(0)` alone (0x00A63800): the controller idle with its target and speed zeroed, and the animation
 /// controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
 pub(crate) fn state_zero(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
-    performer.moving = false;
+    performer.carrying.moving = false;
     walker.drop_walk();
 }
 
 /// [`hard_stop`] on the performer and walker alone; the caller ends the clip's root motion (`RootMotion` taken off).
 pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
-    performer.moving = false;
+    performer.carrying.moving = false;
     walker.clear_path();
     walker.set_state(paragon_core::movement::Motion::Idle);
     walker.held = None;
@@ -1525,31 +1454,10 @@ impl Performer {
             borrowed: None,
             borrowed_clips: HashMap::default(),
             walk: None,
-            until: None,
-            animation: None,
-            step: None,
-            kept: None,
-            moving: false,
-            attack: None,
-            using: None,
-            approach_timer: None,
-            talking: None,
-            talk_due: None,
-            follow: None,
+            carrying: Default::default(),
             hung: (false, false),
-            goal: None,
             run: None,
-            start_at: None,
-            searching: None,
-            growing: None,
-            points: None,
             appearance_row: 0,
-            stall: paragon_core::Stall::default(),
-            band: None,
-            turned: false,
-            talk_face: None,
-            blocked: paragon_core::in_way::Blocked::Clear,
-            held: None,
             exploring: None,
             fighting: None,
             stance_wanted: false,
@@ -1566,13 +1474,11 @@ impl Performer {
             additive: Default::default(),
             upper: None,
             drawing: None,
-            deferred: None,
             evade_for: None,
             arrows_away: Vec::new(),
             wield: 1,
             pose: None,
             blow: None,
-            interact: None,
         }
     }
 
@@ -2241,7 +2147,7 @@ pub(super) fn fetch_clips(
         let Ok((object, mut performer, graph, rest, tree)) = item else {
             continue;
         };
-        if performer.animation.is_some() {
+        if performer.carrying.animation.is_some() {
             continue;
         }
         let Some(o) = world.0.get(object.0) else { continue };
@@ -2427,7 +2333,7 @@ pub(super) fn step_animation(
     trace_lines: &mut ScriptTrace,
     trace: bool,
 ) -> bool {
-    let Some(mut playing) = body.performer.animation.take() else {
+    let Some(mut playing) = body.performer.carrying.animation.take() else {
         return true;
     };
     let data = InstallData::new(install, None);
@@ -2474,9 +2380,9 @@ pub(super) fn step_animation(
                     active.repeat();
                 }
             }
-            body.performer.until = Some(now + seconds);
-            body.performer.step = Some((now, seconds));
-            body.performer.animation = Some(playing);
+            body.performer.carrying.until = Some(now + seconds);
+            body.performer.carrying.step = Some((now, seconds));
+            body.performer.carrying.animation = Some(playing);
             false
         }
         AnimationStep::End { status, play, blend } => {
@@ -2577,9 +2483,9 @@ mod run_tests {
             },
             ..Default::default()
         };
-        performer.moving = true;
+        performer.carrying.moving = true;
         stop_controller_hard(&mut performer, &mut walker);
-        assert!(!performer.moving && !walker.is_walking());
+        assert!(!performer.carrying.moving && !walker.is_walking());
         assert_eq!(walker.motion, paragon_core::movement::Motion::Idle);
     }
 }
@@ -2889,7 +2795,7 @@ mod figure_tests {
                 // mh_c.stf_o_ent.evt: EquipR at 0.2 s and BlendStart (11) at 0.23 s.
                 performer.events.insert(108, vec![(0.2, 3), (0.23, 11)]);
                 performer.walk = Some((AnimationNodeIndex::new(3), 1.0));
-                performer.moving = true;
+                performer.carrying.moving = true;
             }
             hands(&mut app, id, false);
             app.update();

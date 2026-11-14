@@ -1,10 +1,19 @@
-//! A creature's current command carried out, as plain data: the rules the app's scripting/commands.rs applies each step to
-//! the creature's entity. The stance a combat state asks for, the starts of the commands that walk (a conversation, a use, a
-//! move to an object, a jump, a turn, a move through points), the events a conversation and a use send, a wait's end, and the
-//! sub-actions a save keeps of a command under way and what a load makes of them all take plain values; the app keeps the
-//! walker, the animation player and the figure, calls these and writes the answers back.
+//! A creature's current command carried out: the command step itself ([`step_commands`], `CCObject::StepCommands` 0x0073D320)
+//! over the state its sub-actions keep ([`Carrying`]) and the walks' path search ([`Searching`]), and the rules it applies: the
+//! stance a combat state asks for, the starts of the commands that walk (a conversation, a use, a move to an object, a jump, a
+//! turn, a move through points), the events a conversation and a use send, a wait's end, and the sub-actions a save keeps of a
+//! command under way and what a load makes of them. What the step asks of the creature's body (its clips, its root motion,
+//! its drawn place) and of the level is its [`CommandHost`]'s, which the app answers with Bevy's players and the install.
 //!
 //! The rules were moved from the app as they were; each keeps the reading it was ported from.
+
+mod carrying;
+mod search;
+mod step;
+
+pub use carrying::{Carrying, Follow, Using};
+pub use search::{Growing, Searching, Then};
+pub use step::{CommandHost, Outcome, StepCx, step_commands};
 
 use crate::math::Vec2;
 use crate::math::Vec3;

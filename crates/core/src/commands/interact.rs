@@ -318,6 +318,109 @@ pub fn turn_way(turn: Option<Turn>, partner: Option<Vec2>, here: Vec2) -> Option
     }
 }
 
+/// An interact command under way on a creature: its command, its partner, where its walk goes, its stage, the turn that follows
+/// the walk, the phases of its sync animation and when the phase playing is over.
+pub struct Interacting {
+    pub command: u64,
+    pub partner: u32,
+    /// The walk's goal, kept for the debug line saying where the walk ended against it.
+    pub spot: Option<Vec3>,
+    pub stage: Stage,
+    pub turn: Option<Turn>,
+    pub sequence: Interaction,
+    /// When the phase playing is over.
+    pub ends: f32,
+}
+
+/// What the end of an interaction's walk does next ([`Interacting::after_walk`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AfterWalk {
+    /// Sub-action 39: the partner gone, -1.
+    Failed,
+    /// The standing turn to this way (sub-action 42 or 39), the animation after it.
+    Turn(Vec3),
+    /// Sub-action 53 begins: the controller off ([`set_controller`]).
+    Play,
+    /// The animation is under way already.
+    Nothing,
+}
+
+/// The start (`Commands::InteractStart` 0x00743690): the command's state and the goal of the walk it queues (sub-actions 14 and
+/// 15, within 0.1 m), or the status it ends with at once (a start that finds no partner data completes with success; a partner
+/// gone is the approach's or the animation's -7).
+pub fn begin(
+    world: &crate::World,
+    data: Option<&dyn Data>,
+    object: u32,
+    command: &CommandData,
+) -> Result<(Interacting, Option<Vec3>), i32> {
+    let Some(&partner) = command.objects.first() else {
+        return Err(crate::SUCCESSFUL);
+    };
+    let (Some(p), Some(me)) = (world.get(partner), world.get(object)) else {
+        return Err(crate::TARGET_DESTROYED);
+    };
+    let (id, ..) = asks(command);
+    let row = (p.kind == crate::ObjectType::Placeable)
+        .then(|| data.and_then(|d| sync_placement(d, id)))
+        .flatten()
+        .map(|r| (r, p.position, p.orientation));
+    let per_space = crate::per_space_of(data, me.appearance);
+    let choice = reposition(command.flag(FLAG_SKIP), row, me.position, per_space);
+    let (stage, turn, goal) = plan_start(choice, p.position);
+    let st = Interacting {
+        command: command.id,
+        partner,
+        spot: goal,
+        stage,
+        turn,
+        sequence: Interaction::default(),
+        ends: 0.0,
+    };
+    Ok((st, goal))
+}
+
+/// The movement controller off for sub-action 53 or on again for the end handler (0x007472E0): the interaction count
+/// (`SetControllerInteractionCount` 0x0069EBB0, +0x778) 0 or 1.
+pub fn set_controller(world: &mut crate::World, object: u32, on: bool) {
+    crate::movement::set_controller_interaction_count(world, object, i32::from(on)); // SetControllerInteractionCount 0x0069EBB0
+}
+
+impl Interacting {
+    /// Whether sub-action 53 has begun (the controller off, manual placement set).
+    pub fn playing(&self) -> bool {
+        self.stage == Stage::Playing
+    }
+
+    /// The walk is done (or none was needed), the creature at `here`: the turn, then the animation. The turn to the partner is
+    /// `TurnToObject`'s (0x007A69E0): `partner_goal` its position for a ranged owner, else its strike point
+    /// ([`crate::turn_goal`]); none where the partner is gone or the owner dead (-1).
+    pub fn after_walk(&mut self, partner_goal: Option<Vec3>, here: Vec2) -> AfterWalk {
+        match self.stage {
+            Stage::Walking => {
+                let Some(way) = turn_way(self.turn, partner_goal.map(|g| g.xy()), here) else {
+                    return AfterWalk::Failed;
+                };
+                match way {
+                    Some(a) => {
+                        self.stage = Stage::Turning;
+                        AfterWalk::Turn(a)
+                    }
+                    None => {
+                        self.stage = Stage::Playing;
+                        AfterWalk::Play
+                    }
+                }
+            }
+            Stage::Turning => {
+                self.stage = Stage::Playing;
+                AfterWalk::Play
+            }
+            Stage::Playing => AfterWalk::Nothing,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,8 +13,8 @@
 //! the move update walks to, 4 the look-ahead's start, 5 + i the places.
 //!
 //! The host supplies the creature's place, the move update, the event, and the paths' contents: see [`Mover`]. The move update
-//! over the controller, its slots and the walk grid is [`MultiMoveWalker`]; the app (scripting/multi_move.rs) runs it once an
-//! update and delivers the events.
+//! over the controller, its slots and the walk grid is [`MultiMoveWalker`]; the creature's command step
+//! ([`crate::carry_out::step_commands`]) runs it once an update over its [`Points`] and delivers the events.
 //!
 //! Where Paragon already does what the controller's path rows do, they are cited here so the ledger counts them: the path is
 //! `Walker::path` with `Walker::next` (`MovementPath::NextWaypoint` 0x00A625E0, `SetNextWaypoint` 0x00A625F0, `GetWaypoint`
@@ -142,7 +142,7 @@ pub trait Mover {
 /// The command's flag that makes the walk go round again from its last place: `CommandMoveToMultiLocations` (0x00673280)
 /// sets flag 15 (`PUSH 0xf` at 0x0067341F, `CDataArrays::SetFlag` at 0x00673423) to its fourth argument, the script's
 /// loop flag.
-const LOOP_FLAG: usize = 15;
+pub(crate) const LOOP_FLAG: usize = 15;
 
 /// The first place among the sub-action's vectors: vector 5 + i is place i (0x00673280, the command's layout it copies).
 const PLACES_FIRST_VECTOR: usize = 5;
@@ -629,8 +629,71 @@ pub fn first_goals(
         .collect()
 }
 
+/// A walk through several places under way: its command, the sub-action's data and the controller's path slots.
+#[derive(Debug)]
+pub struct Points {
+    pub command: u64,
+    pub walk: MultiMove,
+    pub slots: PathSlots<SlotPath>,
+    /// Floats 0 and 1 (the band's most and least) as the command gives them, for the first run's goals.
+    pub range: (f32, f32),
+    /// Int 2, the weapon-state argument the start stored (`Commands::MoveToPointsStart` 0x007457C0), which a save writes.
+    pub mode: i32,
+}
+
+impl Points {
+    /// The sub-action as the command makes it (0x00673280, [`MultiMove::of_command`]), with the controller's path slots and
+    /// `mode`, its int 2. None for a command with no place.
+    pub fn of(command: &crate::CommandData, mode: i32) -> Option<Self> {
+        let (walk, range) = MultiMove::of_command(command)?;
+        Some(Points {
+            command: command.id,
+            walk,
+            slots: PathSlots::new(SlotPath::default()),
+            range,
+            mode,
+        })
+    }
+
+    /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70, [`MultiMove::saved`]), where `command` is the one this
+    /// walk carries out; none for another.
+    pub fn saved(&self, command: &crate::CommandData) -> Option<crate::commands::Subaction> {
+        (command.id == self.command).then(|| self.walk.saved(command, self.mode))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// A walk through places takes every place the command holds and starts at the one asked, so a load's resume (which sets
+    /// int 1 from the saved int 5) walks on from that place, and the loop flag (15) carries into the sub-action (0x00673280).
+    #[test]
+    fn a_walk_starts_at_the_asked_place_and_keeps_its_loop() {
+        let command = |first: i32, looped: bool| {
+            let mut flags = vec![false; LOOP_FLAG + 1];
+            flags[LOOP_FLAG] = looped;
+            crate::CommandData {
+                kind: crate::MOVE_TO_POINTS,
+                ints: vec![0, first, 0, 0, 3, first, first],
+                locations: (0..3)
+                    .map(|i| crate::Location {
+                        position: Vec3::new(i as f32, 0.0, 0.0),
+                        ..crate::Location::default()
+                    })
+                    .collect(),
+                flags,
+                ..crate::CommandData::default()
+            }
+        };
+        let p = Points::of(&command(2, true), 2).expect("a walk");
+        assert_eq!(p.walk.places.len(), 3);
+        assert_eq!(p.walk.current, 2);
+        assert!(p.walk.looped);
+        let p = Points::of(&command(0, false), 2).expect("a walk");
+        assert_eq!(p.walk.current, 0);
+        assert!(!p.walk.looped);
+        assert!(Points::of(&crate::CommandData::default(), 2).is_none());
+    }
+
     use super::*;
 
     /// A creature on a line walking at a fixed step, standing in for the move update: it walks to the sub-action's goal and
