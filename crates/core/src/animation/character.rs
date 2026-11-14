@@ -474,6 +474,45 @@ mod tests {
         }
     }
 
+    /// A slot below 7 keeps the whole int written to it, negatives and the extremes too, and a later write replaces it
+    /// (0x00747DDF).
+    #[test]
+    fn set_slot_material_type_keeps_the_whole_int_for_a_slot_below_seven() {
+        let mut looks = SlotLooks::default();
+        for slot in 0..APPEARANCE_SLOTS as u8 {
+            looks.set_slot_material_type(slot, 300 + i32::from(slot));
+            assert_eq!(looks.get_slot_material_type(slot), 300 + i32::from(slot), "slot {slot}");
+        }
+        for value in [-1, -5, 0x100, i32::MIN, i32::MAX, 0] {
+            looks.set_slot_material_type(6, value);
+            assert_eq!(looks.material[6], value, "value {value}");
+        }
+    }
+
+    /// Writing one slot's material leaves every other slot's material, and every slot's heraldry, base item and variation.
+    #[test]
+    fn set_slot_material_type_changes_only_that_slots_material() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_from_item(4, 12, 1, 2, 3); // the chest: appearance slot 0
+        let before = looks;
+        looks.set_slot_material_type(3, 9);
+        let mut want = before;
+        want.material[3] = 9;
+        assert_eq!(looks, want);
+    }
+
+    /// A slot of 7 or more, compared unsigned, keeps nothing (0x00747DD4, 0x00747DD6).
+    #[test]
+    fn set_slot_material_type_keeps_nothing_past_the_slots() {
+        let mut looks = SlotLooks::default();
+        looks.set_slot_material_type(6, 1);
+        let before = looks;
+        for slot in [7, 8, 0x7F, 0x80, NO_SLOT] {
+            looks.set_slot_material_type(slot, 2);
+            assert_eq!(looks, before, "slot {slot}");
+        }
+    }
+
     #[test]
     fn a_model_scale_is_all_three_columns_or_none() {
         let row = |missing: &'static str| {
