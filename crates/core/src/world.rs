@@ -1431,8 +1431,10 @@ pub struct World {
     /// The conversation lines spoken whose Visibility is 2, offered once in a game, by their text's
     /// string reference: the engine keeps them on the player (PlayLine's 0x007F1700 adds a line's
     /// text id to a list at +0x2F0 of the player object, IsLineAvailable's 0x007F0C80 refuses one
-    /// in it). The host's conversations keep and read them (paragon's dialogue.rs).
-    pub lines_spoken: std::collections::HashSet<u32>,
+    /// in it). The host's conversations keep and read them (paragon's dialogue.rs). A vector as the engine's, each id once
+    /// (`MarkLineSeenInGame` 0x007F1700 pushes one its `VectorIndexOf` does not find) and in the order spoken, which is
+    /// the order a save writes them in (`CCParty::WriteToSave` 0x006343A0, the loop at 0x00634700).
+    pub lines_spoken: Vec<u32>,
     /// The client app's conversation globals, which every conversation action and condition sets before its script and
     /// does not restore (the action 0x007EEDC0 at 0x007EEDF1 and 0x007EEE00; the condition 0x007F0420; DAOLib dev/PLOTS.md):
     /// what GetConversationEntryParameter (443, 0x0065DBD0) and DialogIsAmbient (344, 0x0065DC00) read.

@@ -997,24 +997,16 @@ pub fn capture(
     let (plot_items, backpack): (Vec<u32>, Vec<u32>) = pack
         .into_iter()
         .partition(|id| world.get(*id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
-    let approvals = paragon_core::approval_records(world);
+    // The party's own part, as `CCParty::WriteToSave` (0x006343A0) writes it.
+    let written = paragon_core::party_write_to_save(world);
     let party = SavedParty {
         id: party_id,
-        // In the active list's order first (the order the members joined in), then the rest of the pool by id: a load joins them
-        // in this order.
-        pool: {
-            let mut order = paragon_core::party_members(world);
-            let rest: Vec<u32> = paragon_core::party_pool(world)
-                .into_iter()
-                .filter(|m| !order.contains(m))
-                .collect();
-            order.extend(rest);
-            order
-        }
-        .into_iter()
-        .filter(|m| *m != hero)
-        .filter_map(|m| creature_of(world, m, false, live))
-        .collect(),
+        // The active party in its order, then the rest of the pool in the pool's: a load joins them in this order.
+        pool: written
+            .pool
+            .iter()
+            .filter_map(|&m| creature_of(world, m, false, live))
+            .collect(),
         backpack: items_of(world, &backpack),
         plot_items: items_of(world, &plot_items),
         money: world
@@ -1024,42 +1016,28 @@ pub fn capture(
             .unwrap_or(0),
         max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
         recipes: world.recipes.clone(),
-        // The controlled creature (`CCParty::WriteToSave` 0x006343A0: `GetControlledCreatureId` 0x005D5CA0 at 0x0063463A, field
-        // 0x3F8E), OBJECT_INVALID (the engine's -1) where none is controlled; never the hero in its place.
-        selected: paragon_core::controlled(world),
-        leader: paragon_core::leader(world),
-        approval: approvals.iter().map(|r| (r.0, r.1)).collect(),
-        approval_desc: approvals.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
-        picker_gui_status: world.interface.party_picker,
-        hold_positions: Some(world.party_state.hold),
-        run_in_drive_mode: Some(world.party_state.run),
-        quickbar_locked: Some(world.party_state.quickbar_locked),
-        auto_level_default: Some(world.party_state.auto_level_default),
-        backpack_sort: world.party_state.backpack_sort,
-        quickbar_expand: world.party_state.quickbar_expand,
-        stored_items: world
-            .party_state
+        selected: written.selected,
+        leader: written.leader,
+        approval: written.approval.iter().map(|r| (r.0, r.1)).collect(),
+        approval_desc: written.approval.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
+        picker_gui_status: written.picker_gui_status,
+        hold_positions: Some(written.hold_positions),
+        run_in_drive_mode: Some(written.run),
+        quickbar_locked: Some(written.quickbar_locked),
+        auto_level_default: Some(written.auto_level_default),
+        backpack_sort: written.backpack_sort,
+        quickbar_expand: written.quickbar_expand,
+        stored_items: written
             .stored_items
             .iter()
-            .map(|(&item, s)| daolib_sys::save::SavedStoredItem {
+            .map(|&(item, s)| daolib_sys::save::SavedStoredItem {
                 item,
                 owner: s.owner,
                 slot: s.slot,
                 weapon_set: s.weapon_set,
             })
             .collect(),
-        // The backpack's items newly acquired, then the plot items' (`CCParty::WriteToSave` 0x006343A0: item +0x620 set).
-        new_items: backpack
-            .iter()
-            .chain(&plot_items)
-            .copied()
-            .filter(|&i| {
-                world
-                    .get(i)
-                    .and_then(|o| o.item.as_ref())
-                    .is_some_and(|i| i.newly_acquired)
-            })
-            .collect(),
+        new_items: written.new_items,
         // Every plot the manager holds, in its list's order, zero words included (`PlotManager::WriteToSave` 0x0075CE00).
         plots: world
             .plots_stored()
@@ -1069,11 +1047,7 @@ pub fn capture(
         // The plot manager's list (PLMR 0x4089, `PlotManager::WriteToSave` 0x0075CE00): the codex's Updated entries
         // (`GetUnreadCodexEntryNames` 0x006F1EE0).
         unread_codex: world.journal.codex.get_unread_codex_entry_names(),
-        seen_lines: {
-            let mut l: Vec<u32> = world.lines_spoken.iter().copied().collect();
-            l.sort_unstable();
-            l
-        },
+        seen_lines: written.seen_lines,
     };
     let mut hero_saved = creature_of(world, hero, true, live).ok_or("no hero")?;
     // The hero is in the party unless a script made it a follower of another state (the Fade).

@@ -155,7 +155,12 @@ pub fn visible<L: Line>(world: &World, once: &HashSet<u32>, i: u32, l: &L) -> bo
 pub fn spoken<L: Line>(world: &mut World, once: &mut HashSet<u32>, i: u32, l: &L) {
     match l.visibility() {
         1 => _ = once.insert(i),
-        2 => _ = world.lines_spoken.insert(l.text()),
+        2 => {
+            let text = l.text();
+            if !world.lines_spoken.contains(&text) {
+                world.lines_spoken.push(text);
+            }
+        }
         _ => {}
     }
 }
@@ -1480,6 +1485,24 @@ mod tests {
             Some(&("p".to_string(), 0, false)),
             "a flag the line lacks is 0 (GetLineActionPlotFlag 0x007EFA00), passed on as any other"
         );
+    }
+
+    /// `MarkLineSeenInGame` (0x007F1700) pushes a Visibility 2 line's text onto the party's vector unless it is there
+    /// already, so the vector `CCParty::WriteToSave` (0x006343A0) writes holds each line once, in the order first spoken.
+    #[test]
+    fn lines_seen_in_game_are_kept_once_in_the_order_spoken() {
+        let mut world = World::default();
+        let mut once = HashSet::new();
+        for (i, text) in [30, 10, 30, 20, 10].into_iter().enumerate() {
+            let line = L {
+                visibility: 2,
+                text,
+                ..L::default()
+            };
+            spoken(&mut world, &mut once, i as u32, &line);
+        }
+        assert_eq!(world.lines_spoken, [30, 10, 20]);
+        assert_eq!(crate::party_write_to_save(&world).seen_lines, [30, 10, 20]);
     }
 
     /// A line shown once is not offered again in its conversation (1) or in the game (2).

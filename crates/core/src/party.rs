@@ -455,6 +455,88 @@ pub fn controlled(world: &World) -> u32 {
     selection(world).first().copied().unwrap_or(OBJECT_INVALID)
 }
 
+/// What `CCParty::WriteToSave` (0x006343A0) writes of the party itself into the save's party struct. The inventory's part
+/// (the call through slot 0x68 of +0x20C at 0x006346A6) and the plot manager's (`PlotManager::WriteToSave` 0x0075CE00 at
+/// 0x00634688) are their own functions'.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartyWritten {
+    /// The pool list (0x3F4C), the creatures to write in its order: the active party (+0x234) as it stands, then the
+    /// pool's (+0x244) that are not in the active party (`Core::VectorContains` at 0x0063457D); the hero in neither pass
+    /// (0x006344A0, 0x00634553), and an id that names no object passed over (0x006344D5, 0x006345B7).
+    pub pool: Vec<u32>,
+    /// The leader (0x3F96, +0x1E8).
+    pub leader: u32,
+    /// The controlled creature (0x3F8E, `GetControlledCreatureId` 0x005D5CA0 at 0x0063463A): OBJECT_INVALID where none
+    /// is, never the hero in its place.
+    pub selected: u32,
+    /// The lines seen in the game (0x4077, the vector at +0x2F4), in the order they were spoken (the loop at 0x00634700).
+    pub seen_lines: Vec<u32>,
+    /// AutoLevelDefault (0x3FA3, +0x84).
+    pub auto_level_default: bool,
+    /// QuickbarLocked (0x3FA4, +0x94).
+    pub quickbar_locked: bool,
+    /// HoldPositions (0x3FA5, +0xA4).
+    pub hold_positions: bool,
+    /// The run byte (0x3FA6, +0x4A8).
+    pub run: bool,
+    /// QuickbarExpandValue (0x3FB6, +0xB4).
+    pub quickbar_expand: f32,
+    /// The party picker's GUI status (0x3F92, +0x74).
+    pub picker_gui_status: i32,
+    /// The backpack location's sort (0x3FAB, slot 0x2C of the inventory's +8 location at 0x00634871).
+    pub backpack_sort: i32,
+    /// The approval list (0x3F93, +0x300), each record's follower (0x3F94), approval (0x3F95) and description (0x3FA9).
+    pub approval: Vec<(i32, i32, Option<u32>)>,
+    /// The stored items (0x3FA0, the map at +0x434) in the map's key order: the item (0x3F9C) and its owner, slot and
+    /// weapon set (0x3F9D to 0x3F9F).
+    pub stored_items: Vec<(u32, selection::StoredItem)>,
+    /// The new-item list (0x3FA2, each id 0x3FA1): the backpack location's items (inventory +8) whose newly-acquired byte
+    /// (+0x620) is set, in the location's order (0x00634BAE), then the second location's (+0x18, the plot items) the same
+    /// way (0x00634C70).
+    pub new_items: Vec<u32>,
+}
+
+/// `CCParty::WriteToSave` (0x006343A0): the party as the save's party struct takes it ([`PartyWritten`]).
+///
+/// Left, as the game cannot reach them or Paragon has no such thing: the list's size of the pool's count less one
+/// (0x0063445F) is the pool without the hero, which is always in it ([`in_pool`]); the resize to 0 first (0x00634418)
+/// clears a list the exe reuses and Paragon makes new each time; the save interface taken of each creature before its
+/// write (slot 0x10 at 0x006344F8, 0x006345DA) is the exe's dispatch, the host writing the creature itself.
+pub fn write_to_save(world: &World) -> PartyWritten {
+    let hero = world.hero();
+    let active = members_in_order(world);
+    let pool: Vec<u32> = active
+        .iter()
+        .copied()
+        .chain(pool(world).into_iter().filter(|m| !active.contains(m)))
+        .filter(|&m| m != hero && world.get(m).is_some())
+        .collect();
+    let newly_acquired = |plot: bool| {
+        world.backpack(hero).iter().copied().filter(move |&i| {
+            world
+                .get(i)
+                .and_then(|o| o.item.as_ref())
+                .is_some_and(|d| d.plot == plot && d.newly_acquired)
+        })
+    };
+    PartyWritten {
+        pool,
+        leader: leader(world),
+        selected: controlled(world),
+        seen_lines: world.lines_spoken.clone(),
+        auto_level_default: world.party_state.auto_level_default,
+        quickbar_locked: world.party_state.quickbar_locked,
+        hold_positions: world.party_state.hold,
+        run: world.party_state.run,
+        quickbar_expand: world.party_state.quickbar_expand,
+        picker_gui_status: world.interface.party_picker,
+        backpack_sort: world.party_state.backpack_sort,
+        approval: approval_records(world),
+        stored_items: world.party_state.stored_items.iter().map(|(&i, s)| (i, *s)).collect(),
+        new_items: newly_acquired(false).chain(newly_acquired(true)).collect(),
+    }
+}
+
 /// Whether the party is in camp (`CCParty::IsInCamp` 0x0062F250, the attribute `InCamp` at +0x2E0): `UpdatePortraitsForArea`
 /// (0x00631EB0) sets it to the controlled area's local int `AREA_PARTY_CAMP` being non-zero (the well-known variable id 5,
 /// 0x004E8654 → "AREA_PARTY_CAMP"; read through 0x00702E90), and clears it where there is no area. It is set when the portraits
@@ -2933,6 +3015,197 @@ mod tests {
     }
 
     /// A world whose active party is the hero and one follower `f`, made ACTIVE by `SetFollowerState` (0x0063B9A0).
+    /// A creature of the default world given a follower state.
+    fn follower(w: &mut World, tag: &str, state: i32) -> u32 {
+        let f = w.add(ObjectType::Creature, tag, "", w.module(), Vec3::ZERO);
+        set_follower_state(w, f, state);
+        f
+    }
+
+    /// `CCParty::WriteToSave` (0x006343A0), the loop at 0x00634481: the pool list begins with the active party in the
+    /// active list's stored order, the leader where `SetPartyLeader` moved it.
+    #[test]
+    fn write_to_save_0x006343a0_the_pool_list_begins_with_the_active_party_in_its_order() {
+        let mut w = World::default();
+        let a = follower(&mut w, "a", ACTIVE);
+        let b = follower(&mut w, "b", ACTIVE);
+        assert_eq!(write_to_save(&w).pool, [a, b]);
+        set_leader(&mut w, b);
+        assert_eq!(write_to_save(&w).pool, [b, a]);
+    }
+
+    /// 0x00634534 to 0x006345EF: after the active members come the pool's others in the pool's order, and a pool member
+    /// already written with the active party is not written again (`VectorContains` at 0x0063457D).
+    #[test]
+    fn write_to_save_0x006343a0_the_pools_others_follow_each_creature_once() {
+        let mut w = World::default();
+        let p = follower(&mut w, "p", AVAILABLE);
+        let a = follower(&mut w, "a", ACTIVE);
+        let q = follower(&mut w, "q", AVAILABLE);
+        let b = follower(&mut w, "b", ACTIVE);
+        assert_eq!(write_to_save(&w).pool, [a, b, p, q]);
+    }
+
+    /// 0x006344A0 and 0x00634553: the hero, in the active party and in the pool, is in neither pass of the list.
+    #[test]
+    fn write_to_save_0x006343a0_the_hero_is_not_in_the_pool_list() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "a", ACTIVE);
+        assert!(members(&w).contains(&hero) && pool(&w).contains(&hero));
+        assert_eq!(write_to_save(&w).pool, [a]);
+        // Out of the active party it is still in the pool, and still not written.
+        set_follower_state(&mut w, hero, UNAVAILABLE);
+        assert_eq!(write_to_save(&w).pool, [a]);
+    }
+
+    /// 0x006344D5 and 0x006345B7: an id that names no object (`GetObjectById` null) is passed over and takes no place.
+    #[test]
+    fn write_to_save_0x006343a0_an_id_with_no_object_is_passed_over() {
+        let mut w = World::default();
+        let a = follower(&mut w, "a", ACTIVE);
+        let b = follower(&mut w, "b", ACTIVE);
+        w.party_state.joined.insert(1, 9999);
+        w.party_state.pooled.insert(0, 9998);
+        assert_eq!(write_to_save(&w).pool, [a, b]);
+    }
+
+    /// 0x0063460B: the saved leader (0x3F96) is the party's leader.
+    #[test]
+    fn write_to_save_0x006343a0_the_leader_is_the_partys() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "a", ACTIVE);
+        assert_eq!(write_to_save(&w).leader, hero);
+        set_leader(&mut w, a);
+        assert_eq!(write_to_save(&w).leader, a);
+    }
+
+    /// 0x0063463A: the saved selection (0x3F8E) is the controlled creature, whoever the hero and the leader are.
+    #[test]
+    fn write_to_save_0x006343a0_the_selection_is_the_controlled_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = follower(&mut w, "a", ACTIVE);
+        w.party_state.selection = vec![a];
+        let written = write_to_save(&w);
+        assert_eq!(written.selected, a);
+        assert_eq!(written.leader, hero);
+    }
+
+    /// 0x005D5CAE: with no creature controlled the saved selection is -1, not the hero.
+    #[test]
+    fn write_to_save_0x006343a0_no_controlled_creature_saves_the_invalid_id() {
+        let mut w = World::default();
+        w.party_state.selection.clear();
+        let written = write_to_save(&w);
+        assert_eq!(written.selected, OBJECT_INVALID);
+        assert_ne!(written.selected, w.hero());
+    }
+
+    /// The loop at 0x00634700: the seen lines (0x4077) are written in the vector's order, the order spoken, not sorted.
+    #[test]
+    fn write_to_save_0x006343a0_the_seen_lines_keep_the_order_spoken() {
+        let mut w = World::default();
+        w.lines_spoken = vec![30, 10, 20];
+        assert_eq!(write_to_save(&w).seen_lines, [30, 10, 20]);
+    }
+
+    /// 0x0063473A to 0x00634885: the party's settings are written as they stand.
+    #[test]
+    fn write_to_save_0x006343a0_the_settings_are_written_as_they_stand() {
+        let mut w = World::default();
+        w.party_state.auto_level_default = true;
+        w.party_state.quickbar_locked = true;
+        w.party_state.hold = true;
+        w.party_state.run = true;
+        w.party_state.quickbar_expand = 40.0;
+        w.interface.party_picker = 1;
+        w.party_state.backpack_sort = 2;
+        let p = write_to_save(&w);
+        assert!(p.auto_level_default && p.quickbar_locked && p.hold_positions && p.run);
+        assert_eq!(p.quickbar_expand, 40.0);
+        assert_eq!(p.picker_gui_status, 1);
+        assert_eq!(p.backpack_sort, 2);
+        // Each is its own field: one cleared leaves the others.
+        w.party_state.hold = false;
+        w.party_state.quickbar_locked = false;
+        let p = write_to_save(&w);
+        assert!(p.auto_level_default && !p.quickbar_locked && !p.hold_positions && p.run);
+    }
+
+    /// The loop at 0x00634906: each approval record with its follower's id, approval and description, in the list's order.
+    #[test]
+    fn write_to_save_0x006343a0_approval_records_keep_id_value_and_description() {
+        let mut w = World::default();
+        let a = follower(&mut w, "a", AVAILABLE);
+        let b = follower(&mut w, "b", AVAILABLE);
+        // The record of `b` was made first.
+        for (f, seq, approval, desc) in [(b, 0, -12, 371), (a, 1, 55, 372)] {
+            let state = &mut w.get_mut(f).unwrap().state;
+            state.insert("approval_enabled", 1);
+            state.insert("approval_seq", seq);
+            state.insert("approval", approval);
+            state.insert("approval_description", desc);
+        }
+        assert_eq!(
+            write_to_save(&w).approval,
+            [(b as i32, -12, Some(371)), (a as i32, 55, Some(372))]
+        );
+    }
+
+    /// The loop at 0x00634A86: the stored items in the map's key order, each with its item, owner, slot and weapon set.
+    #[test]
+    fn write_to_save_0x006343a0_stored_items_are_written_in_item_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        for (item, slot, weapon_set) in [(30, 3, 0), (10, 1, 1), (20, 2, 0)] {
+            let stored = selection::StoredItem {
+                owner: hero,
+                slot,
+                weapon_set,
+            };
+            w.party_state.stored_items.insert(item, stored);
+        }
+        let got: Vec<(u32, u32, u32, u32)> = write_to_save(&w)
+            .stored_items
+            .iter()
+            .map(|(item, s)| (*item, s.owner, s.slot, s.weapon_set))
+            .collect();
+        assert_eq!(got, [(10, hero, 1, 1), (20, hero, 2, 0), (30, hero, 3, 0)]);
+    }
+
+    /// 0x00634BAE and 0x00634C70: the new-item list is the backpack's items with the newly-acquired flag (+0x620), in the
+    /// backpack's order, then the plot items' with it; an item without the flag is left out.
+    #[test]
+    fn write_to_save_0x006343a0_new_items_are_the_backpacks_then_the_plot_items() {
+        let mut w = World::default();
+        let party = w.party();
+        let [plot, first, old, second, old_plot] = {
+            let mut f = Functions::new(&mut w);
+            ["plot", "first", "old", "second", "old_plot"].map(|resref| {
+                let item = crate::SavedItem {
+                    resref: resref.into(),
+                    stack: 1,
+                    ..Default::default()
+                };
+                crate::restore_item(&mut f, party, &item, crate::Holding::Pack).unwrap()
+            })
+        };
+        for (id, is_plot, new) in [
+            (plot, true, true),
+            (first, false, true),
+            (old, false, false),
+            (second, false, true),
+            (old_plot, true, false),
+        ] {
+            let data = w.get_mut(id).unwrap().item.as_mut().unwrap();
+            data.plot = is_plot;
+            data.newly_acquired = new;
+        }
+        assert_eq!(write_to_save(&w).new_items, [first, second, plot]);
+    }
+
     fn hero_and_follower() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
