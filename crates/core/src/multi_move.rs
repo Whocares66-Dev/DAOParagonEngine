@@ -12,8 +12,9 @@
 //! (the look-ahead's path is ready), 15 (loop); floats 0 and 1 the band's most and least, 2 the arrival radius; vector 1 the place
 //! the move update walks to, 4 the look-ahead's start, 5 + i the places.
 //!
-//! The host (the app's scripting/multi_move.rs) supplies the creature's place, the move update, the event, and the paths'
-//! contents: see [`Mover`].
+//! The host supplies the creature's place, the move update, the event, and the paths' contents: see [`Mover`]. The move update
+//! over the controller, its slots and the walk grid is [`MultiMoveWalker`]; the app (scripting/multi_move.rs) runs it once an
+//! update and delivers the events.
 //!
 //! Where Paragon already does what the controller's path rows do, they are cited here so the ledger counts them: the path is
 //! `Walker::path` with `Walker::next` (`MovementPath::NextWaypoint` 0x00A625E0, `SetNextWaypoint` 0x00A625F0, `GetWaypoint`
@@ -26,9 +27,16 @@
 //! animation events `MovementController::OnAnimEvent` 0x00A631F0 forwards to it (`MovementAnimController::OnAnimEvent` 0x00A6BFA0)
 //! are handled on the `Walker` (movement/walk.rs, transition.rs), whenever the creature has a movement tree.
 
+use crate::World;
+use crate::approach::{decides_run_or_walk, fighting};
 use crate::combat::melee_ring::within_band;
+use crate::in_way::Blocked;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::move_update::{PathCall, PathContext, mover_of, plain_goal, request_path};
+use crate::movement::movement_controller::MovementController;
+use crate::movement::walkgrid::{Answer, WalkGrid};
+use crate::performing::runs;
 
 /// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0 passes 7).
 pub const MOVE_WALK: u32 = 7;
@@ -320,6 +328,256 @@ pub fn deliver_reached(reached: Vec<(usize, usize)>, object: u32, mut run: impl 
     }
 }
 
+/// The move's flag that starts the search from vector 4, the look-ahead's, and not from the creature (`TEST byte ptr
+/// [EBP + 0x14], 0x8` at 0x007A91EF in `CSSubActionHandler::MoveUpdate` 0x007A9130).
+const FROM_LOOK_AHEAD: u32 = 8;
+
+/// The move update's parameter bit that runs its walk part (0x007A93D5): the look-ahead's search ([`MOVE_AHEAD`]) has it
+/// clear and does not walk.
+const WALK_PART: u32 = 2;
+
+/// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
+/// calls, and the in-the-way state the path object carries.
+#[derive(Debug, Default)]
+pub struct SlotPath {
+    pub path: Vec<Vec3>,
+    pub next: usize,
+    /// The slot's search ([`crate::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
+    pub search: Option<crate::movement::walkgrid::PathSearch>,
+    pub blocked: Blocked,
+}
+
+impl SlotPath {
+    /// The slot's path cleared with its search (`MovementPath::Free` 0x00A625B0, `Reset` 0x00A62890).
+    fn clear(&mut self) {
+        self.path.clear();
+        self.next = 0;
+        self.search = None;
+    }
+}
+
+/// The move update of a walk through places for its creature, one run of the sub-action (0x007A9BD0): the creature's
+/// controller, its standing count and its two path slots, over the world, the walk grid and the area.
+///
+/// Between runs the controller holds the current slot's path (its `path` and `next`); for a run the host puts it into the slot
+/// and takes it back after, so that the slot the controller's +0x10 names is the one walked, as in the exe, and a path is never
+/// held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current path's +0), so it moves with its
+/// slot too.
+pub struct MultiMoveWalker<'a, N> {
+    pub world: &'a mut World,
+    pub ctx: PathContext<'a>,
+    pub grid: Option<&'a mut WalkGrid>,
+    pub object: u32,
+    /// The creature's place (creature +0x120).
+    pub here: Vec3,
+    pub walker: &'a mut MovementController<N>,
+    pub stall: &'a mut crate::Stall,
+    pub slots: &'a mut PathSlots<SlotPath>,
+    /// The update's milliseconds, for the standing count.
+    pub ms: f32,
+    /// The in-the-way pass met the controlled creature on a follow move (0x007A3810's 2): the update answers 1.
+    pub met: bool,
+    /// The places the script is told of this run (index, count).
+    pub reached: Vec<(usize, usize)>,
+}
+
+impl<N> MultiMoveWalker<'_, N> {
+    /// `MoveUpdate` 0x007A9130 before `FilterMoveResult` (0x007A3190), which [`Mover::move_update`] applies to every answer.
+    fn update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
+        let here = self.here;
+        let blocked = self.slots.current().blocked;
+        // State 4, waiting for a creature in the way: 0 at the update's head (0x007A9190), no search, no walk.
+        if matches!(blocked, Blocked::Waiting(_)) {
+            return 0;
+        }
+        // State 2 searches afresh, as flag 3 (0x007A9219).
+        let repath = blocked == Blocked::Repath;
+        let fresh = walk.new_goal || repath;
+        if fresh || !walk.begun || walk.searching {
+            let begun = walk.begun;
+            if fresh {
+                let slot = self.slots.current();
+                // A new goal, not a re-path, starts the standing count again (int 1 = 0, flag 8 = 1, 0x007A9250).
+                if !repath {
+                    self.stall.restart();
+                }
+                // `HoldAtWaypoint` 0x00A62BC0, `MovementPath::Free` 0x00A625B0 and `Reset` 0x00A62890: the slot's path afresh;
+                // then `StopMovement(!begun)` 0x006A9430: the path cleared, and the controller's stop asked only before the
+                // sub-action has begun (a walk under way is not set to stopping).
+                slot.clear();
+                // The blocked state settles for 200 ms after a fresh search (0x007A92A1-0x007A92A7, while
+                // `s_reactToBlockersInCombat` is 1, as in the image).
+                slot.blocked.searched();
+                if !begun {
+                    self.walker.stop_movement(true);
+                }
+            }
+            // Without flag 3, `MovementPath::Cancel` 0x00A62960 acts only on a path whose +0x18 is 2, which nothing sets: the
+            // search goes on with its ends.
+            // A path this search has given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130).
+            let growing = !fresh && !self.slots.current().path.is_empty();
+            let from = if flags & FROM_LOOK_AHEAD != 0 {
+                walk.ahead_from
+            } else {
+                here
+            };
+            let goal = walk.goal;
+            // The command's flag 1, for the run decided on the path the call gives (#277).
+            let flag = self.run_flag();
+            let slot = self.slots.current();
+            let answer = match self.grid.as_deref_mut() {
+                Some(g) => {
+                    let call = PathCall {
+                        object: self.object,
+                        follower: slot.next,
+                        level: self.walker.model_lod,
+                        from: from.xy(),
+                        to: goal.xy(),
+                    };
+                    request_path(self.world, &self.ctx, g, &mut slot.search, call)
+                }
+                None => Answer::NoPath,
+            };
+            walk.new_goal = false;
+            match answer {
+                // Answer 4: still searching (flags 0 and 4 set, 0x007A9471); the walker's state is left as it is.
+                Answer::Searching => {
+                    walk.searching = true;
+                    walk.begun = true;
+                    return 0;
+                }
+                // 5 or 8: `StopMovement(true)`, -4.
+                Answer::NoPath => {
+                    slot.clear();
+                    self.walker.stop_movement(true);
+                    return -4;
+                }
+                // 6: flag 4 set, `HoldAtWaypoint` and `StopMovement(false)`: the slot's path cleared, -9.
+                Answer::Barred(_) => {
+                    walk.searching = true;
+                    slot.clear();
+                    return -9;
+                }
+                // 1 at the head: the path found before stands, flag 4 cleared.
+                Answer::Found => walk.searching = false,
+                // 2 and 3 of a path already given: the path as this call leaves it, the slot's next waypoint index kept
+                // (`crate::movement::grown_path_next`).
+                Answer::Path { points, done } if growing => {
+                    walk.searching = !done;
+                    if points.len() > 1 {
+                        // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
+                        if decides_run_or_walk(false, self.walker.motion) {
+                            self.walker.running =
+                                runs(flag, fighting(self.world, self.object), points[0], goal, &points);
+                        }
+                        slot.next = crate::movement::grown_path_next(slot.next, points.len());
+                        slot.path = points;
+                    }
+                }
+                // 1 clears flag 4; 2, 3 and 7 walk with it set, the later calls making the path longer.
+                Answer::Path { points, done } => {
+                    walk.searching = !done;
+                    // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not moving: a path
+                    // given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the follower's +0x88, which a new
+                    // path starts at), so run or walk is decided on every fresh path (#277, `crate::performing::runs`).
+                    // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
+                    // `RequestPath` 0x0073EA80), the goal the search's.
+                    if decides_run_or_walk(true, self.walker.motion) {
+                        self.walker.running = runs(flag, fighting(self.world, self.object), points[0], goal, &points);
+                    }
+                    slot.next = 1.min(points.len());
+                    slot.path = points;
+                }
+            }
+        }
+        // The walk part runs only with bit 2 of the flags (0x007A93D5): the look-ahead's search does not walk.
+        if flags & WALK_PART == 0 {
+            return 0;
+        }
+        walk.begun = true;
+        if self.met {
+            return 1;
+        }
+        // Within the band of vector 1 and float 2 (`WithinBand` 0x007A964C): stopped (`StopMovement(true)`), 1.
+        let band = crate::approach::Band {
+            goal: walk.goal.xy(),
+            float2: walk.radius,
+        };
+        if band.holds(here.xy()) {
+            self.stop_current();
+            return 1;
+        }
+        // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
+        let quick = crate::approach::quick_stall(self.world, self.object);
+        let level = crate::ai_level(self.world, self.object);
+        if self.stall.stood(here.xy(), self.ms, quick, level) {
+            self.stop_current();
+            return -4;
+        }
+        0
+    }
+
+    /// The command's flag 1, the run decided on a path found (#277, [`crate::performing::run_flag`]).
+    fn run_flag(&self) -> bool {
+        self.world
+            .get(self.object)
+            .and_then(|o| o.current.as_ref())
+            .is_some_and(crate::performing::run_flag)
+    }
+
+    /// `StopMovement(true)`: the current path cleared and the controller's stop asked.
+    fn stop_current(&mut self) {
+        self.slots.current().clear();
+        self.walker.stop_movement(true);
+    }
+}
+
+impl<N> Mover for MultiMoveWalker<'_, N> {
+    type Path = SlotPath;
+
+    fn slots(&mut self) -> &mut PathSlots<SlotPath> {
+        self.slots
+    }
+
+    fn here(&self) -> Vec3 {
+        self.here
+    }
+
+    fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
+        let answer = self.update(walk, flags);
+        crate::filter_move_result(self.world, self.ctx.data, self.object, answer)
+    }
+
+    fn raise_reached(&mut self, index: usize, count: usize) {
+        self.reached.push((index, count));
+    }
+}
+
+/// The first run's goals (flag 0 clear): each place made its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and
+/// 0, [`plain_goal`]) from where the creature stands; with no walk grid the places as they are.
+pub fn first_goals(
+    world: &mut World,
+    ctx: &PathContext<'_>,
+    grid: Option<&WalkGrid>,
+    object: u32,
+    here: Vec2,
+    places: &[Vec3],
+    range: (f32, f32),
+) -> Vec<Vec3> {
+    let Some(grid) = grid else {
+        return places.to_vec();
+    };
+    let mut f = crate::Functions::new(world);
+    f.data = ctx.data;
+    let probe = f.safe_probe(object, false);
+    let mover = mover_of(ctx.data, f.world, object);
+    let range = crate::approach::clamp_range(range.0, range.1);
+    places
+        .iter()
+        .map(|&p| plain_goal(ctx, grid, &probe, mover, p, here, range))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -479,5 +737,106 @@ mod tests {
             assert_eq!((event.creator, event.target), (42, 42));
             assert_eq!(event.ints, vec![i as i32, 3]);
         }
+    }
+}
+
+#[cfg(test)]
+mod walker_tests {
+    use super::*;
+    use crate::movement::Motion;
+
+    /// No safe spot anywhere.
+    fn nowhere(
+        _: &WalkGrid,
+        _: Vec3,
+        _: f32,
+        _: Option<Vec2>,
+        _: &crate::SafeProbe,
+        _: crate::movement::walkgrid::Mover,
+    ) -> Option<Vec3> {
+        None
+    }
+
+    /// One move update of `walk` for a creature at `here` with no walk grid, its controller moving along a path.
+    fn update(walk: &mut MultiMove, here: Vec3, blocked: Blocked, flags: u32) -> (i32, MovementController) {
+        let mut world = World::default();
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            ..Default::default()
+        };
+        let mut stall = crate::Stall::default();
+        let mut slots = PathSlots::new(SlotPath::default());
+        slots.current().blocked = blocked;
+        let mut mover = MultiMoveWalker {
+            world: &mut world,
+            ctx: PathContext {
+                data: None,
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            grid: None,
+            object: 1,
+            here,
+            walker: &mut walker,
+            stall: &mut stall,
+            slots: &mut slots,
+            ms: 33.0,
+            met: false,
+            reached: Vec::new(),
+        };
+        let answer = mover.update(walk, flags);
+        (answer, walker)
+    }
+
+    fn two_places() -> MultiMove {
+        MultiMove::new(
+            vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(9.0, 0.0, 0.0)],
+            0,
+            false,
+            0.0,
+            0.0,
+        )
+        .expect("a walk")
+    }
+
+    /// `MoveUpdate` (0x007A9130): waiting for a creature in the way (state 4) answers 0 at the head (0x007A9190), the
+    /// controller untouched.
+    #[test]
+    fn move_update_0x007a9130_waits_out_a_creature_in_the_way() {
+        let mut walk = two_places();
+        let (answer, walker) = update(&mut walk, Vec3::ZERO, Blocked::Waiting(300), MOVE_WALK);
+        assert_eq!(answer, 0);
+        assert_eq!(walker.motion, Motion::Moving);
+        assert!(!walk.begun);
+    }
+
+    /// No path (5 or 8; here no walk grid): `StopMovement(true)` and -4.
+    #[test]
+    fn move_update_0x007a9130_stops_and_fails_with_no_path() {
+        let mut walk = two_places();
+        let (answer, walker) = update(&mut walk, Vec3::ZERO, Blocked::Clear, MOVE_WALK);
+        assert_eq!(answer, -4);
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.path.is_empty());
+    }
+
+    /// Within the band of vector 1 and float 2 (`WithinBand` 0x007A964C) the walk part stops the controller and answers 1; the
+    /// look-ahead's search (no bit 2) never walks.
+    #[test]
+    fn move_update_0x007a9130_arrives_within_the_band() {
+        let mut walk = two_places();
+        walk.begun = true;
+        let at_goal = walk.goal;
+        let (answer, walker) = update(&mut walk, at_goal, Blocked::Clear, MOVE_WALK);
+        assert_eq!(answer, 1);
+        assert_eq!(walker.motion, Motion::Stopping);
+        let mut ahead = two_places();
+        ahead.begun = true;
+        let (answer, walker) = update(&mut ahead, at_goal, Blocked::Clear, MOVE_AHEAD);
+        assert_eq!(answer, 0);
+        assert_eq!(walker.motion, Motion::Moving);
     }
 }

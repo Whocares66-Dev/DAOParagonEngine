@@ -77,7 +77,13 @@ mod tests {
         let mut script = ScriptWorld::default();
         script.0.root_motion_resets.push(OBJECT);
         app.insert_resource(script);
-        let lunge = RootMotion::lunge(Vec3::ZERO, 0.0, Vec3::X, paragon_core::LUNGE_MS, 1.0);
+        let lunge = RootMotion::lunge(
+            Vec3::ZERO,
+            paragon_core::math::Vec3::Y,
+            Vec3::X,
+            paragon_core::LUNGE_MS,
+            1.0,
+        );
         assert!(!lunge.is_root_motion_clip_held());
         let creature = app
             .world_mut()

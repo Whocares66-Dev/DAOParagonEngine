@@ -10,6 +10,7 @@ pub mod controller;
 pub mod motion;
 pub mod movement_controller;
 pub mod path_search;
+pub mod root_motion;
 pub mod transition;
 pub mod walkgrid;
 pub mod walksmooth;

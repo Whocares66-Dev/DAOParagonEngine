@@ -1,43 +1,17 @@
 //! The host side of a walk through several places (sub-action 52, `CSSubActionHandler::MoveToMultiLocations` 0x007A9BD0, which
-//! `CommandMoveToMultiLocations` 0x00673280 carries out): the core's [`MultiMove`] run once an update, over the walker, the path
-//! search ([`request_path`]) and the controller's two path slots ([`PathSlots`]). The rules are paragon-core's
-//! (`paragon_core::multi_move`); this is the move update (`CSSubActionHandler::MoveUpdate` 0x007A9130) they ask of the creature.
-//!
-//! Between runs the walker holds the current slot's path (`Walker::path`, `Walker::next`); for a run it is put into the slot and
-//! taken back after, so that the slot the controller's +0x10 names is the one the walker walks, as in the exe, and a path is
-//! never held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current path's +0), so it moves
-//! with its slot too (`Performer::blocked` between runs).
+//! `CommandMoveToMultiLocations` 0x00673280 carries out): core's [`MultiMove`] run once an update over its move update
+//! (`paragon_core::multi_move::MultiMoveWalker`, `CSSubActionHandler::MoveUpdate` 0x007A9130), and the events it raises run on
+//! the creature's script. The rules are paragon-core's; this puts the walker's path into the controller's slot for the run and
+//! takes it back after.
 
 use super::attack::Body;
-use super::install_data::InstallData;
 use super::performer::{BLEND, MOVE_BLEND};
-use super::route::request_path;
-use super::{ScriptCache, ScriptWorld, with_functions};
+use super::route::Area;
+use super::{ScriptCache, ScriptWorld};
 use crate::creature::clipset::PAUSE_ROW;
-use crate::vector::{ToCore, ToGlam};
-use bevy::prelude::*;
-use paragon_core::approach::decides_run_or_walk;
-use paragon_core::approach::fighting;
-use paragon_core::in_way::Blocked;
-use paragon_core::movement::walkgrid::Answer as PathAnswer;
-use paragon_core::multi_move::{Mover, MultiMove, PathSlots, deliver_reached};
-use paragon_core::performing::{run_flag, runs};
+use crate::vector::ToCore;
+use paragon_core::multi_move::{MultiMove, MultiMoveWalker, PathSlots, SlotPath, deliver_reached, first_goals};
 use paragon_core::{CommandData, SUCCESSFUL};
-
-/// The move's flag that starts the search from vector 4, the look-ahead's, and not from the creature (`TEST byte ptr
-/// [EBP + 0x14], 0x8` at 0x007A91EF in `CSSubActionHandler::MoveUpdate` 0x007A9130).
-const FROM_LOOK_AHEAD: u32 = 8;
-
-/// One path slot of the controller (`MovementPath`): its waypoints and the next to walk to, its search between RequestPath's
-/// calls, and the in-the-way state the path object carries.
-#[derive(Debug, Default)]
-pub(super) struct SlotPath {
-    path: Vec<paragon_core::math::Vec3>,
-    next: usize,
-    /// The slot's search ([`paragon_core::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
-    search: Option<paragon_core::movement::walkgrid::PathSearch>,
-    blocked: Blocked,
-}
 
 /// A walk through several places under way: its command, the sub-action's data and the controller's path slots.
 #[derive(Debug)]
@@ -60,212 +34,6 @@ impl Points {
             slots: PathSlots::new(SlotPath::default()),
             range,
         })
-    }
-}
-
-/// The move update of the walk's creature for one run of the sub-action.
-struct Host<'a, 'b> {
-    world: &'a mut ScriptWorld,
-    install: &'a daolib_sys::Index,
-    grid: Option<&'a mut crate::movement::walk::Grid>,
-    object: u32,
-    body: &'a mut Body<'b>,
-    slots: &'a mut PathSlots<SlotPath>,
-    /// The update's milliseconds, for the standing count.
-    ms: f32,
-    /// The in-the-way pass met the controlled creature on a follow move (0x007A3810's 2): the update answers 1.
-    met: bool,
-    /// The places the script is told of this run (index, count).
-    reached: Vec<(usize, usize)>,
-}
-
-impl Host<'_, '_> {
-    /// `MoveUpdate` 0x007A9130 before `FilterMoveResult` (0x007A3190), which [`Mover::move_update`] applies to every answer.
-    fn update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
-        let here = self.body.at.translation;
-        let blocked = self.slots.current().blocked;
-        // State 4, waiting for a creature in the way: 0 at the update's head (0x007A9190), no search, no walk.
-        if matches!(blocked, Blocked::Waiting(_)) {
-            return 0;
-        }
-        // State 2 searches afresh, as flag 3 (0x007A9219).
-        let repath = blocked == Blocked::Repath;
-        let fresh = walk.new_goal || repath;
-        if fresh || !walk.begun || walk.searching {
-            let begun = walk.begun;
-            if fresh {
-                let slot = self.slots.current();
-                // A new goal, not a re-path, starts the standing count again (int 1 = 0, flag 8 = 1, 0x007A9250).
-                if !repath {
-                    self.body.performer.stall.restart();
-                }
-                // `HoldAtWaypoint` 0x00A62BC0, `MovementPath::Free` 0x00A625B0 and `Reset` 0x00A62890: the slot's path afresh;
-                // then `StopMovement(!begun)` 0x006A9430: the path cleared, and the controller's stop asked only before the
-                // sub-action has begun (a walk under way is not set to stopping).
-                slot.path.clear();
-                slot.next = 0;
-                slot.search = None;
-                // The blocked state settles for 200 ms after a fresh search (0x007A92A1-0x007A92A7, while
-                // `s_reactToBlockersInCombat` is 1, as in the image).
-                slot.blocked.searched();
-                if !begun {
-                    self.body.walker.stop_movement(true);
-                }
-            }
-            // Without flag 3, `MovementPath::Cancel` 0x00A62960 acts only on a path whose +0x18 is 2, which nothing sets: the
-            // search goes on with its ends.
-            // A path this search has given grows by this call (the answers 2 and 3 keep flag 4 set, 0x007A9130).
-            let growing = !fresh && !self.slots.current().path.is_empty();
-            let from = if flags & FROM_LOOK_AHEAD != 0 {
-                walk.ahead_from.glam()
-            } else {
-                here
-            };
-            let goal = walk.goal.glam();
-            let slot = self.slots.current();
-            let answer = match self.grid.as_deref_mut() {
-                Some(g) => request_path(
-                    &mut self.world.0,
-                    self.install,
-                    g,
-                    &mut slot.search,
-                    self.object,
-                    slot.next,
-                    self.body.walker.model_lod,
-                    from.truncate(),
-                    goal.truncate(),
-                ),
-                None => PathAnswer::NoPath,
-            };
-            walk.new_goal = false;
-            match answer {
-                // Answer 4: still searching (flags 0 and 4 set, 0x007A9471); the walker's state is left as it is.
-                PathAnswer::Searching => {
-                    walk.searching = true;
-                    walk.begun = true;
-                    return 0;
-                }
-                // 5 or 8: `StopMovement(true)`, -4.
-                PathAnswer::NoPath => {
-                    slot.path.clear();
-                    slot.next = 0;
-                    slot.search = None;
-                    self.body.walker.stop_movement(true);
-                    return -4;
-                }
-                // 6: flag 4 set, `HoldAtWaypoint` and `StopMovement(false)`: the slot's path cleared, -9.
-                PathAnswer::Barred(_) => {
-                    walk.searching = true;
-                    slot.path.clear();
-                    slot.next = 0;
-                    slot.search = None;
-                    return -9;
-                }
-                // 1 at the head: the path found before stands, flag 4 cleared.
-                PathAnswer::Found => walk.searching = false,
-                // 2 and 3 of a path already given: the path as this call leaves it, the slot's next waypoint index kept
-                // (`paragon_core::movement::grown_path_next`).
-                PathAnswer::Path { points, done } if growing => {
-                    walk.searching = !done;
-                    if points.len() > 1 {
-                        // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
-                        if decides_run_or_walk(false, self.body.walker.motion) {
-                            let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
-                            let flag = command.is_some_and(run_flag);
-                            let (start, goal) = (points[0], goal.core());
-                            self.body.walker.running =
-                                runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
-                        }
-                        slot.next = paragon_core::movement::grown_path_next(slot.next, points.len());
-                        slot.path = points;
-                    }
-                }
-                // 1 clears flag 4; 2, 3 and 7 walk with it set, the later calls making the path longer.
-                PathAnswer::Path { points, done } => {
-                    walk.searching = !done;
-                    // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not moving: a path
-                    // given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the follower's +0x88, which a new
-                    // path starts at), so run or walk is decided on every fresh path (#277, `paragon_core::performing::runs`).
-                    if decides_run_or_walk(true, self.body.walker.motion) {
-                        let command = self.world.0.get(self.object).and_then(|o| o.current.as_ref());
-                        let flag = command.is_some_and(run_flag);
-                        // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
-                        // `RequestPath` 0x0073EA80), the goal the search's.
-                        let (start, goal) = (points[0], goal.core());
-                        self.body.walker.running =
-                            runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
-                    }
-                    if self.body.walker.motion != paragon_core::movement::Motion::Moving {
-                        self.body
-                            .performer
-                            .begin_move(self.body.walker, self.body.player, self.body.transitions);
-                    }
-                    slot.next = 1.min(points.len());
-                    slot.path = points;
-                }
-            }
-        }
-        // The walk part runs only with bit 2 of the flags (0x007A93D5): the look-ahead's search does not walk.
-        if flags & 2 == 0 {
-            return 0;
-        }
-        walk.begun = true;
-        if self.met {
-            return 1;
-        }
-        // Within the band of vector 1 and float 2 (`WithinBand` 0x007A964C): stopped (`StopMovement(true)`), 1.
-        let band = paragon_core::approach::Band {
-            goal: Vec2::new(walk.goal.x, walk.goal.y).core(),
-            float2: walk.radius,
-        };
-        if band.holds(here.truncate().core()) {
-            self.stop_current();
-            return 1;
-        }
-        // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
-        let fighting = paragon_core::approach::quick_stall(&self.world.0, self.object);
-        let level = paragon_core::ai_level(&self.world.0, self.object);
-        if self
-            .body
-            .performer
-            .stall
-            .stood(here.truncate().core(), self.ms, fighting, level)
-        {
-            self.stop_current();
-            return -4;
-        }
-        0
-    }
-
-    /// `StopMovement(true)`: the current path cleared and the controller's stop asked.
-    fn stop_current(&mut self) {
-        let slot = self.slots.current();
-        slot.path.clear();
-        slot.next = 0;
-        slot.search = None;
-        self.body.walker.stop_movement(true);
-    }
-}
-
-impl Mover for Host<'_, '_> {
-    type Path = SlotPath;
-
-    fn slots(&mut self) -> &mut PathSlots<SlotPath> {
-        self.slots
-    }
-
-    fn here(&self) -> paragon_core::math::Vec3 {
-        self.body.at.translation.core()
-    }
-
-    fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
-        let answer = self.update(walk, flags);
-        let data = InstallData::new(self.install, None);
-        paragon_core::filter_move_result(&self.world.0, Some(&data), self.object, answer)
-    }
-
-    fn raise_reached(&mut self, index: usize, count: usize) {
-        self.reached.push((index, count));
     }
 }
 
@@ -293,32 +61,21 @@ pub(super) fn step(
     if !live {
         return None;
     }
-    // The first run (flag 0 clear) makes each place its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and 0, as
-    // `move_update::plain_goal`), from where the creature stands.
-    let goals: Option<Vec<paragon_core::math::Vec3>> = (!points.walk.begun).then(|| {
-        let Some(g) = grid.as_deref() else {
-            return points.walk.places.clone();
-        };
-        let probe = with_functions(world, install, cache, talks, |f| f.safe_probe(object, false));
-        let mover = super::route::mover_of(install, &world.0, object);
-        let (most, least) = paragon_core::approach::clamp_range(points.range.0, points.range.1);
-        points
-            .walk
-            .places
-            .iter()
-            .map(|p| {
-                super::move_update::plain_goal(
-                    &g.0,
-                    &probe,
-                    mover,
-                    (*p).glam(),
-                    body.at.translation.truncate(),
-                    most,
-                    least,
-                )
-                .core()
-            })
-            .collect()
+    let area = Area::new(install);
+    let scene = area.scene();
+    let here = body.at.translation;
+    // The first run (flag 0 clear) makes each place its approach goal (`PlainApproachGoal` 0x007A31C0 with floats 1 and 0, core's
+    // `first_goals`), from where the creature stands.
+    let goals = (!points.walk.begun).then(|| {
+        first_goals(
+            &mut world.0,
+            &area.context(&scene),
+            grid.as_deref().map(|g| &g.0),
+            object,
+            here.truncate().core(),
+            &points.walk.places,
+            points.range,
+        )
     });
     let Points { walk, slots, .. } = &mut points;
     {
@@ -328,12 +85,14 @@ pub(super) fn step(
         slot.search = body.walker.search.take();
         slot.blocked = body.performer.blocked;
     }
-    let mut host = Host {
-        world,
-        install,
-        grid,
+    let mut host = MultiMoveWalker {
+        world: &mut world.0,
+        ctx: area.context(&scene),
+        grid: grid.map(|g| &mut g.0),
         object,
-        body,
+        here: here.core(),
+        walker: &mut body.walker.controller,
+        stall: &mut body.performer.stall,
         slots,
         ms,
         met,
@@ -388,6 +147,7 @@ pub(super) fn end(world: &mut ScriptWorld, object: u32, body: &mut Body<'_>, ans
 mod tests {
     use super::*;
 
+    use bevy::prelude::Vec3;
     use paragon_core::{Location, MOVE_TO_POINTS};
 
     fn command(first: i32, looped: bool) -> CommandData {

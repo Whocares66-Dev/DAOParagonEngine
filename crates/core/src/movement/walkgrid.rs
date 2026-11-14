@@ -374,6 +374,15 @@ impl WalkGrid {
         self
     }
 
+    /// The pathfinding world's timer (`Pathfinding::World` +0xE0) as `MovementPath::LookAheadApproach` (0x00A62C90) uses it:
+    /// restarted at the call (its slot +4 with 0, 0x00A62CB5..0x00A62CC0), then read for the seconds since (its slot +0x10,
+    /// 0x00A62D40..0x00A62D47) after each waypoint tried. The same timer interface the A* calls' limiter has
+    /// (`AbstractSearch::Search` 0x00A53440), on the grid's clock ([`WalkGrid::with_clock`]).
+    pub fn restarted_timer(&self) -> impl Fn() -> f32 + '_ {
+        let started = self.clock.now();
+        move || (self.clock.now() - started) as f32
+    }
+
     /// `CCArea::IsLocationSafe` (0x0073DE70, creatureCheck 0) at a point, over the scene given: the grid's IsFree there
     /// with the probe's half radius halved (0x0073DE94 to 0x00A62A90; no stamps), then the one ray across the footprint
     /// (0x0073DF06 to 0x0067CFA0, [`Scene::location_ray_clear`]). With no scene nothing is cast, and only the probe's
@@ -3529,6 +3538,18 @@ pub(crate) mod tests {
         pit.set_kind(5, 5, 9);
         assert!(pit.search((5, 5), (5, 8), Mover::default()).is_none());
         assert!(pit.search((5, 8), (5, 5), Mover::default()).is_none());
+    }
+
+    /// `LookAheadApproach` (0x00A62C90): the world's timer restarted at the call reads the seconds since on the grid's clock.
+    #[test]
+    fn the_look_aheads_timer_reads_the_clock_from_its_restart() {
+        let now = Arc::new(std::sync::Mutex::new(5.0_f64));
+        let read = now.clone();
+        let g = make(vec![0u8; 4], 2).with_clock(Clock::new(move || *read.lock().expect("the clock")));
+        let timer = g.restarted_timer();
+        assert_eq!(timer(), 0.0);
+        *now.lock().expect("the clock") = 5.25;
+        assert_eq!(timer(), 0.25);
     }
 
     /// A row of five 5-cell blocks over a 25 by 25 grid, each with one region whose entrance is the middle of its edge

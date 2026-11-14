@@ -17,7 +17,7 @@
 //! dev/ANIMATION.md:1132, dev/COMBAT.md:161 and dev/ABILITIES.md:91). An aimed ability (abi_base Flags
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
-use super::approach::{Cx, Walk, ranged_goal_in, walk};
+use super::approach::ranged_goal_in;
 use super::attack::shot_sight;
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
@@ -33,6 +33,7 @@ use paragon_core::carrier::{Blend, CarrierHost};
 use paragon_core::cast::use_ability::{Casting as UseAbility, OwnCast, UseHost, current_of};
 use paragon_core::cast::{PROJECTILE_HEIGHT, cast_command_seconds};
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
+use paragon_core::move_update::{MoveCx, Walk, walk};
 use paragon_core::{CommandData, USE_ABILITY, World};
 use std::time::Duration;
 
@@ -411,21 +412,25 @@ impl<X> CarrierHost for Host<'_, '_, X> {
         let here = body.at.translation;
         let ground = self.ground;
         let mut unblocked = paragon_core::in_way::Blocked::Clear;
-        let cx = Cx {
+        let area = super::route::Area::new(self.install);
+        let scene = area.scene();
+        let strafes = body.walker.strafe.is_some();
+        let cx = MoveCx {
             object,
             ms: self.ms,
-            here: here.truncate(),
+            here: here.truncate().core(),
             z: here.z,
             world,
-            install: self.install,
-            grid: self.grid.as_deref_mut(),
-            walker: &mut *body.walker,
+            ctx: area.context(&scene),
+            grid: self.grid.as_deref_mut().map(|g| &mut g.0),
+            walker: &mut body.walker.controller,
+            strafes,
             blocked: body.performer.as_deref_mut().map_or(&mut unblocked, |p| &mut p.blocked),
             view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
             look_ahead,
             stop_left,
         };
-        let walk = walk(approach, cx, goal.glam(), runs);
+        let walk = walk(approach, cx, goal, runs);
         // PARAGON_SCRIPT_TRACE: each update of the approach's move update (0x007A9130), for a frame-exact comparison with
         // the game's (#375): the frame's ms, the search's calls so far (RequestPath 0x0073EA80 answering 4), the path the
         // walker holds after the step, and the speed and place the update began with.
@@ -479,7 +484,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
 
     fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
         self.body.walker.turning = Some(way);
-        crate::movement::transition::turn_toward_update(self.body.walker, drawn, way, ms); // 0x007A534E
+        self.body.walker.turn_toward_update(drawn, way, ms as i32); // 0x007A534E
     }
 
     fn turn_done(&mut self) {

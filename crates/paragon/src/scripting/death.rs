@@ -349,7 +349,7 @@ pub(super) fn die(
                         shown,
                         length,
                         place.translation,
-                        crate::vector::yaw_radians(walker.orientation),
+                        walker.orientation,
                         placed,
                     );
                 }

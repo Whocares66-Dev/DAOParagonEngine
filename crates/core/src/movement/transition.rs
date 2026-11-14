@@ -116,8 +116,10 @@ pub struct Held<N = ()> {
 /// (0x004EE570) bearings' difference; at or under 1e-6 (the float at 0x00B596B8) nothing turns. Else the turn is at most dt x
 /// 180 degrees / (0.4 - 0.28 |angle| / 180) seconds ([`crate::staging::turn_step`]), never past the angle, made by
 /// `Quaternion::FromYawPitchRoll` (0x004EE200) of it, `RotateVector` (0x004CB6D0) of the orientation and `Vector3::Normalized`
-/// (0x00451A30), which the frame keeps (0x00A63CC3..0x00A63CD1).
-pub fn fast_turn(orientation: Vec3, toward: Vec3, dt: f32) -> Vec3 {
+/// (0x00451A30), which the frame keeps (0x00A63CC3..0x00A63CD1). `ms` is the frame's whole milliseconds (the frame's +0x30,
+/// `FILD` at 0x00A63C1D), made seconds by the double 0.001 (0x00AE7118) and stored as a float (0x00A63C26):
+/// [`crate::movement::ms_seconds`].
+pub fn fast_turn(orientation: Vec3, toward: Vec3, ms: i32) -> Vec3 {
     if toward == Vec3::ZERO {
         return orientation;
     }
@@ -125,7 +127,7 @@ pub fn fast_turn(orientation: Vec3, toward: Vec3, dt: f32) -> Vec3 {
     if angle.abs() <= EPSILON {
         return orientation;
     }
-    let step = crate::staging::turn_step(angle, dt);
+    let step = crate::staging::turn_step(angle, crate::movement::ms_seconds(ms));
     Quat::from_yaw_pitch_roll(step, 0.0, 0.0)
         .rotate(orientation)
         .normalized()
@@ -199,14 +201,16 @@ mod tests {
 
     #[test]
     fn the_fast_turn_never_overshoots() {
-        let dt = 1.0 / 60.0;
+        // A 60 Hz frame as the controller takes it: 16 whole milliseconds.
+        let ms = FIXTURE_FRAME_MS;
         // 90 degrees to the left: 692 degrees a second at first (0x00A63C04..0x00A63C81).
-        let after = fast_turn(Vec3::Y, Vec3::from_angle(90.0), dt);
+        let after = fast_turn(Vec3::Y, Vec3::from_angle(90.0), ms);
+        let dt = crate::movement::ms_seconds(ms);
         assert!((after.to_angle() - 692.3 * dt).abs() < 0.1, "{}", after.to_angle());
         let target = Vec3::from_angle(57.0);
         let mut o = Vec3::Y;
         for _ in 0..60 {
-            o = fast_turn(o, target, dt);
+            o = fast_turn(o, target, ms);
         }
         assert!(o.angle_between(target) < 1e-3, "{o:?}");
     }
@@ -215,14 +219,14 @@ mod tests {
     /// ground and unit, whichever way it turns.
     #[test]
     fn turn_toward_movement_0x00a63b20_keeps_the_orientation_unit_on_the_ground() {
-        let dt = 1.0 / 30.0;
+        let ms = 2 * FIXTURE_FRAME_MS;
         for (from, to) in [(0.0, 170.0), (10.0, -150.0), (-179.0, 179.0)] {
-            let o = fast_turn(Vec3::from_angle(from), Vec3::from_angle(to), dt);
+            let o = fast_turn(Vec3::from_angle(from), Vec3::from_angle(to), ms);
             assert!((o.length() - 1.0).abs() < 1e-6, "{from} to {to}: {o:?}");
             assert!(o.z.abs() < 1e-6, "{o:?}");
         }
         // Across the half turn the shorter way: from -179 to 179 is 2 degrees to the right, not 358 to the left.
-        let o = fast_turn(Vec3::from_angle(-179.0), Vec3::from_angle(179.0), dt);
+        let o = fast_turn(Vec3::from_angle(-179.0), Vec3::from_angle(179.0), ms);
         assert!(wrap_degrees(o.to_angle() + 179.0, -HALF_TURN, HALF_TURN) < 0.0);
     }
 
@@ -230,8 +234,23 @@ mod tests {
     #[test]
     fn turn_toward_movement_0x00a63b20_turns_nothing_toward_zero_or_along_the_facing() {
         let o = Vec3::from_angle(33.0);
-        assert_eq!(fast_turn(o, Vec3::ZERO, 1.0), o);
-        assert_eq!(fast_turn(o, o, 1.0), o);
+        assert_eq!(fast_turn(o, Vec3::ZERO, FIXTURE_SECOND_MS), o);
+        assert_eq!(fast_turn(o, o, FIXTURE_SECOND_MS), o);
+    }
+
+    /// 0x00A63C1D..0x00A63C26: the frame's time is its whole milliseconds times 0.001, so a turn over 16 ms is the turn of
+    /// `ms_seconds(16)` seconds, and none at all over 0 ms.
+    #[test]
+    fn turn_toward_movement_0x00a63b20_takes_the_frames_whole_milliseconds() {
+        let target = Vec3::from_angle(90.0);
+        let turned = fast_turn(Vec3::Y, target, FIXTURE_FRAME_MS);
+        let step = crate::staging::turn_step(90.0, crate::movement::ms_seconds(FIXTURE_FRAME_MS));
+        assert!(
+            (turned.to_angle() - step).abs() < 1e-3,
+            "{} against {step}",
+            turned.to_angle()
+        );
+        assert!(fast_turn(Vec3::Y, target, 0).to_angle().abs() < 1e-6);
     }
 
     /// 0x00A6A0BD..0x00A6A127: bit 4 (left) for a positive cross z, bit 8 otherwise, straight behind included.
@@ -244,6 +263,12 @@ mod tests {
 
     /// Fixture: a run stop's travel, metres.
     const FIXTURE_TRAVEL: f32 = 0.0958;
+
+    /// Fixture: a 60 Hz frame as the controller takes it, whole milliseconds.
+    const FIXTURE_FRAME_MS: i32 = 16;
+
+    /// Fixture: a second in whole milliseconds.
+    const FIXTURE_SECOND_MS: i32 = 1000;
 
     /// Fixture: a distance left before the stop that is behind the creature, metres.
     const FIXTURE_BEHIND: f32 = -0.1;

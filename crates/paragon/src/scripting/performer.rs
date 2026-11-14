@@ -825,7 +825,7 @@ pub(super) fn deathblow(
                 cast,
                 step_seconds,
                 c.8.translation,
-                crate::vector::yaw_radians(c.4.orientation),
+                c.4.orientation,
                 placed,
             );
             // The cast clip hands back to the pause when it is done (0x00696C50, at 3.0), the command ending with it.
@@ -946,7 +946,6 @@ pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate
     walker.speed = 0.0;
     walker.running = false;
     walker.turning = None;
-    walker.heading = None;
 }
 
 /// Whether a tree of the applied set, named without its `.anb`, has a node for the animation row.
@@ -2030,7 +2029,13 @@ pub(super) fn places_to_world(
         }
         if !acting {
             o.position = at.translation.core();
-            o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
+            // The creature's orientation vector (+0x130) is what its movement controller's update leaves in the frame
+            // (`MovementController::Update` 0x00A644E0 turns the frame's copy, `CCObject::SetOrientation` 0x00694CE0 writes it
+            // back): the walker's vector as it is, not the bearing of the drawn turn made a vector again.
+            match walker.as_deref() {
+                Some(walker) => o.orientation = walker.orientation,
+                None => o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees()),
+            }
         }
         let ModelPlaces {
             mut crust,

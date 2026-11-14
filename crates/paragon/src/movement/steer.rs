@@ -40,20 +40,11 @@ fn camera_angle(yaw: f32) -> f32 {
 /// The keys let go: `PlayerSteering::Update` (0x00764150), its steering gone to nothing while the creature is driven (+0xB24),
 /// calls `StopMoving` (0x00763810), which asks the movement controller for state 3 (`SetState(3)` when it is neither 0 nor
 /// 3): the controller's own stop, with the stop clip a run names and the pause to follow, the drive's sub-action (0x007A8C20)
-/// ending when the controller is idle again. Here that is [`Walker::stop`], the one place that drops a walk and asks for the
+/// ending when the controller is idle again. Here that is `stop_movement`, the one place that drops a walk and asks for the
 /// stop, so the controller never keeps a state with no path. A way ahead that cannot be walked is met by the capsule
 /// controller as any step is (`StepPosition`), the drive going on against it as the exe's does.
 fn stop_drive(walker: &mut crate::world::level::Walker) {
     walker.stop_movement(true);
-}
-
-/// `PlayerSteering::StopIfNoInput` (0x00763C90, from `GameModeExplore::OnPausedChanged` 0x0070B950, call at 0x0070B96F when the game goes on): a
-/// creature that is driven (+0xB24 is 1) with the steering's kept direction zero is stopped. The direction is the one the
-/// last update kept, not the keys now: during a pause none ran.
-pub fn stop_if_no_input(walker: &mut crate::world::level::Walker, kept: paragon_core::math::Vec3) {
-    if PlayerSteering::ends_drive(kept, walker.driven) {
-        stop_drive(walker);
-    }
 }
 
 // `GameModeExplore::UpdatePlayerSteering` (0x0070BE60, from the mode's update at 0x00713161): `PlayerSteering::Update` for the controlled
@@ -124,7 +115,8 @@ pub(crate) fn drive_leader(
         return;
     }
     if std::mem::take(&mut *was_paused) {
-        stop_if_no_input(&mut walker, kept.direction);
+        // `PlayerSteering::StopIfNoInput` (0x00763C90).
+        walker.stop_if_no_input(kept.direction);
     }
     // `PlayerSteering::Update` (0x00764150) does nothing for a creature whose virtual 0x1D0 answers (a dead one: the same
     // test `UpdateMovement` 0x006BB890 makes), neither the keys nor the camera's latch.
@@ -174,7 +166,7 @@ pub(crate) fn drive_leader(
         down(NumberedInput::MoveCameraRight),
     );
     // The latch asks the creature's mover state (+0xB20, 0x00763CD0 at its `*(this_00 + 0xb20) == 0` test), nothing else.
-    let moving = mover_of(&walker) != paragon_core::drive::Mover::Idle;
+    let moving = walker.mover() != paragon_core::drive::Mover::Idle;
     let past = turns_to_camera(camera, walker.facing());
     let turn = camera_latch(&mut turning_camera, *steering_reset, turning, past, moving);
     if turn {
@@ -212,14 +204,11 @@ pub(crate) fn drive_leader(
                     }
                 }
                 // No script object (a level shown alone): the controller is given the drive directly.
-                None => give(
-                    &mut walker,
-                    &paragon_core::drive::Apply {
-                        direction: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
-                        facing: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
-                        run: steer.run,
-                    },
-                ),
+                None => walker.give_drive(&paragon_core::drive::Apply {
+                    direction: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
+                    facing: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
+                    run: steer.run,
+                }),
             }
         }
     }
@@ -236,7 +225,7 @@ pub(crate) fn drive_leader(
     if let Some(data) = data.as_ref() {
         f.data = Some(data);
     }
-    let Some(step) = paragon_core::drive::drive(&mut f, object.0, mover_of(&walker)) else {
+    let Some(step) = paragon_core::drive::drive(&mut f, object.0, walker.mover()) else {
         return;
     };
     // `Drive`'s first run (0x007A8DC2): `SetWeaponState` (0x007A4F90) with the command's mode and its overlay set: a creature out
@@ -248,7 +237,7 @@ pub(crate) fn drive_leader(
         crate::scripting::performer::set_weapon_state(f.world, &mut performer, &mut player, object.0, mode, now);
     }
     if let Some(apply) = &step.apply {
-        give(&mut walker, apply);
+        walker.give_drive(apply);
     }
     // `Drive` (0x007A8C20, 0x007A8F3A) asks 0x007A3810 about the creatures in the way of its direction each frame: a party
     // member there is pushed aside (a move to a safe spot beside the line), as for a move's walk (`in_way::judge`).
@@ -271,157 +260,5 @@ pub(crate) fn drive_leader(
     }
     if step.ended {
         walker.move_target = None;
-    }
-}
-
-/// What the drive gives the movement controller (`SetDesiredDirection` 0x007A23C0, `SetMoving` 0x007A8E7E, +0xB24 set at
-/// 0x007A8E77): its direction, the gait, and the creature driven. The path of a click or a script the keys cut is dropped
-/// (`StopMovement`, 0x006A9430). The desired facing (`SetDesiredFacing` 0x00A638B0) is the walk's own turn toward its way
-/// (walk.rs): INFERRED (#169), a standing creature's turn to the heading before it sets off is not the controller's.
-fn give(walker: &mut crate::world::level::Walker, apply: &paragon_core::drive::Apply) {
-    let direction = apply.direction;
-    walker.running = apply.run;
-    if !walker.driven || walker.desired != Some(direction) {
-        walker.path.clear();
-        walker.next = 0;
-    }
-    walker.desired = Some(direction);
-    // `Drive` gives the controller its direction (`SetDesiredDirection` 0x007A23C0, +0x7C) and its facing
-    // (`SetDesiredFacing` 0x00A638B0, +0x8C).
-    walker.move_dir = direction;
-    walker.desired_facing = apply.facing;
-    walker.driven = true;
-}
-
-/// The controller's state as the drive reads it (the creature's +0xB20): a drive given and not yet stepped (the walk system
-/// takes the controller to its first state next) counts as moving, as `SetMoving` makes it at once.
-fn mover_of(walker: &crate::world::level::Walker) -> paragon_core::drive::Mover {
-    use paragon_core::drive::Mover;
-    use paragon_core::movement::Motion;
-    match walker.motion {
-        Motion::Idle if walker.is_walking() => Mover::Moving,
-        Motion::Idle => Mover::Idle,
-        Motion::Moving => Mover::Moving,
-        Motion::Stopping => Mover::Stopping,
-        Motion::Turning => Mover::Turning,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A drive let go, or blocked, leaves the controller stopping with no path (state 3), not `Moving` with nothing to follow.
-    #[test]
-    fn a_drive_let_go_stops_through_the_controller() {
-        use paragon_core::movement::Motion;
-        let mut walker = crate::world::level::Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
-                motion: Motion::Moving,
-                speed: 4.0,
-                path: vec![paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::X],
-                next: 1,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        stop_drive(&mut walker);
-        assert!(walker.path.is_empty());
-        assert_eq!(walker.motion, Motion::Stopping);
-        assert_eq!(walker.speed, 0.0);
-        assert!(walker.stop_pending);
-    }
-
-    fn driven_walker() -> crate::world::level::Walker {
-        use paragon_core::movement::Motion;
-        crate::world::level::Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
-                motion: Motion::Moving,
-                speed: 4.0,
-                path: vec![paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::X],
-                next: 1,
-                driven: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-    }
-
-    /// A walk a click gave the creature is not the keys': with the steering nothing it goes on (it was stopped on master, by
-    /// the frame the keys went up).
-    #[test]
-    fn a_click_walk_is_not_stopped_by_no_input() {
-        use paragon_core::movement::Motion;
-        let mut walker = driven_walker();
-        walker.driven = false;
-        stop_if_no_input(&mut walker, paragon_core::math::Vec3::ZERO);
-        assert_eq!(walker.motion, Motion::Moving);
-        assert_eq!(walker.path.len(), 2);
-        assert!(!walker.stop_pending);
-    }
-
-    /// `StopIfNoInput` (0x00763C90): driven and a kept direction of zero stops; a kept direction does not.
-    #[test]
-    fn the_game_going_on_stops_a_drive_the_keys_let_go_in_the_pause() {
-        use paragon_core::movement::Motion;
-        let mut walker = driven_walker();
-        stop_if_no_input(&mut walker, paragon_core::math::Vec3::Y);
-        assert_eq!(walker.motion, Motion::Moving);
-        stop_if_no_input(&mut walker, paragon_core::math::Vec3::ZERO);
-        assert_eq!(walker.motion, Motion::Stopping);
-        assert!(walker.path.is_empty());
-        assert!(walker.stop_pending);
-    }
-
-    /// `SetState(0)` clears the drive (0x00A63854), the stop (state 3) does not: the flag outlives the stop clip.
-    #[test]
-    fn the_drive_ends_with_the_controllers_idle() {
-        use paragon_core::movement::Motion;
-        let mut walker = driven_walker();
-        stop_drive(&mut walker);
-        assert_eq!(walker.motion, Motion::Stopping);
-        assert!(walker.driven, "still driven while it stops");
-        walker.set_state(Motion::Idle);
-        assert!(!walker.driven);
-        // And a new state never sets it.
-        walker.set_state(Motion::Moving);
-        assert!(!walker.driven);
-    }
-
-    /// `PlayerSteering::Reset` (0x00763830): a driven creature stops, another is left as it is.
-    #[test]
-    fn reset_stops_only_a_driven_creature() {
-        use paragon_core::movement::Motion;
-        let mut walker = driven_walker();
-        walker.reset_steering();
-        assert_eq!(walker.motion, Motion::Stopping);
-        let mut walking = driven_walker();
-        walking.driven = false;
-        walking.reset_steering();
-        assert_eq!(walking.motion, Motion::Moving);
-        assert_eq!(walking.path.len(), 2);
-    }
-
-    /// The drive has no path: it is its desired direction, dropped by the stop (state 3 steps nothing), and the controller with
-    /// it only while driven.
-    #[test]
-    fn the_drive_is_a_direction_and_the_stop_drops_it() {
-        let mut walker = crate::world::level::Walker {
-            controller: paragon_core::movement::movement_controller::MovementController {
-                driven: true,
-                desired: Some(paragon_core::math::Vec2::Y),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        assert_eq!(walker.driving(), Some(paragon_core::math::Vec2::Y));
-        assert!(walker.is_walking());
-        stop_drive(&mut walker);
-        assert_eq!(walker.driving(), None);
-        assert!(!walker.is_walking());
-        // A direction left with no drive (the controller idle) steps nothing.
-        walker.desired = Some(paragon_core::math::Vec2::Y);
-        walker.driven = false;
-        assert_eq!(walker.driving(), None);
     }
 }

@@ -70,7 +70,7 @@ pub(in crate::scripting) fn start_motion(
     row: i32,
     seconds: f32,
     from: Vec3,
-    facing: f32,
+    orientation: paragon_core::math::Vec3,
     placed: Option<paragon_core::sync::Placement>,
 ) {
     end_replaced_motion(commands, entity);
@@ -81,9 +81,9 @@ pub(in crate::scripting) fn start_motion(
         return;
     };
     let end = paragon_core::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
-    let motion = RootMotion::start(gad, from, facing, 1.0, 1.0, 1.0).placed(
+    let motion = RootMotion::start(gad, from, orientation, 1.0, 1.0, 1.0).placed(
         placed.and_then(|p| p.position).glam(),
-        placed.and_then(|p| p.facing).map(f32::to_radians),
+        placed.and_then(|p| p.facing),
         end,
     );
     debug!("object's clip row {row} has a gob track: root motion from {from:.2}, lerp end {end} ms");
@@ -326,7 +326,7 @@ pub(in crate::scripting) fn effect_poses(
                         next,
                         length,
                         at.translation,
-                        crate::vector::yaw_radians(walker.orientation),
+                        walker.orientation,
                         None,
                     );
                     performer.pose = Some(Pose {
@@ -482,7 +482,7 @@ pub(in crate::scripting) fn effect_poses(
                         animation,
                         step_seconds,
                         at.translation,
-                        crate::vector::yaw_radians(walker.orientation),
+                        walker.orientation,
                         placed,
                     );
                     performer.pose = Some(Pose {
@@ -536,7 +536,7 @@ pub(in crate::scripting) fn effect_poses(
                         end,
                         length,
                         at.translation,
-                        crate::vector::yaw_radians(walker.orientation),
+                        walker.orientation,
                         None,
                     );
                     performer.pose = Some(Pose {
@@ -639,7 +639,16 @@ mod execute_effect_tests {
         };
         let gad = crate::creature::root_motion::gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("a stop's gad");
         let mut world = bevy::ecs::world::World::new();
-        let entity = world.spawn(RootMotion::start(gad, Vec3::ZERO, 0.0, 1.0, 1.0, 1.0)).id();
+        let entity = world
+            .spawn(RootMotion::start(
+                gad,
+                Vec3::ZERO,
+                paragon_core::math::Vec3::Y,
+                1.0,
+                1.0,
+                1.0,
+            ))
+            .id();
         let mut commands = world.commands();
         end_replaced_motion(&mut commands, entity);
         world.flush();

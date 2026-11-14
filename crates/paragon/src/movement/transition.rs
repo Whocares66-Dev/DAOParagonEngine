@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use paragon_core::movement::Motion;
-use paragon_core::movement::transition::{Kind, STOP_TRAVEL_FLOOR, fast_turn};
+use paragon_core::movement::transition::{Kind, STOP_TRAVEL_FLOOR};
 
 /// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument 0,
 /// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
@@ -82,24 +82,6 @@ pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: b
         crate::creature::root_motion::gad(install, &file)
     });
     end.map_or(0.0, |gad| STOP_TRAVEL_FLOOR * Vec3::from_array(gad.travel()).length())
-}
-
-/// `CSSubActionHandler::TurnToward` (0x007A51F0) runs one `MovementController::Update` (0x00A644E0) itself on a copy of the
-/// creature's frame, and sets the creature's orientation from it, when the byte at the movement controller's +0x74 is clear
-/// (`CMP byte ptr [EDI+0x74], 0` at 0x007A534A). That is the creature's +0xAA4 (the controller sits at creature +0xA30), the
-/// byte `CCCreature::SetVisible` stores its argument in (0x006AA8E2); the move update tests it too (0x007A94EC). A creature drawn has its
-/// controller stepped by its own update alone (the anim controller's, `walk`); one not drawn gets this step too, in the command's
-/// step. After `SetDesiredFacing` (0x00A638B0: state 4 from idle, the angle over `paragon_core::movement::TURN_ANGLE`) the
-/// update's state 4 turns by `TurnTowardMovement` ([`fast_turn`]) toward `toward`, the way asked, for the creature's update
-/// milliseconds (`MoveUpdateFrame` +0x34, `ObjectTimer` +8, whole). Only the orientation is written back: the step's place is
-/// dropped, as the exe's is. A creature moving (states 1, 2) or stopping (3) is turned toward its way by its own update, not
-/// toward the facing asked.
-pub fn turn_toward_update(walker: &mut Walker, drawn: bool, toward: paragon_core::math::Vec3, update_ms: f32) {
-    if drawn || !matches!(walker.motion, Motion::Idle | Motion::Turning) {
-        return;
-    }
-    let dt = paragon_core::movement::ms_seconds(update_ms as i32);
-    walker.orientation = fast_turn(walker.orientation, toward, dt);
 }
 
 /// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row), and whether the

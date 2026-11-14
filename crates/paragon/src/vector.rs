@@ -132,13 +132,7 @@ impl<T: ToGlam, const N: usize> ToGlam for [T; N] {
 /// about z by its bearing, `Vector3::ToAngle` (0x004EE570), as the model's turn takes it (slot +0x80, 0x00A5CBE0). The one
 /// place the walker's orientation becomes a `Transform`'s.
 pub fn yaw_rotation(orientation: rules::Vec3) -> Quat {
-    Quat::from_rotation_z(yaw_radians(orientation))
-}
-
-/// The bearing of an orientation vector as Bevy's turn about z, radians: `Vector3::ToAngle` (0x004EE570) made radians by the
-/// exe's double ([`rules::angle::degrees_to_radians`]). For the app's root motion, which still holds its facing as Bevy's yaw.
-pub fn yaw_radians(orientation: rules::Vec3) -> f32 {
-    rules::angle::degrees_to_radians(orientation.to_angle())
+    Quat::from_rotation_z(rules::angle::degrees_to_radians(orientation.to_angle()))
 }
 
 /// The orientation vector of a `Transform`'s turn about z: `Vector3::FromAngle` (0x004EAE30) of its bearing, on the ground

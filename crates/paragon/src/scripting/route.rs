@@ -1,5 +1,6 @@
-//! A walker's path, as the engine's RequestPath finds it on the walk grid: the mover a creature is, the search spread over
-//! frames, and its answer.
+//! A walker's path, as the engine's RequestPath finds it on the walk grid: the search spread over frames, and what a
+//! sub-action makes of its answer. The mover, the call and the goal's choice are paragon-core's (`paragon_core::move_update`);
+//! this is the area they ask ([`Area`]) and the sub-actions' own state over the performer.
 
 use super::attack::Body;
 use super::commands::{begin_talk, use_placeable};
@@ -12,25 +13,65 @@ use paragon_core::SUCCESSFUL;
 use paragon_core::approach::{TIMEOUT, fighting};
 use paragon_core::performing::{run_flag, runs};
 
-/// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
-/// appearance, `paragon_core::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is
-/// wide follows from it (`Mover::is_wide`, section 12), and its class is the ghost flag (`creature+0xC90`: which of the
-/// creature stamps it minds, `crate::movement::creature_stamps`).
+/// The pathfinder's mover for a creature (core's `move_update::mover_of`), its personal space read from the install's tables.
 pub(crate) fn mover_of(
     install: &daolib_sys::Index,
     world: &paragon_core::World,
     object: u32,
 ) -> paragon_core::movement::walkgrid::Mover {
     let data = InstallData::new(install, None);
-    let o = world.get(object);
-    paragon_core::movement::walkgrid::Mover {
-        size: paragon_core::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
-        class: u8::from(o.is_some_and(crate::movement::creature_stamps::is_ghost)),
-        budget: Some(search_limit(paragon_core::ai_level(world, object))),
+    paragon_core::move_update::mover_of(Some(&data), world, object)
+}
+
+/// The area a move update searches in, as core's `PathContext` asks it: the install's tables, the physics scene of the area
+/// shown ([`crate::movement::ground::current`]), the camera rig's focus ([`crate::camera::focus`]) and the safe-spot search
+/// ([`safe_spot`]).
+pub(crate) struct Area<'a> {
+    data: InstallData<'a>,
+    ground: Option<crate::movement::ground::Ground>,
+}
+
+impl<'a> Area<'a> {
+    pub(crate) fn new(install: &'a daolib_sys::Index) -> Self {
+        Self {
+            data: InstallData::new(install, None),
+            ground: crate::movement::ground::current(),
+        }
+    }
+
+    /// The physics scene's answers the grid's searches ask (`crate::movement::walkgrid::SceneOf`).
+    pub(crate) fn scene(&self) -> crate::movement::walkgrid::SceneOf<'_> {
+        crate::movement::walkgrid::SceneOf(self.ground.as_ref())
+    }
+
+    /// Core's context over this area and `scene` (made by [`Self::scene`]).
+    pub(crate) fn context<'s>(
+        &'s self,
+        scene: &'s crate::movement::walkgrid::SceneOf<'s>,
+    ) -> paragon_core::move_update::PathContext<'s> {
+        paragon_core::move_update::PathContext {
+            data: Some(&self.data),
+            scene: Some(scene),
+            focus: crate::camera::focus(),
+            safe_spot: &safe_spot,
+        }
     }
 }
 
-use paragon_core::approach::search_limit;
+/// The safe-spot search a plain approach's goal asks (GetSafeLocation 0x0073E370 with reachable 0, or NearestFree 0x0073E7F0
+/// toward a direction): the level's ([`crate::movement::walk::safe_spot_of`]).
+fn safe_spot(
+    grid: &paragon_core::movement::walkgrid::WalkGrid,
+    at: paragon_core::math::Vec3,
+    radius: f32,
+    toward: Option<paragon_core::math::Vec2>,
+    probe: &paragon_core::SafeProbe,
+    mover: paragon_core::movement::walkgrid::Mover,
+) -> Option<paragon_core::math::Vec3> {
+    crate::movement::walk::safe_spot_of(grid, at.to_array(), radius, false, toward.glam(), probe, mover)
+        .map(paragon_core::math::Vec3::from_array)
+}
+
 /// What a walker's path search answers on a call ([`request_path`]): 4 still searching, a path as the call leaves it
 /// (done, the 1; or growing, the 2, 3 and 7), the 1 of a search found before, no path (5, 8) or a shut door (6, the
 /// creature's PathBlocker noted).
@@ -175,15 +216,20 @@ pub(super) fn step_search(
         && let Some(g) = grid.as_deref()
     {
         let probe = with_functions(world, install, cache, talks, |f| f.safe_probe(object, false));
-        search.goal = super::move_update::plain_goal(
+        let area = Area::new(install);
+        let scene = area.scene();
+        let ctx = area.context(&scene);
+        let mover = paragon_core::move_update::mover_of(ctx.data, &world.0, object);
+        search.goal = paragon_core::move_update::plain_goal(
+            &ctx,
             &g.0,
             &probe,
-            mover_of(install, &world.0, object),
-            search.goal,
-            body.at.translation.truncate(),
-            search.range.0,
-            search.range.1,
-        );
+            mover,
+            search.goal.core(),
+            body.at.translation.truncate().core(),
+            search.range,
+        )
+        .glam();
         // A re-goal moves vector 1 at once and keeps float 2 (0x007AA2F0).
         if let Then::Regoal = search.then
             && let Some(band) = body.performer.band.as_mut()
@@ -209,19 +255,8 @@ pub(super) fn step_search(
         }
     }
     let here = body.at.translation;
-    let (next, lod) = (body.walker.next, body.walker.model_lod);
     let answer = match grid.as_deref_mut() {
-        Some(g) => request_path(
-            &mut world.0,
-            install,
-            g,
-            &mut body.walker.search,
-            object,
-            next,
-            lod,
-            here.truncate(),
-            search.goal.truncate(),
-        ),
+        Some(g) => request_path(install, world, g, body, object, search.goal),
         None => PathAnswer::NoPath,
     };
     if answer == PathAnswer::Searching {
@@ -529,19 +564,7 @@ pub(super) fn grow_path(
         return false;
     }
     let Some(grid) = grid else { return false };
-    let here = body.at.translation;
-    let (next, lod) = (body.walker.next, body.walker.model_lod);
-    let answer = request_path(
-        &mut world.0,
-        install,
-        grid,
-        &mut body.walker.search,
-        object,
-        next,
-        lod,
-        here.truncate(),
-        growing.goal.truncate(),
-    );
+    let answer = request_path(install, world, grid, body, object, growing.goal);
     match answer {
         PathAnswer::Path { points, done } => {
             if points.len() > 1 {
@@ -566,191 +589,41 @@ pub(super) fn grow_path(
     }
 }
 
-/// One RequestPath call (`CCObject::RequestPath` 0x0073EA80, [`paragon_core::movement::walkgrid::WalkGrid::request`]) for a
-/// creature, its search kept in `search` (the walker's, or a path slot's) between calls: the mover's own stamp lifted in
-/// place before the call and put back after, whatever the answer (`LiftObstacle` 0x00A627D0 at 0x0073ED63, `PlaceObstacle`
-/// 0x006A3BC0 at 0x0073EF7B), so the search reads the live grid without it. A start that was not free and was moved by
-/// NearestFree puts the creature there, as SetPosition does (the script world's `placed`, applied to its drawn place in
-/// the next frame by `places_to_world`); a 6 notes the creature's PathBlocker. `follower` is the walker's next waypoint
-/// along the path the last call gave it (the path's +0x88), which the search's smoothing works just ahead of. `level` is
-/// the creature's model level of detail as its controller keeps it ([`crate::world::level::Walker::model_lod`]), which with
-/// the camera's focus ([`crate::camera::focus`]) gives the far-goal byte of each call
-/// ([`paragon_core::approach::goal_far_from_camera_focus`], `MovementPath::Step` 0x00A62640).
-///
-/// The walk-to target's stamp is lifted and put back with the mover's (0x0073ED68-0x0073ED87, 0x0073EF80-0x0073EF98): the
-/// creature whose id the path object holds at +0x94, which the move update writes from its data's object 0 before the call
-/// when that is not -1 (0x007A92BB-0x007A92DA) and `MovementPath::Reset` (0x00A628CB) zeroes on a fresh search. That object 0
-/// is the command's first object wherever a walk has one, and none otherwise, as the commands build their sub-actions:
-/// sub-action 4 and 15 of an attack (`Commands::AttackStart` 0x00742FD0, the command's object 0), of a use
-/// (`Commands::UseObjectStart` 0x00745920) and of an ability on an object (`Commands::UseAbilityStart` 0x00743F50); 15 of a
-/// move to an object, a conversation or an interaction (`CCObject::AddApproachRangedSubAction` 0x007A1BD0, its target);
-/// none for sub-action 14 (`CCObject::AddMoveToLocationSubAction` 0x007A1B00 sets a vector alone: a move to a place, an
-/// ability on the ground, a talk to or an interaction with a placeable, whose target is no creature anyway) or 52. Only a
-/// creature's stamp is lifted (`GetCreatureById` at 0x0073ED75), so the command's first object, where it is a creature, is the
-/// target lifted.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn request_path(
-    world: &mut paragon_core::World,
+/// One RequestPath call (core's `move_update::request_path`, `CCObject::RequestPath` 0x0073EA80) for the creature whose body
+/// this is, from where it stands to `goal`, its search the walker's.
+fn request_path(
     install: &daolib_sys::Index,
+    world: &mut ScriptWorld,
     grid: &mut crate::movement::walk::Grid,
-    search: &mut Option<paragon_core::movement::walkgrid::PathSearch>,
+    body: &mut Body<'_>,
     object: u32,
-    follower: usize,
-    level: Option<i32>,
-    from: Vec2,
-    to: Vec2,
+    goal: Vec3,
 ) -> PathAnswer {
-    // The time slice's profile (PARAGON_SLICE_PROFILE) names this call's part of the creature's update, and the stamp's
-    // lift and its putting back apart.
-    let _search = world.slice.time_part(object, "search");
-    // The creature's note of a barred path is made afresh by each search (0x00A476B0).
-    world.path_blockers.remove(&object);
-    let mover = mover_of(install, world, object);
-    let target = world
-        .get(object)
-        .and_then(|o| o.current.as_ref())
-        .and_then(|c| c.objects.first().copied())
-        .filter(|&t| {
-            t != object
-                && world
-                    .get(t)
-                    .is_some_and(|t| t.kind == paragon_core::ObjectType::Creature)
-        });
-    let lift = world.slice.time_part(object, "lift");
-    let lifted: Vec<(u32, paragon_core::movement::walkgrid::CreatureStamp)> = std::iter::once(object)
-        .chain(target)
-        .filter_map(|id| grid.0.creature_stamp(id).copied().map(|stamp| (id, stamp)))
-        .collect();
-    for (id, _) in &lifted {
-        grid.0.lift_creature(*id);
-    }
-    drop(lift);
-    // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other creatures'
-    // controllers: the probe is made only for a call that repairs an end.
-    let probe = grid.0.ends_need_rays(search, from.core(), to.core(), mover).then(|| {
-        let data = InstallData::new(install, None);
-        let mut functions = paragon_core::Functions::new(world);
-        functions.data = Some(&data);
-        functions.safe_probe(object, false)
-    });
-    let ground = crate::movement::ground::current();
-    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-    let request = grid.0.request(
-        search,
-        from.core(),
-        to.core(),
-        mover,
-        Some(follower),
-        &|goal| {
-            paragon_core::approach::goal_far_from_camera_focus(
-                level.unwrap_or(-1),
-                Vec3::new(goal.x, goal.y, 0.0).core(),
-                crate::camera::focus(),
-            )
-        },
-        Some(&scene),
-        probe.as_ref(),
-        &mut world.random,
+    let area = Area::new(install);
+    let scene = area.scene();
+    let call = paragon_core::move_update::PathCall {
+        object,
+        follower: body.walker.next,
+        level: body.walker.model_lod,
+        from: body.at.translation.truncate().core(),
+        to: goal.truncate().core(),
+    };
+    let answer = paragon_core::move_update::request_path(
+        &mut world.0,
+        &area.context(&scene),
+        &mut grid.0,
+        &mut body.walker.search,
+        call,
     );
-    let lift = world.slice.time_part(object, "lift");
-    for (id, stamp) in lifted {
-        grid.0.place_creature(id, stamp);
+    if let PathAnswer::Barred(barred) = &answer {
+        let blocker = world.0.path_blockers.get(&object).copied();
+        debug!("object {object}: path to {goal:?} barred at {barred:?}, blocker {blocker:?}");
     }
-    drop(lift);
-    if let Some(start) = request.moved_start {
-        if let Some(o) = world.get_mut(object) {
-            o.position = Vec3::new(start.x, start.y, grid.0.ground(start)).core();
-        }
-        if !world.placed.contains(&object) {
-            world.placed.push(object);
-        }
-    }
-    if let PathAnswer::Barred(barred) = request.answer {
-        // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
-        // COMMAND_COMPLETE (-9) then carries: here the placeable whose patch wrote the cell (WalkGrid::stamper), where the
-        // engine's `CCCreature::PathBlocker` 0x006A7E10 takes the first object of the creature's list within 5 m of the
-        // cell whose footprint holds it.
-        let (row, column) = grid.0.cell_of(barred);
-        let blocker = grid.0.stamper(row, column).unwrap_or(paragon_core::OBJECT_INVALID);
-        world.path_blockers.insert(object, blocker);
-        debug!("object {object}: path from {from:?} to {to:?} barred at {barred:?}, blocker {blocker}");
-    }
-    request.answer
+    answer
 }
 
 #[cfg(test)]
 mod search_tests {
-    use super::PathAnswer;
-    use crate::movement::walkgrid::tests::row_of_blocks;
-    use paragon_core::math::Vec2;
-    use paragon_core::movement::walkgrid::{CreatureStamp, Mover, PathSearch, WalkGrid};
-
-    /// One RequestPath call over `grid` as the host makes it ([`super::request_path`]): the mover's stamp lifted in place
-    /// about the search and put back, a walker that has not moved along its path.
-    fn call(grid: &mut WalkGrid, search: &mut Option<PathSearch>, object: u32, from: Vec2, to: Vec2) -> PathAnswer {
-        followed(grid, search, object, 0, from, to)
-    }
-
-    /// [`call`] with the walker's next waypoint `next` along the path the last call gave it.
-    fn followed(
-        grid: &mut WalkGrid,
-        search: &mut Option<PathSearch>,
-        object: u32,
-        next: usize,
-        from: Vec2,
-        to: Vec2,
-    ) -> PathAnswer {
-        let own = grid.creature_stamp(object).copied();
-        grid.lift_creature(object);
-        let answer = grid
-            .request(
-                search,
-                from,
-                to,
-                Mover::default(),
-                Some(next),
-                &|_| false,
-                None,
-                None,
-                &mut Default::default(),
-            )
-            .answer;
-        if let Some(stamp) = own {
-            grid.place_creature(object, stamp);
-        }
-        answer
-    }
-
-    /// The answers a walk's search gives update by update (one RequestPath call each, the move update 0x007A9130), over
-    /// the grid as it is at each call: the call its first answer other than 4 comes on, and that answer.
-    fn calls(grid: impl Fn(usize) -> WalkGrid, from: (i32, i32), to: (i32, i32)) -> (usize, PathAnswer) {
-        let mut search = None;
-        for n in 1..20 {
-            let mut g = grid(n);
-            let (a, b) = (g.centre(from.0, from.1).xy(), g.centre(to.0, to.1).xy());
-            let answer = call(&mut g, &mut search, 0, a, b);
-            if answer != PathAnswer::Searching {
-                return (n, answer);
-            }
-        }
-        panic!("no answer in 20 calls");
-    }
-
-    fn walled(door: Option<(i32, i32)>) -> WalkGrid {
-        let mut g = row_of_blocks();
-        for r in 0..25 {
-            g.set_kind(r, 8, 8);
-        }
-        if let Some((open, gap)) = door {
-            g.set_kind(2, 8, open as u8);
-            g.set_kind(3, 8, open as u8);
-            if gap > 0 {
-                g.set_kind(gap, 8, 1);
-            }
-        }
-        g
-    }
-
     /// The move update's fresh search (0x007A9130's flag-3 block, `StopMovement(!flag 0)` 0x006A9430) asks the controller's
     /// stop only of a walk not yet begun: a walk under way (a retarget, a re-goal, a re-path, a use's retry) keeps its movement
     /// state and goes on to its held waypoint.
@@ -773,156 +646,5 @@ mod search_tests {
         assert!(!fresh_stop(&use_(true)));
         assert!(!fresh_stop(&moving(true)));
         assert!(!fresh_stop(&Then::Regoal));
-    }
-
-    /// A shut door on the way: the search answers 4 and walks the legs before it, and the leg that ends on it answers 6
-    /// (0x00A4D1F0), no path (#263): never a path through the door.
-    #[test]
-    fn a_shut_door_bars_the_walk_on_its_legs_call() {
-        let g = walled(Some((7, 0)));
-        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
-        let (mut g, mut search) = (g, None);
-        let mut answers = Vec::new();
-        for _ in 0..20 {
-            let answer = call(&mut g, &mut search, 0, a, b);
-            let end = !matches!(answer, PathAnswer::Searching | PathAnswer::Path { done: false, .. });
-            answers.push(answer);
-            if end {
-                break;
-            }
-        }
-        assert!(matches!(answers.last(), Some(PathAnswer::Barred(_))), "{answers:?}");
-        assert_eq!(answers.first(), Some(&PathAnswer::Searching), "the setup's call first");
-    }
-
-    /// The door opened by its USE in the event pass of the update after the search's first call (DAOLib
-    /// dev/PLACEABLES.md (b), frame N+1's drain before the objects' updates): the search's second call reads the open
-    /// grid and walks, no 6 and no second order.
-    #[test]
-    fn a_door_opened_after_the_first_call_is_walked_through() {
-        let (call, answer) = calls(|c| walled(Some((if c >= 2 { 1 } else { 7 }, 0))), (2, 1), (2, 23));
-        assert!(matches!(&answer, PathAnswer::Path { points, .. } if points.len() >= 2));
-        assert_eq!(call, 2);
-    }
-
-    /// No door: a detour's path is walked on its first leg's call, the setup's call before it answering 4 (0x00A4D8E0,
-    /// then the leg's 3, 0x007A935F walks it); a straight walk on the first call, done (0x00A4BB80's 1).
-    #[test]
-    fn a_detour_waits_out_the_setup_and_a_straight_walk_does_not() {
-        let (call, answer) = calls(|_| walled(Some((8, 20))), (2, 1), (2, 23));
-        assert!(matches!(&answer, PathAnswer::Path { points, done: false } if points.len() >= 2));
-        assert_eq!(call, 2);
-        let (call, answer) = calls(|_| row_of_blocks(), (2, 1), (2, 23));
-        assert!(matches!(&answer, PathAnswer::Path { points, done: true } if points.len() == 2));
-        assert_eq!(call, 1);
-    }
-
-    /// RequestPath runs one slice of the search a call and keeps the rest for the next (the driver 0x00A4E1B0 once a call):
-    /// spread over the move update's calls the search makes, call for call, the path the search run whole makes; its
-    /// answers are the setup's 4, then paths that grow. Its smoothing works ahead of the walker (the path's +0x88), so the 1
-    /// comes once the walker is at the path's end, the goal last; after the 1 every call answers 1 at once (0x0073EAFD).
-    #[test]
-    fn a_search_spread_over_calls_makes_the_whole_searchs_path_and_ends_with_its_walker() {
-        let mut g = walled(Some((8, 20)));
-        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
-        let whole = g.find_route(a, b, Mover::default()).expect("a route");
-        let last = whole.trace.last().expect("a path").0;
-        let mut search = None;
-        let answers: Vec<PathAnswer> = (0..last).map(|_| call(&mut g, &mut search, 0, a, b)).collect();
-        for (n, points) in &whole.trace {
-            assert_eq!(
-                answers[n - 1],
-                PathAnswer::Path {
-                    points: points.clone(),
-                    done: false
-                },
-                "call {n}"
-            );
-        }
-        assert_eq!(answers.first(), Some(&PathAnswer::Searching), "the setup's call first");
-        let first_path = answers
-            .iter()
-            .position(|x| x != &PathAnswer::Searching)
-            .expect("a path");
-        assert!(
-            answers[first_path..]
-                .iter()
-                .all(|x| matches!(x, PathAnswer::Path { done: false, .. }))
-        );
-        // The walker at the path's end: the passes settle and the search answers 1.
-        let mut end = whole.points.len() - 1;
-        let done = (0..200).find_map(|_| match followed(&mut g, &mut search, 0, end, a, b) {
-            PathAnswer::Path { points, done } => {
-                end = points.len() - 1;
-                done.then_some(points)
-            }
-            other => panic!("{other:?}"),
-        });
-        let done = done.expect("done once walked");
-        assert_eq!(done.last().map(|p| p.xy()), Some(b), "the goal last");
-        assert_eq!(call(&mut g, &mut search, 0, a, b), PathAnswer::Found);
-    }
-
-    /// The mover's own stamp is lifted in place for its search and put back after each call (0x0073ED63, 0x0073EF7B): the
-    /// search walks out of the cell it stands on, and the grid is the same after the call as before.
-    /// The far-goal byte (P+0x8C, 0x007C4B80) skips the passes that wait for the walker: with it set the search ends with
-    /// its legs while the walker still stands at the start, where without it the passes hold the 1 back.
-    #[test]
-    fn a_far_goal_ends_the_search_with_its_legs() {
-        let g = walled(Some((8, 20)));
-        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
-        let answers = |far: bool| {
-            let mut search = None;
-            (0..60)
-                .map(|_| {
-                    g.request(
-                        &mut search,
-                        a,
-                        b,
-                        Mover::default(),
-                        Some(0),
-                        &|_| far,
-                        None,
-                        None,
-                        &mut Default::default(),
-                    )
-                    .answer
-                })
-                .collect::<Vec<_>>()
-        };
-        let done = |x: &PathAnswer| matches!(x, PathAnswer::Path { done: true, .. });
-        assert!(answers(true).iter().any(done), "far: done with the legs");
-        assert!(!answers(false).iter().any(done), "near: held for the walker");
-    }
-
-    #[test]
-    fn the_movers_stamp_is_lifted_for_its_search_and_put_back() {
-        let mut g = walled(Some((8, 20)));
-        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
-        g.place_creature(
-            7,
-            CreatureStamp {
-                position: a,
-                personal_space: 0.5,
-                ghost: false,
-                soft: false,
-            },
-        );
-        let before = g.clone();
-        let (mut search, mut next) = (None, 0);
-        loop {
-            let answer = followed(&mut g, &mut search, 7, next, a, b);
-            assert!(g.same_bytes(&before), "the stamp is back after the call");
-            assert_eq!(g.creature_stamp(7), before.creature_stamp(7));
-            match answer {
-                PathAnswer::Path { done: true, points } => {
-                    assert!(points.len() > 2);
-                    break;
-                }
-                PathAnswer::Path { points, .. } => next = points.len() - 1,
-                PathAnswer::Searching => {}
-                other => panic!("{other:?}"),
-            }
-        }
     }
 }

@@ -1043,12 +1043,7 @@ pub(crate) fn carry_out(
                     }
                 }
                 if let Some(target) = walker.turning {
-                    crate::movement::transition::turn_toward_update(
-                        &mut walker,
-                        paragon_core::drawn(&world.0, object.0),
-                        target,
-                        update_ms,
-                    );
+                    walker.turn_toward_update(paragon_core::drawn(&world.0, object.0), target, update_ms as i32);
                 }
                 if performer.band.is_some()
                     || walker.next < walker.path.len()
@@ -1103,11 +1098,10 @@ pub(crate) fn carry_out(
                                 performer.moving = true;
                                 walker.running = false;
                                 walker.turning = Some(facing);
-                                crate::movement::transition::turn_toward_update(
-                                    &mut walker,
+                                walker.turn_toward_update(
                                     paragon_core::drawn(&world.0, object.0),
                                     facing,
-                                    update_ms,
+                                    update_ms as i32,
                                 );
                                 continue;
                             }
@@ -1148,12 +1142,7 @@ pub(crate) fn carry_out(
                     paragon_core::TurnRun::Done => {}
                     paragon_core::TurnRun::Turning => {
                         walker.turning = Some(location);
-                        crate::movement::transition::turn_toward_update(
-                            &mut walker,
-                            paragon_core::drawn(&world.0, object.0),
-                            location,
-                            update_ms,
-                        );
+                        walker.turn_toward_update(paragon_core::drawn(&world.0, object.0), location, update_ms as i32);
                     }
                 }
                 performer.moving = true;
@@ -1479,12 +1468,7 @@ pub(crate) fn carry_out(
                 paragon_core::TurnRun::Done => {}
                 paragon_core::TurnRun::Turning => {
                     walker.turning = Some(target);
-                    crate::movement::transition::turn_toward_update(
-                        &mut walker,
-                        paragon_core::drawn(&world.0, object.0),
-                        target,
-                        update_ms,
-                    );
+                    walker.turn_toward_update(paragon_core::drawn(&world.0, object.0), target, update_ms as i32);
                 }
             }
             performer.moving = true;
@@ -2143,7 +2127,7 @@ pub(crate) fn carry_out(
                         row,
                         length,
                         at.translation,
-                        crate::vector::yaw_radians(walker.orientation),
+                        walker.orientation,
                         Some(placement),
                     );
                 }
@@ -2161,7 +2145,7 @@ pub(crate) fn carry_out(
                     .entity(entity)
                     .insert(crate::creature::root_motion::RootMotion::lunge(
                         at.translation,
-                        crate::vector::yaw_radians(walker.orientation),
+                        walker.orientation,
                         to,
                         paragon_core::LUNGE_MS,
                         rate,
@@ -2184,7 +2168,7 @@ pub(crate) fn carry_out(
                         row,
                         seconds,
                         at.translation,
-                        crate::vector::yaw_radians(walker.orientation),
+                        walker.orientation,
                         Some(placement),
                     );
                 }

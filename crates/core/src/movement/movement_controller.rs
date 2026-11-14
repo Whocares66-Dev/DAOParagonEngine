@@ -11,9 +11,9 @@
 
 use super::controller::Slide;
 use super::motion::Lean;
-use super::transition::Held;
+use super::transition::{Held, fast_turn, turns_left};
 use super::walkgrid::PathSearch;
-use super::{LeafPhase, Motion, MoveWeights};
+use super::{DesiredFacing, LeafPhase, Motion, MoveWeights, TURN_ANGLE, advance_waypoint, set_desired_facing};
 use crate::math::{Vec2, Vec3};
 
 /// The controller's state for one creature. The fields the exe has are named with their offsets; the rest are Paragon's
@@ -42,8 +42,11 @@ pub struct MovementController<N = ()> {
     /// (`CCObject::SetOrientation` 0x00694CE0). On the ground and unit as the controller writes it; the constructor's is
     /// (0, 1, 0) (0x006999E8).
     pub orientation: Vec3,
-    /// The desired facing of a standing turn (`SetDesiredFacing` 0x00A638B0, +0x8C: a unit vector on the ground), until it
-    /// faces it.
+    /// The facing a caller asks the controller to take standing, held until the controller is idle and free to take it: the
+    /// `TurnToward` sub-action's vector 0 (0x007A51F0, which asks `SetDesiredFacing` on each run), a conversation's turn, the
+    /// camera latch's, a stop that left the creature off its desired facing ([`Self::end_stop`]). Not the controller's own
+    /// field: each frame the controller stands idle it is asked of `SetDesiredFacing` ([`Self::ask_turn`]), which writes
+    /// [`Self::desired_facing`] and, off by more than a degree, begins the standing turn (state 4); faced, it is dropped.
     pub turning: Option<Vec3>,
     /// Its state (`MovementController` +0xF0).
     pub motion: Motion,
@@ -57,9 +60,6 @@ pub struct MovementController<N = ()> {
     /// Where the next restart of its walk and run loops takes them up (`MovementAnimController` +0x64, set by a clip's event
     /// 26, `MvmtSetOffset`).
     pub leaf_phase: LeafPhase,
-    /// The desired facing (+0x8C) held through its stop, which its fast turn turns to while it stops (state 3): where it was
-    /// going when its stop began.
-    pub heading: Option<Vec3>,
     /// The slide its controller carries on ground too steep to stand on (creature+0x788).
     pub slide: Slide,
     /// Where its controller's capsule stands (its feet) when that is not where the creature is, with the creature's place
@@ -90,8 +90,12 @@ pub struct MovementController<N = ()> {
     /// path follower's blended heading (`AdvanceAlongPath` 0x00A63F40, stored by `FollowPath` 0x00A64350) or the drive's
     /// desired direction (`SetDesiredDirection` 0x007A23C0). Blended into by the next frame's.
     pub move_dir: Vec2,
-    /// The desired facing (+0x8C, `SetDesiredFacing` 0x00A638B0: a unit vector, zero for none) its turn aims at while it moves.
-    pub desired_facing: Vec2,
+    /// The desired facing (+0x8C, `SetDesiredFacing` 0x00A638B0: a unit vector on the ground, zero for none): the one facing
+    /// the controller turns toward (`TurnTowardMovement` 0x00A63B20 reads it in every state but idle). The path follower sets
+    /// it each step (`FollowPath` 0x00A64350), the drive gives it, a standing turn's ask writes it; a stop (`RequestStop`
+    /// 0x00A63AC0) and the walk's drop (`DropWalk` 0x006A2A20) leave it, so the stop turns on toward where the walk was going and
+    /// its end asks it again ([`Self::end_stop`]).
+    pub desired_facing: Vec3,
     /// The first point (the creature's start) of the path the follower last stepped along: a different one is a path new to the
     /// follower, whose first call (`NextWaypoint` 0 with the flag at +8 clear) takes the aim whole, not blended.
     pub followed: Option<Vec3>,
@@ -145,7 +149,6 @@ impl<N> Default for MovementController<N> {
             stop_row: 0,
             run_dominant: false,
             leaf_phase: LeafPhase::default(),
-            heading: None,
             slide: Slide::default(),
             capsule: None,
             stop_pending: false,
@@ -153,7 +156,7 @@ impl<N> Default for MovementController<N> {
             desired: None,
             move_target: None,
             move_dir: Vec2::ZERO,
-            desired_facing: Vec2::ZERO,
+            desired_facing: Vec3::ZERO,
             followed: None,
             slope: None,
             anim_z: 0.0,
@@ -236,7 +239,6 @@ impl<N> MovementController<N> {
             Motion::Moving => {
                 self.set_state(Motion::Stopping);
                 self.speed = 0.0;
-                self.heading = None;
                 self.stop_pending = self.held.is_none();
             }
             Motion::Turning => {
@@ -260,7 +262,6 @@ impl<N> MovementController<N> {
         self.set_state(Motion::Idle);
         self.stop_pending = false;
         self.turning = None;
-        self.heading = None;
     }
 
     /// Its facing, the engine's bearing in degrees (-180 to 180, 0 along +y, counter-clockwise): `Vector3::ToAngle`
@@ -268,6 +269,209 @@ impl<N> MovementController<N> {
     pub fn facing(&self) -> f32 {
         self.orientation.to_angle()
     }
+
+    /// The straight distance from a creature to its path's last point (`DistanceToEnd` 0x00A63E80), 0 with no path. The
+    /// engine's is in three dimensions, its path's points on the creature's ground; INFERRED (#169): Paragon's path points
+    /// have the walk grid's heights, which differ from the collision's the creature stands on (0.56 m on a dais in Eamon's
+    /// estate), so the distance here is across the ground only.
+    pub fn distance_to_end(&self, at: Vec3) -> f32 {
+        self.path.last().map_or(0.0, |end| end.xy().distance(at.xy()))
+    }
+
+    /// Setting off (`MovementAnimController::UpdateMotion`'s mode 4, `EnterStart` 0x00A6AE30, with the controller's
+    /// `SetState(1)`): the stop clip named is forgotten, the standing ask dropped, the loops' phase zeroed before the start
+    /// clip's event 26 may set it (0x00A6B710) and the start unlocked.
+    pub fn set_off(&mut self) {
+        self.set_state(Motion::Moving);
+        self.stop_row = 0;
+        self.turning = None;
+        self.leaf_phase.clear();
+        self.start_locked = false;
+    }
+
+    /// The standing ask ([`Self::turning`]) put to `SetDesiredFacing` (0x00A638B0, [`set_desired_facing`]) while the controller
+    /// stands idle: the desired facing (+0x8C) written whatever comes of it; off by more than [`TURN_ANGLE`] with the controller
+    /// free (not drawn, or no root-motion clip held) the standing turn begins (`SetState(4)`) and its clip's angle and side are
+    /// answered, as `EnterTurnInPlace` (0x00A6AFF0) reads them from the anim input (`PushAnimInput` 0x00A63520: the desired
+    /// facing at +0x20, the facing at +0x30): `Vector3::AngleBetween` (0x004D4C90) and the turn bit of `ComputeMoveFlags`
+    /// (0x00A6A0B0). Held for a busy controller; dropped where faced or cleared.
+    pub fn ask_turn(&mut self, drawn: bool, root_clip_held: bool) -> Option<StandingTurn> {
+        let asked = self.turning?;
+        let set = set_desired_facing(
+            asked,
+            self.orientation,
+            self.motion == Motion::Idle,
+            drawn,
+            root_clip_held,
+        );
+        self.desired_facing = set.desired();
+        match set {
+            DesiredFacing::Turn(desired) => {
+                self.set_state(Motion::Turning);
+                Some(StandingTurn {
+                    degrees: self.orientation.angle_between(desired),
+                    left: turns_left(self.orientation, desired),
+                })
+            }
+            DesiredFacing::Held(_) => None,
+            DesiredFacing::Faced(_) | DesiredFacing::Cleared => {
+                self.turning = None;
+                None
+            }
+        }
+    }
+
+    /// The speed after this frame: 0 at once out of states 1 and 2 (states 3 and 4 zero it, `MovementController::Update`
+    /// 0x00A644E0; state 0 by `SetState`); with a way to go, `UpdateSpeed` (0x00A635D0, [`super::update_speed`]) toward
+    /// `pace`, at once while a start clip plays, by the dot of last frame's move direction (+0x7C) and desired facing (+0x8C).
+    /// A mover in state 1 whose path was dropped by a retarget (`StopMovement(false)`, 0x006A9430) keeps its speed: `Update`
+    /// calls `FollowPath`, which calls `UpdateSpeed`, only with a path point.
+    pub fn step_speed(&mut self, moving: bool, pace: f32, ms: i32, starting: bool) {
+        if self.motion != Motion::Moving {
+            self.speed = 0.0;
+        } else if moving {
+            let alignment = self.move_dir.dot(self.desired_facing.xy());
+            self.speed = super::update_speed(self.speed, pace, ms, starting, alignment);
+        }
+    }
+
+    /// Whether its run weighs more than its walk (`OnAnimEvent`'s test for the run set's event 25, the motion class running:
+    /// the blend above 0.5, 0x00A6A7E0; the blend `ComputeRunBlend` 0x00A69B50 of the speed the animation is given, 1 in
+    /// combat).
+    pub fn weigh_run(&mut self, moving: bool, anim_speed: f32, combat: bool) {
+        let blend = super::motion::run_blend(anim_speed, self.walk_speed, self.run_speed, combat, false);
+        self.run_dominant = super::motion::motion_class(moving, false, blend) == super::motion::MotionClass::Run;
+    }
+
+    /// `SetState(3)` at the path's end, by the stop's band (0x00A643E6) or `AdvanceAlongPath`'s done (0x00A644B4): the speed 0;
+    /// the desired facing (+0x8C) stays, which the fast turn turns to while it stops.
+    pub fn stop_at_end(&mut self) {
+        self.set_state(Motion::Stopping);
+        self.speed = 0.0;
+    }
+
+    /// The path walked to its end: a clip's root motion carries the creature the rest of the way, or the controller's own step
+    /// put it there (`AdvanceAlongPath` 0x00A63F40).
+    pub fn finish_path(&mut self) {
+        self.next = self.path.len();
+    }
+
+    /// The way `TurnTowardMovement` (0x00A63B20) turns the orientation this frame: none while idle (state 0, 0x00A63B9C), nor
+    /// toward nothing; with a move target `aim`, `DirectionToTarget` (0x00A63770) of its strike point, in place of the desired
+    /// facing (0x00A63B55); else the desired facing (+0x8C).
+    pub fn turn_target(&self, aim: Option<Vec3>) -> Option<Vec3> {
+        if self.motion == Motion::Idle {
+            return None;
+        }
+        aim.or_else(|| (self.desired_facing != Vec3::ZERO).then_some(self.desired_facing))
+    }
+
+    /// The standing turn's end (`MovementController::Update` 0x00A644E0, state 4, 0x00A645B3..0x00A645FD): with no clip held
+    /// (`held`), the desired facing zero (`IsZeroXYZ`) or faced within [`TURN_ANGLE`] (`Vector3::AngleBetween` 0x004D4C90 of
+    /// the orientation and +0x8C), `SetState(0)`; the ask is answered and dropped.
+    pub fn end_turn_when_faced(&mut self, held: bool) {
+        if self.motion == Motion::Turning
+            && !held
+            && (self.desired_facing == Vec3::ZERO || self.orientation.angle_between(self.desired_facing) < TURN_ANGLE)
+        {
+            self.set_state(Motion::Idle);
+            self.turning = None;
+        }
+    }
+
+    /// The stop's end (`MovementController::Update` 0x00A644E0, state 3, once the anim controller has left its stop):
+    /// `SetState(0)`, then `SetDesiredFacing` (0x00A638B0) of its own desired facing (+0x8C), which from idle begins a standing
+    /// turn where the stop left the creature off it by more than [`TURN_ANGLE`]. The turn is asked ([`Self::turning`]), so the
+    /// next frame begins it with its clip ([`Self::ask_turn`]), as the anim controller enters it on its next update
+    /// (`UpdateAnimController` ran before this tail).
+    pub fn end_stop(&mut self, drawn: bool, root_clip_held: bool) {
+        self.set_state(Motion::Idle);
+        let asked = set_desired_facing(self.desired_facing, self.orientation, true, drawn, root_clip_held);
+        if let DesiredFacing::Turn(desired) = asked {
+            self.turning = Some(desired);
+        }
+    }
+
+    /// A waypoint passed (`AdvanceWaypoint` 0x00A63E10): the index moved on; at the last waypoint it refuses (0x00A63E4A), the
+    /// path's end, which this controller marks by its index past the path.
+    pub fn pass_waypoint(&mut self) {
+        if self.next < self.path.len() {
+            self.next = advance_waypoint(self.next, self.path.len()).unwrap_or(self.path.len());
+        }
+    }
+
+    /// Whether `MovementController::Update` (0x00A644E0) answers true this frame (its `local_11`: the state not 0), so that the
+    /// creature update moves the capsule (0x006B6880, at 0x006BBA39, #177): a creature with no move or turn keeps its z. A way
+    /// given and not yet stepped counts.
+    pub fn controlled(&self, moving: bool) -> bool {
+        moving || self.motion != Motion::Idle
+    }
+
+    /// What the drive gives the movement controller (`SetDesiredDirection` 0x007A23C0, `SetMoving` 0x007A8E7E, +0xB24 set at
+    /// 0x007A8E77): its direction, the gait, and the creature driven. The path of a click or a script the keys cut is dropped
+    /// (`StopMovement`, 0x006A9430). The desired facing (`SetDesiredFacing` 0x00A638B0) is the walk's own turn toward its way
+    /// (walk.rs): INFERRED (#169), a standing creature's turn to the heading before it sets off is not the controller's.
+    pub fn give_drive(&mut self, apply: &crate::drive::Apply) {
+        let direction = apply.direction;
+        self.running = apply.run;
+        if !self.driven || self.desired != Some(direction) {
+            self.path.clear();
+            self.next = 0;
+        }
+        self.desired = Some(direction);
+        // `Drive` gives the controller its direction (`SetDesiredDirection` 0x007A23C0, +0x7C) and its facing
+        // (`SetDesiredFacing` 0x00A638B0, +0x8C).
+        self.move_dir = direction;
+        self.desired_facing = apply.facing.extend(0.0);
+        self.driven = true;
+    }
+
+    /// The controller's state as the drive reads it (the creature's +0xB20): a drive given and not yet stepped (the walk
+    /// system takes the controller to its first state next) counts as moving, as `SetMoving` makes it at once.
+    pub fn mover(&self) -> crate::drive::Mover {
+        use crate::drive::Mover;
+        match self.motion {
+            Motion::Idle if self.is_walking() => Mover::Moving,
+            Motion::Idle => Mover::Idle,
+            Motion::Moving => Mover::Moving,
+            Motion::Stopping => Mover::Stopping,
+            Motion::Turning => Mover::Turning,
+        }
+    }
+
+    /// `PlayerSteering::StopIfNoInput` (0x00763C90, from `GameModeExplore::OnPausedChanged` 0x0070B950, call at 0x0070B96F when
+    /// the game goes on): a creature that is driven (+0xB24 is 1) with the steering's kept direction zero is stopped
+    /// (`StopMoving` 0x00763810: [`Self::stop_movement`]). The direction is the one the last update kept, not the keys now:
+    /// during a pause none ran.
+    pub fn stop_if_no_input(&mut self, kept: Vec3) {
+        if crate::drive::steering::PlayerSteering::ends_drive(kept, self.driven) {
+            self.stop_movement(true);
+        }
+    }
+
+    /// `CSSubActionHandler::TurnToward` (0x007A51F0) runs one `MovementController::Update` (0x00A644E0) itself on a copy of
+    /// the creature's frame, and sets the creature's orientation from it, when the byte at the movement controller's +0x74 is
+    /// clear (`CMP byte ptr [EDI+0x74], 0` at 0x007A534A). That is the creature's +0xAA4 (the controller sits at creature
+    /// +0xA30), the byte `CCCreature::SetVisible` stores its argument in (0x006AA8E2); the move update tests it too
+    /// (0x007A94EC). A creature drawn has its controller stepped by its own update alone (the anim controller's, the app's
+    /// walk); one not drawn gets this step too, in the command's step. After `SetDesiredFacing` (0x00A638B0: state 4 from
+    /// idle, the angle over [`TURN_ANGLE`]) the update's state 4 turns by `TurnTowardMovement` ([`fast_turn`]) toward
+    /// `toward`, the way asked, for the creature's update milliseconds (the frame's +0x30, `ObjectTimer` +8, whole). Only the
+    /// orientation is written back: the step's place is dropped, as the exe's is. A creature moving (states 1, 2) or stopping
+    /// (3) is turned toward its way by its own update, not toward the facing asked.
+    pub fn turn_toward_update(&mut self, drawn: bool, toward: Vec3, ms: i32) {
+        if drawn || !matches!(self.motion, Motion::Idle | Motion::Turning) {
+            return;
+        }
+        self.orientation = fast_turn(self.orientation, toward, ms);
+    }
+}
+
+/// A standing turn begun (state 4): the angle in degrees and the side its clip is chosen by (`EnterTurnInPlace` 0x00A6AFF0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StandingTurn {
+    pub degrees: f32,
+    pub left: bool,
 }
 
 #[cfg(test)]
@@ -389,5 +593,357 @@ mod set_state_tests {
         let w = MovementController::<()>::default();
         assert_eq!(w.orientation, Vec3::Y);
         assert_eq!(w.facing(), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod steering_tests {
+    use super::*;
+
+    /// A controller walking a path of two points, driven by the keys.
+    fn driven_walker() -> MovementController {
+        MovementController {
+            motion: Motion::Moving,
+            speed: 4.0,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            driven: true,
+            ..Default::default()
+        }
+    }
+
+    /// A drive let go, or blocked, leaves the controller stopping with no path (state 3), not `Moving` with nothing to follow.
+    #[test]
+    fn a_drive_let_go_stops_through_the_controller() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            speed: 4.0,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            ..Default::default()
+        };
+        walker.stop_movement(true);
+        assert!(walker.path.is_empty());
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert_eq!(walker.speed, 0.0);
+        assert!(walker.stop_pending);
+    }
+
+    /// A walk a click gave the creature is not the keys': with the steering nothing it goes on.
+    #[test]
+    fn a_click_walk_is_not_stopped_by_no_input() {
+        let mut walker = driven_walker();
+        walker.driven = false;
+        walker.stop_if_no_input(Vec3::ZERO);
+        assert_eq!(walker.motion, Motion::Moving);
+        assert_eq!(walker.path.len(), 2);
+        assert!(!walker.stop_pending);
+    }
+
+    /// `StopIfNoInput` (0x00763C90): driven and a kept direction of zero stops; a kept direction does not.
+    #[test]
+    fn the_game_going_on_stops_a_drive_the_keys_let_go_in_the_pause() {
+        let mut walker = driven_walker();
+        walker.stop_if_no_input(Vec3::Y);
+        assert_eq!(walker.motion, Motion::Moving);
+        walker.stop_if_no_input(Vec3::ZERO);
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.path.is_empty());
+        assert!(walker.stop_pending);
+    }
+
+    /// `SetState(0)` clears the drive (0x00A63854), the stop (state 3) does not: the flag outlives the stop clip.
+    #[test]
+    fn the_drive_ends_with_the_controllers_idle() {
+        let mut walker = driven_walker();
+        walker.stop_movement(true);
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.driven, "still driven while it stops");
+        walker.set_state(Motion::Idle);
+        assert!(!walker.driven);
+        // And a new state never sets it.
+        walker.set_state(Motion::Moving);
+        assert!(!walker.driven);
+    }
+
+    /// `PlayerSteering::Reset` (0x00763830): a driven creature stops, another is left as it is.
+    #[test]
+    fn reset_stops_only_a_driven_creature() {
+        let mut walker = driven_walker();
+        walker.reset_steering();
+        assert_eq!(walker.motion, Motion::Stopping);
+        let mut walking = driven_walker();
+        walking.driven = false;
+        walking.reset_steering();
+        assert_eq!(walking.motion, Motion::Moving);
+        assert_eq!(walking.path.len(), 2);
+    }
+
+    /// The drive has no path: it is its desired direction, dropped by the stop (state 3 steps nothing), and the controller with
+    /// it only while driven.
+    #[test]
+    fn the_drive_is_a_direction_and_the_stop_drops_it() {
+        let mut walker = MovementController::<()> {
+            driven: true,
+            desired: Some(Vec2::Y),
+            ..Default::default()
+        };
+        assert_eq!(walker.driving(), Some(Vec2::Y));
+        assert!(walker.is_walking());
+        walker.stop_movement(true);
+        assert_eq!(walker.driving(), None);
+        assert!(!walker.is_walking());
+        // A direction left with no drive (the controller idle) steps nothing.
+        walker.desired = Some(Vec2::Y);
+        walker.driven = false;
+        assert_eq!(walker.driving(), None);
+    }
+
+    /// `Drive` (0x007A8C20): `SetDesiredDirection` (0x007A23C0, +0x7C) and the desired facing (+0x8C) given, the creature driven
+    /// (+0xB24, 0x007A8E77), a path the keys cut dropped; the same direction again keeps nothing to drop.
+    #[test]
+    fn drive_0x007a8c20_gives_the_direction_the_facing_and_the_drive() {
+        let mut walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            ..Default::default()
+        };
+        let apply = crate::drive::Apply {
+            direction: Vec2::Y,
+            facing: Vec2::Y,
+            run: true,
+        };
+        walker.give_drive(&apply);
+        assert!(walker.path.is_empty() && walker.next == 0);
+        assert!(walker.driven && walker.running);
+        assert_eq!(walker.desired, Some(Vec2::Y));
+        assert_eq!(walker.move_dir, Vec2::Y);
+        assert_eq!(walker.desired_facing, Vec3::Y);
+        assert_eq!(
+            walker.mover(),
+            crate::drive::Mover::Moving,
+            "given and not yet stepped counts as moving"
+        );
+    }
+
+    /// The creature's +0xB20 as the drive reads it: each state its own, an idle controller with a way counted as moving.
+    #[test]
+    fn the_mover_state_is_the_controllers() {
+        use crate::drive::Mover;
+        let mut walker = MovementController::<()>::default();
+        assert_eq!(walker.mover(), Mover::Idle);
+        for (state, mover) in [
+            (Motion::Moving, Mover::Moving),
+            (Motion::Stopping, Mover::Stopping),
+            (Motion::Turning, Mover::Turning),
+        ] {
+            walker.motion = state;
+            assert_eq!(walker.mover(), mover);
+        }
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    /// Fixture: a 30 Hz frame as the controller takes it, whole milliseconds.
+    const FRAME_MS: i32 = 33;
+
+    /// A controller idle and facing +y, asked to face `asked`.
+    fn asked(asked: Vec3) -> MovementController {
+        MovementController {
+            turning: Some(asked),
+            ..Default::default()
+        }
+    }
+
+    /// `SetDesiredFacing` (0x00A638B0) from idle: off by more than a degree the standing turn begins (state 4) and the desired
+    /// facing (+0x8C) is the ask on the ground, made unit; `EnterTurnInPlace` (0x00A6AFF0) reads the angle and side from it, so
+    /// an ask with a height turns by its bearing alone.
+    #[test]
+    fn a_standing_ask_begins_the_turn_by_the_desired_facing_on_the_ground() {
+        let mut walker = asked(Vec3::new(-2.0, 0.0, 2.0));
+        let turn = walker.ask_turn(false, false).expect("a turn");
+        assert_eq!(walker.motion, Motion::Turning);
+        assert_eq!(walker.desired_facing, Vec3::new(-1.0, 0.0, 0.0));
+        assert!((turn.degrees - 90.0).abs() < 1e-4, "{turn:?}");
+        assert!(turn.left);
+    }
+
+    /// Within a degree the ask is faced and dropped; a drawn controller holding a root-motion clip keeps it for later
+    /// (0x00A63985: no `SetState(4)`), the desired facing written either way.
+    #[test]
+    fn a_faced_ask_is_dropped_and_a_busy_one_held() {
+        let mut faced = asked(Vec3::from_angle(0.5));
+        assert_eq!(faced.ask_turn(false, false), None);
+        assert_eq!(faced.turning, None);
+        assert_eq!(faced.motion, Motion::Idle);
+        let mut busy = asked(Vec3::X);
+        assert_eq!(busy.ask_turn(true, true), None);
+        assert_eq!(busy.turning, Some(Vec3::X));
+        assert_eq!(busy.desired_facing, Vec3::X);
+        assert_eq!(busy.motion, Motion::Idle);
+    }
+
+    /// `RequestStop` (0x00A63AC0) leaves the desired facing: the stop (state 3) turns on toward where the walk was going
+    /// (`MovementController::Update` 0x00A644E0 calls `TurnTowardMovement` in state 3).
+    #[test]
+    fn a_stop_turns_on_toward_the_desired_facing() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            desired_facing: Vec3::X,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            ..Default::default()
+        };
+        walker.stop_movement(true);
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert_eq!(walker.turn_target(None), Some(Vec3::X));
+        walker.drop_walk();
+        assert_eq!(walker.desired_facing, Vec3::X, "DropWalk 0x006A2A20 leaves +0x8C");
+        assert_eq!(walker.turn_target(None), None, "idle turns nothing");
+    }
+
+    /// `TurnTowardMovement` (0x00A63B20): a move target's direction in place of the desired facing (0x00A63B55); nothing toward
+    /// a zero desired facing; nothing at all while idle.
+    #[test]
+    fn turn_toward_movement_0x00a63b20_aims_at_the_move_target_else_the_desired_facing() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            desired_facing: Vec3::Y,
+            ..Default::default()
+        };
+        assert_eq!(walker.turn_target(Some(Vec3::X)), Some(Vec3::X));
+        assert_eq!(walker.turn_target(None), Some(Vec3::Y));
+        walker.desired_facing = Vec3::ZERO;
+        assert_eq!(walker.turn_target(None), None);
+        walker.motion = Motion::Idle;
+        assert_eq!(walker.turn_target(Some(Vec3::X)), None);
+    }
+
+    /// State 3's end (0x00A644E0): `SetState(0)` then `SetDesiredFacing(+0x8C)`; a stop that left the creature a quarter turn
+    /// off asks the standing turn, which the next frame begins; one that left it facing asks nothing.
+    #[test]
+    fn the_stops_end_asks_the_turn_it_left_undone() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Stopping,
+            desired_facing: Vec3::X,
+            ..Default::default()
+        };
+        walker.end_stop(false, false);
+        assert_eq!(walker.motion, Motion::Idle);
+        assert_eq!(walker.turning, Some(Vec3::X));
+        assert!(walker.ask_turn(false, false).is_some());
+        assert_eq!(walker.motion, Motion::Turning);
+        let mut faced = MovementController::<()> {
+            motion: Motion::Stopping,
+            desired_facing: Vec3::Y,
+            ..Default::default()
+        };
+        faced.end_stop(false, false);
+        assert_eq!((faced.motion, faced.turning), (Motion::Idle, None));
+    }
+
+    /// State 4's end (0x00A645B3..0x00A645FD): faced within a degree of +0x8C, or with it zero, and no clip held, state 0 and
+    /// the ask dropped; a clip held keeps the turn.
+    #[test]
+    fn the_standing_turn_ends_once_faced_with_no_clip_held() {
+        let turning = |desired: Vec3| MovementController::<()> {
+            motion: Motion::Turning,
+            desired_facing: desired,
+            turning: Some(desired),
+            ..Default::default()
+        };
+        let mut faced = turning(Vec3::from_angle(0.5));
+        faced.end_turn_when_faced(true);
+        assert_eq!(faced.motion, Motion::Turning, "a clip held");
+        faced.end_turn_when_faced(false);
+        assert_eq!((faced.motion, faced.turning), (Motion::Idle, None));
+        let mut off = turning(Vec3::X);
+        off.end_turn_when_faced(false);
+        assert_eq!(off.motion, Motion::Turning);
+        let mut none = turning(Vec3::ZERO);
+        none.end_turn_when_faced(false);
+        assert_eq!(none.motion, Motion::Idle);
+    }
+
+    /// The turn of a sub-action's own update (`TurnToward` 0x007A51F0): only for a creature not drawn, idle or turning; the
+    /// fast turn over the update's whole milliseconds.
+    #[test]
+    fn turn_toward_0x007a51f0_turns_only_a_creature_not_drawn_and_standing() {
+        let mut walker = MovementController::<()>::default();
+        walker.turn_toward_update(true, Vec3::X, FRAME_MS);
+        assert_eq!(walker.orientation, Vec3::Y, "drawn: its own update turns it");
+        walker.turn_toward_update(false, Vec3::X, FRAME_MS);
+        assert_eq!(walker.orientation, fast_turn(Vec3::Y, Vec3::X, FRAME_MS));
+        let mut moving = MovementController::<()> {
+            motion: Motion::Moving,
+            ..Default::default()
+        };
+        moving.turn_toward_update(false, Vec3::X, FRAME_MS);
+        assert_eq!(moving.orientation, Vec3::Y);
+    }
+
+    /// `UpdateSpeed` (0x00A635D0) only in states 1 and 2 with a way; 0 in any other state; a moving controller with no way
+    /// (a retarget's search) keeps its speed.
+    #[test]
+    fn the_speed_steps_only_while_moving_with_a_way() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            speed: 1.0,
+            ..Default::default()
+        };
+        walker.step_speed(false, 4.0, FRAME_MS, false);
+        assert_eq!(walker.speed, 1.0);
+        walker.step_speed(true, 4.0, FRAME_MS, false);
+        assert_eq!(walker.speed, super::super::update_speed(1.0, 4.0, FRAME_MS, false, 0.0));
+        walker.step_speed(true, 4.0, FRAME_MS, true);
+        assert_eq!(walker.speed, 4.0, "a start clip takes the speed at once");
+        walker.motion = Motion::Stopping;
+        walker.step_speed(true, 4.0, FRAME_MS, false);
+        assert_eq!(walker.speed, 0.0);
+    }
+
+    /// `AdvanceWaypoint` (0x00A63E10): on to the next waypoint, and past the path at the last.
+    #[test]
+    fn a_waypoint_passed_moves_the_index_on_and_the_last_ends_the_path() {
+        let mut walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::X, Vec3::Y],
+            next: 1,
+            ..Default::default()
+        };
+        walker.pass_waypoint();
+        assert_eq!(walker.next, 2);
+        walker.pass_waypoint();
+        assert_eq!(walker.next, 3);
+        walker.pass_waypoint();
+        assert_eq!(walker.next, 3);
+    }
+
+    /// `DistanceToEnd` (0x00A63E80) across the ground; 0 with no path.
+    #[test]
+    fn the_distance_to_the_end_is_across_the_ground() {
+        let walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(3.0, 4.0, 2.0)],
+            ..Default::default()
+        };
+        assert_eq!(walker.distance_to_end(Vec3::ZERO), 5.0);
+        assert_eq!(MovementController::<()>::default().distance_to_end(Vec3::X), 0.0);
+    }
+
+    /// Setting off (`EnterStart` 0x00A6AE30 with `SetState(1)`): state 1, the stop clip named and the ask forgotten, the start
+    /// unlocked.
+    #[test]
+    fn setting_off_forgets_the_stop_named_and_the_ask() {
+        let mut walker = MovementController::<()> {
+            stop_row: 74,
+            turning: Some(Vec3::X),
+            start_locked: true,
+            ..Default::default()
+        };
+        walker.set_off();
+        assert_eq!(walker.motion, Motion::Moving);
+        assert_eq!((walker.stop_row, walker.turning, walker.start_locked), (0, None, false));
     }
 }

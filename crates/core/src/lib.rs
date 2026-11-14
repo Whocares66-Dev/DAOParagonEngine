@@ -60,6 +60,7 @@ pub mod material_instance;
 pub mod mesh_particle;
 pub mod model_node;
 pub mod move_marker;
+pub mod move_update;
 pub mod movement;
 pub mod msvc_sort;
 pub mod multi_move;
