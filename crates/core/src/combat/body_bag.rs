@@ -45,9 +45,14 @@ fn bag_name(f: &Functions<'_>, creature: u32) -> Option<String> {
 /// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): first, whatever follows, a
 /// DecayBehaviour 3 creature (Rage Demon, Shade, Ash Wraith) has `SetDecayDelay(1000)` (0x0069F360), bag or none, so one
 /// with nothing to loot fades a second on; then, unless forced, only for a creature dead and not (without loot and with
-/// no bag yet) nor pooled (+0xB60, `decay::pooled`). Made ammunition is no loot (#320, `default_ammo`). The bag is the
-/// placeable `gen_ip_bodybag` at the creature's place and facing, active, made once and moved there again after; the
-/// creature keeps its body bag and the bag its creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves
+/// no bag yet) nor pooled (+0xB60, `decay::pooled`). Made ammunition is no loot (#320, `default_ammo`). "A bag" is the
+/// creature's +0x790 as it stands, not whether that bag is still there: with no bag recorded (-1) the placeable
+/// `gen_ip_bodybag` is made, active and with its template's script, in the creature's area (`CCArea::CreateObject` 0x00687830,
+/// CALL 0x006A92D3); with one recorded it is that placeable (`GetPlaceableById` 0x005D5B40, CALL 0x006A92E1), left in its
+/// area and its activity, and nothing is done when it is gone or no placeable. Either way the bag is moved to the
+/// creature's place (`SetPosition` 0x00695540) and given its orientation vector as it is (`SetOrientation` 0x00694CE0 copies
+/// +0x130), made interactive (`SetObjectInteractive(1)` 0x0069BA70); the creature keeps its body bag (+0x790) and the bag its
+/// creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves
 /// into it here (the bag's slot 0x130 only copies the creature's name, lib-agent-2's reading; `bag_name`): the
 /// creature's droppable items, backpack then worn, and its money go into the bag when it is opened or the corpse decays
 /// (0x006B9620; decay.rs). Nothing for a creature in no area. The bag is the script world's: drawing it is the host's.
@@ -64,24 +69,32 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     if world.get(o.area).is_none() {
         return;
     }
-    let bag = body_bag(world, creature);
+    // +0x790 as it stands (0x006A9255, 0x006A92B9): a bag destroyed since is still recorded.
+    let recorded = o.state.get("body_bag").map_or(OBJECT_INVALID, |&b| b as u32);
     if !force
-        && !(world.creature_dead(creature) && (has_loot(world, o) || bag != OBJECT_INVALID) && !super::decay::pooled(o))
+        && !(world.creature_dead(creature)
+            && (has_loot(world, o) || recorded != OBJECT_INVALID)
+            && !super::decay::pooled(o))
     {
         return;
     }
-    let (area, position, facing) = (o.area, o.position, o.facing());
-    let bag = if bag == OBJECT_INVALID {
-        world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position)
-    } else {
+    let (area, position, orientation) = (o.area, o.position, o.orientation);
+    let bag = if recorded == OBJECT_INVALID {
+        let bag = world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position);
+        if let Some(b) = world.get_mut(bag) {
+            b.active = true;
+            b.script = BODY_BAG_SCRIPT.to_owned();
+        }
         bag
+    } else if world.get(recorded).is_some_and(|b| b.kind == ObjectType::Placeable) {
+        recorded
+    } else {
+        // `GetPlaceableById` answering null (0x006A92EA `JZ 0x006A9370`): nothing more.
+        return;
     };
     if let Some(b) = world.get_mut(bag) {
-        b.area = area;
         b.position = position;
-        b.set_facing(facing);
-        b.active = true;
-        b.script = BODY_BAG_SCRIPT.to_owned();
+        b.orientation = orientation;
         b.state.insert("interactive", 1);
         // The bag's vtable slot 0x164 with 1 (0x006A9343..0x006A934D): `CCObject::ForScript_SetPlot` (0x00699FD0, CCPlaceable's
         // vftable 0x00B1C084 + 0x164), so the bag is plot (IsPlot; the scripts' plot tests leave it be).
@@ -95,7 +108,7 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
             b.strings.insert("name", name);
         }
     }
-    // SpawnBodyBag's `CCPlaceable::SetIsBodyBag(1)`, after the name: the bag is not drawn, the corpse is.
+    // SpawnBodyBag's `CCPlaceable::SetIsBodyBag(1)` (0x006A933C): the bag is not drawn, the corpse is.
     crate::set_is_body_bag(world, bag, 1);
     if let Some(o) = world.get_mut(creature) {
         o.state.insert("body_bag", bag as i32);

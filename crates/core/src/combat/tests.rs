@@ -1967,6 +1967,169 @@ fn body_bag_spawned_for_the_dead_with_loot() {
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(OBJECT_INVALID)]);
 }
 
+/// SpawnBodyBag (0x006A91E0) with `force` (0 or 1) on `c`, then the bag the creature records (+0x790), stored or not.
+fn spawn(w: &mut World, c: u32, force: i32) -> Option<u32> {
+    call(w, c, SPAWN_BODY_BAG, &[O(c), I(force)]);
+    w.get(c).unwrap().state.get("body_bag").map(|&b| b as u32)
+}
+
+/// The body bags in the world.
+fn bags(w: &World) -> usize {
+    w.ids()
+        .into_iter()
+        .filter(|&i| w.get(i).is_some_and(|o| o.resref == BODY_BAG))
+        .count()
+}
+
+#[test]
+fn unforced_a_living_creature_gets_no_bag() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, true);
+    assert_eq!(spawn(&mut w, c, 0), None);
+    assert_eq!(bags(&w), 0);
+}
+
+#[test]
+fn unforced_a_dead_creature_with_no_loot_and_no_bag_gets_none() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, false);
+    w.set_dead_for_test(c, true);
+    assert_eq!(spawn(&mut w, c, 0), None);
+    assert_eq!(bags(&w), 0);
+    // Money is loot (HasLootableItems 0x006A90D0 asks it first).
+    w.set_money(c, 5);
+    assert!(spawn(&mut w, c, 0).is_some());
+}
+
+#[test]
+fn unforced_a_dead_pooled_creature_gets_no_bag() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    w.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+        name: "pool".into(),
+        available: false,
+    });
+    assert_eq!(spawn(&mut w, c, 0), None);
+    assert_eq!(bags(&w), 0);
+}
+
+/// The new bag: a placeable `gen_ip_bodybag` in the creature's area at its place, its orientation vector copied as it is
+/// (`SetOrientation` 0x00694CE0), plot, interactive, a body bag, named as the creature; each linked to the other.
+#[test]
+fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, true);
+    let o = w.get_mut(c).unwrap();
+    o.position = Vec3::new(1.0, 2.0, 3.0);
+    o.orientation = Vec3::new(0.0, 2.0, 0.0);
+    o.strings.insert("name", "Genlock".into());
+    w.set_dead_for_test(c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    let area = w.get(c).unwrap().area;
+    let b = w.get(bag).unwrap();
+    assert_eq!(
+        (b.kind, b.resref.as_str(), b.area, b.position, b.orientation),
+        (
+            ObjectType::Placeable,
+            BODY_BAG,
+            area,
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 2.0, 0.0)
+        )
+    );
+    assert_eq!(b.state.get("plot"), Some(&1));
+    assert_eq!(b.state.get("interactive"), Some(&1));
+    assert_eq!(b.state.get(crate::IS_BODY_BAG), Some(&1));
+    assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
+    assert_eq!(b.strings.get("name").map(String::as_str), Some("Genlock"));
+}
+
+/// A bag recorded is taken again (`GetPlaceableById` 0x005D5B40), none made, whatever the loot: moved to the creature and made
+/// interactive again.
+#[test]
+fn a_recorded_bag_is_used_again_and_moved_to_the_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let i = item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    // No loot left: the recorded bag still passes the test (0x006A9255).
+    w.get_mut(i).unwrap().item.as_mut().unwrap().droppable = false;
+    let o = w.get_mut(c).unwrap();
+    o.position = Vec3::new(7.0, 8.0, 9.0);
+    o.orientation = Vec3::new(1.0, 0.0, 0.0);
+    w.get_mut(bag).unwrap().state.insert("interactive", 0);
+    assert_eq!(spawn(&mut w, c, 0), Some(bag));
+    assert_eq!(bags(&w), 1);
+    let b = w.get(bag).unwrap();
+    assert_eq!(
+        (b.position, b.orientation),
+        (Vec3::new(7.0, 8.0, 9.0), Vec3::new(1.0, 0.0, 0.0))
+    );
+    assert_eq!(b.state.get("interactive"), Some(&1));
+}
+
+/// +0x790 is read as it stands: a recorded bag since destroyed still passes the test, `GetPlaceableById` answers null and
+/// nothing is made (0x006A92EA).
+#[test]
+fn a_recorded_bag_that_is_gone_makes_no_new_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    w.destroy(bag);
+    assert_eq!(spawn(&mut w, c, 0), Some(bag));
+    assert_eq!(bags(&w), 0);
+    // Forced, the same.
+    assert_eq!(spawn(&mut w, c, 1), Some(bag));
+    assert_eq!(bags(&w), 0);
+}
+
+#[test]
+fn forced_a_living_creature_without_loot_gets_a_bag() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let bag = spawn(&mut w, c, 1).unwrap();
+    assert_eq!(w.get(bag).unwrap().kind, ObjectType::Placeable);
+    assert_eq!(bags(&w), 1);
+}
+
+/// `GetArea` (slot 0xA0) answering null ends it (0x006A927E), forced or not.
+#[test]
+fn a_creature_in_no_area_gets_no_bag_even_forced() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    w.get_mut(c).unwrap().area = OBJECT_INVALID;
+    assert_eq!(spawn(&mut w, c, 1), None);
+    assert_eq!(spawn(&mut w, c, 0), None);
+    assert_eq!(bags(&w), 0);
+}
+
+/// A reused bag is only placed (`SetPosition` 0x00695540 and the rest): its area and its activity stay as they are.
+#[test]
+fn a_reused_bag_keeps_its_area_and_activity() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let b = w.get_mut(bag).unwrap();
+    b.area = elsewhere;
+    b.active = false;
+    assert_eq!(spawn(&mut w, c, 0), Some(bag));
+    let b = w.get(bag).unwrap();
+    assert_eq!((b.area, b.active), (elsewhere, false));
+}
+
 /// `CCItem::IsDroppableByte` (0x006A4440) answers the item's byte +0x4B0: a creature with no money whose one item has it
 /// set, in its backpack or worn (`HasLootableItems` 0x006A90D0 asks it of both), has loot.
 #[test]
