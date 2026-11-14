@@ -1289,6 +1289,62 @@ mod placeable_rule_tests {
         (w, creature, chest)
     }
 
+    /// A drawn placeable to make a body bag of.
+    fn bag(w: &mut World) -> u32 {
+        let area = w.module();
+        let bag = placeable(w, area, 1);
+        w.get_mut(bag).unwrap().active = true;
+        bag
+    }
+
+    /// `SetIsBodyBag` (0x0074BD70): a flag set hides the bag (`SetVisibilityTarget(0)` 0x0074BD7E, `SetVisibilityImmediate(0)`
+    /// 0x0074BD87): it is not drawn and its target is hidden.
+    #[test]
+    fn set_is_body_bag_0x0074bd70_a_flag_hides_the_bag() {
+        let mut w = World::default();
+        let bag = bag(&mut w);
+        assert!(crate::party::drawn(&w, bag));
+        crate::set_is_body_bag(&mut w, bag, 1);
+        assert!(!crate::party::drawn(&w, bag));
+        assert!(!w.get(bag).unwrap().scene.shown());
+    }
+
+    /// `SetIsBodyBag` (0x0074BD70): a flag of 0 shows the bag again (0x0074BD99, 0x0074BDA2).
+    #[test]
+    fn set_is_body_bag_0x0074bd70_no_flag_shows_the_bag() {
+        let mut w = World::default();
+        let bag = bag(&mut w);
+        crate::set_is_body_bag(&mut w, bag, 1);
+        crate::set_is_body_bag(&mut w, bag, 0);
+        assert!(crate::party::drawn(&w, bag));
+        assert!(w.get(bag).unwrap().scene.shown());
+    }
+
+    /// `SetIsBodyBag` (0x0074BD70): the change is at once, no fade, even in a mode that fades (explore): the alpha is the
+    /// target's straight after the call (`SetVisibilityImmediate` 0x00695C20 stores `GetFadeTargetAlpha`'s, 0x00695C53).
+    #[test]
+    fn set_is_body_bag_0x0074bd70_the_change_is_immediate() {
+        let mut w = World::default();
+        w.interface.game_mode = crate::GameMode::Explore;
+        let bag = bag(&mut w);
+        crate::set_is_body_bag(&mut w, bag, 1);
+        assert_eq!(crate::party::scene_alpha(&w, bag), 0.0);
+        crate::set_is_body_bag(&mut w, bag, 0);
+        assert_eq!(crate::party::scene_alpha(&w, bag), 1.0);
+    }
+
+    /// `SetIsBodyBag` (0x0074BD70): the flag is kept as given (+0x600 = EDI, 0x0074BD8C and 0x0074BDA7), any non-zero value as
+    /// itself, 0 clearing it.
+    #[test]
+    fn set_is_body_bag_0x0074bd70_keeps_the_flag_as_given() {
+        let mut w = World::default();
+        let bag = bag(&mut w);
+        crate::set_is_body_bag(&mut w, bag, 7);
+        assert_eq!(w.get(bag).unwrap().state.get(crate::IS_BODY_BAG), Some(&7));
+        crate::set_is_body_bag(&mut w, bag, 0);
+        assert_eq!(w.get(bag).unwrap().state.get(crate::IS_BODY_BAG), Some(&0));
+    }
+
     /// An item of a tag put in the creature's backpack.
     fn give(w: &mut World, creature: u32, tag: &str) {
         let item = w.add(ObjectType::Item, tag, "item", w.module(), Vec3::ZERO);
