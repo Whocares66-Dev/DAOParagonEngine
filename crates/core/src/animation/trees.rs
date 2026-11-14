@@ -1583,6 +1583,50 @@ mod weapon_tree_tests {
         assert_eq!(w.get(c).unwrap().creature.tree_orders, orders);
     }
 
+    /// 0x006AAC04, 0x006AAC07: each of 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL moves its own hand, drawn at an Equip and
+    /// sheathed at an Unequip, and asks one move of the trees (a draw for 3 and 4, a sheathe for 5 and 6).
+    #[test]
+    fn on_equip_animation_event_0x006aac00_moves_the_events_hand() {
+        for (id, main, drawn) in [(3, true, true), (4, false, true), (5, true, false), (6, false, false)] {
+            let (mut w, c) = armed(1, !drawn, !drawn);
+            crate::equip_animation_event(w.get_mut(c).unwrap(), id);
+            let o = w.get(c).unwrap();
+            assert_eq!(crate::hand_drawn(o, main), drawn, "event {id}: its hand");
+            assert_eq!(
+                crate::hand_drawn(o, !main),
+                !drawn,
+                "event {id}: the other hand untouched"
+            );
+            assert_eq!(o.creature.tree_orders, [TreeOrder::WeaponTrees { equip: drawn }]);
+        }
+    }
+
+    /// Each event alone, in the clip's order: a sword and shield's draw (EquipL, EquipR) leaves both hands drawn, its sheathe
+    /// (UnequipR, UnequipL) both sheathed, one move of the trees per event.
+    #[test]
+    fn on_equip_animation_event_0x006aac00_each_event_in_order() {
+        let (mut w, c) = armed(1, false, false);
+        crate::equip_animation_event(w.get_mut(c).unwrap(), 4);
+        assert!(!crate::weapons_drawn(w.get(c).unwrap()), "WS asks for both hands");
+        crate::equip_animation_event(w.get_mut(c).unwrap(), 3);
+        assert!(crate::weapons_drawn(w.get(c).unwrap()));
+        crate::equip_animation_event(w.get_mut(c).unwrap(), 5);
+        let o = w.get(c).unwrap();
+        assert!(!crate::hand_drawn(o, true) && crate::hand_drawn(o, false));
+        crate::equip_animation_event(w.get_mut(c).unwrap(), 6);
+        let o = w.get(c).unwrap();
+        assert!(!crate::hand_drawn(o, true) && !crate::hand_drawn(o, false));
+        assert_eq!(
+            o.creature.tree_orders,
+            [
+                TreeOrder::WeaponTrees { equip: true },
+                TreeOrder::WeaponTrees { equip: true },
+                TreeOrder::WeaponTrees { equip: false },
+                TreeOrder::WeaponTrees { equip: false }
+            ]
+        );
+    }
+
     /// A mode's blend tree as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command (`QueuePlayAnimation`
     /// 0x0073D150) of row 0x88 or 0x89 at the front of the queue, static, whose tree change `PlayAnimationStart` (0x00744870) makes
     /// sub-action 5 (0x007A2110): the kind is 2 for the off change (0x0071DC07) and `quiet == 0` for the on change (0x0071DC78), so a
