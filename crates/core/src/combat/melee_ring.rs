@@ -244,7 +244,7 @@ impl Ring {
         for &p in &run {
             self.mark_body(p, who, distance);
         }
-        let place = place_of(centre, at.xy());
+        let place = place_of_point(centre, at.xy()) as i32;
         let h = (run.len() as i32 - 1) >> 1;
         for i in 0..MARGIN {
             for p in [place - h - 1 - i, place + h + 1 + i] {
@@ -300,16 +300,13 @@ impl Rings {
     }
 }
 
-/// A bearing in degrees clockwise from +Y, in [0, 360), as `MeleeRing::PlaceOfPoint` (0x007CAF60) takes a point's: the
-/// difference made unit by `Vector3::Normalized` (so a point on the centre is (1, 0, 0), a bearing of 90), its
-/// `Vector3::SignedAngleBetween` (0x004D4D10) with `Vector3::UnitY`, wrapped by 360 (`MeleeRing::WrapAngle` 0x007CAD20).
-/// `PointAtRingHeight` (0x007CAF30), which sets a point's z to the ring's own before the angle is taken, is the 2D
+/// A bearing in degrees clockwise from +Y, in [0, 360], as `MeleeRing::PlaceOfPoint` (0x007CAF60) takes a point's: the
+/// difference made unit by `Vector3::Normalized` (0x00451A30; so a point on the centre is (1, 0, 0), a bearing of 90), its
+/// `Vector3::SignedAngleBetween` (0x004D4D10) with `Vector3::UnitY`, wrapped by `MeleeRing::WrapAngle` (0x007CAD20, closed at
+/// 360). `PointAtRingHeight` (0x007CAF30), which sets a point's z to the ring's own before the angle is taken, is the 2D
 /// difference every caller here takes.
 fn bearing(dx: f32, dy: f32) -> f32 {
-    Vec3::new(dx, dy, 0.0)
-        .normalized()
-        .signed_angle_between(Vec3::Y)
-        .rem_euclid(360.0)
+    wrap_angle(Vec3::new(dx, dy, 0.0).normalized().signed_angle_between(Vec3::Y))
 }
 
 /// The unit direction of a ring's vertex at `angle` degrees clockwise from +Y: `MeleeRing::BuildPlaces` (0x007CB400) turns
@@ -731,7 +728,7 @@ fn claim_in_ring(
     let m = run_half(g.radius, ar.space, ar.offset);
     let (dx, dy) = (from.x - centre.x, from.y - centre.y);
     let dist = dx.hypot(dy);
-    let c0 = floor_to_place(bearing(dx, dy)) as i32;
+    let c0 = place_of_point(centre, from.xy()) as i32;
     let n_places = PLACES as i32;
     for n in 0..n_places {
         // The place under the attacker, then -1, +1, -2, +2, ...
@@ -825,12 +822,12 @@ pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
     holds(cross(a, a, b)) && holds(cross(b, b, c)) && holds(cross(c, c, a))
 }
 
-/// The place under a point's bearing from a centre (`MeleeRing::PlaceOfPoint` `0x007CAF60`: `Vector3::Normalized` of the point
-/// less the centre, so (1, 0) within a millimetre of it, then its signed angle from +Y): where a body's run starts.
-fn place_of(centre: Vec2, at: Vec2) -> i32 {
-    // The point is at the ring's height: the vector is level.
-    let Vec3 { x, y, .. } = Vec3::new(at.x - centre.x, at.y - centre.y, 0.0).normalized();
-    floor_to_place(bearing(x, y)) as i32
+/// `MeleeRing::PlaceOfPoint` (0x007CAF60): the place under a point's [`bearing`] from the ring's centre, the point at the
+/// ring's height (every caller levels it first, `PointAtRingHeight` 0x007CAF30), floored to its place (`FloorToPlace`
+/// 0x007CAE30). The bearing is wrapped closed at 360 (`WrapAngle`), so one that rounds up to 360 is place 40, left for the
+/// caller to wrap. Where the attacker's place starts a claim (`Claim` 0x007CC2B0) and a body's run starts (0x007CC870, 0x007CC730).
+pub fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
+    floor_to_place(bearing(at.x - centre.x, at.y - centre.y))
 }
 
 /// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): inside the radius its centre is put ON the radius;
@@ -860,7 +857,7 @@ fn body_places(centre: Vec2, radius: f32, at: Vec2, width: f32, near: &[bool; PL
         return Vec::new();
     }
     // `PlaceOfPoint` (0x007CAF60) of the point the walk is given (on the radius, or left within a millimetre of the centre).
-    let c = place_of(centre, point);
+    let c = place_of_point(centre, point) as i32;
     let n = PLACES as i32;
     // `PlaceFacesAway` (0x007CB700): the place's middle against `Vector3::Normalized` of the point less the centre, (1, 0)
     // within a millimetre of it; turned away when the dot product is below 0.
@@ -2689,6 +2686,84 @@ mod tests {
         assert!(creatures_in_ring(&world, target, 260.0, 280.0, false, 0).is_empty());
     }
 
+    /// The point `r` from `centre` at `degrees` clockwise from +Y.
+    fn toward(centre: Vec2, degrees: f32, r: f32) -> Vec2 {
+        let a = degrees.to_radians();
+        centre + Vec2::new(a.sin(), a.cos()) * r
+    }
+
+    /// `MeleeRing::PlaceOfPoint` 0x007CAF60: the places run clockwise from +Y, 0 north, 10 east, 20 south, 30 west.
+    #[test]
+    fn place_of_point_runs_clockwise_from_north() {
+        let o = Vec2::ZERO;
+        assert_eq!(place_of_point(o, Vec2::new(0.0, 2.0)), 0);
+        assert_eq!(place_of_point(o, toward(o, 4.5, 2.0)), 0);
+        assert_eq!(place_of_point(o, toward(o, 94.5, 2.0)), 10);
+        assert_eq!(place_of_point(o, toward(o, 184.5, 2.0)), 20);
+        assert_eq!(place_of_point(o, toward(o, 274.5, 2.0)), 30);
+    }
+
+    /// `WrapAngle` (0x007CAFD5): a point just west of north, a negative signed angle, is in the last places.
+    #[test]
+    fn place_of_point_just_west_of_north_is_the_last_place() {
+        let o = Vec2::ZERO;
+        assert_eq!(place_of_point(o, toward(o, 355.5, 2.0)), PLACES as u32 - 1);
+        assert_eq!(place_of_point(o, toward(o, -4.5, 2.0)), PLACES as u32 - 1);
+        assert_eq!(place_of_point(o, toward(o, 342.0 + 4.5, 2.0)), PLACES as u32 - 2);
+    }
+
+    /// `FloorToPlace` (0x007CAFE4): a bearing within a place's nine degrees is floored to it.
+    #[test]
+    fn place_of_point_floors_the_bearing_to_its_place() {
+        let o = Vec2::ZERO;
+        assert_eq!(place_of_point(o, toward(o, 89.5, 2.0)), 9);
+        assert_eq!(place_of_point(o, toward(o, 90.5, 2.0)), 10);
+        assert_eq!(place_of_point(o, toward(o, 98.5, 2.0)), 10);
+        assert_eq!(place_of_point(o, toward(o, 99.5, 2.0)), 11);
+    }
+
+    /// `Vector3::Normalized` (0x007CAF87) before the angle: only the direction counts.
+    #[test]
+    fn place_of_point_depends_on_direction_not_distance() {
+        let o = Vec2::ZERO;
+        for degrees in [13.0, 130.0, 260.0] {
+            let near = place_of_point(o, toward(o, degrees, 0.5));
+            assert_eq!(place_of_point(o, toward(o, degrees, 50.0)), near, "{degrees}");
+        }
+    }
+
+    /// `Vector3::Normalized` 0x00451A30: a squared length below 1e-6 is (1, 0, 0), a bearing of 90, place 10.
+    #[test]
+    fn place_of_point_within_a_millimetre_of_the_centre_is_place_10() {
+        let o = Vec2::new(3.0, -2.0);
+        assert_eq!(place_of_point(o, o), 10);
+        assert_eq!(place_of_point(o, o + Vec2::new(0.0, 0.0005)), 10);
+        assert_eq!(place_of_point(o, o + Vec2::new(-0.0005, -0.0005)), 10);
+        assert_eq!(place_of_point(o, o + Vec2::new(0.0, 0.01)), 0);
+    }
+
+    /// 0x007CAF7E: the difference is from the ring's centre, so the same offset from any centre is the same place.
+    #[test]
+    fn place_of_point_is_taken_from_the_rings_centre() {
+        let here = Vec2::new(100.0, -40.0);
+        assert_eq!(place_of_point(here, toward(here, 184.5, 2.0)), 20);
+        assert_eq!(
+            place_of_point(here, Vec2::new(0.0, 2.0)),
+            place_of_point(Vec2::ZERO, Vec2::new(-100.0, 42.0))
+        );
+    }
+
+    /// `Claim` (0x007CC2B0) starts at `PlaceOfPoint` of the attacker: one alone on an open ring stands in the place under it.
+    #[test]
+    fn place_of_point_is_where_a_claim_starts() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        let from = toward(Vec2::ZERO, 200.0, 5.0);
+        let attacker = creature(&mut world, Vec3::new(from.x, from.y, 0.0));
+        let got = spot(&mut world, attacker, target, &|_| true).unwrap();
+        assert_eq!(place_of_point(Vec2::ZERO, got), place_of_point(Vec2::ZERO, from));
+    }
+
     const NOBODY: [u32; 4] = [OBJECT_INVALID; 4];
 
     /// `MeleeRing::PlaceFree` 0x007CAED4: a disabled place is never free, near or not, held or not.
@@ -3640,7 +3715,7 @@ mod tests {
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         let ring = &world.melee.by_target.get(&target).unwrap()[0];
         let n = ring.body.iter().filter(|b| **b == body).count() as i32;
-        let p = place_of(Vec2::new(0.0, 0.0), Vec2::new(0.1, 1.8));
+        let p = place_of_point(Vec2::new(0.0, 0.0), Vec2::new(0.1, 1.8)) as i32;
         let h = (n - 1) >> 1;
         for i in 0..MARGIN {
             for at in [p - h - 1 - i, p + h + 1 + i] {
