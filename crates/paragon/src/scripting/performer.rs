@@ -489,15 +489,10 @@ pub(super) fn additive_animations(
 }
 
 /// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the attacker's swing clip reached its event 2 with
-/// the blow a miss. The gate (cbt-ev, "Q3", read at 0x006AAE9E to 0x006AAF4E), after the clip and facing: the target is
-/// idle (no command) and the attacker's own queue is empty (`paragon_core::performing::waiting_commands`: the command under way is
-/// not in it); or its own attack command is in its Swing sub-action (1: `0x0073C7B0`), aimed at this attacker, with a
-/// melee weapon, and both its hands' results still 0 or 3 (no result yet, or a miss). Never while it walks up (sub-actions 4, 50, 39),
-/// turns or uses an ability. The event's own hand's record must be a miss (the "Left" event the off hand's: a dual wielder's hit
-/// and miss can be evaded on the miss), and the attacker must have the target in striking reach (`0x006A3DC0`, measured now).
-/// The target must face the attacker within 30 degrees. Then Evade v1 (181) or v2 (176) by the parity of rand(): the engine adds a
-/// PlayAnimation command in front with override 2 (`0x0073D150`: flags 1, 0, 2 call `ClearAllCommands(1, 0)` first), so the target's
-/// whole queue is cleared (its own swing cancelled, -2) and the evade is its one command.
+/// the blow a miss (the event's own hand's record: the "Left" event the off hand's, so a dual wielder's hit and miss can be
+/// evaded on the miss). The rule is `paragon_core::performing::play_miss_evade_reaction`; here the target's evade clip (row
+/// 181, its tree's own), its attack under way and its draw are handed to it. The evade queued in front with override 2
+/// (`0x0073D150`: `ClearAllCommands(1, 0)` first) clears the target's whole queue (its own swing cancelled, -2).
 pub(super) fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Performer)>) {
     let now = creature_clock(&world);
     let asked: Vec<(u32, u32)> = creatures
@@ -505,50 +500,23 @@ pub(super) fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&Scrip
         .filter_map(|(object, mut performer, ..)| performer.evade_for.take().map(|t| (object.0, t)))
         .collect();
     for (attacker, target) in asked {
-        let Some(from) = world.0.get(attacker).map(|o| o.position) else {
-            continue;
-        };
-        let attacker_queue = paragon_core::performing::waiting_commands(&world.0, attacker);
         for (object, mut performer) in &mut creatures {
             if object.0 != target || world.0.creature_dead(target) || world.0.update_held(target) {
                 continue;
             }
-            let Some(o) = world.0.get(target) else { continue };
-            let swinging = performer.carrying.attack.as_ref().is_some_and(|a| {
-                a.target == attacker
-                    && a.swing
-                        .as_ref()
-                        .is_some_and(|s| s.melee && s.swing.hands.iter().all(|h| matches!(h.result, 0 | 3)))
-            });
-            let allowed =
-                paragon_core::performing::evade_allowed(o.current.as_ref().map(|c| c.kind), attacker_queue, swinging);
             // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
             let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
-            if !allowed || !has_clip {
-                continue;
-            }
-            if !paragon_core::performing::evade_faces(o.position, from, o.orientation) {
-                continue;
-            }
-            // The attacker's striking reach to its record's target (`InStrikingReach` 0x006A3DC0, tested by
-            // `PlayMissEvadeReaction` 0x006AAE20 beside the facing): a target that has stepped back does not evade.
-            if !paragon_core::in_striking_reach(&paragon_core::Functions::new(&mut world.0), attacker, target) {
-                continue;
-            }
-            let random = performer.random();
-            let row = paragon_core::performing::evade_row(random);
-            // QueueNewCommand's own path: add behaviour 2 clears hard, through the scripts' ClearAllCommands.
-            paragon_core::queue_command_front(
+            let Performer { carrying, rng, .. } = &mut *performer;
+            if let Some(row) = paragon_core::performing::play_miss_evade_reaction(
                 &mut world.0,
+                attacker,
                 target,
-                CommandData {
-                    kind: PLAY_ANIMATION,
-                    ints: vec![row, 1, 0],
-                    ..CommandData::default()
-                },
-                2,
-            );
-            info!("{now:.2} s: object {target} evades {attacker} (row {row})");
+                carrying.attack.as_ref(),
+                has_clip,
+                || paragon_core::performing::xorshift(rng),
+            ) {
+                info!("{now:.2} s: object {target} evades {attacker} (row {row})");
+            }
         }
     }
 }

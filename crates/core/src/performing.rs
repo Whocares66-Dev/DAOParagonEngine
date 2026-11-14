@@ -597,6 +597,65 @@ pub fn evade_row(random: u32) -> i32 {
     if random & 1 == 0 { EVADE_V2 } else { EVADE_V1 }
 }
 
+/// The hand-record results that leave a swinging target free to evade (0x006AAF24 to 0x006AAF4E): 0, no result yet, and 3, a
+/// miss (`RESULT_MISS`).
+const EVADE_FREE_RESULTS: [i32; 2] = [0, crate::RESULT_MISS];
+
+/// The add behaviour `QueuePlayAnimation` (0x0073D150) is given (`PUSH 0x2` at 0x006AAFE0): in front, the queue cleared hard
+/// first (`ClearAllCommands(1, 0)`).
+const EVADE_QUEUE_BEHAVIOUR: i32 = 2;
+
+/// `CCCreature::PlayMissEvadeReaction` (0x006AAE20), for an attacker's hand whose record is a miss (3) on `target`, the
+/// caller's (`OnAttackImpactReactionEvent` 0x006AB040) part: the target, a creature found (0x006AAE8F), must have Evade v1's clip
+/// (`HasAnimation(0xB5)` 0x006AAEA5: `has_evade`), and then either be idle with the attacker's queue empty
+/// ([`waiting_commands`], 0x006AAEC6), or be in its own attack's Swing sub-action (`IsConjuring` 1) at this attacker
+/// (its combat data +4, 0x006AAEFD), with no ranged weapon (0x006AAF07) and both its hands' records 0 or 3 (`target_attack`, its
+/// attack under way). The attacker must have it in striking reach (`InStrikingReach` 0x006A3DC0) and it must face the attacker
+/// ([`evade_faces`]). Only then is rand() drawn (`random`), the row picked ([`evade_row`]) and queued as a PlayAnimation in
+/// front of a cleared queue (`QueuePlayAnimation` 0x0073D150 with the row, 1, 0 and behaviour 2). The row queued, or none.
+pub fn play_miss_evade_reaction(
+    world: &mut World,
+    attacker: u32,
+    target: u32,
+    target_attack: Option<&crate::swing::AttackState>,
+    has_evade: bool,
+    random: impl FnOnce() -> u32,
+) -> Option<i32> {
+    if !has_evade {
+        return None;
+    }
+    let from = world.get(attacker)?.position;
+    let o = world
+        .get(target)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)?;
+    let (at, orientation, current) = (o.position, o.orientation, o.current.as_ref().map(|c| c.kind));
+    let swinging = target_attack.is_some_and(|a| {
+        a.target == attacker
+            && a.swing
+                .as_ref()
+                .is_some_and(|s| s.melee && s.swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result)))
+    });
+    if !evade_allowed(current, waiting_commands(world, attacker), swinging) {
+        return None;
+    }
+    let reach = crate::in_striking_reach(&crate::Functions::new(world), attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
+    if !reach || !evade_faces(at, from, orientation) {
+        return None;
+    }
+    let row = evade_row(random()); // CALL 0x008E6A8E at 0x006AAFBF
+    crate::queue_command_front(
+        world,
+        target,
+        CommandData {
+            kind: crate::commands::PLAY_ANIMATION,
+            ints: vec![row, 1, 0],
+            ..CommandData::default()
+        },
+        EVADE_QUEUE_BEHAVIOUR,
+    ); // CALL 0x0073D150 at 0x006AB004
+    Some(row)
+}
+
 /// #34, #277: flag 1 (run) of the sub-action a command walks by, as each command's start sets it (read 2026-10-25):
 /// - a move to a location (sub-action 14 on a copy of the command's data), to an object (0x00746F00, sub-action 4 or 15
 ///   on a copy) and to several places (sub-action 52 on a copy, 0x007457C0): the command's flag 1, the script's bRun
@@ -1157,6 +1216,274 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A target at the origin facing north (+y), its attacker a metre ahead of it, in reach: what `PlayMissEvadeReaction`
+    /// (0x006AAE20) lets evade when the target is idle and the attacker's queue empty.
+    fn evade_pair() -> (World, u32, u32) {
+        let (mut w, area) = crate::test_support::world();
+        let target = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(target).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        let attacker = crate::test_support::creature(&mut w, area, 0, Vec3::new(0.0, 1.0, 0.0));
+        (w, attacker, target)
+    }
+
+    /// An odd rand() draw, so Evade v1.
+    const ODD: u32 = 7;
+
+    /// The target's attack at `at` in its melee (or ranged) swing, its two hands' results as given.
+    fn swinging_at(w: &mut World, target: u32, at: u32, melee: bool, results: [i32; 2]) -> crate::swing::AttackState {
+        let command = CommandData {
+            kind: ATTACK,
+            ..CommandData::default()
+        };
+        w.get_mut(target).unwrap().current = Some(command.clone());
+        let mut attack =
+            crate::swing::attack_start(&crate::Functions::new(w), target, at, &command, 0.0).expect("both creatures");
+        let hand = |result| crate::Hand {
+            result,
+            ..crate::Hand::RESET
+        };
+        attack.swing = Some(crate::swing::SwingState {
+            swing: crate::Swing {
+                hands: [hand(results[0]), hand(results[1])],
+                ..crate::Swing::default()
+            },
+            is_swing: true,
+            melee,
+            reacts: Vec::new(),
+            impacts: Vec::new(),
+            until: 1.0,
+            steps: Vec::new(),
+            aim_wait: None,
+            shot: None,
+            away: 0.0,
+        });
+        attack
+    }
+
+    /// 0x006AAEAC: without Evade v1's clip (`HasAnimation(0xB5)`) the target does not evade.
+    #[test]
+    fn play_miss_evade_reaction_needs_the_evade_clip() {
+        let (mut w, attacker, target) = evade_pair();
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, false, || ODD),
+            None
+        );
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            Some(EVADE_V1)
+        );
+    }
+
+    /// 0x006AAEC6: an idle target evades only while the attacker has nothing waiting behind its command under way.
+    #[test]
+    fn play_miss_evade_reaction_idle_target_needs_the_attackers_queue_empty() {
+        let (mut w, attacker, target) = evade_pair();
+        w.add_command(
+            attacker,
+            CommandData {
+                kind: ATTACK,
+                ..CommandData::default()
+            },
+        );
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            None
+        );
+    }
+
+    /// 0x006AAEDB to 0x006AAEFD: a busy target evades only in its own attack's swing at this attacker, whatever the attacker
+    /// has queued; another command, an attack at another, or an attack not yet swinging does not.
+    #[test]
+    fn play_miss_evade_reaction_busy_target_only_in_its_swing_at_the_attacker() {
+        let (mut w, attacker, target) = evade_pair();
+        w.add_command(
+            attacker,
+            CommandData {
+                kind: ATTACK,
+                ..CommandData::default()
+            },
+        );
+        let attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, Some(&attack), true, || ODD),
+            Some(EVADE_V1)
+        );
+
+        let (mut w, attacker, target) = evade_pair();
+        let area = w.get(target).unwrap().area;
+        let other = crate::test_support::creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        let attack = swinging_at(&mut w, target, other, true, [0, 0]);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, Some(&attack), true, || ODD),
+            None
+        );
+
+        let (mut w, attacker, target) = evade_pair();
+        let mut attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
+        attack.swing = None;
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, Some(&attack), true, || ODD),
+            None
+        );
+
+        let (mut w, attacker, target) = evade_pair();
+        let attack = swinging_at(&mut w, target, attacker, true, [0, 0]);
+        w.get_mut(target).unwrap().current = Some(CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..CommandData::default()
+        });
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, Some(&attack), true, || ODD),
+            None
+        );
+    }
+
+    /// 0x006AAF0E: a target swinging with a ranged weapon does not evade.
+    #[test]
+    fn play_miss_evade_reaction_not_while_shooting() {
+        let (mut w, attacker, target) = evade_pair();
+        let attack = swinging_at(&mut w, target, attacker, false, [0, 0]);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, Some(&attack), true, || ODD),
+            None
+        );
+    }
+
+    /// 0x006AAF24 to 0x006AAF4E: both the swinging target's hands must be 0 (no result) or 3 (a miss); a hit on either stops it.
+    #[test]
+    fn play_miss_evade_reaction_swinging_hands_no_result_or_miss() {
+        for (results, evades) in [
+            ([0, 0], true),
+            ([crate::RESULT_MISS, 0], true),
+            ([0, crate::RESULT_MISS], true),
+            ([1, 0], false),
+            ([0, 1], false),
+            ([crate::RESULT_MISS, 2], false),
+        ] {
+            let (mut w, attacker, target) = evade_pair();
+            let attack = swinging_at(&mut w, target, attacker, true, results);
+            assert_eq!(
+                play_miss_evade_reaction(&mut w, attacker, target, Some(&attack), true, || ODD).is_some(),
+                evades,
+                "{results:?}"
+            );
+        }
+    }
+
+    /// 0x006AAF5D: the attacker must have the target in striking reach (`InStrikingReach` 0x006A3DC0).
+    #[test]
+    fn play_miss_evade_reaction_needs_striking_reach() {
+        let (mut w, attacker, target) = evade_pair();
+        w.get_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            None
+        );
+    }
+
+    /// 0x006AAFA9: the target must face the attacker within 30 degrees on the ground; one on its own spot is at (1, 0, 0).
+    #[test]
+    fn play_miss_evade_reaction_needs_the_target_facing() {
+        let (mut w, attacker, target) = evade_pair();
+        w.get_mut(attacker).unwrap().position = Vec3::new(0.7, 0.7, 0.0);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            None
+        );
+        // 20 degrees off, and well above: faced.
+        let (x, y) = (20f32.to_radians().sin(), 20f32.to_radians().cos());
+        w.get_mut(attacker).unwrap().position = Vec3::new(x, y, 1.0);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            Some(EVADE_V1)
+        );
+
+        let (mut w, attacker, target) = evade_pair();
+        w.get_mut(attacker).unwrap().position = Vec3::ZERO;
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            None
+        );
+        w.get_mut(target).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            Some(EVADE_V1)
+        );
+    }
+
+    /// 0x006AAFBF: rand() is drawn only once every gate has passed, and its parity picks the row: even 176, odd 181.
+    #[test]
+    fn play_miss_evade_reaction_draws_only_when_it_evades() {
+        let draws = std::cell::Cell::new(0);
+        let draw = |n| {
+            draws.set(draws.get() + 1);
+            n
+        };
+        let (mut w, attacker, target) = evade_pair();
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, false, || draw(ODD)),
+            None
+        );
+        w.get_mut(attacker).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || draw(ODD)),
+            None
+        );
+        assert_eq!(draws.get(), 0);
+
+        let (mut w, attacker, target) = evade_pair();
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || draw(4)),
+            Some(EVADE_V2)
+        );
+        let (mut w, attacker, target) = evade_pair();
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || draw(ODD)),
+            Some(EVADE_V1)
+        );
+        assert_eq!(draws.get(), 2);
+    }
+
+    /// 0x006AB004: the evade is a PlayAnimation of the row (ints row, 1, 0) in front of the target's queue, cleared first
+    /// (add behaviour 2).
+    #[test]
+    fn play_miss_evade_reaction_queues_the_row_in_front_of_a_cleared_queue() {
+        let (mut w, attacker, target) = evade_pair();
+        w.add_command(
+            target,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                ..CommandData::default()
+            },
+        );
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, target, None, true, || ODD),
+            Some(EVADE_V1)
+        );
+        let o = w.get(target).unwrap();
+        let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [crate::commands::PLAY_ANIMATION]);
+        assert_eq!(o.commands.iter().next().unwrap().ints, [EVADE_V1, 1, 0]);
+    }
+
+    /// 0x006AAE98: a target that is not a creature (`GetCreatureById`) does not evade.
+    #[test]
+    fn play_miss_evade_reaction_only_for_a_creature_target() {
+        let (mut w, attacker, target) = evade_pair();
+        let area = w.get(target).unwrap().area;
+        w.get_mut(target).unwrap().position = Vec3::new(9.0, 9.0, 0.0);
+        let place = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(place).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, place, None, true, || ODD),
+            None
+        );
+        assert_eq!(
+            play_miss_evade_reaction(&mut w, attacker, 0x7F00_0001, None, true, || ODD),
+            None
+        );
+    }
 
     /// `OnAnimEventBlendStart` 0x00696BD0: an override clip's BlendStart (`GetAnimationState` 1, 0x00696BF4) fades it.
     #[test]
