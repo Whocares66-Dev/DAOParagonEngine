@@ -5311,6 +5311,88 @@ mod tests {
         assert_eq!(drained(&mut w), [2]);
     }
 
+    /// `AIMaster::EventPending` (0x0064A850): with the queue empty (`IsEmpty` 0x0064A610 answering 1) nothing is pending,
+    /// also once the last event has been handed on.
+    #[test]
+    fn event_pending_0x0064a850_has_nothing_pending_with_the_queue_empty() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 3.0;
+        assert!(w.next_due_to().is_none());
+        w.queue_restored(to, restored(1, 1.0));
+        assert_eq!(drained(&mut w), [1]);
+        assert!(w.next_due_to().is_none(), "the queue drained, nothing more is pending");
+    }
+
+    /// `AIMaster::EventPending` (0x0064A850): a front event of the world's very time is pending (`CompareTimes` 0, `SETLE`
+    /// at 0x0064A894).
+    #[test]
+    fn event_pending_0x0064a850_a_front_due_exactly_now_is_pending() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 4.0));
+        w.now = 4.0;
+        assert_eq!(drained(&mut w), [1]);
+    }
+
+    /// `AIMaster::EventPending` (0x0064A850): a front event earlier than the world's time is pending (`CompareTimes` -1).
+    #[test]
+    fn event_pending_0x0064a850_a_front_earlier_than_now_is_pending() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 1.0));
+        w.queue_restored(to, restored(2, 2.0));
+        w.now = 10.0;
+        assert_eq!(drained(&mut w), [1, 2]);
+    }
+
+    /// `AIMaster::EventPending` (0x0064A850): a front event later than the world's time is not pending (`CompareTimes` 1),
+    /// and stays queued until its time.
+    #[test]
+    fn event_pending_0x0064a850_a_front_later_than_now_is_not_pending() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 4.0));
+        w.now = 3.999;
+        assert!(drained(&mut w).is_empty());
+        assert_eq!(kinds(&w), [1]);
+        w.now = 4.0;
+        assert_eq!(drained(&mut w), [1]);
+    }
+
+    /// `AIMaster::EventPending` (0x0064A850) reads the front alone (`GetFrontValue` 0x0064A5E0): a due event behind a front
+    /// not yet due is not pending, and goes after the front once that is due.
+    #[test]
+    fn event_pending_0x0064a850_looks_at_the_front_alone() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 8.0));
+        w.queue_restored(to, restored(2, 0.0));
+        w.now = 7.0;
+        assert!(drained(&mut w).is_empty());
+        assert_eq!(kinds(&w), [1, 2]);
+        w.now = 8.0;
+        assert_eq!(drained(&mut w), [1, 2]);
+    }
+
+    /// `AIMaster::EventPending` (0x0064A850) compares through `CompareTimes` (0x00A35BE0), day first: an event late on day 0
+    /// is pending early on day 1, and one early on day 1 is not pending late on day 0.
+    #[test]
+    fn event_pending_0x0064a850_compares_the_day_first() {
+        let mut w = World::default();
+        let to = w.hero();
+        let day = f64::from(DAY_SECONDS);
+        w.queue_restored(to, restored(1, day - 1.0));
+        w.queue_restored(to, restored(2, day + 0.5));
+        w.now = day - 2.0;
+        assert!(drained(&mut w).is_empty());
+        w.now = day + 0.1;
+        assert_eq!(drained(&mut w), [1]);
+        assert_eq!(kinds(&w), [2]);
+        w.now = day + 0.5;
+        assert_eq!(drained(&mut w), [2]);
+    }
+
     /// `PopFrontEvent` (0x00649A20): with the queue empty (+0x50 is 0, 0x00649A24) nothing is popped (null, 0x00649A26)
     /// and the queue stays empty; a later event queued is then handed on whole.
     #[test]
