@@ -1119,6 +1119,161 @@ mod tests {
         );
     }
 
+    /// `PartyTactics::ListCommands` (0x007AFE80) for [`CREATURE`] over these tables, members and party items, abi_base per
+    /// [`ability_columns`].
+    fn list_commands(
+        tables: &Tables,
+        members: &[Member],
+        party_items: &[(u32, i32)],
+        target: i32,
+        base: i32,
+    ) -> Vec<i32> {
+        let ability = |a| ability_columns(a);
+        Lists {
+            ability: &ability,
+            tables,
+            members,
+            pool: &[],
+            hero: 0,
+            party_items,
+        }
+        .actions(CREATURE, target, base)
+    }
+
+    /// Fixture: a Use Item command type (UseType 4 with UseItem) and an ability one (UseType 4 without), both valid for
+    /// every target; target types 1 (mask 1) and 2 (mask 2).
+    const ITEM_COMMAND: i32 = 70;
+    fn item_command_tables() -> Tables {
+        let mut t = action_tables();
+        t.commands = vec![
+            Row {
+                id: ITEM_COMMAND,
+                follower_ai: 1,
+                mask: 7,
+                use_type: 4,
+                use_item: true,
+                ..Row::default()
+            },
+            Row {
+                id: ABILITY_COMMAND,
+                follower_ai: 1,
+                mask: 7,
+                use_type: 4,
+                ..Row::default()
+            },
+        ];
+        t
+    }
+
+    /// 0x007AFEE4/0x007AFEEF: a target type with no row in 140, or whose Type is 0, gets no command, not even a UseType 0 one.
+    #[test]
+    fn party_tactics_list_commands_needs_the_target_types_mask() {
+        let mut tables = action_tables();
+        tables.targets.push(Row {
+            id: 8,
+            mask: 0,
+            ..Row::default()
+        });
+        assert!(list_commands(&tables, &acting(), &[], 9, 0).is_empty());
+        assert!(list_commands(&tables, &acting(), &[], 8, 0).is_empty());
+    }
+
+    /// 0x007AFF10 to 0x007B0021: the command rows walked from index 0 up, each kept id in the table's row order, not by id.
+    #[test]
+    fn party_tactics_list_commands_lists_in_the_tables_row_order() {
+        assert_eq!(
+            list_commands(&action_tables(), &acting(), &[], 2, 0),
+            [MODE_COMMAND, ALWAYS_COMMAND, ABILITY_COMMAND, OTHER_ONLY_COMMAND]
+        );
+    }
+
+    /// 0x007AFF9A: a command whose FollowerAI is 0 is never listed, though valid for the target and of UseType 0.
+    #[test]
+    fn party_tactics_list_commands_skips_a_command_not_for_the_follower_ai() {
+        for target in [0, 1, 2] {
+            assert!(!list_commands(&action_tables(), &acting(), &[], target, 0).contains(&NOT_AI_COMMAND));
+        }
+    }
+
+    /// 0x007AFFA5: ValidForTarget must share a bit with the target type's Type.
+    #[test]
+    fn party_tactics_list_commands_needs_valid_for_target_to_share_the_targets_bit() {
+        assert!(!list_commands(&action_tables(), &acting(), &[], 1, 0).contains(&OTHER_ONLY_COMMAND));
+        assert!(list_commands(&action_tables(), &acting(), &[], 2, 0).contains(&OTHER_ONLY_COMMAND));
+        assert!(list_commands(&action_tables(), &acting(), &[], NO_COMMAND_TARGET, 0).is_empty());
+    }
+
+    /// 0x007AFFB6: UseType 0 is listed with no list asked, for a creature with no abilities and a party with no items.
+    #[test]
+    fn party_tactics_list_commands_lists_use_type_0_without_further_test() {
+        assert_eq!(list_commands(&action_tables(), &[], &[], 1, 0), [ALWAYS_COMMAND]);
+    }
+
+    /// 0x007AFFC4 into 0x007AF6C0: a UseType 4 command with UseItem asks the party's items only; the creature's abilities
+    /// do not offer it.
+    #[test]
+    fn party_tactics_list_commands_use_item_asks_list_items() {
+        let tables = item_command_tables();
+        let shown_item = [(100, 4)];
+        assert_eq!(list_commands(&tables, &[member(&[1])], &[], 1, 0), [ABILITY_COMMAND]);
+        assert_eq!(list_commands(&tables, &[], &shown_item, 1, 0), [ITEM_COMMAND]);
+        // An item whose ability does not show in tactics (6) offers nothing.
+        assert!(list_commands(&tables, &[], &[(100, 6)], 1, 0).is_empty());
+    }
+
+    /// 0x007AFFD5 into 0x007AED50: a UseType 4 command without UseItem asks the creature's abilities with the base
+    /// condition (its FilterAOE applied); the party's items do not offer it.
+    #[test]
+    fn party_tactics_list_commands_use_ability_asks_list_abilities_with_the_base() {
+        let tables = item_command_tables();
+        assert!(!list_commands(&tables, &[], &[(100, 4)], 1, 0).contains(&ABILITY_COMMAND));
+        // Ability 1 has no AOE_Type: offered without a filter, not under the filtering base; ability 2 has one.
+        assert!(list_commands(&tables, &[member(&[1])], &[], 1, PLAIN_BASE).contains(&ABILITY_COMMAND));
+        assert!(!list_commands(&tables, &[member(&[1])], &[], 1, FILTERING_BASE).contains(&ABILITY_COMMAND));
+        assert!(list_commands(&tables, &[member(&[2])], &[], 1, FILTERING_BASE).contains(&ABILITY_COMMAND));
+    }
+
+    /// 0x007AFFF7 into 0x007AEF50: a UseType 2 command is listed only when the creature has a mode shown in tactics.
+    #[test]
+    fn party_tactics_list_commands_use_type_2_asks_list_modal_abilities() {
+        assert!(list_commands(&action_tables(), &[member(&[5])], &[], 1, 0).contains(&MODE_COMMAND));
+        assert!(!list_commands(&action_tables(), &[member(&[1])], &[], 1, 0).contains(&MODE_COMMAND));
+    }
+
+    /// 0x007AFFEE: any UseType but 0, 2 and 4 is never listed, whatever the creature and party hold.
+    #[test]
+    fn party_tactics_list_commands_never_lists_another_use_type() {
+        for target in [0, 1, 2] {
+            assert!(!list_commands(&action_tables(), &acting(), &[(100, 4)], target, 0).contains(&NEVER_COMMAND));
+        }
+    }
+
+    /// The existence answer (0x007B000E): `ListTargets` (0x007B0A80) offers a target type only where `ListCommands` with
+    /// base 0 lists a command for it.
+    #[test]
+    fn party_tactics_list_commands_existence_decides_list_targets() {
+        let mut tables = item_command_tables();
+        for t in &mut tables.targets {
+            t.follower_ai = 1;
+        }
+        let ability = |a| ability_columns(a);
+        let targets = |members: &[Member]| {
+            Lists {
+                ability: &ability,
+                tables: &tables,
+                members,
+                pool: &[],
+                hero: 0,
+                party_items: &[],
+            }
+            .targets(CREATURE)
+            .0
+        };
+        // Both commands are valid for masks 1, 2 and 4: targets 0, 1 and 2, never NO_COMMAND_TARGET (mask 8).
+        assert_eq!(targets(&[member(&[1])]), [0, 1, 2]);
+        assert!(targets(&[member(&[6])]).is_empty(), "no command has anything to use");
+    }
+
     /// 0x007AED6E: no creature for the id, nothing listed (the false of 0x007AED62).
     #[test]
     fn list_abilities_without_the_creature_lists_none() {
