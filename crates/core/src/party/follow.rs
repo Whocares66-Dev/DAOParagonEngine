@@ -1978,10 +1978,12 @@ mod tests {
 
     #[test]
     fn party_update_0x00630f60_runs_the_follow_for_a_second_member() {
-        // GETPARTYSIZE (0x0062F9D0) above 1 (0x00630FCD), the non-party list empty.
+        // GETPARTYSIZE (0x0062F9D0) above 1 (0x00630FCD), the non-party list empty. The party holds its positions, so the
+        // follow update stops after its ResetCatchUp (0x00760E2E) and its SetCatchUp (0x00761031) gives no new one.
         let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
         let hero = w.hero();
         set_selection(&mut w, hero, false);
+        w.party_state.hold = true;
         w.party_state.catch_up.insert(f[0], 2.0);
         party_update(&mut w, 1.0);
         assert!(!w.party_state.catch_up.contains_key(&f[0]));
