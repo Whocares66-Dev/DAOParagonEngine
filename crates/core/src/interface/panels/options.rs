@@ -96,7 +96,7 @@ pub const ANTIALIAS_INDEX: &str = "AntialiasIndex";
 /// The options Paragon does not act on, with their label's and their tooltip's string in the talk table (the movie's
 /// `Localization.Strings.LOC_*`, whose ids the movie asks `GetTlkString` for): the screen shows the game's value and the
 /// option does nothing, and says so: a `*` after the label and a line in the tooltip ([`annotate`]). What Paragon does act on
-/// is the difficulty, the subtitles, the damage numbers and the sound's switches and volumes.
+/// is the difficulty, the subtitles, the damage numbers, the sound's switches and volumes, and the display's mode and size.
 pub const NOT_USED: &[(&str, u32, u32)] = &[
     ("GameOptions.PlotAssist", 325579, 394667),
     ("GameOptions.ShowGore", 325577, 394668),
@@ -111,8 +111,6 @@ pub const NOT_USED: &[(&str, u32, u32)] = &[
     ("ControlOptions.InvertYAxis", 325592, 394679),
     ("ControlOptions.SwapMouseButtons", 393718, 394680),
     ("AudioOptions.UseStereoSound", 400511, 400512),
-    ("VideoOptions.FullScreen", 325599, 394688),
-    ("ScreenResIndex", 325600, 394687),
     ("VideoOptions.UseVSync", 325602, 394690),
     ("VideoOptions.Gamma", 325606, 394689),
     ("VideoOptions.TexturePack", 376831, 394692),
@@ -155,6 +153,110 @@ pub struct Options {
     window: (u32, u32),
     /// The vsync as last applied (`g_useVSync` 0x00C1EB50): [`Options::vsync`].
     use_vsync: bool,
+    /// The display change an OK asked for and the app has not yet applied ([`Options::take_display_change`]).
+    display_change: Option<DisplayChange>,
+}
+
+/// The options whose change `ApplyChangedOptions` (0x005E1370) answers with `SetDisplayMode`, in the order it compares
+/// them (0x005E1CF0, 0x005E1DE6, 0x005E1EE0).
+const DISPLAY_MODE_OPTIONS: [&str; 3] = [
+    "VideoOptions.ResolutionWidth",
+    "VideoOptions.ResolutionHeight",
+    "VideoOptions.FullScreen",
+];
+
+/// The options whose change, the mode unchanged, `ApplyChangedOptions` answers with the device's reset (0x005E2165,
+/// 0x005E2289; `g_graphics` slot 0xE0 at 0x005E2591).
+const DEVICE_RESET_OPTIONS: [&str; 2] = ["VideoOptions.AntialiasingLevel", "VideoOptions.UseVSync"];
+
+/// An option's text in a set of values: the set's, else the start value.
+fn option_text<'a>(values: &'a Values, option: &str) -> Option<&'a str> {
+    values
+        .get(option)
+        .map(String::as_str)
+        .or_else(|| DEFAULTS.iter().find(|d| d.1 == option).map(|d| d.2))
+}
+
+/// The mode the device is given (`EclipseGame::SetDisplayMode` 0x004027E0, `D3DGraphicsDriver::SetDisplayMode`
+/// 0x0086ADF0): the back buffer's size and whether it is windowed (the driver's +0x130, stored at 0x0086AE09, and the
+/// request's `pp.Windowed`, +0x30, at 0x0086AE42).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayMode {
+    pub width: u32,
+    pub height: u32,
+    pub windowed: bool,
+}
+
+/// What an OK asks of the display (`ApplyChangedOptions` 0x005E1370, [`Options::changed_display`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayChange {
+    /// `SetDisplayMode` with the options' mode.
+    Mode(DisplayMode),
+    /// The device reset as it is (`g_graphics` slot 0xE0): the vsync and the multisampling taken again.
+    Reset,
+}
+
+/// A full-screen mode a display lists: its size, bits per pixel and refresh rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ListedMode {
+    pub width: u32,
+    pub height: u32,
+    pub bits: u16,
+    pub refresh_millihertz: u32,
+}
+
+/// The bits per pixel of the format the listed modes are matched against (`FindClosestDisplayResolution` 0x00866250, a
+/// mode's +0xC with the request's +8, 0x008662E9): the creation parameters' format, A8R8G8B8 (0x15) where none is asked
+/// (`ApplyCreationParameterDefaults` 0x00865420), 32 bits per pixel. The display's mode list (winit's) gives a mode's
+/// format as its bits per pixel.
+const FULL_SCREEN_BITS: u16 = 32;
+
+/// The distance `FindClosestDisplayResolution` (0x00866250) starts from (0x0086627A): a mode farther than this is never
+/// taken.
+const CLOSEST_RESOLUTION_LIMIT: u64 = 100_000;
+
+/// The full-screen mode the device is changed to (`D3DGraphicsDriver::SetDisplayMode` 0x0086ADF0 through the manager):
+///
+/// - The size: `D3DGraphicsDriverManager::FindClosestDisplayResolution` (0x00866250): of the listed modes of the format
+///   ([`FULL_SCREEN_BITS`]), the first with the least |dw| + |dh| from the wanted size (a later one only where strictly
+///   nearer, under [`CLOSEST_RESOLUTION_LIMIT`]; an exact size ends the search). None where no mode of the format is listed
+///   (the request handed back, false).
+/// - The refresh rate: `SetDisplayMode` zeroes its match options' refresh rate (+0x34, 0x0086AE57), so
+///   `FitCreationParametersToMode` (0x00866E00) takes neither the request's rate (option 1, 0x00867520) nor the one nearest
+///   it (option 2, 0x00867531) but starts from the desktop's (0x00867536: [ESP+0x68], the RefreshRate of the mode the
+///   adapter's `GetAdapterDisplayMode`, the Direct3D object's slot +0x20, wrote at 0x00866E41) and takes, of the listed modes
+///   of that size and format, the first with the least |refresh - desktop's|, an exact rate ending the search (0x008675CC
+///   to 0x008675E7). The search starts from a distance of 100000 Hz (0x0086755B), which no two rates a display lists are
+///   apart, so it is left out. With no desktop rate known (winit's `None`; the exe's 0 skips the search, 0x00867544), the
+///   size's first listed.
+pub fn full_screen_mode(listed: &[ListedMode], want: (u32, u32), desktop_refresh: Option<u32>) -> Option<ListedMode> {
+    let distance = |m: &ListedMode| u64::from(m.width.abs_diff(want.0)) + u64::from(m.height.abs_diff(want.1));
+    let mut best: Option<(&ListedMode, u64)> = None;
+    for mode in listed.iter().filter(|m| m.bits == FULL_SCREEN_BITS) {
+        let d = distance(mode);
+        if d < best.map_or(CLOSEST_RESOLUTION_LIMIT, |b| b.1) {
+            best = Some((mode, d));
+            if d == 0 {
+                break;
+            }
+        }
+    }
+    let (first, _) = best?;
+    let Some(desktop) = desktop_refresh.filter(|r| *r != 0) else {
+        return Some(*first);
+    };
+    let at_size = |m: &&ListedMode| m.bits == FULL_SCREEN_BITS && m.width == first.width && m.height == first.height;
+    let mut nearest: Option<(&ListedMode, u32)> = None;
+    for mode in listed.iter().filter(at_size) {
+        let d = mode.refresh_millihertz.abs_diff(desktop);
+        if nearest.is_none_or(|n| d < n.1) {
+            nearest = Some((mode, d));
+            if d == 0 {
+                break;
+            }
+        }
+    }
+    Some(*nearest.map_or(first, |n| n.0))
 }
 
 /// An ini's `Section.Key` values.
@@ -264,6 +366,7 @@ impl Options {
             loaded: true,
             window: (0, 0),
             use_vsync: false,
+            display_change: None,
         };
         // `LoadFromDragonAgeIni` sets the global from the option read (0x005E66A1).
         options.use_vsync = options.use_vsync_option();
@@ -275,11 +378,89 @@ impl Options {
         self.number("VideoOptions.UseVSync") != 0.0
     }
 
-    /// OK: the values are kept, and Paragon's file's text is what is to be written: the keys that differ from the game's.
+    /// The values are kept, and Paragon's file's text is what is to be written: the keys that differ from the game's.
     /// The save (`SaveToDragonAgeIni` 0x005E6280) first applies the screen's choices ([`Self::apply_video_selections`]).
+    /// A save alone (the training modes', `SetTrainingMode` 0x00692E90) applies no changed option; OK is
+    /// [`Self::commit_options_message`].
     pub fn commit(&mut self) -> String {
         self.apply_video_selections();
+        let text = self.ini_text();
         self.kept = self.values.clone();
+        text
+    }
+
+    /// The options as last kept (`g_ClientOptionsSaved`, which `CopyToSaved` 0x005E4880 fills at the screen's show and at
+    /// an OK, 0x005E7422): what the engine runs on for the options only an OK applies. A value set on the screen
+    /// (`HandleMessage_SetClientOptionMessage` 0x005DE180) changes the live option and applies the audio options only
+    /// (`ApplyAudioOptions` 0x005DDA30, called at 0x005DE283); the video options reach the renderer through `ApplyChangedOptions` (0x005E1370) at
+    /// OK, against this copy, so a renderer that reads them each frame reads them here.
+    pub fn saved(&self) -> Options {
+        Options {
+            values: self.kept.clone(),
+            ..self.clone()
+        }
+    }
+
+    /// `CClientOptions::HandleMessage_CommitOptionsMessage` (0x005E6B60), the screen's OK and Alt+Enter's message: the save
+    /// (`SaveToDragonAgeIni` 0x005E6280, called at 0x005E6B89, which applies the screen's choices), then
+    /// `ApplyChangedOptions` (0x005E1370, called at 0x005E6B90) against the options as last kept, whose display part is
+    /// [`Self::changed_display`] (the change it asks for is held for the app, [`Self::take_display_change`]), then
+    /// `CopyToSaved(false)` (0x005E4880, called at 0x005E7422: the values kept). Paragon's file's text is answered.
+    pub fn commit_options_message(&mut self) -> String {
+        self.apply_video_selections();
+        let text = self.ini_text();
+        if let Some(change) = self.changed_display() {
+            self.display_change = Some(change);
+        }
+        self.kept = self.values.clone();
+        text
+    }
+
+    /// The display's part of `CClientOptions::ApplyChangedOptions` (0x005E1370), each option's text compared with the one
+    /// kept (0x004C0E50 on the two attributes' slot +0x30 texts): ResolutionWidth (0x005E1E09), then ResolutionHeight
+    /// (0x005E1F46), then FullScreen (0x005E206A), the first that differs giving `EclipseGame::SetDisplayMode`
+    /// (0x004027E0) the options' width (+0x420), height (+0x430) and whether the mode is windowed (FullScreen +0x410 zero,
+    /// `SETZ` at 0x005E223F), 0x005E2232 to 0x005E2262; with none of them changed, a changed AntialiasingLevel (0x005E239B)
+    /// or UseVSync (0x005E24EE) resets the device (`g_graphics` slot 0xE0, 0x005E264D). Nothing changed asks for nothing.
+    pub fn changed_display(&self) -> Option<DisplayChange> {
+        let changed = |option: &str| option_text(&self.kept, option) != option_text(&self.values, option);
+        if DISPLAY_MODE_OPTIONS.iter().any(|o| changed(o)) {
+            Some(DisplayChange::Mode(self.display_mode()))
+        } else if DEVICE_RESET_OPTIONS.iter().any(|o| changed(o)) {
+            Some(DisplayChange::Reset)
+        } else {
+            None
+        }
+    }
+
+    /// The mode `ApplyChangedOptions` (0x005E1370, 0x005E2232-0x005E2262) and the graphics' start
+    /// (`EclipseGame::InitializeGraphics` 0x0040E4F0, 0x0040E588-0x0040E5B0) give the device: ResolutionWidth (+0x420) and ResolutionHeight (+0x430) as read
+    /// (`SmartData::Attribute::Get`, a number of the text, 0 where it is none), windowed where FullScreen (+0x410) is 0.
+    pub fn display_mode(&self) -> DisplayMode {
+        let n = |k: &str| self.text(k).and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
+        DisplayMode {
+            width: n("VideoOptions.ResolutionWidth"),
+            height: n("VideoOptions.ResolutionHeight"),
+            windowed: self.number("VideoOptions.FullScreen") == 0.0,
+        }
+    }
+
+    /// The display change the last OK asked for, taken by the app to apply (`SetDisplayMode` or the device's reset).
+    pub fn take_display_change(&mut self) -> Option<DisplayChange> {
+        self.display_change.take()
+    }
+
+    /// Alt+Enter (`Eclipse::PlatformWin32::OnWindowMessage` 0x00414970, WM_SYSKEYUP with VK_RETURN, 0x00414E76): the
+    /// FullScreen byte (+0x410) set to whether it was 0 (`SETZ` 0x00414E9E, slot +0x54 0x00414EA4), then a
+    /// `CommitOptionsMessage` (vtable 0x00AE00EC) sent to the client options at once (`Messages::Send` 0x004D20C0), which
+    /// is [`Self::commit_options_message`]: the caller sends it.
+    pub fn toggle_full_screen(&mut self) {
+        let full_screen = self.number("VideoOptions.FullScreen") != 0.0;
+        self.set("VideoOptions.FullScreen", if full_screen { "0" } else { "1" });
+    }
+
+    /// The options' file text: the keys that differ from the game's.
+    fn ini_text(&self) -> String {
         let mut text = String::new();
         let mut section = "";
         let mut keys: Vec<(&String, &String)> = self
@@ -1159,7 +1340,7 @@ mod startup_list_tests {
 // Contracts of the device's reset as the options give it, through core's public API. Each test is named for the exe
 // function whose behaviour it holds.
 mod options_reset_tests {
-    use crate::panels::options::Options;
+    use super::*;
 
     /// D3DGraphicsDriverManager::ResetDevice 0x00865B40: the presentation interval follows `VideoOptions.UseVSync` each reset
     /// (0x00865B83): the display's refresh when it is set, immediate when it is not, so a change of the option is a change of the
@@ -1185,5 +1366,246 @@ mod options_reset_tests {
         options.set("VideoOptions.ResolutionWidth", "1280");
         options.set("VideoOptions.ResolutionHeight", "150");
         assert_eq!(options.resolution(), (1280, 200));
+    }
+
+    /// The options of a windowed 1920 by 1200 game, as the screen's show leaves them (the backup taken).
+    fn shown() -> Options {
+        let mut o = Options::from_texts(
+            Some("[VideoOptions]\nResolutionWidth=1920\nResolutionHeight=1200\nFullScreen=0\nUseVSync=1\n"),
+            None,
+        );
+        o.backup();
+        o
+    }
+
+    fn mode(width: u32, height: u32, windowed: bool) -> Option<DisplayChange> {
+        Some(DisplayChange::Mode(DisplayMode {
+            width,
+            height,
+            windowed,
+        }))
+    }
+
+    /// HandleMessage_CommitOptionsMessage 0x005E6B60 -> ApplyChangedOptions 0x005E1370: a FullScreen ticked on the screen
+    /// (live, `SetClientOptionMessage`) asks nothing of the display until OK, which asks SetDisplayMode 0x004027E0 for the
+    /// options' size, not windowed (SETZ 0x005E223F).
+    #[test]
+    fn apply_changed_options_0x005e1370_full_screen_ticked_sets_the_display_mode_at_ok() {
+        let mut o = shown();
+        o.set("VideoOptions.FullScreen", "1");
+        assert_eq!(o.take_display_change(), None, "the tick alone applies nothing");
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), mode(1920, 1200, false));
+        assert_eq!(o.take_display_change(), None, "taken once");
+    }
+
+    /// ApplyChangedOptions 0x005E1370 compares with the options kept (CopyToSaved 0x005E4880 at 0x005E7422 after it): a
+    /// second OK with nothing changed asks nothing, and unticking asks for the windowed mode.
+    #[test]
+    fn apply_changed_options_0x005e1370_compares_with_the_options_kept_at_the_last_ok() {
+        let mut o = shown();
+        o.set("VideoOptions.FullScreen", "1");
+        o.commit_options_message();
+        o.take_display_change();
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), None);
+        o.set("VideoOptions.FullScreen", "0");
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), mode(1920, 1200, true));
+    }
+
+    /// ApplyChangedOptions 0x005E1370: a resolution chosen and applied by the save (ApplyVideoSelections 0x005DEE10, from
+    /// SaveToDragonAgeIni at 0x005E6B89, before the compare) is a changed ResolutionWidth (0x005E1E09): SetDisplayMode
+    /// with the new size, windowed as the option says.
+    #[test]
+    fn apply_changed_options_0x005e1370_a_resolution_applied_by_the_save_sets_the_display_mode() {
+        let mut o = shown();
+        let at = o.resolutions().iter().position(|r| *r == (1280, 720)).unwrap();
+        o.set(SCREEN_RES_INDEX, &at.to_string());
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), mode(1280, 720, true));
+    }
+
+    /// ApplyChangedOptions 0x005E1370: with the mode unchanged, a changed UseVSync (0x005E24EE) or AntialiasingLevel
+    /// (0x005E239B) resets the device (slot 0xE0, 0x005E264D); a change of another option asks nothing of the display.
+    #[test]
+    fn apply_changed_options_0x005e1370_vsync_or_antialiasing_alone_resets_the_device() {
+        for (option, value) in [("VideoOptions.UseVSync", "0"), ("VideoOptions.AntialiasingLevel", "4")] {
+            let mut o = shown();
+            o.set(option, value);
+            o.commit_options_message();
+            assert_eq!(o.take_display_change(), Some(DisplayChange::Reset), "{option}");
+        }
+        let mut o = shown();
+        o.set("GameOptions.DifficultyLevel", "3");
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), None);
+    }
+
+    /// ApplyChangedOptions 0x005E1370: a mode change with the vsync changed too is SetDisplayMode only (0x005E2267 jumps
+    /// past the reset's compares).
+    #[test]
+    fn apply_changed_options_0x005e1370_a_mode_change_takes_the_place_of_the_reset() {
+        let mut o = shown();
+        o.set("VideoOptions.FullScreen", "1");
+        o.set("VideoOptions.UseVSync", "0");
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), mode(1920, 1200, false));
+    }
+
+    /// A save alone (the training modes' SetTrainingMode 0x00692E90 -> SaveToDragonAgeIni 0x005E6280) runs no
+    /// ApplyChangedOptions: a FullScreen ticked on the screen asks nothing of the display.
+    #[test]
+    fn save_to_dragon_age_ini_0x005e6280_alone_asks_nothing_of_the_display() {
+        let mut o = shown();
+        o.set("VideoOptions.FullScreen", "1");
+        o.commit();
+        assert_eq!(o.take_display_change(), None);
+    }
+
+    /// The screen's Close (GUIOptions::Close 0x0072EC00 -> RevertAll 0x005E5F60) puts the kept options back and asks
+    /// nothing of the display: a tick not OKed is gone.
+    #[test]
+    fn gui_options_close_0x0072ec00_drops_a_full_screen_tick_without_a_display_change() {
+        let mut o = shown();
+        o.set("VideoOptions.FullScreen", "1");
+        o.revert();
+        assert!(o.display_mode().windowed);
+        assert_eq!(o.take_display_change(), None);
+    }
+
+    /// OnWindowMessage 0x00414970, Alt+Enter (0x00414E76): FullScreen set to whether it was 0 (SETZ 0x00414E9E), and its
+    /// CommitOptionsMessage (vtable 0x00AE00EC) applies it: full screen from a window, a window from full screen.
+    #[test]
+    fn on_window_message_0x00414970_alt_enter_turns_full_screen_over_and_commits() {
+        let mut o = shown();
+        o.toggle_full_screen();
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), mode(1920, 1200, false));
+        o.toggle_full_screen();
+        o.commit_options_message();
+        assert_eq!(o.take_display_change(), mode(1920, 1200, true));
+    }
+
+    /// InitializeGraphics 0x0040E4F0 (0x0040E588-0x0040E5B0): the start's mode is the options' FullScreen (+0x410),
+    /// ResolutionWidth (+0x420) and ResolutionHeight (+0x430); FullScreen's start value is 1.
+    #[test]
+    fn initialize_graphics_0x0040e4f0_starts_in_the_options_mode() {
+        let file = "[VideoOptions]\nResolutionWidth=1600\nResolutionHeight=900\nFullScreen=1\n";
+        let o = Options::from_texts(Some(file), None);
+        assert_eq!(
+            o.display_mode(),
+            DisplayMode {
+                width: 1600,
+                height: 900,
+                windowed: false
+            }
+        );
+        let o = Options::from_texts(Some("[VideoOptions]\nFullScreen=0\n"), None);
+        assert_eq!(
+            o.display_mode(),
+            DisplayMode {
+                width: 1024,
+                height: 768,
+                windowed: true
+            }
+        );
+        assert!(!Options::from_texts(None, None).display_mode().windowed);
+    }
+
+    fn listed(width: u32, height: u32, bits: u16, hz: u32) -> ListedMode {
+        ListedMode {
+            width,
+            height,
+            bits,
+            refresh_millihertz: hz * 1000,
+        }
+    }
+
+    /// FindClosestDisplayResolution 0x00866250: an exact size of the format is taken.
+    #[test]
+    fn find_closest_display_resolution_0x00866250_takes_the_exact_size() {
+        let modes = [
+            listed(1280, 720, 32, 60),
+            listed(1920, 1080, 32, 60),
+            listed(1920, 1200, 32, 60),
+        ];
+        assert_eq!(full_screen_mode(&modes, (1920, 1080), None), Some(modes[1]));
+    }
+
+    /// FindClosestDisplayResolution 0x00866250: no exact size gives the least |dw| + |dh|, the first listed on a tie
+    /// (only a strictly nearer one replaces it), and modes of another format (0x008662E9) are passed over.
+    #[test]
+    fn find_closest_display_resolution_0x00866250_least_distance_first_on_a_tie_same_format() {
+        let modes = [
+            listed(1600, 900, 16, 60),
+            listed(1280, 720, 32, 60),
+            listed(1920, 1080, 32, 60),
+        ];
+        assert_eq!(
+            full_screen_mode(&modes, (1600, 900), None),
+            Some(modes[1]),
+            "a tie: the first of the format"
+        );
+        assert_eq!(full_screen_mode(&modes, (1700, 1000), None), Some(modes[2]));
+        assert_eq!(full_screen_mode(&[listed(800, 600, 16, 60)], (800, 600), None), None);
+    }
+
+    /// FindClosestDisplayResolution 0x00866250 starts from 100000 (0x0086627A): a mode that far is never taken.
+    #[test]
+    fn find_closest_display_resolution_0x00866250_takes_nothing_past_its_limit() {
+        assert_eq!(full_screen_mode(&[listed(200_000, 1, 32, 60)], (1, 1), None), None);
+    }
+
+    /// FitCreationParametersToMode 0x00866E00 (0x008675CC-0x008675E7): of the chosen size's modes, the refresh nearest the
+    /// desktop's (GetAdapterDisplayMode's, read at 0x00867536), the first on a tie, an exact one ending the search; with
+    /// none known, the size's first listed.
+    #[test]
+    fn fit_creation_parameters_to_mode_0x00866e00_takes_the_refresh_nearest_the_desktops() {
+        let modes = [
+            listed(1920, 1080, 32, 60),
+            listed(1920, 1080, 32, 120),
+            listed(1920, 1080, 32, 144),
+            listed(1280, 720, 32, 75),
+        ];
+        assert_eq!(
+            full_screen_mode(&modes, (1920, 1080), Some(144_000)),
+            Some(modes[2]),
+            "exact"
+        );
+        assert_eq!(
+            full_screen_mode(&modes, (1920, 1080), Some(75_000)),
+            Some(modes[0]),
+            "nearest of the size"
+        );
+        assert_eq!(
+            full_screen_mode(&modes, (1920, 1080), Some(90_000)),
+            Some(modes[0]),
+            "a tie: the first"
+        );
+        assert_eq!(
+            full_screen_mode(&modes, (1920, 1080), None),
+            Some(modes[0]),
+            "none known"
+        );
+    }
+
+    /// HandleMessage_SetClientOptionMessage 0x005DE180 sets the live option and applies the audio options only (0x005DE283):
+    /// the renderer's options (`g_ClientOptionsSaved`) are the ones kept, moved by OK (CopyToSaved 0x005E4880 at
+    /// 0x005E7422) and not by a close.
+    #[test]
+    fn set_client_option_message_0x005de180_leaves_the_saved_video_options_until_ok() {
+        let mut o = shown();
+        o.set("VideoOptions.GraphicsDetailLevel", "0");
+        assert_eq!(
+            o.saved().number("VideoOptions.GraphicsDetailLevel"),
+            3.0,
+            "the constructor's 3 until OK"
+        );
+        o.revert();
+        assert_eq!(o.saved().number("VideoOptions.GraphicsDetailLevel"), 3.0);
+        o.set("VideoOptions.GraphicsDetailLevel", "0");
+        o.commit_options_message();
+        assert_eq!(o.saved().number("VideoOptions.GraphicsDetailLevel"), 0.0);
     }
 }

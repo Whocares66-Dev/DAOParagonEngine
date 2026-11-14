@@ -578,6 +578,10 @@ const MAIN_WINDOW_TITLE: &str = "Dragon Age";
 /// its title [`MAIN_WINDOW_TITLE`]. `vsync` is the game's PresentationInterval (`Options::vsync`): Fifo waits for the
 /// refresh, as DEFAULT does; IMMEDIATE is Bevy's AutoNoVsync.
 ///
+/// The window `MakeWindow` (0x00413B10) makes: the style 0x80CA0000 (pushed at 0x00413BA1), WS_POPUP, WS_CAPTION,
+/// WS_SYSMENU and WS_MINIMIZEBOX, with no WS_THICKFRAME and no WS_MAXIMIZEBOX: a title bar with close and minimise, which
+/// cannot be resized or maximised; placed at the centre of the desktop's client rectangle.
+///
 /// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
 /// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
 /// cannot be made (0x004167F5). The options' +0x410 byte copied to the platform's +0x5F (0x00416854) is
@@ -592,6 +596,12 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
         } else {
             bevy::window::PresentMode::AutoNoVsync
         },
+        resizable: false,
+        enabled_buttons: bevy::window::EnabledButtons {
+            maximize: false,
+            ..default()
+        },
+        position: bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary),
         ..default()
     }
 }
@@ -850,6 +860,20 @@ mod tests {
         // The width is not taken for the height, nor the other way round.
         let w = create_main_window(UVec2::new(700, 1000), false);
         assert_eq!((w.resolution.width(), w.resolution.height()), (700.0, 1000.0));
+    }
+
+    /// MakeWindow (0x00413B10) gives CreateWindowExW the style 0x80CA0000 (0x00413BA1): no WS_THICKFRAME (0x40000) and no
+    /// WS_MAXIMIZEBOX (0x10000), so the window cannot be resized or maximised; close and minimise stay; centred.
+    #[test]
+    fn make_window_0x00413b10_cannot_be_resized_or_maximised() {
+        let w = create_main_window(UVec2::new(1600, 900), true);
+        assert!(!w.resizable);
+        assert!(!w.enabled_buttons.maximize);
+        assert!(w.enabled_buttons.minimize && w.enabled_buttons.close);
+        assert_eq!(
+            w.position,
+            bevy::window::WindowPosition::Centered(bevy::window::MonitorSelection::Primary)
+        );
     }
 
     /// Its title is the string at 0x00AE0758 (`SetWindowTextW` at 0x004168AD), "Dragon Age", not the class name

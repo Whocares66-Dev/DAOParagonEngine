@@ -401,6 +401,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::map::map_view,
                     crate::ui::map::script_open,
                     crate::ui::map::travel,
+                    crate::ui::options_menu::alt_enter,
                     crate::ui::options_menu::apply,
                     crate::ui::credits::pregame,
                     crate::ui::credits::show,

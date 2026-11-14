@@ -10,9 +10,11 @@
 //! from the game's), and read over the game's values.
 //!
 //! **What takes effect.** The difficulty (`GetGameDifficulty`), the subtitles, the damage numbers (floaty.rs), and the sound
-//! volumes and switches (mixer.rs, audio.rs). The rest ([`NOT_USED`]) show the game's values and change what they show only: nothing is done with them, and
-//! the screen says so. The window starts at the file's resolution as the game's does
-//! ([`Options::resolution`]; PARAGON_SIZE overrides it), windowed; a change of it or of the mode is not applied, the lists of resolutions and anti-aliasing levels are stand-ins for the device's.
+//! volumes and switches (mixer.rs, audio.rs), and the display: the window starts at the file's resolution and mode as the
+//! game's does ([`Options::resolution`], [`Options::display_mode`]; PARAGON_SIZE overrides the size), and an OK or Alt+Enter
+//! that changes the resolution or Full Screen sets the mode again (options_menu.rs). The rest ([`NOT_USED`]) show the game's
+//! values and change what they show only: nothing is done with them, and the screen says so. The lists of resolutions and
+//! anti-aliasing levels are stand-ins for the device's.
 //!
 //! A change is live (the engine's options object is changed by `SetClientOptionMessage` at once; the resolution's and the
 //! anti-aliasing's choices and the vsync wait for OK, `ApplyVideoSelections` 0x005DEE10) but kept only by OK: leaving
@@ -85,9 +87,19 @@ pub fn load() -> Options {
     options
 }
 
-/// OK: the values are kept, in Paragon's file (the keys that differ from the game's).
+/// A save: the values are kept, in Paragon's file (the keys that differ from the game's).
 pub fn commit(options: &mut Options) {
-    let text = options.commit();
+    write_own(&options.commit());
+}
+
+/// OK and Alt+Enter (`HandleMessage_CommitOptionsMessage` 0x005E6B60, [`Options::commit_options_message`]): the save, and
+/// the display change it asks for held for options_menu.rs's apply.
+pub fn commit_options_message(options: &mut Options) {
+    write_own(&options.commit_options_message());
+}
+
+/// Paragon's file written with `text`.
+fn write_own(text: &str) {
     let Some(path) = own_file() else { return };
     if let Some(dir) = path.parent() {
         _ = std::fs::create_dir_all(dir);

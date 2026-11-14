@@ -370,6 +370,10 @@ impl Platform {
 ///   (0x00414A43), for which `PollKeyboard` (0x0087FCF0) drops that poll's keys and releases the held ones (Bevy
 ///   releases them as the focus goes), WM_DESTROY's `PostQuitMessage(0)` (0x004149F5; Bevy's exit when the window is
 ///   closed), and `DefWindowProcW` for the rest.
+/// - Alt+Enter (WM_SYSKEYUP 0x105 with VK_RETURN, 0x00414E76-0x00414EE4): `VideoOptions.FullScreen` (+0x410) turned
+///   over and `CommitOptionsMessage` sent to the client options: `panels::options::Options::toggle_full_screen` and
+///   `commit_options_message`, from the app's ui/options_menu.rs. The platform's +0x5F ([`Platform::full_screen`]) is
+///   not written by it: `CreateMainWindow` copies the option once (0x00416854).
 ///
 /// Left, each for its reason:
 ///
@@ -380,10 +384,6 @@ impl Platform {
 ///   command line's option at 0x00ADEB3C sets (`ProcessCommandLineOption` 0x00404B10, 0x00404F56); Paragon takes no
 ///   such option and has no console object ([`crate::interface::console`] runs its commands only), so the
 ///   console is never open and every character other than 0 is a typed one.
-/// - Alt+Enter (WM_SYSKEYUP 0x105 with VK_RETURN, 0x00414E76-0x00414EE4): `VideoOptions.FullScreen` (+0x410) turned
-///   over and `CommitOptionsMessage` sent to the client options. Paragon's window is always windowed and no change of
-///   the mode is applied (the app's ui/options.rs), so turning the option over would only confine the cursor
-///   ([`Platform::full_screen`]) in a window that stays one.
 /// - The print-screen key's hot key (`RegisterHotKey` on activation, 0x00414B48, dropped on deactivation, 0x00414B5F;
 ///   WM_HOTKEY 0x312 the press of key 0xB7, 0x00415019-0x004150B6, and WM_KEYUP with VK_SNAPSHOT its release,
 ///   0x00414DD4-0x00414E4E, both through `SetPendingEvent` 0x00413840): a system hot key is a native call Paragon

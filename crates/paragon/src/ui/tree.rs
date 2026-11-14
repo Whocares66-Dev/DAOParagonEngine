@@ -1039,9 +1039,12 @@ impl Tree {
                     _ => None,
                 }
             }
+            // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform` (+0x1A0,
+            // L"PC" stored at 0x00517BB3; DAOLib dev/GUI.md): no `IsMac`, so `GuiExternal::GetValue` (0x0051EC60) finds
+            // nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is true in a SWF 7 or later
+            // movie, and hid the options' Full Screen box, #497).
             "Scaleform" => match rest {
                 ["Platform"] => Some("PC".into()),
-                ["IsMac"] => Some("0".into()),
                 _ => None,
             },
             "DebugOptions" => Some("0".into()),
@@ -1623,6 +1626,16 @@ mod tests {
             Some(FIXTURE_CREDIT_TITLE)
         );
         assert_eq!(tree.get("GameModePregame.CreditEntryNames.1"), None);
+    }
+
+    /// The manager's `Scaleform` token object has `Platform` (L"PC", 0x00517BB3) and no `IsMac`: `GuiExternal::GetValue`
+    /// (0x0051EC60) finds nothing and answers null, not a string the options movie (SWF 8) would read as true and hide its
+    /// Full Screen box by (#497).
+    #[test]
+    fn get_value_0x0051ec60_scaleform_is_mac_is_null() {
+        let tree = Tree::default();
+        assert_eq!(tree.get("Scaleform.IsMac"), None);
+        assert_eq!(tree.get("Scaleform.Platform").as_deref(), Some("PC"));
     }
 
     /// `GUIBookback::SetShowBlack` (0x00716A00) sets the attribute the movie reads: `GUIBookback.ShowBlack` reads 1 after true

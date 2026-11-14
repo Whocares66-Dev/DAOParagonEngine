@@ -873,6 +873,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00865B40,D3DDriver::D3DGraphicsDriverManager::ResetDevice,changed,True,,fork-497-fullscreen,,
 0x00866250,D3DDriver::D3DGraphicsDriverManager::FindClosestDisplayResolution,changed,True,,fork-497-fullscreen,,
 0x008663A0,Core::VectorContains<unsigned int>,changed,False,True,b1-1112-173210-48472,0.81,2.7
+0x00866E00,D3DDriver::D3DGraphicsDriverManager::FitCreationParametersToMode,changed,True,,fork-497-fullscreen,,
 0x00869C30,D3DDriver::D3DGraphicsDriver::SetGammaRamp,changed,True,True,b4-1113-041541-28440,0.81,5.4
 0x0086ADF0,D3DDriver::D3DGraphicsDriver::SetDisplayMode,changed,True,,fork-497-fullscreen,,
 0x0086B510,D3DDriver::D3DGraphicsDriver::SetMaxAnisotropy,changed,True,False,b2-1113-145652-18144,0.88,3.8

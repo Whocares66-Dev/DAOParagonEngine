@@ -45,7 +45,7 @@ gog,decision,note
 0x004027a0,not-needed,Eclipse::InitializeTask::GetName: Task name string for the thread manager log.
 0x004027b0,not-needed,Eclipse::ShutdownTask::GetName: Task name string for the thread manager log.
 0x004027c0,replaced,"EclipseGame::GetClientRect: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
-0x004027e0,replaced,"EclipseGame::SetDisplayMode: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x004027e0,replaced,"EclipseGame::SetDisplayMode: the driver's slot 0x50 with (width, height, windowed): the app's ui/options_menu.rs apply_display_change sets Bevy's WindowMode and size from core's DisplayChange::Mode (#497)."
 0x004027f0,not-needed,"ScriptDebugger::LaunchDebugServer: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
 0x004028a0,replaced,"EclipseGame::IsInputSuspended: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x004028c0,replaced,"EclipseGame::SetCurrentScene: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
@@ -154,7 +154,7 @@ gog,decision,note
 0x00413a70,replaced,"Eclipse::PlatformWin32::DestroyMainWindow: Hide, destroy, foreground, show and client-rectangle of the main window: Bevy's Window."
 0x00413aa0,not-needed,"Eclipse::PlatformWin32::PumpSplashScreenMessages: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
 0x00413b00,not-needed,"Eclipse::PlatformWin32::DestroySplashScreen: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
-0x00413b10,not-needed,"Eclipse::PlatformWin32::MakeWindow: not-needed by the sweep-rest comparison (no Paragon counterpart a player, script or save meets): Thiscall(this, width, height), RET 8."
+0x00413b10,replaced,"Eclipse::PlatformWin32::MakeWindow: the window of style 0x80CA0000 (no WS_THICKFRAME, no WS_MAXIMIZEBOX) centred on the desktop: main.rs create_main_window, unresizable, no maximise, centred; winit makes it (#497)."
 0x00413bd0,not-needed,"Eclipse::SplashScreen::WindowProc: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
 0x00413cb0,replaced,"Eclipse::PlatformWin32::ApplyPendingDisplayMode: Stores a pending display mode and applies it (waits for the render thread, hides, resets the driver, falls back to the desktop mode): Paragon opens in a window at the ini's resolution and does not change it (ui/options.rs)."
 0x00413d70,replaced,"Eclipse::PlatformWin32::SetPendingDisplayMode: Stores a pending display mode and applies it (waits for the render thread, hides, resets the driver, falls back to the desktop mode): Paragon opens in a window at the ini's resolution and does not change it (ui/options.rs)."
@@ -5848,7 +5848,7 @@ gog,decision,note
 0x005e6360,not-needed,"CClientOptions::ApplyIniVersionDefaults: Migrates a DragonAge.ini older than IniVersion 0x410 (clears one option, sets the start-up movie to dragon_age_main.bik, restores three): the game rewrites the file on every exit, so a current install's file is already past it; Paragon reads the file as it is."
 0x005e6600,replaced,"CClientOptions::LoadFromDragonAgeIni: Loads the six option groups, the debug options, the ini version defaults, the multisample request and vsync: core panels::options Options::from_texts."
 0x005e6b00,replaced,"ECBase::ECDynArray<ECBase::ECDynArray<ECBase::ECString>>::ECDynArray_copy: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
-0x005e6b60,replaced,"CClientOptions::HandleMessage_CommitOptionsMessage: CommitOptionsMessage: applies the changed video, audio and key options and saves the ini: ui/options.rs commit keeps them in Paragons file; audio takes effect (audio/mixer.rs), the display mode does not."
+0x005e6b60,replaced,"CClientOptions::HandleMessage_CommitOptionsMessage: the save, ApplyChangedOptions against the saved copy, CopyToSaved: core panels::options Options::commit_options_message (the display change held for options_menu.rs) and ui/options.rs commit_options_message; the video options read from Options::saved (#497)."
 0x005e7440,not-needed,CClientOptions::CClientOptions_copy: CClientOptions destructor and copy constructor (the Backup copy): Options is Clone.
 0x005e7bf0,not-needed,CClientOptions::RegisterHandler_CommitOptionsMessage: Message-handler registration and Clone for the options object.
 0x005e7c70,not-needed,CClientOptions::Clone: Message-handler registration and Clone for the options object.
@@ -13571,7 +13571,7 @@ gog,decision,note
 0x00865860,not-needed,"D3DDriver::D3DGraphicsDriverManager::AcquireGraphicsDriver: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x00865b00,replaced,"D3DDriver::D3DGraphicsDriverManager::GetEnumeration: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
 0x00865f20,replaced,"D3DDriver::D3DGraphicsDriverManager::FindBestCreationParameters: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
-0x00866250,replaced,"D3DDriver::D3DGraphicsDriverManager::FindClosestDisplayResolution: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
+0x00866250,replaced,D3DDriver::D3DGraphicsDriverManager::FindClosestDisplayResolution: the first listed mode of the format nearest by |dw|+|dh|: core panels::options full_screen_mode over the primary display's winit modes (#497).
 0x00866410,replaced,"D3DDriver::D3DGraphicsDriverManager::ScoreModeAgainstRequest: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
 0x008667d0,replaced,"D3DDriver::D3DGraphicsDriverManager::ModeSatisfiesRequest: display mode and adapter choice: a winit window sized from DragonAge.ini or PARAGON_SIZE, wgpu picks the adapter; no mode scoring or device behaviour flags"
 0x00866b80,not-needed,Graphics::ExternalDeviceCaps::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
@@ -13686,7 +13686,7 @@ gog,decision,note
 0x0086a710,not-needed,"D3DDriver::D3DGraphicsDriver::CreateBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086a950,not-needed,"D3DDriver::D3DGraphicsDriver::CreateBatchWithPrimitive: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086ab90,not-needed,"D3DDriver::D3DGraphicsDriver::CreateIndexedBatch: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
-0x0086adf0,replaced,"changes the D3D mode and re-centres the window; the window's size and mode are Bevy's (winit), sized from DragonAge.ini as the game sizes its own"
+0x0086adf0,replaced,"D3DDriver::D3DGraphicsDriver::SetDisplayMode: the windowed byte and size into the device settings, the mode changed, the window re-centred: Bevy's WindowMode (exclusive full screen at full_screen_mode's pick) or a centred window of the size, ui/options_menu.rs apply_display_change (#497)."
 0x0086af30,not-needed,"D3DDriver::D3DGraphicsDriver::ReleaseResetables: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x0086afb0,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x0086b030,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
