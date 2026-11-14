@@ -449,6 +449,82 @@ mod tests {
         assert_eq!(order, vec![2, 3, 4, 1, 0]);
     }
 
+    /// The keys in the order the heap pops them.
+    fn pop_order(heap: &mut EngineHeap) -> Vec<usize> {
+        std::iter::from_fn(|| heap.pop().map(|i| i.key)).collect()
+    }
+
+    /// `HeapSiftUp` (0x00A54B80): a node pushed better than every node rises parent by parent ((index - 1) / 2,
+    /// 0x00A54BA7) to the top, so it is the next pop.
+    #[test]
+    fn heap_sift_up_0x00a54b80_raises_the_best_node_to_the_top() {
+        let mut heap = EngineHeap::with_keys(0);
+        for (key, h2) in [10, 12, 14, 16, 18, 20, 22].into_iter().enumerate() {
+            heap.push(fine_node(0, h2, key));
+        }
+        heap.push(fine_node(0, 2, 7));
+        assert_eq!(heap.pop().map(|i| i.key), Some(7));
+    }
+
+    /// `HeapSiftUp` (0x00A54B80): a node stops at the first parent that is not worse than it (JZ at 0x00A54C13): pushed
+    /// under a worse parent it passes that one, and goes no further than a better root.
+    #[test]
+    fn heap_sift_up_0x00a54b80_stops_at_the_first_parent_not_worse() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 6, 1));
+        heap.push(fine_node(0, 4, 2));
+        heap.push(fine_node(0, 5, 3));
+        assert_eq!(pop_order(&mut heap), vec![0, 2, 3, 1]);
+        // Pushed worse than its parent, it stays below it.
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 4, 1));
+        assert_eq!(pop_order(&mut heap), vec![0, 1]);
+    }
+
+    /// `HeapSiftUp` (0x00A54B80): a child that ties its parent in f and g does not rise (`HeapNodeWorse` answers 0), so the
+    /// node pushed first pops first; the rest of a full tie goes by the heap's shape.
+    #[test]
+    fn heap_sift_up_0x00a54b80_leaves_a_full_tie_below_its_parent() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(2, 4, 0));
+        heap.push(fine_node(2, 4, 1));
+        heap.push(fine_node(2, 4, 2));
+        assert_eq!(pop_order(&mut heap), vec![0, 2, 1]);
+    }
+
+    /// `HeapSiftUp` (0x00A54B80): on equal f, a child with a larger g rises over a parent with a smaller one, which
+    /// `HeapNodeWorse` (0x00A53700) calls worse.
+    #[test]
+    fn heap_sift_up_0x00a54b80_raises_the_larger_g_on_equal_f() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(2, 8, 0));
+        heap.push(fine_node(6, 4, 1));
+        assert_eq!(pop_order(&mut heap), vec![1, 0]);
+    }
+
+    /// `HeapSiftUp` (0x00A54B80) as the relaxation's `SiftUpNode` (0x00A55280) calls it: the open node's entry, made better,
+    /// rises from its own place past every worse ancestor and stops under the root that is not worse.
+    #[test]
+    fn heap_sift_up_0x00a54b80_raises_a_relaxed_node_from_its_place() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 8, 1));
+        heap.push(fine_node(0, 10, 2));
+        heap.push(fine_node(0, 12, 3));
+        heap.relax(fine_node(0, 4, 3));
+        assert_eq!(pop_order(&mut heap), vec![0, 3, 1, 2]);
+        // Better than the root too: to the top.
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 8, 1));
+        heap.push(fine_node(0, 10, 2));
+        heap.push(fine_node(0, 12, 3));
+        heap.relax(fine_node(0, 1, 3));
+        assert_eq!(heap.pop().map(|i| i.key), Some(3));
+    }
+
     /// `NodeState` (0x00A52470): a node with no record answers unseen (2, 0x00A524BD), whether its key is within the keys
     /// the list was made for or past them.
     #[test]
