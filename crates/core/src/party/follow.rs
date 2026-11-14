@@ -153,6 +153,15 @@ pub fn slot_offset(slot: usize, arrival: bool, swapped: bool) -> (f32, f32) {
     table[slot.min(SLOTS - 1)]
 }
 
+/// `PartyFollow::SlotOffsetLocation` (0x00A38A40): `at` plus a slot's `offset` (x to the right, y ahead) turned by the
+/// bearing of `dir` alone (`Vector3::ToAngle` 0x004EE570 at 0x00A38A9B, then `Quaternion::FromYawPitchRoll(yaw, 0, 0)`):
+/// the direction's length and its z count for nothing, and the offset has no z, so the spot keeps `at`'s height.
+pub fn slot_offset_location(offset: (f32, f32), at: Vec3, dir: Vec3) -> Vec3 {
+    let (x, y) = offset;
+    let way = forward(dir.to_angle());
+    Vec3::new(at.x + x * way.y + y * way.x, at.y - x * way.x + y * way.y, at.z)
+}
+
 /// A facing (the game's degrees, as `GetFacing`) as a way in x and y: a model looks along its +y at
 /// 0, turned anticlockwise (Paragon's walk.rs).
 pub fn forward(facing: f32) -> Vec2 {
@@ -226,13 +235,8 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
     let way = moving
         .filter(|d| d.x.hypot(d.y) >= UNIT)
         .unwrap_or_else(|| forward(l.facing()));
-    let (x, y) = slot_offset(slot, arrival, world.party_state.follow.swapped);
-    let right = Vec2::new(way.y, -way.x);
-    let spot = Vec3::new(
-        l.position.x + x * right.x + y * way.x,
-        l.position.y + x * right.y + y * way.y,
-        l.position.z,
-    );
+    let offset = slot_offset(slot, arrival, world.party_state.follow.swapped);
+    let spot = slot_offset_location(offset, l.position, Vec3::new(way.x, way.y, 0.0));
     Some(ground.and_then(|g| g(spot, l.position)).unwrap_or(spot))
 }
 
@@ -304,13 +308,8 @@ pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u3
     let (leader_at, orientation) = world.get(controlled).map(|l| (l.position, l.orientation))?;
     // A slot outside the table (none counted, -1) takes the table's last, as `slot_offset` does past it.
     let slot = usize::try_from(slot_raw(world, creature, controlled)).unwrap_or(SLOTS); // CALL 0x00631D90 at 0x006AA47B
-    let (x, y) = slot_offset(slot, true, world.party_state.follow.swapped);
-    let way = forward(orientation.to_angle()); // `Vector3::ToAngle` 0x004EE570 at 0x00A38A9B
-    let mut spot = Vec3::new(
-        leader_at.x + x * way.y + y * way.x,
-        leader_at.y - x * way.x + y * way.y,
-        leader_at.z,
-    );
+    let offset = slot_offset(slot, true, world.party_state.follow.swapped);
+    let mut spot = slot_offset_location(offset, leader_at, orientation);
     let in_area = world.get(creature).is_some_and(|o| world.get(o.area).is_some()); // slot 0xA0 at 0x006AA49C
     let Some(data) = f.data.filter(|_| in_area) else {
         return Some(spot);
@@ -879,7 +878,6 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
     if orientation.dot(way) < 0.0 {
         flip_sides(f.world);
     }
-    let way = forward(way.to_angle());
     let at = |position| Location {
         area,
         position,
@@ -911,12 +909,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
         let Some(slot) = slot_of(f.world, member, leader).filter(|s| *s < SLOTS) else {
             continue;
         };
-        let (x, y) = WALKING[if swapped { swap(slot) } else { slot }];
-        let spot = Vec3::new(
-            point.x + x * way.y + y * way.x,
-            point.y - x * way.x + y * way.y,
-            point.z,
-        );
+        let spot = slot_offset_location(WALKING[if swapped { swap(slot) } else { slot }], point, way);
         let spot = ground.and_then(|g| g(spot, point)).unwrap_or(spot);
         let mut delay = (slot as i32 + 1).min(count) * STAGGER_MS + extra;
         if fighting {
@@ -2699,6 +2692,86 @@ mod tests {
         w.get_mut(f[0]).unwrap().state.insert("combat_state", 1);
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
+    }
+
+    /// `SlotOffsetLocation` (0x00A38A40): a direction along +y is bearing 0, the identity turn: the offset is added as it
+    /// stands, x to the right (+x), y ahead (+y).
+    #[test]
+    fn slot_offset_location_0x00a38a40_along_y_adds_the_offset_as_it_stands() {
+        let at = Vec3::new(10.0, 20.0, 3.0);
+        let spot = slot_offset_location((1.5, -1.0), at, Vec3::new(0.0, 1.0, 0.0));
+        assert!(near(spot, Vec3::new(11.5, 19.0, 3.0)), "{spot:?}");
+    }
+
+    /// `SlotOffsetLocation` (0x00A38A9B-0x00A38AB6): the offset turned by the direction's bearing: along +x an offset (x, y)
+    /// lands at (y, -x), along -y at (-x, -y).
+    #[test]
+    fn slot_offset_location_0x00a38a40_turns_the_offset_by_the_bearing() {
+        let at = Vec3::new(10.0, 20.0, 0.0);
+        let (x, y) = (1.5, -1.0);
+        let east = slot_offset_location((x, y), at, Vec3::new(1.0, 0.0, 0.0));
+        assert!(near(east, Vec3::new(10.0 + y, 20.0 - x, 0.0)), "{east:?}");
+        let south = slot_offset_location((x, y), at, Vec3::new(0.0, -1.0, 0.0));
+        assert!(near(south, Vec3::new(10.0 - x, 20.0 - y, 0.0)), "{south:?}");
+    }
+
+    /// `SlotOffsetLocation` (`Vector3::ToAngle` 0x004EE570, atan2(-x, y)): only the direction's bearing counts, not its length
+    /// nor its z.
+    #[test]
+    fn slot_offset_location_0x00a38a40_takes_the_bearing_alone() {
+        let at = Vec3::new(10.0, 20.0, 0.0);
+        let unit = slot_offset_location((1.5, -1.0), at, Vec3::new(1.0, 0.0, 0.0));
+        for dir in [
+            Vec3::new(5.0, 0.0, 0.0),
+            Vec3::new(0.2, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 3.0),
+        ] {
+            let spot = slot_offset_location((1.5, -1.0), at, dir);
+            assert!(near(spot, unit), "{dir:?}: {spot:?}");
+        }
+    }
+
+    /// `SlotOffsetLocation` (0x00451A30 at 0x00A38A85, `_CIsqrt` at 0x00A38AF6): the offset is turned as a unit vector and
+    /// scaled back by its length, so at any bearing the spot is that far from the point on the ground.
+    #[test]
+    fn slot_offset_location_0x00a38a40_keeps_the_offsets_length() {
+        let at = Vec3::new(10.0, 20.0, 0.0);
+        let (x, y) = (3.0, -4.0);
+        for dir in [
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(-2.0, 0.5, 0.0),
+            Vec3::new(0.3, -0.7, 0.0),
+        ] {
+            let spot = slot_offset_location((x, y), at, dir);
+            let d = (spot.x - at.x).hypot(spot.y - at.y);
+            assert!((d - 5.0).abs() < 1e-4, "{dir:?}: {d}");
+        }
+    }
+
+    /// `SlotOffsetLocation` (0x00A38A65, 0x00A38B35): a yaw-only turn of an offset with no height: the spot keeps the point's
+    /// z, whatever the direction's tilt.
+    #[test]
+    fn slot_offset_location_0x00a38a40_keeps_the_points_z() {
+        let at = Vec3::new(10.0, 20.0, 7.0);
+        let spot = slot_offset_location((1.5, -1.0), at, Vec3::new(0.0, 1.0, 5.0));
+        assert_eq!(spot.z, 7.0);
+    }
+
+    /// `WouldBeLocation` (0x00760810) hands SlotOffsetLocation the leader's movement direction (+0xAB0) once it is 0.99 long or
+    /// more; only its bearing turns the slot, so a direction a little short of a unit places the slot as a unit one does.
+    #[test]
+    fn would_be_0x00760810_turns_the_slot_by_a_short_directions_bearing_alone() {
+        let (mut w, _) = party(1, Vec3::ZERO);
+        let hero = w.hero();
+        w.party_state.motion.insert(
+            hero,
+            Motion {
+                destination: Vec3::new(0.0, 20.0, 0.0),
+                direction: Vec2::new(0.0, 0.995),
+            },
+        );
+        let spot = would_be(&w, hero, 0, false, None).unwrap();
+        assert!(near(spot, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{spot:?}");
     }
 
     /// A move to a location, not the player's, to the origin.
