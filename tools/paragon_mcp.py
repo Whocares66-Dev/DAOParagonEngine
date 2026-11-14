@@ -104,6 +104,8 @@ def launch(args):
     log_name = "paragon_remote.log" if name == "main" else f"paragon_remote_{name}.log"
     os.makedirs(os.path.join(root, "scratch"), exist_ok=True)
     log_path = os.path.join(root, "scratch", log_name)
+    # The log as JSON lines too (#86), whole, for paragon_log.
+    env.setdefault("PARAGON_LOG_JSON", os.path.splitext(log_path)[0] + ".jsonl")
     log = open(log_path, "w", encoding="utf-8")
     # Above normal, so the window never inherits the builds' BelowNormal (tools/env.ps1) and lags
     # behind rustc (the user, 2026-10-19).
@@ -125,7 +127,8 @@ def launch(args):
             return {"launched": False, "why": f"Paragon exited; see {log_path}"}
         try:
             status = rpc("paragon/status", timeout=2.0, port=port)
-            return {"launched": True, "instance": name, "pid": process.pid, "port": port, "log": log_path, "status": status}
+            return {"launched": True, "instance": name, "pid": process.pid, "port": port, "log": log_path,
+                    "logJson": env["PARAGON_LOG_JSON"], "status": status}
         except Exception:
             time.sleep(1.0)
     # This launch's own window, which nothing could drive, is not left running.
@@ -223,6 +226,14 @@ TOOLS = {
         screenshot,
         "The window's next frame as a PNG (the image is returned). path: where to save it.",
         {"path": "string"},
+    ),
+    "paragon_log": (
+        forward("paragon/log"),
+        "The log's lines, each whole, as JSON (time, level, target, message, fields), from the PARAGON_LOG_JSON file a "
+        "launch here writes: since (a line number, 0 the first; the answer's next goes on), level (error, warn, info, "
+        "debug, trace: it and the more severe), target (a prefix, paragon::world), contains (in the message, without "
+        "case), limit (default 200).",
+        {"since": "number", "level": "string", "target": "string", "contains": "string", "limit": "number"},
     ),
     "paragon_camera": (
         forward("paragon/camera"),

@@ -50,6 +50,8 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/movie", movie)
             .with_method_main("paragon/trace", trace)
             .with_method_main("paragon/stamps", stamps)
+            // #86: the JSON lines of PARAGON_LOG_JSON, filtered, each whole.
+            .with_method_main("paragon/log", log_lines)
             .with_method_main("paragon/chargen", chargen)
             .with_method_main("paragon/object", object)
             .with_method_main("paragon/snapshot", snapshot)
@@ -2144,6 +2146,33 @@ fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         o.properties.insert((property, kind), value);
     }
     Ok(json!({ "object": object }))
+}
+
+/// The most lines `paragon/log` answers with when `limit` is not given: a page a reader takes in at once.
+const LOG_PAGE: u64 = 200;
+
+/// Issue #86: the log's lines as PARAGON_LOG_JSON has them (log_json.rs), each whole: from line `since` (0, the first),
+/// of `level` or more severe (error, warn, info, debug, trace), whose target begins with `target`, whose message holds
+/// `contains` (without case), at most `limit`. Answers the lines and `next`, the `since` that goes on from them.
+fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
+    let path = crate::log_json::path()
+        .ok_or_else(|| bad("PARAGON_LOG_JSON names no file: the log is written as JSON lines only when it does"))?;
+    let text = |name: &str| param(&params, name).and_then(Value::as_str).map(str::to_owned);
+    let level = match text("level") {
+        Some(level) => Some(level.parse().map_err(|_| bad(format!("no log level {level}")))?),
+        None => None,
+    };
+    let query = crate::log_json::Query {
+        since: param(&params, "since").and_then(Value::as_u64).unwrap_or(0) as usize,
+        level,
+        target: text("target"),
+        contains: text("contains"),
+        limit: param(&params, "limit").and_then(Value::as_u64).unwrap_or(LOG_PAGE) as usize,
+    };
+    let file = std::fs::File::open(&path).map_err(|e| bad(format!("{}: {e}", path.display())))?;
+    let found = crate::log_json::query(std::io::BufReader::new(file), &query)
+        .map_err(|e| bad(format!("{}: {e}", path.display())))?;
+    Ok(json!({ "lines": found.lines, "next": found.next }))
 }
 
 /// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at` ([x, y],

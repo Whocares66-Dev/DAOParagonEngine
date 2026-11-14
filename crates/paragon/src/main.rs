@@ -14,6 +14,7 @@ mod coords;
 mod creature;
 mod frame;
 mod input;
+mod log_json;
 mod movement;
 mod render;
 mod save;
@@ -338,6 +339,8 @@ fn main() -> AppExit {
                 // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
                 // frame_space.rs sets it right after.
                 filter: format!("{},bevy_render::view::composition=error", bevy::log::DEFAULT_FILTER),
+                // PARAGON_LOG_JSON=<file>: the log as JSON lines too, whole, for paragon/log (#86).
+                custom_layer: log_json::layer,
                 ..default()
             })
             // Vulkan, the backend wgpu has picked on Windows in every run (issue #93: all 876 logs kept), unless
