@@ -107,3 +107,32 @@ pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change
         table.remove(n - 1);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::update_threat;
+
+    #[test]
+    fn a_new_enemy_is_appended_with_its_id_and_change_and_no_proximity() {
+        // `UpdateThreatTable` grows the table by one and `GetLastEntry` hands back that new last entry, which gets the
+        // enemy's id and the change; its proximity is the resize's 0.
+        let mut table = vec![(1, 50.0, 0.0), (2, 20.0, 5.0)];
+        update_threat(&mut table, 3, 4.0);
+        assert_eq!(table, [(1, 50.0, 0.0), (2, 20.0, 5.0), (3, 4.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_new_enemy_with_a_negative_change_is_appended_at_zero() {
+        let mut table = vec![(1, 5.0, 0.0)];
+        update_threat(&mut table, 2, -4.0);
+        assert_eq!(table, [(1, 5.0, 0.0), (2, 0.0, 0.0)]);
+    }
+
+    #[test]
+    fn the_first_enemy_of_an_empty_table_is_its_only_entry() {
+        // The resize to 1 comes before `GetLastEntry`, so the empty table's out-of-range entry is never the one written.
+        let mut table = Vec::new();
+        update_threat(&mut table, 7, 2.0);
+        assert_eq!(table, [(7, 2.0, 0.0)]);
+    }
+}
