@@ -844,4 +844,98 @@ mod search_tests {
         );
         assert!(approach.search.is_none() && approach.goal.is_none());
     }
+
+    /// One move update of an approach's walk ([`walk`]) over `grid`, the creature standing at `here`.
+    fn held_step(
+        approach: &mut Approach,
+        walker: &mut MovementController<()>,
+        grid: &mut WalkGrid,
+        world: &mut World,
+        here: Vec2,
+        goal: Vec2,
+    ) -> Walk {
+        let mut blocked = Blocked::default();
+        let cx = MoveCx {
+            object: 1,
+            ms: 33.0,
+            here,
+            z: 0.0,
+            world,
+            ctx: context(&nowhere),
+            grid: Some(grid),
+            walker,
+            strafes: false,
+            blocked: &mut blocked,
+            view: &|_, _, _| true,
+            look_ahead: false,
+            stop_left: 0.0,
+        };
+        walk(approach, cx, goal, false)
+    }
+
+    /// A begun walk given a new goal over a detour (`walled`): the fresh call's 4 makes the waypoint it was walking to its
+    /// whole path, twice (`HoldAtWaypoint` 0x00A62BC0, `FinishDirectPath` 0x00A62C30), with `held` the waypoint.
+    fn held_walk() -> (Approach, MovementController<()>, WalkGrid, World, Vec2, Vec2, Vec3) {
+        let mut g = walled(Some((8, 20)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let held = g.centre(5, 2);
+        let mut world = World::default();
+        let mut walker = MovementController::<()>::default();
+        walker.path = vec![a.extend(0.0), held, g.centre(5, 5)];
+        walker.next = 1;
+        let mut approach = Approach::new(0.0, None);
+        approach.begun = true;
+        approach.goal = Some(b);
+        approach.regoaled = true;
+        let step = held_step(&mut approach, &mut walker, &mut g, &mut world, a, b);
+        assert_eq!(step, Walk::Going(None), "the fresh call answers 4");
+        (approach, walker, g, world, a, b, held)
+    }
+
+    /// `MovementPath::Cancel` (0x00A62960): the held pair (+0x18 = 2) is walked while the search answers 4, and the first
+    /// later call whose search is set up (the path object's byte 0, set by the setup at 0x00A4DD2F) drops the two
+    /// (`RemoveWaypoints(0, 2)` at 0x00A62975) before its leg runs: the walker's path is the search's alone, from its start,
+    /// never the held point twice in front of it.
+    #[test]
+    fn cancel_0x00a62960_drops_the_held_pair_on_the_call_the_path_comes() {
+        let (mut approach, mut walker, mut g, mut world, a, b, held) = held_walk();
+        let step = held_step(&mut approach, &mut walker, &mut g, &mut world, a, b);
+        assert!(
+            matches!(step, Walk::Going(Some(_))),
+            "the path comes on the second call: {step:?}"
+        );
+        assert!(walker.path.len() > 2, "{:?}", walker.path);
+        assert_eq!(walker.path[0].xy(), a, "the search's start first");
+        assert!(!walker.path[..2].iter().any(|p| *p == held), "the held pair is gone");
+        assert_eq!(walker.next, 1);
+    }
+
+    /// Until the path comes the held pair stands: the fresh call's 4 leaves the walker going on to the waypoint it was
+    /// walking to and no farther (`FinishDirectPath` 0x00A62C30 sets +0x18 to 2; Cancel, run on the later calls only,
+    /// 0x007A92B2, has not acted).
+    #[test]
+    fn cancel_0x00a62960_leaves_the_held_pair_before_a_later_call() {
+        let (_, walker, _, _, _, _, held) = held_walk();
+        assert_eq!(walker.path, vec![held, held]);
+        assert_eq!(walker.next, 1);
+    }
+
+    /// Cancel acts once (+0x18 back to 0 at 0x00A62983): the calls after the path came, the search growing it, cut nothing
+    /// from its front (0x00A62967's test of the state 2 fails), the walker's start still first.
+    #[test]
+    fn cancel_0x00a62960_cuts_nothing_from_a_path_already_given() {
+        let (mut approach, mut walker, mut g, mut world, a, b, _) = held_walk();
+        held_step(&mut approach, &mut walker, &mut g, &mut world, a, b);
+        assert!(approach.growing, "the search grows the path it gave");
+        for _ in 0..3 {
+            held_step(&mut approach, &mut walker, &mut g, &mut world, a, b);
+            assert_eq!(
+                walker.path.first().map(|p| p.xy()),
+                Some(a),
+                "the start first: {:?}",
+                walker.path
+            );
+            assert!(walker.next >= 1, "the index not set back to 0");
+        }
+    }
 }
