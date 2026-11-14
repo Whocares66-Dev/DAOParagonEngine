@@ -14,6 +14,9 @@
 //! the pitch goes from the close one kept to 45 degrees ([`Camera::update_pitch`]), the pivot's height to 1.8 m, the field
 //! of view from 60 to 42.5 degrees.
 
+pub mod look_latch;
+
+use crate::math::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
 use crate::math::{Vec2, Vec3, legacy};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 
@@ -23,7 +26,9 @@ pub const CLOSE_FROM: f32 = 0.75;
 /// `CameraControllerExplore::s_closeViewZoom` (0x00C0DFFC): the eased zoom (-1 to 1) under which the view is the tactical one
 /// (`UpdateViewSwitch` 0x0076FBF0), which is [`CLOSE_FROM`] on the scene's 0 to 1.
 pub const CLOSE_VIEW_ZOOM: f32 = 0.5;
+/// `CameraControllerExplore::s_tacticalPitchDegrees` (0x00C0E014): the tactical view's pitch, degrees from straight above.
 pub const TACTICAL_PITCH: f32 = 45.0;
+/// `CameraControllerExplore::s_closeViewPitchDegrees` (0x00C0E018): the pitch the close view resumes at, degrees.
 pub const RESET_PITCH: f32 = 85.0;
 pub const TACTICAL_HEIGHT: f32 = 1.8;
 pub const FOV_CLOSE: f32 = 60.0;
@@ -45,6 +50,9 @@ pub const SHAKE_DEGREES: f32 = 50.0;
 pub const ZOOM_STEP: f32 = 0.05;
 pub const ZOOM_KEY_RATE: f32 = 5.0;
 
+/// `UpdatePitch::s_closeViewMinPitchDegrees` (0x00C0E050) and `s_closeViewMaxPitchDegrees` (0x00C0E054): the close view's
+/// pitch limits, degrees, which `UpdatePitch` (0x0076F1B0) hands the rig as radians each frame of the close view (the
+/// products with the double at 0x00AF14C0, 0x0076F1DD and 0x0076F1EB, stored at the rig's +0xC and +8).
 pub const PITCH_MIN: f32 = 30.0;
 pub const PITCH_MAX: f32 = 150.0;
 /// The orbit's lag: v += (60 rate - 20 v) h; a mickey's rate is dx x sensitivity x 0.04 x 0.05 / dt, at most 20.
@@ -526,7 +534,8 @@ pub struct Camera {
     /// Whether the game's explore camera is wanted, else the free camera of the level viewer.
     pub on: bool,
     pub yaw: f32,
-    /// The close view's pitch, radians from straight above.
+    /// The rig's pitch, radians from straight above (`CameraRig::SetPitch` takes radians; the controller's own pitches are
+    /// degrees and are turned by the double at 0x00AF14C0 as they are handed over).
     pub pitch: f32,
     /// The controller's zoom setting (-1 tactical to 1 close, the +0x48), and the scene's zoom eased toward it: `zoom` is
     /// `CameraControllerBase::Zoom` (0x007EE7E0), the scene's 0..1 zoom mapped back onto the setting's range.
@@ -537,7 +546,8 @@ pub struct Camera {
     pub zoom_pending: Option<f32>,
     /// The view flag (+0x90, `IsTacticalView` 0x0076EF10): the eased zoom was under `CLOSE_VIEW_ZOOM` at the last switch.
     pub tactical_view: bool,
-    /// The close pitch kept as the view went out (+0x98, 65505 none), radians.
+    /// The close pitch kept as the view went out (+0x98, 65505 none), degrees: the rig's pitch times the double at
+    /// 0x00AF0E50 (`UpdateViewSwitch` 0x0076FBF0, the `FMUL` at 0x0076FC44).
     pub pitch_kept: Option<f32>,
     /// The pitch the close view resumes at (+0x94, degrees): 85, eased toward 45 while the tactical view is blocked
     /// (`UpdatePitch` 0x0076F1B0, which hands it on as +0x20 to the orbit's blend).
@@ -676,7 +686,7 @@ impl Default for Camera {
         Self {
             on: false,
             yaw: 0.0,
-            pitch: RESET_PITCH.to_radians(),
+            pitch: degrees_to_radians(RESET_PITCH),
             zoom: 1.0,
             setting: 1.0,
             zoom_speed: 0.0,
@@ -780,7 +790,7 @@ impl Camera {
         // `SetPitchLockForView` (0x0076EA90), the switch's next step (0x0076FCB5): the table 0x00B1D928 is {0, 1}.
         self.pitch_lock = flag;
         if keep && self.pitch_kept.is_none() {
-            self.pitch_kept = Some(self.pitch);
+            self.pitch_kept = Some((f64::from(self.pitch) * DEGREES_PER_RADIAN) as f32);
         }
         if let Some(pending) = self.zoom_pending {
             let (setting, still) = pending_zoom(self.setting, pending, dt);
@@ -891,7 +901,8 @@ impl Camera {
             Some(kept) => {
                 self.pitch_lock = false;
                 let t = ((CLOSE_VIEW_ZOOM - was) / (CLOSE_VIEW_ZOOM + 1.0)).clamp(0.0, 1.0);
-                self.pitch = kept + (TACTICAL_PITCH.to_radians() - kept) * t;
+                // 0x0076F23F to 0x0076F261: the two pitches blended in degrees, then made radians for `SetPitch`.
+                self.pitch = degrees_to_radians((1.0 - t) * kept + TACTICAL_PITCH * t);
             }
             None => {
                 let goal = if self.view_blocked { TACTICAL_PITCH } else { RESET_PITCH };
@@ -902,7 +913,7 @@ impl Camera {
                     goal
                 };
                 self.pitch_kept = None;
-                self.pitch = (TACTICAL_PITCH + (self.close_pitch - TACTICAL_PITCH) * self.scene()).to_radians();
+                self.pitch = degrees_to_radians(TACTICAL_PITCH + (self.close_pitch - TACTICAL_PITCH) * self.scene());
             }
         }
     }
@@ -918,7 +929,7 @@ impl Camera {
         self.turned = turned;
         self.yaw += turned;
         let tilted = lag(&mut self.pitch_speed, -rate_y, dt);
-        self.pitch = (self.pitch + tilted).clamp(PITCH_MIN.to_radians(), PITCH_MAX.to_radians());
+        self.pitch = (self.pitch + tilted).clamp(degrees_to_radians(PITCH_MIN), degrees_to_radians(PITCH_MAX));
     }
 
     /// The orbit's vertical mickeys this frame (`CameraControllerBase::ReadInput` 0x007EDC60, 0x007EDF6D-0x007EDFEA): input
@@ -1031,7 +1042,8 @@ impl Camera {
         self.yaw = (-forward[1]).atan2(-forward[0]);
         // `SetPitchFromZoom` (0x0076F550, the reset's 0x00770FFD): from the setting's normalised zoom, not the eased one.
         let s = self.get_normalized_zoom();
-        self.pitch = (TACTICAL_PITCH + (self.close_pitch - TACTICAL_PITCH) * s).to_radians();
+        // `((1 - s) x s_tacticalPitchDegrees + close x s)` times the double at 0x00AF14C0, to `CameraRig::SetPitch`.
+        self.pitch = degrees_to_radians((1.0 - s) * TACTICAL_PITCH + self.close_pitch * s);
         self.clear_pan();
         self.target_was = None;
         self.focus = None;
@@ -1620,16 +1632,13 @@ impl CameraShake {
         self.offset
     }
 
-    /// The turn the shake gives the view, (yaw, pitch) in radians: `CClientExoApp::FrameUpdate` (0x005D7560) builds
+    /// The turn the shake gives the view, (yaw, pitch) in degrees: `CClientExoApp::FrameUpdate` (0x005D7560) builds
     /// `Quaternion::FromYawPitchRoll(SHAKE_DEGREES x offset.x, SHAKE_DEGREES x offset.y, 0)` (0x004EE200, degrees scaled by
     /// 0.0174533), turned about the rig's own up (yaw) and right (pitch) axes, and multiplies it onto the rig's orientation
     /// (`orientation x shake x FromYawPitchRoll(0, 90, 0)`, the last a fixed change of the scene camera's frame) every frame, in
     /// every mode.
     pub fn view_turn(&self) -> (f32, f32) {
-        (
-            (SHAKE_DEGREES * self.offset.x).to_radians(),
-            (SHAKE_DEGREES * self.offset.y).to_radians(),
-        )
+        (SHAKE_DEGREES * self.offset.x, SHAKE_DEGREES * self.offset.y)
     }
 }
 
@@ -2035,7 +2044,7 @@ mod tests {
         let pitch = |z: f32, kept: Option<f32>| {
             let mut game = Camera {
                 zoom: z,
-                pitch_kept: kept.map(f32::to_radians),
+                pitch_kept: kept,
                 pitch: 60f32.to_radians(),
                 ..Camera::default()
             };
@@ -3288,6 +3297,24 @@ mod tests {
         assert!(!lock(0.9, None, false));
         assert!(lock(-1.0, None, true));
         assert!(!lock(-0.5, Some(1.0), true));
+    }
+
+    /// `UpdateViewSwitch` (0x0076FBF0): as the view goes out the controller keeps the rig's pitch (+0x98) in degrees, the
+    /// rig's radians times the double at 0x00AF0E50 (0x0076FC44).
+    #[test]
+    fn update_view_switch_0x0076fbf0_keeps_the_rigs_pitch_in_degrees() {
+        /// Fixture: the rig's pitch as the view goes out, degrees.
+        const RIG_PITCH: f32 = 60.0;
+        let mut cam = Camera {
+            zoom: 0.4,
+            setting: 0.4,
+            tactical_view: false,
+            pitch: degrees_to_radians(RIG_PITCH),
+            ..Camera::default()
+        };
+        cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        let kept = cam.pitch_kept.expect("the pitch is kept as the view goes out");
+        assert!((kept - RIG_PITCH).abs() < 1e-3, "{kept}");
     }
 
     /// `SetPitchFromZoom` (0x0076F550): a reset takes its pitch from the setting, not from where the eased zoom has got to.

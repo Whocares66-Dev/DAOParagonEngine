@@ -1,159 +1,23 @@
-//! The player's steering as the exe computes it (`PlayerSteering`, #337): `drive_leader`, which drives the leader by it, and its pure parts.
+//! The player's steering over the leader (`PlayerSteering`, #337): `drive_leader`, which reads the keys and the camera and
+//! drives the leader by core's rules ([`paragon_core::drive::steering`]: `ReadInput` 0x00763A00, `UpdateDirection`
+//! 0x00763CD0, `LimitTurnRate` 0x00763850, `ApplySteering` 0x007636A0), and what it gives the movement controller.
 //!
-//! Read in DAOrigins.exe (GOG), with the address library's names:
-//! - `PlayerSteering::ReadInput` 0x00763A00: each pressed way (W, S, E or D with the act button, Q or A with it) counts 1.0
-//!   when the party runs (party +0x4A8), else the walk constant 0.5 (0x00AE7104); the result is (right - left, forward - back).
-//! - 0x00763CD0 normalizes it (keeping the length, +0x20), eases it (0x00763850) and keeps it (+0x10) for the next frame; the
-//!   length above 0.95 is the move's run flag (0x007636A0: `length > 0.95 && !backward`; the backward flag +0x24 is only ever
-//!   cleared).
-//! - 0x00763850 turns the direction toward the new one by at most 360 degrees a second (0x00C0D5B0), unless the two are 100
-//!   degrees or more apart (0x00C0D5B4), or either is zero, or they are the same: then the new one at once.
-//! - 0x007636A0 turns the direction into a heading by the camera's yaw (0x006C21C0); S is a direction 180 degrees from the
-//!   camera's way, so the creature runs toward the camera and never backward.
-//! - 0x00763CD0 also latches the player's camera turning (the act button with the mouse moving, or A or D); when it ends and the
-//!   creature stands, with no command and no move (the mover's state +0xB20 is 0, `GetCurrentCommandType` 0x0073C600 is 0), and
-//!   faces more than 90 degrees (0x00B00618) from the camera's way, it is turned to that way by command 0x29 (0x006ADE40 →
-//!   0x006A22D0).
+//! `UpdateDirection` also latches the player's camera turning (the act button with the mouse moving, or A or D); when it
+//! ends and the creature stands, with no command and no move (the mover's state +0xB20 is 0, `GetCurrentCommandType`
+//! 0x0073C600 is 0), and faces more than 90 degrees (0x00B00618) from the camera's way, it is turned to that way by command
+//! 0x29 (0x006ADE40 → 0x006A22D0).
 
 use crate::input::NumberedInput;
 use crate::vector::{ToCore, ToGlam};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 pub use paragon_core::drive::camera_latch;
-pub use paragon_core::drive::{runs, turn_to_angle, turning_camera, turns_to_camera, wrap};
+use paragon_core::drive::steering::{PlayerSteering, read_direction, read_input};
+pub use paragon_core::drive::{turn_to_angle, turning_camera, turns_to_camera};
 
-/// The walk's scale of a pressed way (0x00AE7104); a run's is 1.0.
-pub const WALK_SCALE: f32 = 0.5;
-/// How fast the direction turns toward the new one, degrees a second (0x00C0D5B0).
-pub const TURN_RATE: f32 = 360.0;
-/// From this angle between the old direction and the new one the new one is taken at once, degrees (0x00C0D5B4).
-pub const SNAP_ANGLE: f32 = 100.0;
-/// The top of the range `ApplySteering` wraps the camera's yaw and the heading into: `Angle::Wrap(x, 0, [0x00AF2670])`
-/// (0x007636A0: 0x00763712 pushes the float, 0x00763724 the zero).
-pub const STEERING_WRAP_MAX: f32 = 360.0;
-/// The bottom of that range, the `FLDZ` at 0x00763722.
-pub const STEERING_WRAP_MIN: f32 = 0.0;
-
-/// The engine's angle of a direction, degrees (`Vector::ToAngle` 0x004EE570): 0 along +y, counter-clockwise.
-pub fn to_angle(v: Vec2) -> f32 {
-    (-v.x).atan2(v.y).to_degrees()
-}
-
-/// The direction of an engine angle in degrees (`Vector::FromAngle`).
-pub fn from_angle(degrees: f32) -> Vec2 {
-    let a = degrees.to_radians();
-    Vec2::new(-a.sin(), a.cos())
-}
-
-/// `PlayerSteering::ReadInput`: (right - left, forward - back) with each pressed way worth 1.0 when the party runs, else
-/// [`WALK_SCALE`]. `ways` are forward, back, right, left.
-pub fn scale(ways: [bool; 4], run: bool) -> Vec2 {
-    let each = |on: bool| match (on, run) {
-        (false, _) => 0.0,
-        (true, true) => 1.0,
-        (true, false) => WALK_SCALE,
-    };
-    let [forward, back, right, left] = ways;
-    Vec2::new(each(right) - each(left), each(forward) - each(back))
-}
-
-/// 0x00763850: the direction `previous` (a unit vector, or zero) turned toward `new` (a unit vector, or zero) in `dt` seconds.
-pub fn ease(previous: Vec2, new: Vec2, dt: f32) -> Vec2 {
-    if new.length_squared() <= 0.0 || previous.length_squared() <= 0.0 {
-        return new;
-    }
-    let dot = previous.dot(new);
-    if dot <= SNAP_ANGLE.to_radians().cos() || dot >= 1.0 {
-        return new;
-    }
-    let from = to_angle(previous);
-    let turn = wrap(to_angle(new) - from);
-    let most = TURN_RATE * dt;
-    from_angle(from + turn.clamp(-most, most))
-}
-
-/// `UpdateDirection`'s read (0x00763CD0): the keys' direction `wanted` as the steering takes it, a unit vector where its
-/// length is above [`UNIT_LENGTH`] (`Vector3::Normalized` 0x00451A30), else as it is, with that length. Any key direction
-/// puts the camera rig's trail back to the rigid yaw (rig +0 = 0, +4 = -1.0, 0x00763D89..0x00763D92).
-/// Left out: with no key direction the exe takes the analog axes instead (`ReadAnalogAxes` 0x00763C10, inputs 0 and 1 through
-/// `Input::FloatValue` 0x008925B0, at 0x00763D2D), and one that is not zero, with `s_skipRamp` (0x00C371B9) clear, starts the
-/// trail's 0.5 s countdown where there is none and the trail is off (0x00763D64..0x00763D82). Paragon's inputs carry no
-/// float value for a numbered input, so the axes have no source here; core's `steering_input` and `analog_axes` hold the
-/// rule for when one exists.
-pub fn read_direction(wanted: Vec2, trail: &mut paragon_core::camera::Trail) -> (Vec2, f32) {
-    if wanted != Vec2::ZERO {
-        trail.clear();
-    }
-    let length = wanted.length();
-    let unit = if length > UNIT_LENGTH { wanted / length } else { wanted };
-    (unit, length)
-}
-
-/// The length above which the steering's direction is made a unit vector (0x00B1CEEC, compared at 0x00763DCE).
-pub const UNIT_LENGTH: f32 = 1e-6;
-
-/// What `PlayerSteering` keeps from frame to frame (`PlayerSteering` +0x10 to +0x38) and its "changed" flag (+0x25), which
-/// decides whether `ApplySteering` (0x007636A0) asks `SteerDrive` again (0x00763CD0, 0x007636A0): the changed flag is set by
-/// a kept direction that differs from this frame's, a backward flag (never set), a length (+0x20, before the direction was
-/// made a unit) that differs, a camera yaw (+0x30, taken in `ApplySteering` unless free look holds it), a heading (+0x34) or a
-/// facing (+0x38) that differs; `Update` (0x00764150) clears it after each frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SteeringKept {
-    /// The direction kept (+0x10), a unit vector or zero.
-    pub direction: Vec2,
-    /// Its length before it was made a unit (+0x20).
-    pub length: f32,
-    /// The camera's yaw as the steering last took it (+0x30), degrees from 0 to 360.
-    pub yaw: f32,
-    pub heading: f32,
-    pub facing: f32,
-    pub changed: bool,
-}
-
-impl SteeringKept {
-    /// `UpdateDirection`'s tail (0x00763CD0): the frame's direction and length kept, the flag set by a difference from the last.
-    pub fn keep_direction(&mut self, direction: Vec2, length: f32) {
-        self.changed |= direction != self.direction;
-        self.changed |= self.length != length;
-        self.direction = direction;
-        self.length = length;
-    }
-
-    /// `ApplySteering` (0x007636A0), for a direction that is not zero: the camera's yaw in degrees (`GetYawDegrees` wrapped to 0
-    /// to 360; `None` while free look holds the last), the heading the direction and the yaw make, the facing (the heading: the
-    /// backward flag that would turn it 180 degrees is never set), and the drive asked for where anything changed or the
-    /// creature is not driven (+0xB24). `run` is the length above 0.95 (0x00B1CEF0).
-    pub fn apply_steering(&mut self, camera_yaw: Option<f32>, driven: bool) -> Option<paragon_core::drive::Steer> {
-        if let Some(yaw) = camera_yaw {
-            // 0x007636A0: `Angle::Wrap(GetYawDegrees, 0, [0x00AF2670])` (360.0).
-            let yaw = paragon_core::wrap_degrees(yaw, STEERING_WRAP_MIN, STEERING_WRAP_MAX);
-            if self.yaw != yaw {
-                self.yaw = yaw;
-                self.changed = true;
-            }
-        }
-        // The heading is wrapped into 0 to 360, not -180 to 180: `Angle::Wrap(ToAngle(+0x10) + yaw, 0, [0x00AF2670])`, the CALL at
-        // 0x0076373B (0x004EDD70); the facing is the same value.
-        let heading = paragon_core::wrap_degrees(
-            to_angle(self.direction) + self.yaw,
-            STEERING_WRAP_MIN,
-            STEERING_WRAP_MAX,
-        );
-        if self.heading != heading {
-            self.heading = heading;
-            self.changed = true;
-        }
-        if self.facing != heading {
-            self.facing = heading;
-            self.changed = true;
-        }
-        (self.changed || !driven).then(|| paragon_core::drive::Steer {
-            heading,
-            facing: heading,
-            yaw: self.yaw,
-            run: runs(self.length),
-        })
-    }
+/// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward).
+fn camera_angle(yaw: f32) -> f32 {
+    paragon_core::camera::flat_forward(yaw).extend(0.0).to_angle()
 }
 
 /// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do (steer.rs:
@@ -184,21 +48,11 @@ fn stop_drive(walker: &mut crate::world::level::Walker) {
     walker.stop_movement(true);
 }
 
-/// `PlayerSteering::Update`'s stop (0x00764150, 0x00764190): the steering (its kept direction, +0x10 to +0x18) is nothing and
-/// the creature is driven (+0xB24). A creature walking a path that a click gave it is not (`Walker::driven` is the drive's own,
-/// set by `Drive` 0x007A8E77), so keys let go no longer stop it. The test is the state each frame, not the frame the keys
-/// went up: a frame the steering did not run (a conversation's, a pause) is made up when it does.
-/// INFERRED (#169): the test of `g_clientExoApp` +0x100 beside it (0x00764186, the stop only where it is 0) is not read: that
-/// field is taken as 0.
-pub fn ends_drive(direction: Vec2, driven: bool) -> bool {
-    direction == Vec2::ZERO && driven
-}
-
 /// `PlayerSteering::StopIfNoInput` (0x00763C90, from `GameModeExplore::OnPausedChanged` 0x0070B950, call at 0x0070B96F when the game goes on): a
 /// creature that is driven (+0xB24 is 1) with the steering's kept direction zero is stopped. The direction is the one the
 /// last update kept, not the keys now: during a pause none ran.
-pub fn stop_if_no_input(walker: &mut crate::world::level::Walker, kept: Vec2) {
-    if ends_drive(kept, walker.driven) {
+pub fn stop_if_no_input(walker: &mut crate::world::level::Walker, kept: paragon_core::math::Vec3) {
+    if PlayerSteering::ends_drive(kept, walker.driven) {
         stop_drive(walker);
     }
 }
@@ -235,7 +89,7 @@ pub(crate) fn drive_leader(
         With<crate::movement::follow::Controlled>,
     >,
     // What the steering keeps (+0x10 to +0x38, +0x25), and whether the camera was being turned (+0x3E).
-    mut kept: Local<SteeringKept>,
+    mut kept: Local<PlayerSteering>,
     mut turning_camera: Local<bool>,
     // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F).
     mut was_paused: Local<bool>,
@@ -302,17 +156,17 @@ pub(crate) fn drive_leader(
         paragon_core::effects_flags(&world.0, data.as_ref().map(|d| d as &dyn paragon_core::Data), o.0) & 0x81 != 0
     });
     let wanted = if disabled {
-        Vec2::ZERO
+        paragon_core::math::Vec3::ZERO
     } else {
-        scale(driving, world.0.party_state.run)
+        read_input(driving, world.0.party_state.run)
     };
     let (unit, length) = read_direction(wanted, &mut game.trail);
-    let direction = ease(kept.direction, unit, time.delta_secs());
+    let direction = kept.limit_turn_rate(unit, time.delta_secs());
     kept.keep_direction(direction, length);
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
     // from the camera's way, the leader turns to it. With `s_steeringReset` set (the first explore enter, for good) the latch
     // is cleared and the function returns before all of that.
-    let camera = to_angle(crate::camera::flat_forward(game.yaw()));
+    let camera = camera_angle(game.yaw());
     let turning = self::turning_camera(
         look,
         free_look,
@@ -337,8 +191,8 @@ pub(crate) fn drive_leader(
             None => walker.turning = Some(camera.to_radians()),
         }
     }
-    if direction == Vec2::ZERO {
-        if ends_drive(direction, walker.driven) {
+    if direction == paragon_core::math::Vec3::ZERO {
+        if PlayerSteering::ends_drive(direction, walker.driven) {
             stop_drive(&mut walker);
         }
     } else {
@@ -347,7 +201,7 @@ pub(crate) fn drive_leader(
         // drive is asked for again when anything the steering keeps changed (the direction, its length, the yaw, the heading) or
         // the creature is not driven (+0xB24); else the drive goes on as it was given. The gait is a length above 0.95 (the run
         // flag), so a toggle of run and walk with a key held asks again too.
-        let yaw = (!free_look).then(|| to_angle(crate::camera::flat_forward(game.yaw())));
+        let yaw = (!free_look).then(|| camera_angle(game.yaw()));
         if let Some(steer) = kept.apply_steering(yaw, walker.driven) {
             match object {
                 Some(object) => {
@@ -488,14 +342,6 @@ mod tests {
         }
     }
 
-    /// `PlayerSteering::Update` (0x00764150): the steering nothing ends a drive only while the creature is driven (+0xB24).
-    #[test]
-    fn keys_let_go_end_a_drive_only_while_driven() {
-        assert!(ends_drive(Vec2::ZERO, true));
-        assert!(!ends_drive(Vec2::ZERO, false));
-        assert!(!ends_drive(Vec2::Y, true));
-    }
-
     /// A walk a click gave the creature is not the keys': with the steering nothing it goes on (it was stopped on master, by
     /// the frame the keys went up).
     #[test]
@@ -503,7 +349,7 @@ mod tests {
         use crate::movement::transition::Motion;
         let mut walker = driven_walker();
         walker.driven = false;
-        stop_if_no_input(&mut walker, Vec2::ZERO);
+        stop_if_no_input(&mut walker, paragon_core::math::Vec3::ZERO);
         assert_eq!(walker.motion, Motion::Moving);
         assert_eq!(walker.path.len(), 2);
         assert!(!walker.stop_pending);
@@ -514,9 +360,9 @@ mod tests {
     fn the_game_going_on_stops_a_drive_the_keys_let_go_in_the_pause() {
         use crate::movement::transition::Motion;
         let mut walker = driven_walker();
-        stop_if_no_input(&mut walker, Vec2::Y);
+        stop_if_no_input(&mut walker, paragon_core::math::Vec3::Y);
         assert_eq!(walker.motion, Motion::Moving);
-        stop_if_no_input(&mut walker, Vec2::ZERO);
+        stop_if_no_input(&mut walker, paragon_core::math::Vec3::ZERO);
         assert_eq!(walker.motion, Motion::Stopping);
         assert!(walker.path.is_empty());
         assert!(walker.stop_pending);
@@ -569,247 +415,5 @@ mod tests {
         walker.desired = Some(Vec2::Y);
         walker.driven = false;
         assert_eq!(walker.driving(), None);
-    }
-
-    /// 0x00763D89..0x00763D92: a key direction clears the trail (following off, countdown -1), on or counting down.
-    #[test]
-    fn a_key_direction_clears_the_trail() {
-        let mut trail = paragon_core::camera::Trail {
-            following: true,
-            wait: 0.25,
-        };
-        read_direction(Vec2::new(0.0, 0.5), &mut trail);
-        assert!(!trail.following);
-        assert_eq!(trail.wait, -1.0);
-        let mut trail = paragon_core::camera::Trail {
-            following: false,
-            wait: 0.25,
-        };
-        read_direction(Vec2::new(-1.0, 0.0), &mut trail);
-        assert_eq!(trail.wait, -1.0);
-    }
-
-    /// 0x00763D97: no key direction leaves the trail as it was.
-    #[test]
-    fn no_key_direction_leaves_the_trail() {
-        let on = paragon_core::camera::Trail {
-            following: true,
-            wait: 0.25,
-        };
-        let mut trail = on;
-        read_direction(Vec2::ZERO, &mut trail);
-        assert_eq!(trail, on);
-    }
-
-    /// 0x00763D99..0x00763DCA: the length is that of the direction as read, not of the unit made from it.
-    #[test]
-    fn the_length_is_the_directions_as_read() {
-        let mut trail = paragon_core::camera::Trail::default();
-        assert_eq!(read_direction(Vec2::new(0.0, 0.5), &mut trail).1, 0.5);
-        assert_eq!(read_direction(Vec2::new(-1.0, 0.0), &mut trail).1, 1.0);
-        let (_, length) = read_direction(Vec2::new(1.0, 1.0), &mut trail);
-        assert!((length - 2.0f32.sqrt()).abs() < 1e-6);
-        assert_eq!(read_direction(Vec2::ZERO, &mut trail).1, 0.0);
-    }
-
-    /// 0x00763DCE..0x00763DF4: a direction longer than 1e-6 is made a unit vector.
-    #[test]
-    fn the_direction_is_made_a_unit_above_the_threshold() {
-        let mut trail = paragon_core::camera::Trail::default();
-        let (unit, _) = read_direction(Vec2::new(0.5, 0.5), &mut trail);
-        assert!((unit.length() - 1.0).abs() < 1e-6);
-        assert!((unit.x - unit.y).abs() < 1e-6);
-        assert_eq!(read_direction(Vec2::new(0.0, 0.5), &mut trail).0, Vec2::Y);
-        let (unit, _) = read_direction(Vec2::new(0.0, UNIT_LENGTH * 2.0), &mut trail);
-        assert!((unit - Vec2::Y).length() < 1e-6, "just above the threshold");
-    }
-
-    /// The jump at 0x00763DDD: a direction no longer than 1e-6 is kept as read, not made zero.
-    #[test]
-    fn a_direction_under_the_threshold_is_kept_as_read() {
-        let mut trail = paragon_core::camera::Trail::default();
-        let tiny = Vec2::new(0.0, UNIT_LENGTH / 2.0);
-        let (unit, length) = read_direction(tiny, &mut trail);
-        assert_eq!(unit, tiny);
-        assert!((length - UNIT_LENGTH / 2.0).abs() < 1e-9);
-        assert_eq!(read_direction(Vec2::ZERO, &mut trail), (Vec2::ZERO, 0.0));
-    }
-
-    /// 0x00763E15..0x00763E31: a direction one float step from the kept one counts as changed (exact compare).
-    #[test]
-    fn a_direction_differing_by_one_float_step_is_a_change() {
-        let mut kept = SteeringKept::default();
-        kept.keep_direction(Vec2::Y, 1.0);
-        kept.changed = false;
-        kept.keep_direction(Vec2::Y, 1.0);
-        assert!(!kept.changed);
-        kept.keep_direction(Vec2::new(0.0, f32::from_bits(1.0f32.to_bits() - 1)), 1.0);
-        assert!(kept.changed);
-    }
-
-    /// 0x00763E2A..0x00763E4E: a length that differs, a NaN included, is a change.
-    #[test]
-    fn a_length_that_differs_or_is_nan_is_a_change() {
-        let mut kept = SteeringKept::default();
-        kept.keep_direction(Vec2::Y, 1.0);
-        kept.changed = false;
-        kept.keep_direction(Vec2::Y, 0.5);
-        assert!(kept.changed);
-        kept.changed = false;
-        kept.keep_direction(Vec2::Y, f32::NAN);
-        assert!(kept.changed);
-        kept.changed = false;
-        kept.keep_direction(Vec2::Y, f32::NAN);
-        assert!(kept.changed, "NaN against NaN differs too");
-    }
-
-    /// 0x00763E31, 0x00763E4E: the flag is only OR-ed: a frame like the last leaves it set.
-    #[test]
-    fn the_changed_flag_is_never_cleared_here() {
-        let mut kept = SteeringKept::default();
-        kept.keep_direction(Vec2::Y, 1.0);
-        assert!(kept.changed);
-        kept.keep_direction(Vec2::Y, 1.0);
-        assert!(kept.changed);
-    }
-
-    /// 0x00763E51..0x00763E54: the direction and length are kept as given each frame.
-    #[test]
-    fn the_direction_and_length_are_kept() {
-        let mut kept = SteeringKept::default();
-        kept.keep_direction(Vec2::X, 0.5);
-        assert_eq!((kept.direction, kept.length), (Vec2::X, 0.5));
-        kept.keep_direction(Vec2::ZERO, 0.0);
-        assert_eq!((kept.direction, kept.length), (Vec2::ZERO, 0.0));
-    }
-
-    /// 0x00763E07: the unit direction is eased from the kept one, at the turn rate, before it is kept.
-    #[test]
-    fn the_direction_is_eased_from_the_kept_one_before_it_is_kept() {
-        let mut kept = SteeringKept::default();
-        kept.keep_direction(Vec2::Y, 1.0);
-        let mut trail = paragon_core::camera::Trail::default();
-        let (unit, length) = read_direction(Vec2::new(1.0, 0.0), &mut trail);
-        let dt = 0.05;
-        let eased = ease(kept.direction, unit, dt);
-        kept.keep_direction(eased, length);
-        assert!((to_angle(kept.direction) + TURN_RATE * dt).abs() < 1e-3);
-        assert_eq!(kept.length, 1.0);
-    }
-
-    /// `ApplySteering` asks the drive again on any change of what the steering keeps, a length alone included (the run and walk
-    /// toggle with a key held), and only then while the creature is driven.
-    #[test]
-    fn the_drive_is_asked_again_when_only_the_length_changes() {
-        let mut kept = SteeringKept::default();
-        // First frame: W held, running, the camera at yaw 10.
-        kept.keep_direction(Vec2::Y, 1.0);
-        let first = kept.apply_steering(Some(10.0), false).expect("not driven: asked");
-        assert!(first.run);
-        kept.changed = false;
-        // The same frame again, driven: not asked.
-        kept.keep_direction(Vec2::Y, 1.0);
-        assert!(kept.apply_steering(Some(10.0), true).is_none());
-        kept.changed = false;
-        // The run toggled to a walk (length 0.5): the heading and yaw are the same, the gait is not.
-        kept.keep_direction(Vec2::Y, 0.5);
-        let walk = kept
-            .apply_steering(Some(10.0), true)
-            .expect("a length change asks again");
-        assert!(!walk.run);
-        kept.changed = false;
-        // The camera turned: the yaw changes the heading.
-        kept.keep_direction(Vec2::Y, 0.5);
-        assert!(kept.apply_steering(Some(20.0), true).is_some());
-        kept.changed = false;
-        // Free look holds the yaw: the camera turning asks nothing.
-        kept.keep_direction(Vec2::Y, 0.5);
-        assert!(kept.apply_steering(None, true).is_none());
-        kept.changed = false;
-        // Released and pressed again between two asks, still driven (it stops): the direction differs from the zero kept.
-        kept.keep_direction(Vec2::ZERO, 0.0);
-        kept.changed = false;
-        kept.keep_direction(Vec2::Y, 0.5);
-        assert!(kept.apply_steering(Some(20.0), true).is_some());
-    }
-
-    /// Fixture: the heading of a straight-ahead direction under a camera yaw of -90, wrapped into 0 to 360.
-    const WRAPPED_HEADING: f32 = 270.0;
-    /// Fixture: how close a float heading must come.
-    const HEADING_TOLERANCE: f32 = 1e-3;
-
-    /// `ApplySteering` (0x007636A0, the CALL at 0x0076373B): the camera's yaw and the heading are both kept from 0 to 360 degrees.
-    #[test]
-    fn apply_steering_wraps_the_yaw_and_the_heading_into_0_360() {
-        let mut kept = SteeringKept::default();
-        kept.keep_direction(Vec2::Y, 1.0);
-        let steer = kept.apply_steering(Some(-90.0), false).unwrap();
-        assert_eq!(kept.yaw, 270.0);
-        assert!(
-            (steer.heading - WRAPPED_HEADING).abs() < HEADING_TOLERANCE,
-            "{}",
-            steer.heading
-        );
-        assert_eq!(steer.facing, steer.heading);
-    }
-
-    #[test]
-    fn a_walk_counts_half_and_a_run_one() {
-        assert_eq!(scale([true, false, false, false], false), Vec2::new(0.0, 0.5));
-        assert_eq!(scale([true, false, false, false], true), Vec2::new(0.0, 1.0));
-        assert_eq!(scale([false, true, true, false], false), Vec2::new(0.5, -0.5));
-        assert_eq!(scale([true, true, false, false], true), Vec2::ZERO);
-        assert_eq!(scale([false, false, true, true], false), Vec2::ZERO);
-    }
-
-    #[test]
-    fn the_length_decides_the_gait() {
-        // Walking, even a diagonal (0.707) walks; running, one way (1.0) and a diagonal (1.41) run.
-        assert!(!runs(scale([true, false, false, false], false).length()));
-        assert!(!runs(scale([true, false, true, false], false).length()));
-        assert!(runs(scale([true, false, false, false], true).length()));
-        assert!(runs(scale([true, false, true, false], true).length()));
-    }
-
-    #[test]
-    fn angles_are_the_engines() {
-        assert!((to_angle(Vec2::Y)).abs() < 1e-4);
-        assert!((to_angle(Vec2::NEG_X) - 90.0).abs() < 1e-4);
-        assert!((to_angle(Vec2::X) + 90.0).abs() < 1e-4);
-        assert!((from_angle(90.0) - Vec2::NEG_X).length() < 1e-5);
-        assert!((wrap(270.0) + 90.0).abs() < 1e-4);
-        // Angle::Wrap keeps the range's ends: -180 stays -180 (rem_euclid turned it into +180).
-        assert_eq!(wrap(-180.0), -180.0);
-        assert_eq!(wrap(180.0), 180.0);
-    }
-
-    #[test]
-    fn a_turn_under_a_hundred_degrees_is_eased() {
-        // 90 degrees to the right at 360 degrees a second: 18 degrees in 0.05 s.
-        let eased = ease(Vec2::Y, Vec2::X, 0.05);
-        assert!((to_angle(eased) + 18.0).abs() < 1e-3, "{}", to_angle(eased));
-        // A small turn is reached in one step.
-        let near = from_angle(-5.0);
-        assert!((ease(Vec2::Y, near, 0.05) - near).length() < 1e-5);
-        // Left too.
-        let left = ease(Vec2::Y, Vec2::NEG_X, 0.05);
-        assert!((to_angle(left) - 18.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn a_turn_of_a_hundred_degrees_or_more_snaps() {
-        let new = from_angle(100.0);
-        assert!((ease(Vec2::Y, new, 0.01) - new).length() < 1e-5);
-        let back = -Vec2::Y;
-        assert_eq!(ease(Vec2::Y, back, 0.01), back);
-        let under = from_angle(99.0);
-        assert!((to_angle(ease(Vec2::Y, under, 0.01)) - 3.6).abs() < 1e-3);
-    }
-
-    #[test]
-    fn nothing_before_or_after_is_taken_at_once() {
-        assert_eq!(ease(Vec2::ZERO, Vec2::X, 0.01), Vec2::X);
-        assert_eq!(ease(Vec2::X, Vec2::ZERO, 0.01), Vec2::ZERO);
-        assert_eq!(ease(Vec2::X, Vec2::X, 0.01), Vec2::X);
     }
 }

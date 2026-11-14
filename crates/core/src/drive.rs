@@ -18,6 +18,8 @@
 //!   sub-actions, so the command's own data stands for its sub-action's (`CommandData::floats` and `flags`).
 //! - `CSSubActionHandler::Drive` 0x007A8C20, each frame: [`step`].
 
+pub mod steering;
+
 use crate::commands::{CommandData, FLAG_RUN, SUCCESSFUL};
 use crate::math::{Vec2, Vec3};
 use crate::vm::functions::Functions;

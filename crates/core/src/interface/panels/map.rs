@@ -134,11 +134,11 @@ const MAP_RIM_HEADING_TURN: f64 = 90.0;
 /// s_cameraOrientationY`, which `GameModeExplore::UpdateCamera` 0x0070B6C0 sets to `Quaternion::Yaw` 0x004EE310 of the camera's
 /// orientation, in degrees): the way the camera looks, 0 along +y and 90 along -x, from the explore camera's `yaw`, the way
 /// from the pivot to the camera in radians from +x toward +y (read in play: looking along -x gives 90, along +x -90). The movie
-/// turns the cone by its negative.
+/// turns the cone by its negative. `Quaternion::Yaw` is `Vector3::ToAngle` (0x004EE570) of the orientation's y axis, the
+/// way the camera looks: from the camera to the pivot, the negation of `yaw`'s way.
 pub fn camera_orientation(yaw: f32) -> f32 {
-    let degrees = yaw.to_degrees() + 90.0;
-    // atan2's range.
-    if degrees > 180.0 { degrees - 360.0 } else { degrees }
+    let (sin, cos) = yaw.sin_cos();
+    crate::math::Vec3::new(-cos, -sin, 0.0).to_angle()
 }
 
 /// The icon's speed while the game is paused, m/s (`CCCreature::UpdateMapIconPosition` 0x006A9480, the constant 10.0).

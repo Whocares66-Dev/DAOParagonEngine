@@ -194,9 +194,105 @@ pub fn on_caster(target_type: i32, force_self: bool, mode_on: bool) -> bool {
     target_type == TARGET_SELF || (force_self && target_type & TARGET_SELF != 0) || mode_on
 }
 
+/// The ability's shape (`g_abilityTargetShape` 0x00C35F74).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AimShape {
+    Creature,
+    Circle,
+    Cone,
+}
+
+/// What the cursor's pick answered, as the aim's cursor reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pointed {
+    Nothing,
+    Object(u32),
+    Ground { walkable: bool },
+}
+
+/// The cursor's name while aiming (0x0070F600, 0x0070F7F0-0x007100E6), the pointer not over the interface: the shape's
+/// own where the record is good (a cone's the creature's when there is a cursor object), `target_creatureLock` where only
+/// the cursor object is, else the shape's `_invalid`; `_pressed` put on while the select button is held (input 0x4A
+/// `Pre_PerformAbility`, button 0xC at 0x006E6773). The record is good over walkable ground for an ability with the
+/// ground bit, and over an object [`valid_target`] takes that is not the portrait's (`portrait`).
+pub fn aim_cursor_name(
+    w: &World,
+    shape: AimShape,
+    target_type: i32,
+    pointed: Pointed,
+    portrait: Option<u32>,
+    pressed: bool,
+) -> String {
+    let record = match pointed {
+        Pointed::Ground { walkable: true } => target_type & crate::combat::ability::TARGET_GROUND != 0,
+        Pointed::Object(id) if portrait != Some(id) => valid_target(w, id, target_type),
+        _ => false,
+    };
+    let object = match pointed {
+        Pointed::Object(id) => Some(id),
+        _ => None,
+    };
+    let base = if record {
+        match shape {
+            AimShape::Creature => "target_creature",
+            AimShape::Circle => "target_circle",
+            AimShape::Cone if object.is_some() => "target_creature",
+            AimShape::Cone => "target_cone",
+        }
+    } else if object.is_some_and(|id| valid_target(w, id, target_type)) {
+        "target_creatureLock"
+    } else {
+        match shape {
+            AimShape::Creature => "target_creature_invalid",
+            AimShape::Circle => "target_circle_invalid",
+            AimShape::Cone => "target_cone_invalid",
+        }
+    };
+    if pressed {
+        format!("{base}_pressed")
+    } else {
+        base.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x0070F600: the names are the exe's strings (`target_circle`, `target_cone_invalid`, ...). Over walkable ground an
+    /// ability with the ground bit has its shape's own cursor, `_pressed` with the select button held; over ground that is
+    /// not walkable, or over nothing, the shape's `_invalid`.
+    #[test]
+    fn the_aims_cursor_is_its_shapes_by_the_record_under_it() {
+        let w = World::default();
+        let ground = crate::combat::ability::TARGET_GROUND;
+        let over = |walkable| Pointed::Ground { walkable };
+        let name =
+            |shape, target_type, pointed, pressed| aim_cursor_name(&w, shape, target_type, pointed, None, pressed);
+        assert_eq!(name(AimShape::Circle, ground, over(true), false), "target_circle");
+        assert_eq!(
+            name(AimShape::Circle, ground, over(true), true),
+            "target_circle_pressed"
+        );
+        assert_eq!(name(AimShape::Cone, ground, over(true), false), "target_cone");
+        assert_eq!(
+            name(AimShape::Circle, ground, over(false), false),
+            "target_circle_invalid"
+        );
+        assert_eq!(
+            name(AimShape::Circle, 0, over(true), false),
+            "target_circle_invalid",
+            "no ground bit"
+        );
+        assert_eq!(
+            name(AimShape::Cone, ground, Pointed::Nothing, false),
+            "target_cone_invalid"
+        );
+        assert_eq!(
+            name(AimShape::Creature, ground, Pointed::Nothing, true),
+            "target_creature_invalid_pressed"
+        );
+    }
     use crate::OBJECT_INVALID;
     use crate::world::ObjectType;
 

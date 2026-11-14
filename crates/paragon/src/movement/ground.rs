@@ -69,8 +69,7 @@ pub const SIGHT_MASK: u32 = 0x24;
 /// its selection-volume flag, which ORs in 0x20000 (0x00649841) before the scene's `RaycastAllRay` (0x0082E830, the
 /// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
 pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
-/// The groups of a creature's coarse selection actor (0x006A1730: "CoarseSelectionActor", groups 0x20000).
-pub const SELECTION: u32 = 0x2_0000;
+pub use paragon_core::input::pick::{NONWALKABLE, SELECTION};
 /// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets few).
 const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
 /// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
@@ -84,7 +83,6 @@ const DOOR_OPEN_MASK: u32 = 0x1;
 /// leaves ECX at it for a nonzero flag: 0x2011134 less the creature controllers' 0x10).
 const SAFE_FLAG_MASK: u32 = 0x0201_1124;
 const WALKABLE: u32 = 0x0200_0000;
-pub const NONWALKABLE: u32 = 0x0100_0000;
 /// GroundHeight's first ray starts this far above the input z, its second this far; both go down
 /// without end (FLT_MAX in the engine; far below any level here).
 const LIFT: f32 = 3.0;

@@ -204,8 +204,10 @@ pub(super) fn apply_pose(
     // The shake turns the view as `FrameUpdate` (0x005D7560) composes it after the mode's update, whichever rig holds the camera:
     // orientation x FromYawPitchRoll(k x x, k x y, 0), a yaw about the camera's own up and a pitch about its right (Bevy's local Y
     // and X, the game's local Z and X of the rig's frame, a proper rotation).
+    // The turn is the exe's degrees; Bevy's rotation takes radians, by `FromYawPitchRoll`'s own factor (0x004EE200).
     let (yaw, pitch) = shake.view_turn();
-    let turned = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+    let radians = paragon_core::math::angle::degrees_to_radians;
+    let turned = Quat::from_rotation_y(radians(yaw)) * Quat::from_rotation_x(radians(pitch));
     for (mut at, mut projection) in &mut cameras {
         *at = shown.at;
         at.rotation *= turned;

@@ -77,7 +77,7 @@ unknown,crates/paragon/src/conversation/dialogue.rs,"the repeated settings, whic
 0x0076EF50,crates/paragon/src/input/controls.rs,here the controlled creature is always left out,seed
 0x0074F9D0,crates/paragon/src/input/controls.rs,so a placeable that,seed
 0x0074EC9A,crates/paragon/src/input/controls.rs,"taken as clear for a placeable with RoomIDs and set for one with none, and a room Paragon",seed
-0x00648B70,crates/paragon/src/input/controls.rs,"taken as kind 0, neither.",seed
+0x00648B70,crates/core/src/input/pick.rs,"taken as kind 0, neither.",seed
 0x006A6FF0,crates/paragon/src/input/controls.rs,that 0x006A6FF0 runs every frame (the pose is taken as current) and that the,seed
 0x00B16148,crates/paragon/src/input/controls.rs,that `UpdateCursorShape`,seed
 0x007121E0,crates/paragon/src/input/controls.rs,the colour's channel order; the gate at slot,seed
@@ -101,7 +101,7 @@ unknown,crates/paragon/src/input/tables.rs,which argument lands in which byte (A
 0x00554080,crates/paragon/src/movement/ground.rs,what PhysX 2.8 reports for a body starting in contact is unread). This scene answers queries and,seed
 0x006A9430,crates/paragon/src/movement/steer.rs,a standing creature's turn to the heading before it sets off is not the controller's.,seed
 0x0070BE60,crates/paragon/src/movement/steer.rs,stopped as the keys let go (`StopMoving`); what the exe's,seed
-0x00764186,crates/paragon/src/movement/steer.rs,"the test of `g_clientExoApp` +0x100 beside it (0x00764186, the stop only where it is 0) is not read: that",seed
+0x00764186,crates/core/src/drive/steering.rs,"the test of `g_clientExoApp` +0x100 beside it (0x00764186, the stop only where it is 0) is not read: that",seed
 0x00B59A84,crates/paragon/src/movement/transition.rs,"the raising clip's row is not known here, so a clip",seed
 0x0073DEA1,crates/paragon/src/movement/walk.rs,a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.,seed
 0x00A6A9A0,crates/paragon/src/movement/walk.rs,"not turning, the controller reset. The walk is",seed

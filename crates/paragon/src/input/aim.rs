@@ -101,13 +101,7 @@ const QUERY_MARGIN: f32 = 5.0;
 /// `sound_gui`'s row the cancel plays, in its "Click" column (0x00711AC0: the GUI's slot 0x124 with 3, "Click").
 const CANCEL_SOUND: i32 = 3;
 
-/// The ability's shape (`g_abilityTargetShape` 0x00C35F74).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shape {
-    Creature,
-    Circle,
-    Cone,
-}
+pub use paragon_core::targeting_rules::AimShape as Shape;
 
 /// An ability waiting for its target (`g_abilityTargeting` 0x00C35F60 while its +0x40 is not 0).
 #[derive(Clone, Debug)]
@@ -790,10 +784,7 @@ fn discs_meet(a: Vec2, ra: f32, b: Vec2, rb: f32) -> bool {
     a.core().within_radius(ra, b.core(), rb)
 }
 
-/// The cursor's name while aiming (0x0070F600, 0x0070F7F0-0x007100E6), the pointer not over the interface: the shape's
-/// own where the record is good (a cone's the creature's when there is a cursor object), `target_creatureLock` where only
-/// the cursor object is, else the shape's `_invalid`; `_pressed` put on while the select button is held (input 0x4A
-/// `Pre_PerformAbility`, button 0xC at 0x006E6773).
+/// The cursor's name while aiming (core's `aim_cursor_name`, 0x0070F600), from what the pick answered.
 pub fn cursor_name(
     w: &paragon_core::World,
     aim: &Aim,
@@ -801,36 +792,13 @@ pub fn cursor_name(
     portrait: Option<u32>,
     pressed: bool,
 ) -> String {
-    let record = match *under {
-        UnderCursor::Ground { walkable: true, .. } => aim.target_type & TARGET_GROUND != 0,
-        UnderCursor::Object(id) if portrait != Some(id) => valid_target(w, id, aim.target_type),
-        _ => false,
+    use paragon_core::targeting_rules::Pointed;
+    let pointed = match *under {
+        UnderCursor::Nothing => Pointed::Nothing,
+        UnderCursor::Object(id) => Pointed::Object(id),
+        UnderCursor::Ground { walkable, .. } => Pointed::Ground { walkable },
     };
-    let object = match *under {
-        UnderCursor::Object(id) => Some(id),
-        _ => None,
-    };
-    let base = if record {
-        match aim.shape {
-            Shape::Creature => "target_creature",
-            Shape::Circle => "target_circle",
-            Shape::Cone if object.is_some() => "target_creature",
-            Shape::Cone => "target_cone",
-        }
-    } else if object.is_some_and(|id| valid_target(w, id, aim.target_type)) {
-        "target_creatureLock"
-    } else {
-        match aim.shape {
-            Shape::Creature => "target_creature_invalid",
-            Shape::Circle => "target_circle_invalid",
-            Shape::Cone => "target_cone_invalid",
-        }
-    };
-    if pressed {
-        format!("{base}_pressed")
-    } else {
-        base.to_owned()
-    }
+    paragon_core::targeting_rules::aim_cursor_name(w, aim.shape, aim.target_type, pointed, portrait, pressed)
 }
 
 #[cfg(test)]

@@ -40,10 +40,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-
-/// The mouse travel, in mickeys summed over x and y with their signs, that makes a held act button an orbit
-/// (`DelayCameraLookOffset`; latched past it either way, 0x007EDF31-0x007EDF43).
-const ORBIT_LATCH: f32 = 30.0;
+use paragon_core::input::pick::{Met, Picked, Verdict, classify, pick};
 
 /// Which button acts and which selects.
 #[derive(Resource, Clone, Copy)]
@@ -102,18 +99,17 @@ impl Default for MouseOptions {
 /// travel passes `DelayCameraLookOffset` (0x007EDF31); with neither held the latch goes (0x007EE00E; the travel
 /// of a press that never latched stays, 0x007EE008). Latched, the act
 /// button turns the camera and the middle one alone pans the tactical view (camera.rs).
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Deref, DerefMut)]
 pub struct Orbit {
     held: bool,
     /// The pre-move byte `s_movePressed` (0x00C35E77): set by `PreMoveCharacterToLocationMessage` (0x0070AAF0), which the act button's
     /// press sends where the input context lets it through; cleared by `MoveCharacterToLocationMessage` (0x0070C9CF) and by
     /// `UpdateInputContext` ([`Orbit::disarm`]).
     pre_move: bool,
-    /// The mickeys moved by the act button's presses since the last latch, x and y summed with their signs (ReadInput's
-    /// +0x18): a latch clears it, and so does a latch's end, but not the release of a press that never latched.
-    travel: f32,
-    /// The camera takes the mouse only while this is set (camera.rs).
-    pub latched: bool,
+    /// The latch and its travel (`ReadInput`'s +0x10 and +0x18, core's rule): the camera takes the mouse only while
+    /// `latched` is set (camera.rs).
+    #[deref]
+    pub look: paragon_core::camera::look_latch::LookLatch,
     /// The cursor's context the last update chose delivers the act button's move messages (`PreMoveCharacterToLocationMessage` and
     /// `MoveCharacterToLocationMessage` are allowed by the cursor-over-nothing and cursor-over-ground groups alone: input/tables.rs).
     pub move_context: bool,
@@ -131,39 +127,6 @@ impl Orbit {
     /// (+0xD0) is not there or not walkable (+0xD4: 0x007108D9).
     pub fn disarm(&mut self) {
         self.pre_move = false;
-    }
-
-    /// The latch of `CameraControllerBase::ReadInput` (0x007EDC60, +0x10 and its travel +0x18) for the frame. Latched, it
-    /// and its travel go once neither the act button (`look`, input 14) nor the middle one (`pan`, input 16) is held
-    /// (0x007EE030). Unlatched with neither held, nothing is written (0x007EE008 jumps past it all): the travel of a
-    /// press let go before it latched stays, and the next press adds to it. Unlatched with one held, the middle button
-    /// or both buttons (`both`, input 6 `LookAndRunForward`) latch at once (0x007EDE74); the act button alone adds the
-    /// frame's whole mickeys `delta`, x and y with their signs (y not in the tactical view: the controller's
-    /// `IsTacticalView` at 0x007EDEBF), and latches once the travel is past [`ORBIT_LATCH`] either way
-    /// (0x007EDF31-0x007EDF43). Latching clears the travel (0x007EDF4D).
-    ///
-    /// Left: the latch by time (0x007EDE05, `DelayCameraLookTime` ClientOptions +0x624 against the held seconds +0x14) is
-    /// never taken, the option being 0 (DebugOptions' registration 0x006F8A80), so the seconds are not kept; input 13's
-    /// mickeys (0x007EDEE6-0x007EDF17) are never added, input 15 being bound to the act button with any modifiers
-    /// (input/tables.rs), so it is down whenever input 14 is.
-    pub fn read_input_latch(&mut self, look: bool, pan: bool, both: bool, tactical: bool, delta: [f32; 2]) {
-        if !look && !pan {
-            if self.latched {
-                self.latched = false;
-                self.travel = 0.0;
-            }
-        } else if !self.latched {
-            if pan || both {
-                self.latched = true;
-            } else {
-                let y = if tactical { 0.0 } else { delta[1].round() };
-                self.travel += delta[0].round() + y;
-                self.latched = self.travel.abs() > ORBIT_LATCH;
-            }
-            if self.latched {
-                self.travel = 0.0;
-            }
-        }
     }
 }
 
@@ -361,7 +324,7 @@ pub(crate) fn act_button(
     let both = camera_mode && mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
     let was_latched = orbit.latched;
     let tactical = camera.as_ref().is_some_and(|c| c.is_tactical_view());
-    orbit.read_input_latch(look, pan, both, tactical, motion.delta.into());
+    orbit.look.read_input(look, pan, both, tactical, motion.delta.into());
     if !mouse.just_released(buttons.act) {
         if !mouse.pressed(buttons.act) {
             orbit.held = false;
@@ -850,97 +813,6 @@ fn cursor_pick_traced(
     })
 }
 
-/// One thing the cursor's ray met, as World::Raycast's classifier (0x00648B70) kinds it from the shape's groups.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Met {
-    /// Kind 1: static geometry (0x20) or a trigger's group (0x8); walkable unless the shape is Nonwalkable (the record's
-    /// byte +0x18, `~bit 24`, 0x006498FE).
-    Ground { walkable: bool, at: [f32; 3] },
-    /// Kind 2: Items, Creatures, Placeables or the selection group (0x1, 0x2, 0x4, 0x20000) on a shape with an owner.
-    Object(u32),
-    /// Anything else the mask meets, an object's group with no owner among them: the classifier writes no kind, and
-    /// the record keeps the one already in the buffer. INFERRED (#169): taken as kind 0, neither.
-    Other,
-}
-
-/// The classifier (0x00648B70): an object by its groups when the shape has an owner, else the ground, else neither.
-fn classify(bits0: u32, owner: Option<u32>, at: [f32; 3]) -> Met {
-    const OBJECT: u32 = 0x1 | 0x2 | 0x4 | crate::movement::ground::SELECTION;
-    const GROUND: u32 = 0x20 | 0x8;
-    if bits0 & OBJECT != 0 {
-        owner.map_or(Met::Other, Met::Object)
-    } else if bits0 & GROUND != 0 {
-        Met::Ground {
-            walkable: bits0 & crate::movement::ground::NONWALKABLE == 0,
-            at,
-        }
-    } else {
-        Met::Other
-    }
-}
-
-/// What the pick makes of an object met.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Verdict {
-    /// Passed over: the walk goes on to what is behind.
-    Skip,
-    /// Picked.
-    Take,
-    /// The walk ends with nothing picked, ground included.
-    Stop,
-}
-
-/// What the cursor picks: the ground with the point met (game axes), or an object.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Picked {
-    Ground { walkable: bool, at: [f32; 3] },
-    Object(u32),
-    Nothing,
-}
-
-/// The pick (0x0070EAA0, ID 16269; DAOLib dev/GUI.md "The cursor's pick") over the ray's hits, nearest first:
-///
-/// - **Ground** (kind 1): in a room never seen (`CCArea::RoomAt`, the room's +0x100 at 0), unwalkable ground with flag
-///   B is taken and the walk goes on, anything else ends the walk with no ground taken; elsewhere the ground is taken,
-///   and the walk goes on only with B and the ground unwalkable. B (`flag_b`) is false with the close camera, when any
-///   ground ends the walk. The last ground taken is the answer when no object is.
-/// - **Neither** (kind 0) ends the walk with that hit, which is no object and no ground: nothing.
-/// - **An object** (kind 2): as [`object_verdict`] says. A creature's selection hit (0x20000), which the engine keeps
-///   as a fallback that beats the ground after the walk, does not arise here: the bodies stand in (`creature_bodies`).
-fn pick(
-    hits: &[(f32, Met)],
-    flag_b: bool,
-    hidden_room: impl Fn([f32; 3]) -> bool,
-    verdict: impl Fn(u32) -> Verdict,
-) -> Picked {
-    let mut ground = None;
-    for (_, met) in hits {
-        match *met {
-            Met::Ground { walkable, at } => {
-                let goes_on = flag_b && !walkable;
-                if hidden_room(at) {
-                    if !goes_on {
-                        break;
-                    }
-                    ground = Some((walkable, at));
-                } else {
-                    ground = Some((walkable, at));
-                    if !goes_on {
-                        break;
-                    }
-                }
-            }
-            Met::Other => return Picked::Nothing,
-            Met::Object(id) => match verdict(id) {
-                Verdict::Skip => {}
-                Verdict::Take => return Picked::Object(id),
-                Verdict::Stop => return Picked::Nothing,
-            },
-        }
-    }
-    ground.map_or(Picked::Nothing, |(walkable, at)| Picked::Ground { walkable, at })
-}
-
 /// An object the pick met (0x0070EAA0; DAOLib dev/GUI.md "The slots the pick asks"):
 ///
 /// - none by its id (`GetObjectById`): the walk ends with it, nothing picked;
@@ -1299,93 +1171,6 @@ mod tests {
         assert_eq!(*visibility, Visibility::Hidden);
     }
 
-    /// `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EDE74, 0x007EDF41): unlatched, the middle button or both buttons
-    /// (input 6) latch at once, and the travel is cleared.
-    #[test]
-    fn read_input_latches_the_middle_button_or_both_buttons_at_once() {
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(false, true, false, false, [0.0; 2]);
-        assert!(orbit.latched);
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(true, false, false, false, [10.0, 0.0]);
-        assert!(!orbit.latched);
-        orbit.read_input_latch(true, false, true, false, [0.0; 2]);
-        assert!(orbit.latched);
-        assert_eq!(orbit.travel, 0.0);
-    }
-
-    /// `ReadInput` (0x007EDEB7, 0x007EDEDE, 0x007EDF31-0x007EDF4D): the act button alone adds the frame's whole mickeys, x
-    /// and y with their signs, and latches once the travel is past `DelayCameraLookOffset` either way, not at it; the
-    /// latch clears the travel.
-    #[test]
-    fn read_input_latches_the_act_button_past_its_travel_either_way() {
-        // 20 right and 10 down is exactly the offset, not past it; one more latches.
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(true, false, false, false, [20.0, 10.0]);
-        assert_eq!(orbit.travel, ORBIT_LATCH);
-        assert!(!orbit.latched);
-        orbit.read_input_latch(true, false, false, false, [1.0, 0.0]);
-        assert!(orbit.latched);
-        assert_eq!(orbit.travel, 0.0);
-        // The other way: 30 left does not latch, one more up does.
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(true, false, false, false, [-30.0, 0.0]);
-        assert!(!orbit.latched);
-        orbit.read_input_latch(true, false, false, false, [0.0, -1.0]);
-        assert!(orbit.latched);
-        // Right and up cancel with their signs.
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(true, false, false, false, [40.0, -40.0]);
-        assert!(!orbit.latched);
-        assert_eq!(orbit.travel, 0.0);
-        // Whole mickeys: a part of one adds nothing.
-        orbit.read_input_latch(true, false, false, false, [0.4, 0.0]);
-        assert_eq!(orbit.travel, 0.0);
-    }
-
-    /// `ReadInput` (0x007EDEC3): in the tactical view the mouse's y adds nothing to the travel, its x still does.
-    #[test]
-    fn read_input_adds_no_vertical_travel_in_the_tactical_view() {
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(true, false, false, true, [0.0, 100.0]);
-        assert!(!orbit.latched);
-        assert_eq!(orbit.travel, 0.0);
-        orbit.read_input_latch(true, false, false, true, [31.0, 100.0]);
-        assert!(orbit.latched);
-    }
-
-    /// `ReadInput` (0x007EE00E-0x007EE03A): latched, the latch goes only with neither button held; a latched press
-    /// holds whatever the mouse does.
-    #[test]
-    fn read_input_drops_the_latch_with_neither_button_held() {
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(true, false, false, false, [31.0, 0.0]);
-        assert!(orbit.latched);
-        orbit.read_input_latch(true, false, false, false, [-100.0, 0.0]);
-        assert!(orbit.latched);
-        // The act button let go with the middle one held: still latched.
-        orbit.read_input_latch(false, true, false, false, [0.0; 2]);
-        assert!(orbit.latched);
-        orbit.read_input_latch(false, false, false, false, [0.0; 2]);
-        assert!(!orbit.latched);
-        assert_eq!(orbit.travel, 0.0);
-    }
-
-    /// `ReadInput` (0x007EE005-0x007EE008): unlatched with neither button held nothing is written, so the travel of a
-    /// press let go before it latched stays and the next press adds to it.
-    #[test]
-    fn read_input_keeps_the_travel_of_a_press_that_never_latched() {
-        let mut orbit = Orbit::default();
-        orbit.read_input_latch(true, false, false, false, [20.0, 0.0]);
-        // Released: the frame's motion is not added, and nothing is cleared.
-        orbit.read_input_latch(false, false, false, false, [50.0, 0.0]);
-        assert!(!orbit.latched);
-        assert_eq!(orbit.travel, 20.0);
-        // The next press needs only 11 more.
-        orbit.read_input_latch(true, false, false, false, [11.0, 0.0]);
-        assert!(orbit.latched);
-    }
-
     #[test]
     fn a_ray_meets_a_body_and_misses_beside_it() {
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
@@ -1500,79 +1285,6 @@ mod tests {
         gui.1[0] = true;
         assert!(gui.took_press(MouseButton::Left));
         assert!(!gui.took_press(MouseButton::Right));
-    }
-
-    /// #256: the pick walks the ray's hits nearest first (0x0070EAA0).
-    #[test]
-    fn the_pick_walks_the_hits_nearest_first() {
-        let ground = |walkable| Met::Ground { walkable, at: [0.0; 3] };
-        let seen = |_: [f32; 3]| false;
-        let take = |_: u32| Verdict::Take;
-        let walk = Picked::Ground {
-            walkable: true,
-            at: [0.0; 3],
-        };
-        let exit_then_floor = [(3.0, Met::Object(7)), (5.0, ground(true))];
-        // An exit with nothing drawn, met before the floor.
-        assert_eq!(pick(&exit_then_floor, true, seen, take), Picked::Object(7));
-        // The floor first: what is behind it is not reached.
-        assert_eq!(
-            pick(&[(3.0, ground(true)), (5.0, Met::Object(7))], true, seen, take),
-            walk
-        );
-        // An object passed over (a placeable not interactive, or its rooms not in view): the ground behind it.
-        assert_eq!(pick(&exit_then_floor, true, seen, |_| Verdict::Skip), walk);
-        // With flag B, unwalkable ground does not end the walk: the object behind it is picked; with none, that
-        // ground, which no move takes. Without B (the close camera), any ground ends it.
-        let wall_then_exit = [(3.0, ground(false)), (5.0, Met::Object(7))];
-        assert_eq!(pick(&wall_then_exit, true, seen, take), Picked::Object(7));
-        assert_eq!(
-            pick(&wall_then_exit, false, seen, take),
-            Picked::Ground {
-                walkable: false,
-                at: [0.0; 3]
-            }
-        );
-        assert_eq!(
-            pick(&[(3.0, ground(false))], true, seen, take),
-            Picked::Ground {
-                walkable: false,
-                at: [0.0; 3]
-            }
-        );
-        // Walkable ground in a room never seen ends the walk with nothing; unwalkable ground there, with B, is kept.
-        assert_eq!(
-            pick(&[(3.0, ground(true)), (5.0, Met::Object(7))], true, |_| true, take),
-            Picked::Nothing
-        );
-        assert_eq!(
-            pick(&[(3.0, ground(false))], true, |_| true, take),
-            Picked::Ground {
-                walkable: false,
-                at: [0.0; 3]
-            }
-        );
-        // A hit of neither kind ends it with nothing; so does an object with no id, or one refused.
-        assert_eq!(
-            pick(&[(3.0, Met::Other), (5.0, ground(true))], true, seen, take),
-            Picked::Nothing
-        );
-        assert_eq!(pick(&exit_then_floor, true, seen, |_| Verdict::Stop), Picked::Nothing);
-        assert_eq!(pick(&[], true, seen, take), Picked::Nothing);
-    }
-
-    /// The classifier (0x00648B70): an object's groups with an owner are the object, with none neither; static
-    /// geometry is the ground, walkable unless Nonwalkable.
-    #[test]
-    fn the_classifier_kinds_a_hit_by_its_groups() {
-        let at = [0.0; 3];
-        assert_eq!(classify(0x8100_0004, Some(7), at), Met::Object(7));
-        // An open door's leaf (SetCollisionBlocking's mask 1).
-        assert_eq!(classify(0x1, Some(7), at), Met::Object(7));
-        assert_eq!(classify(0x8100_0004, None, at), Met::Other);
-        assert_eq!(classify(0x8200_2020, None, at), Met::Ground { walkable: true, at });
-        assert_eq!(classify(0x8100_2020, None, at), Met::Ground { walkable: false, at });
-        assert_eq!(classify(0x200, None, at), Met::Other);
     }
 
     /// #289: a living creature's selection capsule tops at z + H + 0.4 PS (2 PS <= H) or z + H + 0.2 PS (2 PS > H):
