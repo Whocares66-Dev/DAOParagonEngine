@@ -386,6 +386,176 @@ mod tests {
         assert_eq!(g.creature_stamp(1), Some(&human));
     }
 
+    /// The index of a cell in a square grid of `side` cells.
+    fn cell(side: i32, row: i32, column: i32) -> usize {
+        (row * side + column) as usize
+    }
+
+    /// `StampCreature` (0x00A469C0): the cell the point is in by RowOfPoint and ColumnOfPoint is core whatever its distance
+    /// (0x00A46B15). A point below the grid's base reads column 0 (0x00A4942F), so a creature west of the grid stamps that cell
+    /// 3 m off, and no other.
+    #[test]
+    fn stamp_creature_0x00a469c0_the_points_own_cell_is_core_whatever_its_distance() {
+        let mut g = open(20);
+        g.place_creature(1, at(-3.0, 5.25, PERSONAL_SPACE));
+        assert_eq!(g.kind(10, 0), KIND_STANDING);
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 1);
+        assert_eq!(count(&g, |b| b >> RING_SHIFT != 0), 0);
+    }
+
+    /// `StampCreature` (0x00A469C0): another cell is core where its middle (index x cell + padding + base, 0x00A493B0) is within
+    /// the radius (0x00A46B6C), or where d^2 - r^2 is under cell^2 x 0.5 (0x00A46B7B, strict).
+    #[test]
+    fn stamp_creature_0x00a469c0_a_cell_is_core_within_the_radius_or_half_a_cell_squared_past_it() {
+        // The smallest radius, 0.1: the east neighbour's middle (5.75) 0.35 off, d^2 - r^2 = 0.1125 < 0.125: core.
+        let mut g = open(20);
+        g.place_creature(1, at(5.4, 5.25, 0.0));
+        assert_eq!(g.kind(10, 10), KIND_STANDING);
+        assert_eq!(g.kind(10, 11), KIND_STANDING);
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 2);
+        // 0.38 off: d^2 - r^2 = 0.1344, past 0.125: the own cell alone.
+        let mut g = open(20);
+        g.place_creature(1, at(5.37, 5.25, 0.0));
+        assert_eq!(g.kind(10, 11), KIND_LIFTED);
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 1);
+        // A radius of 0.6 at a cell's middle: the four neighbours 0.5 off are within it; the diagonals (d^2 0.5, 0.14 past
+        // r^2) and the cells 1 m off (0.64 past) are not.
+        let mut g = open(20);
+        g.place_creature(1, at(5.25, 5.25, 1.0));
+        for (row, column) in [(10, 10), (9, 10), (11, 10), (10, 9), (10, 11)] {
+            assert_eq!(g.kind(row, column), KIND_STANDING, "({row}, {column})");
+        }
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 5);
+    }
+
+    /// `StampCreature` (0x00A469C0): a cell past the core and within the radius plus the band (1.0 hard, 0.5 soft: 0x00AE7104)
+    /// gets a ring step (0x00A46B85); a ghost has no ring (0x00A46B8E), and a soft stamp's core is a counter step too.
+    #[test]
+    fn stamp_creature_0x00a469c0_the_ring_reaches_the_band_past_the_radius_and_a_ghost_has_none() {
+        // Radius 0.1 at the middle of (10, 10): hard reach 1.1, soft 0.6.
+        let middle = at(5.25, 5.25, 0.0);
+        let mut g = open(20);
+        g.place_creature(1, middle);
+        assert_eq!(g.kind(10, 10), KIND_STANDING);
+        assert_eq!(g.ring_of(10, 10), 0);
+        assert_eq!(g.ring_of(10, 11), 1);
+        assert_eq!(g.ring_of(10, 12), 1, "1.0 off, within 1.1");
+        assert_eq!(g.ring_of(11, 12), 0, "d^2 1.25, past 1.21");
+        assert_eq!(g.ring_of(10, 13), 0);
+
+        let soft = CreatureStamp { soft: true, ..middle };
+        let mut g = open(20);
+        g.place_creature(1, soft);
+        assert_eq!(g.kind(10, 10), KIND_LIFTED, "a soft stamp writes no kind");
+        assert_eq!(g.ring_of(10, 10), 1);
+        assert_eq!(g.ring_of(10, 11), 1, "0.5 off, within 0.6");
+        assert_eq!(g.ring_of(11, 11), 0, "d^2 0.5, past 0.36");
+        assert_eq!(g.ring_of(10, 12), 0);
+
+        let ghost = CreatureStamp { ghost: true, ..middle };
+        let mut g = open(20);
+        g.place_creature(1, ghost);
+        assert_eq!(g.kind(10, 10), KIND_GHOST);
+        assert_eq!(count(&g, |b| b >> RING_SHIFT != 0), 0);
+
+        let mut g = open(20);
+        g.place_creature(1, CreatureStamp { soft: true, ..ghost });
+        assert_eq!(g.ring_of(10, 10), 1, "a soft ghost's core is a counter step");
+        assert_eq!(g.ring_of(10, 11), 0);
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_GHOST), 0);
+    }
+
+    /// `StampCreature` (0x00A469C0): a hard core is given kind 6, 5 for a ghost (`SETZ; ADD AL,5` at 0x00A46C2C), by
+    /// `SetCellKind` (0x00A49550), which keeps the byte's top bits.
+    #[test]
+    fn stamp_creature_0x00a469c0_a_hard_core_takes_kind_6_or_5_for_a_ghost_keeping_the_top_bits() {
+        for (ghost, kind) in [(false, KIND_STANDING), (true, KIND_GHOST)] {
+            let mut g = open(20);
+            g.bytes[cell(20, 10, 10)] = (2 << RING_SHIFT) | 3;
+            g.place_creature(
+                1,
+                CreatureStamp {
+                    ghost,
+                    ..at(5.25, 5.25, 0.0)
+                },
+            );
+            assert_eq!(g.kind(10, 10), kind, "ghost {ghost}");
+            assert_eq!(g.ring_of(10, 10), 2, "ghost {ghost}");
+        }
+    }
+
+    /// `StampCreature` (0x00A469C0): a cell of kind 7 and up, or already 6, is neither written nor recorded (0x00A46BD6,
+    /// 0x00A46BDF): a ghost over a standing creature leaves its cell 6, and the ghost's lift leaves it so.
+    #[test]
+    fn stamp_creature_0x00a469c0_a_ghost_over_a_standing_creature_leaves_its_kind_6() {
+        let mut g = open(20);
+        let middle = at(5.25, 5.25, 0.0);
+        g.place_creature(1, middle);
+        g.place_creature(2, CreatureStamp { ghost: true, ..middle });
+        assert_eq!(g.kind(10, 10), KIND_STANDING);
+        g.lift_creature(2);
+        assert_eq!(g.kind(10, 10), KIND_STANDING);
+        g.lift_creature(1);
+        assert_eq!(g.kind(10, 10), KIND_LIFTED);
+    }
+
+    /// `StampCreature` (0x00A469C0) with `AddRingCounter` (0x00A491A0): each stamp steps a ring cell's counter, which stops at
+    /// 3, and leaves the cell's kind as it was.
+    #[test]
+    fn stamp_creature_0x00a469c0_a_ring_step_stops_at_3_and_leaves_the_kind() {
+        let mut g = open(20);
+        g.set_kind(10, 11, 3);
+        let soft = CreatureStamp {
+            soft: true,
+            ..at(5.25, 5.25, 0.0)
+        };
+        for id in 1..=2 {
+            g.place_creature(id, soft);
+        }
+        assert_eq!(g.ring_of(10, 11), 2);
+        for id in 3..=5 {
+            g.place_creature(id, soft);
+        }
+        assert_eq!(g.ring_of(10, 11), RING_MAX);
+        assert_eq!(g.kind(10, 11), 3);
+    }
+
+    /// `StampCreature` (0x00A469C0) lifting: a recorded hard core cell goes to kind 1 only while it is still 5 or 6
+    /// (0x00A46C74), and a ring cell's counter steps down with a floor at 0 (`RemoveRingCounter` 0x00A491F0).
+    #[test]
+    fn stamp_creature_0x00a469c0_a_lift_takes_back_only_a_kind_still_5_or_6_and_floors_the_counter() {
+        let mut g = open(20);
+        g.place_creature(1, at(5.25, 5.25, 0.0));
+        g.set_kind(10, 10, 8);
+        let i = cell(20, 10, 12);
+        g.bytes[i] &= !(3 << RING_SHIFT);
+        g.lift_creature(1);
+        assert_eq!(g.kind(10, 10), 8, "a wall set since is not taken back");
+        assert_eq!(g.ring_of(10, 12), 0, "no wrap below 0");
+        assert_eq!(g.ring_of(10, 11), 0);
+    }
+
+    /// `StampCreature` (0x00A469C0): a cell the placing skipped (kind 6 already) is not in the record, so the lift leaves it,
+    /// unless `SetRadius` (0x00A62730) filled the record with 0xFF, when the lift takes it back as well.
+    #[test]
+    fn stamp_creature_0x00a469c0_a_skipped_cell_is_left_by_the_lift_unless_the_record_is_whole() {
+        for grows in [false, true] {
+            let mut g = open(20);
+            let middle = at(5.25, 5.25, 0.0);
+            g.place_creature(1, middle);
+            g.place_creature(2, middle);
+            if grows {
+                g.set_radius(2, 1.5);
+            }
+            g.lift_creature(2);
+            assert_eq!(
+                g.kind(10, 10),
+                if grows { KIND_LIFTED } else { KIND_STANDING },
+                "grows {grows}"
+            );
+        }
+    }
+
     #[test]
     fn a_standing_human_makes_a_core_of_kind_6_and_a_ring_about_it() {
         let mut g = open(20);
