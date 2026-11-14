@@ -48,6 +48,14 @@ pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: 
     }
 }
 
+/// `AnimBase::GetAnimationTimeById` (0x00A5F980) through `AnimBase::GetAnimationTime` (0x00A5F1E0): how far a clip has played,
+/// whole milliseconds (the seconds the animation's slot 0x3C answers, the getter of the time its slot 0x38 sets for
+/// `AnimBase::SetAnimationTime` 0x00A5F100, times 1000.0 at 0x00A5F21A and truncated by 0x008E34F0); 0 for a clip not
+/// playing (no row, no name, no tree for it: 0x00A5F9B5, 0x00A5F234).
+pub fn animation_time_ms(seconds: Option<f32>) -> i32 {
+    seconds.map_or(0, |s| (s * crate::ai_slice::MS_PER_SECOND) as i32)
+}
+
 /// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780): the time in whole milliseconds (the seconds x 1000.0, 0x00AEBC00,
 /// truncated) of the first event of the clip with this id, in the file's order; none for no such event (-1 in the exe).
 pub fn event_time_ms(events: impl IntoIterator<Item = (u32, f64)>, id: u32) -> Option<i32> {
@@ -185,6 +193,15 @@ mod tests {
     const CLIP_SECONDS: f32 = 2.2679;
     /// Fixture: `CLIP_SECONDS` in whole milliseconds.
     const CLIP_MS: i32 = 2267;
+
+    /// `AnimBase::GetAnimationTime` 0x00A5F1E0: the time played in whole milliseconds, truncated (0x00A5F21A, 0x008E34F0); 0
+    /// for no clip playing (0x00A5F9B5).
+    #[test]
+    fn get_animation_time_0x00a5f1e0_truncates_to_whole_milliseconds() {
+        assert_eq!(animation_time_ms(Some(CLIP_SECONDS)), CLIP_MS);
+        assert_eq!(animation_time_ms(Some(0.0)), 0);
+        assert_eq!(animation_time_ms(None), 0);
+    }
 
     /// `AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for row 0 (0x00A5F7AD); a node's own length in whole ms; no node and an
     /// AnimName is `MISSING_NODE_MS` (0x00A5F7FB not taken); no node and no AnimName is 0.

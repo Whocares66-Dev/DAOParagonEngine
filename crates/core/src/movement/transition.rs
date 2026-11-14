@@ -54,6 +54,29 @@ pub fn start_row(angle: f32, left: bool, running: bool) -> (i32, f32) {
     }
 }
 
+/// The most of its clip a start may have played, milliseconds, and still be begun again for a run (`UpdateMotion`
+/// 0x00A6BD80 compares the clip's time with 0xFA at 0x00A6BDC2, `JGE` past the restart).
+pub const START_RESTART_MS: i32 = 250;
+
+/// `MovementAnimController::UpdateMotion` (0x00A6BD80) in mode 4, a start clip held (+0x5C): the start is begun again
+/// (`SetMode(4, 0)` 0x00A6BC40 at 0x00A6BDF5, so `OnEnterStartMode` 0x00A6B710 and `EnterStart` 0x00A6AE30, which now
+/// takes the run's clip) where the clip has played less than [`START_RESTART_MS`] (`played_ms`,
+/// [`crate::animation::animation_time_ms`]) and the target speed the anim controller's input holds has become a run
+/// speed: last frame's (+0xD8, which `SetInput` 0x00A6B180 keeps of +0x138 as the next input comes, 0x00A6B1DB) not one
+/// (0x00A6BDDC) and this frame's (+0x138) one (0x00A6BDEF), each by `IsRunSpeed` (0x00A69C70,
+/// [`crate::movement::is_run_speed`]) against the run speed (+0x34).
+pub fn restarts_start(played_ms: i32, previous_target: f32, target: f32, run_speed: f32) -> bool {
+    played_ms < START_RESTART_MS
+        && !crate::movement::is_run_speed(previous_target, run_speed)
+        && crate::movement::is_run_speed(target, run_speed)
+}
+
+/// `MovementAnimController::UpdateMotion`'s head (0x00A6BD88..0x00A6BD98), in every mode: the stop clip named (+0x60) is
+/// forgotten where the move flags' backward bit (2) differs from the flags `Update` (0x00A6BF00) kept last frame (+0x44).
+pub fn forgets_stop_row(flags: &crate::movement::MoveFlags, kept: &crate::movement::MoveFlags) -> bool {
+    flags.backward != kept.backward
+}
+
 /// The start clip's translation scale (`EnterStart`): its travel shortened to the distance left when that is less, never
 /// lengthened.
 pub fn start_translation_scale(remaining: f32, travel: f32) -> f32 {
@@ -260,6 +283,66 @@ mod tests {
         assert!(!turns_left(Vec3::Y, Vec3::from_angle(-30.0)));
         assert!(!turns_left(Vec3::Y, -Vec3::Y));
     }
+
+    /// `UpdateMotion` 0x00A6BD80: the start is begun again only under 250 ms played (`JGE` at 0x00A6BDC7: 250 itself is past
+    /// it), only from a target that is not a run's (0x00A6BDDC) to one that is (0x00A6BDEF).
+    #[test]
+    fn update_motion_0x00a6bd80_restarts_a_start_turned_to_a_run_in_its_first_quarter_second() {
+        assert!(restarts_start(0, FIXTURE_WALK, FIXTURE_RUN, FIXTURE_RUN));
+        assert!(restarts_start(
+            START_RESTART_MS - 1,
+            FIXTURE_WALK,
+            FIXTURE_RUN,
+            FIXTURE_RUN
+        ));
+        assert!(!restarts_start(
+            START_RESTART_MS,
+            FIXTURE_WALK,
+            FIXTURE_RUN,
+            FIXTURE_RUN
+        ));
+        assert!(
+            !restarts_start(0, FIXTURE_RUN, FIXTURE_RUN, FIXTURE_RUN),
+            "a run all along"
+        );
+        assert!(
+            !restarts_start(0, FIXTURE_WALK, FIXTURE_WALK, FIXTURE_RUN),
+            "a walk all along"
+        );
+        assert!(
+            !restarts_start(0, FIXTURE_RUN, FIXTURE_WALK, FIXTURE_RUN),
+            "a run turned to a walk"
+        );
+        // From standing (the target 0 of `SetState` 0 or 3) to a run is a restart too, where the mode is 4.
+        assert!(restarts_start(0, 0.0, FIXTURE_RUN, FIXTURE_RUN));
+    }
+
+    /// 0x00A6BD88..0x00A6BD98: only the backward bit (2) is compared; the forward, turn, strafe and height bits are not.
+    #[test]
+    fn update_motion_0x00a6bd80_forgets_the_stop_row_on_the_backward_bit_alone() {
+        let none = crate::movement::MoveFlags::NONE;
+        let mut backward = none;
+        backward.backward = true;
+        assert!(forgets_stop_row(&backward, &none));
+        assert!(forgets_stop_row(&none, &backward));
+        assert!(!forgets_stop_row(&backward, &backward));
+        let mut others = [none; 6];
+        others[0].forward = true;
+        others[1].turn_left = true;
+        others[2].turn_right = true;
+        others[3].strafe_left = true;
+        others[4].strafe_right = true;
+        others[5].height_changed = true;
+        for other in others {
+            assert!(!forgets_stop_row(&other, &none), "{other:?}");
+        }
+    }
+
+    /// Fixture: a walking speed (an appearance's Game_WalkSpeed), metres a second.
+    const FIXTURE_WALK: f32 = 1.5;
+
+    /// Fixture: a running speed (Game_RunSpeed).
+    const FIXTURE_RUN: f32 = 4.5;
 
     /// Fixture: a run stop's travel, metres.
     const FIXTURE_TRAVEL: f32 = 0.0958;

@@ -16,13 +16,13 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::transition::{
-    Held, Kind, fast_turn, start_row, start_translation_scale, stop_translation_scale, turn_rate, turn_row,
-    turn_yaw_scale, turns_left,
+    Held, Kind, fast_turn, restarts_start, start_row, start_translation_scale, stop_translation_scale, turn_rate,
+    turn_row, turn_yaw_scale, turns_left,
 };
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
-    FollowPathInput, Motion, MoveInput, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed,
-    move_rate, ms_seconds, step_length,
+    FollowPathInput, Motion, MoveInput, aim_along_path, anim_move_flags, compute_move_flags, controller_ms,
+    follow_path, is_run_speed, move_rate, ms_seconds, step_length,
 };
 use std::sync::{Arc, RwLock};
 
@@ -673,6 +673,90 @@ fn enter_stop(
     true
 }
 
+/// How far a clip has played, seconds (`AnimBase::GetAnimationTime` 0x00A5F1E0 asks the animation for it): none for a
+/// clip the player is not playing.
+fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNodeIndex) -> Option<f32> {
+    player?.animation(node).map(|a| a.seek_time())
+}
+
+/// The way a start is chosen by: the move direction after this frame's `FollowPath` (the anim input's +0xF0 is the
+/// controller's +0x80, `EnterStart` 0x00A6AE30), whose first call on a path takes its aim whole (the waypoint, or the one after
+/// it within half a metre), not the raw vector to the next point; the drive's direction where the keys drive it.
+fn start_aim(
+    walker: &Walker,
+    drive: Option<Vec2>,
+    here: Vec2,
+    points: &[paragon_core::math::Vec2],
+    pace: f32,
+    ms: i32,
+) -> paragon_core::math::Vec3 {
+    let aimed = drive.unwrap_or_else(|| {
+        aim_along_path(
+            here.core(),
+            points,
+            walker.next,
+            0.0,
+            pace * ms_seconds(ms),
+            walker.move_dir,
+        )
+        .direction
+        .glam()
+    });
+    aimed.extend(0.0).core()
+}
+
+/// The start entered (`EnterStart` 0x00A6AE30, mode 4) toward `aimed` ([`start_aim`]): the clip of the angle between the move
+/// direction and the facing (`Vector3::AngleBetween` 0x004D4C90, with no test for a zero one), its side the turn bit
+/// (`ComputeMoveFlags` 0x00A6A0B0), played with its root motion, its translation shortened to the distance left; with no clip
+/// (a walk, a fight: `PlayTransition` 0x00A6A300 falls to `EndTransition` 0x00A6BF70, mode 2) the cycle, taken up where a
+/// clip's `MvmtSetOffset` said. Whether a clip was begun.
+fn enter_start(
+    commands: &mut Commands,
+    entity: Entity,
+    walker: &mut Walker,
+    at: &Transform,
+    aimed: paragon_core::math::Vec3,
+    run: bool,
+    clip_of: &mut impl FnMut(i32) -> Option<TransitionClip>,
+    performer: Option<&crate::scripting::performer::Performer>,
+    player: Option<&mut AnimationPlayer>,
+    transitions: Option<&mut ClipSet>,
+) -> bool {
+    let angle = walker.orientation.angle_between(aimed);
+    let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), run);
+    match (clip_of(row), player, transitions) {
+        (Some((node, gad, totals)), Some(player), Some(transitions)) => {
+            let scale = start_translation_scale(distance_to_end(walker, at.translation), totals.travel);
+            debug!(
+                "start row {row} at {:.3?}: angle {angle:.1}, translation x{scale:.3}, yaw x{yaw_scale:.3}",
+                at.translation,
+            );
+            commands
+                .entity(entity)
+                .insert(RootMotion::start(gad, at.translation, walker.orientation, scale, yaw_scale, 1.0).of_row(row));
+            transitions.play_movement(player, node, crate::scripting::performer::MOVE_BLEND);
+            walker.held = Some(Held {
+                kind: Kind::Start,
+                row,
+                node,
+            });
+            true
+        }
+        (None, Some(player), Some(transitions)) => {
+            if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
+                let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
+                transitions
+                    .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate)
+                    .set_seek_time(phase);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
 /// Each clip's event 25 (`MvmtSetTransition`, `OnAnimEvent` 0x00A6BFA0 case 0x19) names the stop clip to play next
 /// (`MovementAnimController` +0x60): a movement loop's only while the controller moves with no transition held and its
 /// run weighs at least its walk; a transition clip's at once.
@@ -718,9 +802,11 @@ fn set_offsets(mut reached: MessageReader<SetOffset>, mut walkers: Query<&mut Wa
 /// - its facing turns by the fast turn (`TurnTowardMovement` 0x00A63B20, [`fast_turn`]) in every state but idle: toward
 ///   its way, toward the way it was going while it stops, toward the facing asked while it stands turning; a model looks
 ///   along its +y at a facing of 0;
-/// - a run set off from a standstill out of combat plays its start clip (`EnterStart` 0x00A6AE30), a run's path ending
-///   plays the stop clip its clips last named (`FollowPath` 0x00A64350, `EnterStop` 0x00A6AD50), a standing turn over 30
-///   degrees out of combat plays the turn clip (`EnterTurnInPlace` 0x00A6AFF0): each carried by its root motion
+/// - a run set off from a standstill out of combat plays its start clip (`EnterStart` 0x00A6AE30), begun again for the
+///   run's when the target speed turns to a run's in the clip's first quarter second (`UpdateMotion` 0x00A6BD80); a run's
+///   path ending plays the stop clip its clips last named (`FollowPath` 0x00A64350, `EnterStop` 0x00A6AD50), forgotten
+///   when the move turns between forward and backward (`UpdateMotion`'s head); a standing turn over 30 degrees out of
+///   combat plays the turn clip (`EnterTurnInPlace` 0x00A6AFF0): each carried by its root motion
 ///   (creature/root_motion.rs), which alone places and turns the creature while it holds (0x006BB9CA..0x006BBB55: the
 ///   controller's place is dropped, and its turn too unless the clip has no turn of its own); a new move cuts a stop or a
 ///   turn at once (`UpdateMotion` 0x00A6BD80). A walk has none: it sets off with its cycle and stops dead, the pause fading
@@ -802,13 +888,6 @@ fn walk(
         let drive = walker.driving().glam();
         let mut moving = walker.next < walker.path.len() || drive.is_some();
         let here = at.translation.truncate();
-        let way = drive.unwrap_or_else(|| {
-            walker
-                .path
-                .get(walker.next)
-                .map(|t| t.xy().glam() - here)
-                .unwrap_or(Vec2::ZERO)
-        });
         // The path's points over the ground, for the follower (`AdvanceAlongPath` 0x00A63F40).
         let points: Vec<paragon_core::math::Vec2> = if drive.is_some() {
             Vec::new()
@@ -936,62 +1015,27 @@ fn walk(
             walker.set_state(Motion::Idle);
         }
 
+        // The anim controller in mode 4, a start clip held from an earlier frame, as `UpdateMotion` (0x00A6BD80) finds it this
+        // frame: only from that mode is the start begun again below (a start set off this frame took the mode-1 branch).
+        let start_held = walker.motion == Motion::Moving && walker.held.is_some_and(|h| h.kind == Kind::Start);
+
         // Setting off (`UpdateMotion`'s mode 4, `EnterStart`): the stop clip named is forgotten; a run out of combat plays
         // its start by the angle to its way, the creature's speed at once at its run's; else (a walk, a fight) its cycle.
         if moving && walker.motion == Motion::Idle {
             walker.set_off();
-            // The start clip is chosen by the move direction after this frame's `FollowPath` (the anim input's +0xF0 is the
-            // controller's +0x80, `EnterStart` 0x00A6AE30): the path's first call takes its aim whole (the waypoint, or the
-            // one after it within half a metre), not the raw vector to the next point.
-            let aimed = if drive.is_some() {
-                way
-            } else {
-                aim_along_path(
-                    here.core(),
-                    &points,
-                    walker.next,
-                    0.0,
-                    pace * ms_seconds(ms),
-                    walker.move_dir,
-                )
-                .direction
-                .glam()
-            };
-            // `EnterStart` (0x00A6AE30) takes the angle between the move direction and the facing (`Vector3::AngleBetween`
-            // 0x004D4C90) with no test for a zero one, its side the turn bit (`ComputeMoveFlags` 0x00A6A0B0).
-            let aimed = aimed.extend(0.0).core();
-            let angle = walker.orientation.angle_between(aimed);
-            let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), run);
-            match (clip_of(row), player.as_deref_mut(), transitions.as_deref_mut()) {
-                (Some((node, gad, totals)), Some(player), Some(transitions)) => {
-                    let scale = start_translation_scale(distance_to_end(&walker, at.translation), totals.travel);
-                    debug!(
-                        "start row {row} at {:.3?}: angle {angle:.1}, translation x{scale:.3}, yaw x{yaw_scale:.3}",
-                        at.translation,
-                    );
-                    commands.entity(entity).insert(
-                        RootMotion::start(gad, at.translation, walker.orientation, scale, yaw_scale, 1.0).of_row(row),
-                    );
-                    transitions.play_movement(player, node, crate::scripting::performer::MOVE_BLEND);
-                    walker.held = Some(Held {
-                        kind: Kind::Start,
-                        row,
-                        node,
-                    });
-                    began = true;
-                }
-                (None, Some(player), Some(transitions)) => {
-                    if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
-                        let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
-                        transitions
-                            .play_movement(player, cycle, crate::scripting::performer::MOVE_BLEND)
-                            .repeat()
-                            .set_speed(rate)
-                            .set_seek_time(phase);
-                    }
-                }
-                _ => {}
-            }
+            let aimed = start_aim(&walker, drive, here, &points, pace, ms);
+            began |= enter_start(
+                &mut commands,
+                entity,
+                &mut walker,
+                &at,
+                aimed,
+                run,
+                &mut clip_of,
+                performer,
+                player.as_deref_mut(),
+                transitions.as_deref_mut(),
+            );
         }
 
         // A standing turn (state 4, `SetDesiredFacing` 0x00A638B0, `paragon_core::movement::set_desired_facing`: the angle
@@ -1047,6 +1091,50 @@ fn walk(
         // `UpdateSpeed` (0x00A635D0), before this frame's step sets the move direction and the desired facing: the dot of last
         // frame's two, which the drive and the follower give one vector, is 1, so a reversal (W then S) changes no speed.
         walker.step_speed(moving, pace, ms, starting);
+        // The target speed given to the anim controller (`PushAnimInput` 0x00A63520 -> `SetInput` 0x00A6B180), last frame's
+        // kept beside it.
+        let previous_target = walker.push_anim_target();
+        // A start under way begun again for a run (`UpdateMotion` 0x00A6BD80, 0x00A6BDB1..0x00A6BDF5): the start clip played
+        // less than a quarter second and the target speed a run's this frame but not the last, as a walk set off and turned
+        // to a run at once. `UpdateMotion` runs only with a motion bit in the flags (`Update` 0x00A6BF00): with the start held
+        // in state 1 or 2 the speed is the target at once (`UpdateSpeed` 0x00A635D0 in mode 4), a run's above 0, and the slope
+        // factor at least 0.35 (`slope_factor`), so `ComputeMoveFlags` (0x00A6A0B0) sets the forward or backward bit (a strafe,
+        // +0x6F, holds no start: `EnterStart` ends it at once). `SetMode(4, 0)` from mode 4: `PlayTransition` (0x00A6A300)
+        // clears the clip held (`ClearTransition` 0x00A6A2B0), `OnEnterStartMode` (0x00A6B710) forgets the stop clip named
+        // and the loops' phase, and `EnterStart` (0x00A6AE30) takes the run's start by this frame's way.
+        if start_held
+            && let Some(held) = walker.held.filter(|h| h.kind == Kind::Start)
+            && restarts_start(
+                paragon_core::animation::animation_time_ms(played_seconds(player.as_deref(), held.node)),
+                previous_target,
+                walker.anim_target_speed,
+                walker.run_speed,
+            )
+        {
+            debug!("start row {} begun again for a run at {:.3?}", held.row, at.translation);
+            clear_transition(
+                &mut commands,
+                entity,
+                &mut walker,
+                &mut root,
+                player.as_deref(),
+                transitions.as_deref_mut(),
+            );
+            walker.enter_start_mode();
+            let aimed = start_aim(&walker, drive, here, &points, pace, ms);
+            began |= enter_start(
+                &mut commands,
+                entity,
+                &mut walker,
+                &at,
+                aimed,
+                run,
+                &mut clip_of,
+                performer,
+                player.as_deref_mut(),
+                transitions.as_deref_mut(),
+            );
+        }
         // A run out of combat climbs slower: `MovementController::CornerFactor` 0x00A63450 (from `FollowPath` 0x00A64350, or
         // `StepPosition` 0x00A63D50) is the ground's slope under its facing, its step and the speed the animation is given times
         // it. The factor is reset to 1 at each call and cut only in state 2 out of combat; a frame the controller does not step
@@ -1300,6 +1388,27 @@ fn walk(
         }
         let cycle = if run { walker.run } else { walker.walk };
 
+        // The move flags (`ComputeMoveFlags` 0x00A6A0B0) of the anim controller's input (`PushAnimInput` 0x00A63520, each frame
+        // after the controller's step, whatever clip plays): the turn bits are on while the desired facing is not the facing;
+        // the strafe's bits and weight come with a move target in combat (+0x6F). The input's height is kept for the next
+        // frame's (`SetInput` 0x00A6B180).
+        let z = at.translation.z;
+        let input = MoveInput {
+            move_direction: walker.move_dir.extend(0.0),
+            desired_facing: walker.desired_facing,
+            facing: walker.orientation,
+            speed: anim_speed,
+            z,
+            previous_z: walker.anim_z,
+            strafing: strafe.is_some(),
+        };
+        let flags = compute_move_flags(&input);
+        walker.anim_z = z;
+        // The anim controller's `Update` (0x00A6BF00): none in states 0 and 3; with a motion bit `UpdateMotion` (0x00A6BD80)
+        // forgets the stop clip named where the backward bit changed; the flags kept for the next frame.
+        let anim_flags = anim_move_flags(walker.motion, &input);
+        walker.update_anim_flags(anim_flags);
+
         // The walk and run cycles (animmove, the engine's movement tree): both play at one rate
         // from the speed, and weigh in by it: the run as speed over Game_RunSpeed once the speed is
         // past the walk speed, the walk as the rest, so a creature accelerating passes through the
@@ -1325,20 +1434,6 @@ fn walk(
             // speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades out over
             // the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1) whatever the
             // flag, which the old rule kept.
-            // The move flags (`ComputeMoveFlags` 0x00A6A0B0) of the anim controller's input (`PushAnimInput` 0x00A63520): the
-            // turn bits are on while the desired facing is not the facing; the strafe's bits and weight come with a move target
-            // in combat (+0x6F).
-            let z = at.translation.z;
-            let flags = compute_move_flags(&MoveInput {
-                move_direction: walker.move_dir.extend(0.0),
-                desired_facing: walker.desired_facing,
-                facing: walker.orientation,
-                speed: anim_speed,
-                z,
-                previous_z: walker.anim_z,
-                strafing: strafe.is_some(),
-            });
-            walker.anim_z = z;
             // `UpdateMotionWeights` (0x00A6B7A0, `paragon_core::movement::motion::update_motion_weights`): `paramRun` the run blend of
             // the speed and the flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the
             // lean's sides, each set by name beside `paramRun` (Paragon's shares weigh the lean's by the run's weight).

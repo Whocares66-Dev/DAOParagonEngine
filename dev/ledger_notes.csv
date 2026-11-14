@@ -15131,7 +15131,7 @@ gog,decision,note
 0x00a5f010,replaced,"AnimBase::ForwardClipGroup40: forwards to the model object (a virtual call on the scene model): Paragon's creature is an entity tree whose parts and materials are set directly (creature/model_parts.rs, level.rs spawn_creature)"
 0x00a5f090,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f100,replaced,AnimBase::SetAnimationTime: sets a clip's time in the tree that holds it: Bevy's ActiveAnimation::seek_to on the clip's node (creature/anim.rs)
-0x00a5f1e0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f1e0,replaced,"A clip's time played in whole ms (the animation's slot 0x3C, the getter of SetAnimationTime's 0x38): core animation::animation_time_ms of the clip's seek time, which movement/walk.rs reads for UpdateMotion's start restart (0x00A6BD80)"
 0x00a5f250,replaced,"AnimBase::FadeInTreeIfSilent: fades a tree to weight 1 when GetWeight of the node named like the tree is 0 or below, before a play; Paragon keeps no per-tree weight (the only writer that zeroes them is MovementAnimController::HardStop 0x00A6BE10) and every play weights its own clip (creature/clipset.rs), so a silenced tree cannot be left silent; whether a shipped tree has a node of its own name is unchecked (inferred)"
 0x00a5f2a0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f300,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
@@ -15140,7 +15140,7 @@ gog,decision,note
 0x00a5f480,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
 0x00a5f810,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
 0x00a5f860,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
-0x00a5f980,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f980,replaced,"A clip's time played in whole ms (the animation's slot 0x3C, the getter of SetAnimationTime's 0x38): core animation::animation_time_ms of the clip's seek time, which movement/walk.rs reads for UpdateMotion's start restart (0x00A6BD80)"
 0x00a5fda0,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
 0x00a5ffe0,not-needed,"Vec4Vector::Reserve: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x00a60010,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms

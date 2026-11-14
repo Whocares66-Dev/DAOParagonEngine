@@ -37,6 +37,16 @@ pub struct MovementController<N = ()> {
     pub running: bool,
     /// Its speed now (+0xE0).
     pub speed: f32,
+    /// The speed it is asked to go at (+0xE4, `GetSpeed` 0x00A63120): written by `UpdateSpeed` (0x00A635D0) each frame it
+    /// follows a way, zeroed by `SetState` 0 and 3 (0x00A63800), kept in the other frames. The anim controller's input takes
+    /// it (`PushAnimInput` 0x00A63520, input +0x58).
+    pub target_speed: f32,
+    /// The target speed the anim controller's input holds (`MovementAnimController` +0x138, `SetInput` 0x00A6B180 from the
+    /// input's +0x58), as of the last input pushed ([`Self::push_anim_target`]); the constructor's is 0 (0x00A6A042).
+    pub anim_target_speed: f32,
+    /// The move flags the anim controller kept from its last update (`MovementAnimController` +0x44, `Update` 0x00A6BF00 at
+    /// 0x00A6BF59; the constructor's is 0, 0x00A69F28), which the next `UpdateMotion` compares (0x00A6BD88).
+    pub kept_flags: super::MoveFlags,
     /// Its orientation vector: the creature's +0x130, which the controller's frame copies (+0x10 of the frame,
     /// `MovementController::Update` 0x00A644E0) and turns (`TurnTowardMovement` 0x00A63B20), and the creature takes back
     /// (`CCObject::SetOrientation` 0x00694CE0). On the ground and unit as the controller writes it; the constructor's is
@@ -141,6 +151,9 @@ impl<N> Default for MovementController<N> {
             lean: Lean::default(),
             running: false,
             speed: 0.0,
+            target_speed: 0.0,
+            anim_target_speed: 0.0,
+            kept_flags: super::MoveFlags::NONE,
             // `CCObject::CCObject`'s orientation (0x006999E8).
             orientation: Vec3::Y,
             turning: None,
@@ -170,18 +183,24 @@ impl<N> Default for MovementController<N> {
 
 impl<N> MovementController<N> {
     /// `MovementController::SetState` (0x00A63800): the state, and with it 0 (idle) the drive over (0x00A63854: +0xF4 cleared),
-    /// the move target cleared (`ClearMoveTarget`) and the speed zeroed (+0xE0, 0x00A6383F). A state equal to the current one
-    /// changes nothing at all (the compare and return at 0x00A6380D). Every change of `motion` goes through here, so the flag
-    /// never outlives the state it belongs to. Answers whether the state changed.
+    /// the move target cleared (`ClearMoveTarget`) and the speed and the target speed zeroed (+0xE0, +0xE4, 0x00A6383F); with 3
+    /// (stopping) the target speed zeroed. A state equal to the current one changes nothing at all (the compare and return at
+    /// 0x00A6380D). Every change of `motion` goes through here, so the flag never outlives the state it belongs to. Answers
+    /// whether the state changed.
     pub fn set_state(&mut self, to: Motion) -> bool {
         if to == self.motion {
             return false; // CMP state,[+0xF0] / JZ at 0x00A6380D
         }
         self.motion = to;
-        if to == Motion::Idle {
-            self.driven = false;
-            self.move_target = None;
-            self.speed = 0.0;
+        match to {
+            Motion::Idle => {
+                self.driven = false;
+                self.move_target = None;
+                self.speed = 0.0;
+                self.target_speed = 0.0;
+            }
+            Motion::Stopping => self.target_speed = 0.0,
+            Motion::Moving | Motion::Turning => {}
         }
         true
     }
@@ -283,10 +302,17 @@ impl<N> MovementController<N> {
     /// clip's event 26 may set it (0x00A6B710) and the start unlocked.
     pub fn set_off(&mut self) {
         self.set_state(Motion::Moving);
-        self.stop_row = 0;
+        self.enter_start_mode();
         self.turning = None;
-        self.leaf_phase.clear();
         self.start_locked = false;
+    }
+
+    /// `MovementAnimController::OnEnterStartMode` (0x00A6B710), whatever mode it is entered from: the loops' phase zeroed
+    /// (+0x64, 0x00A6B719) and the stop clip named forgotten (+0x60, 0x00A6B71F), before `EnterStart` (0x00A6AE30) plays the
+    /// start.
+    pub fn enter_start_mode(&mut self) {
+        self.stop_row = 0;
+        self.leaf_phase.clear();
     }
 
     /// The standing ask ([`Self::turning`]) put to `SetDesiredFacing` (0x00A638B0, [`set_desired_facing`]) while the controller
@@ -326,13 +352,33 @@ impl<N> MovementController<N> {
     /// `pace`, at once while a start clip plays, by the dot of last frame's move direction (+0x7C) and desired facing (+0x8C).
     /// A mover in state 1 whose path was dropped by a retarget (`StopMovement(false)`, 0x006A9430) keeps its speed: `Update`
     /// calls `FollowPath`, which calls `UpdateSpeed`, only with a path point.
+    /// `UpdateSpeed` writes `pace` as the target speed (+0xE4, 0x00A635F3) before it moves the speed toward it.
     pub fn step_speed(&mut self, moving: bool, pace: f32, ms: i32, starting: bool) {
         if self.motion != Motion::Moving {
             self.speed = 0.0;
         } else if moving {
+            self.target_speed = pace;
             let alignment = self.move_dir.dot(self.desired_facing.xy());
             self.speed = super::update_speed(self.speed, pace, ms, starting, alignment);
         }
+    }
+
+    /// The target speed given to the anim controller (`PushAnimInput` 0x00A63520, input +0x58, from +0xE4) and taken by
+    /// `SetInput` (0x00A6B180): the one its input held is kept as last frame's (+0xD8, 0x00A6B1DB..0x00A6B1E1) and this
+    /// frame's written (+0x138, 0x00A6B232..0x00A6B235). Answers last frame's.
+    pub fn push_anim_target(&mut self) -> f32 {
+        std::mem::replace(&mut self.anim_target_speed, self.target_speed)
+    }
+
+    /// `MovementAnimController::Update` (0x00A6BF00) with this frame's flags ([`super::anim_move_flags`]): with a motion bit
+    /// it runs `UpdateMotion` (0x00A6BD80), whose head forgets the stop clip named (+0x60) where the backward bit has changed
+    /// since the flags it kept ([`super::transition::forgets_stop_row`]); the flags are then kept (+0x44, 0x00A6BF59) whatever
+    /// it ran.
+    pub fn update_anim_flags(&mut self, flags: super::MoveFlags) {
+        if flags.moves() && super::transition::forgets_stop_row(&flags, &self.kept_flags) {
+            self.stop_row = 0;
+        }
+        self.kept_flags = flags;
     }
 
     /// Whether its run weighs more than its walk (`OnAnimEvent`'s test for the run set's event 25, the motion class running:
@@ -587,12 +633,162 @@ mod set_state_tests {
         assert_eq!(kept(&w), (None, false, 0.0));
     }
 
+    /// 0x00A63800: states 0 and 3 zero the target speed (+0xE4), 1 and 4 leave it, so a stopped controller's anim input
+    /// holds no run speed.
+    #[test]
+    fn set_state_0x00a63800_zeroes_the_target_speed_for_idle_and_stopping() {
+        for (from, to, target) in [
+            (Motion::Moving, Motion::Idle, 0.0),
+            (Motion::Moving, Motion::Stopping, 0.0),
+            (Motion::Turning, Motion::Idle, 0.0),
+            (Motion::Idle, Motion::Moving, SPEED),
+            (Motion::Idle, Motion::Turning, SPEED),
+        ] {
+            let mut w = MovementController::<()> {
+                target_speed: SPEED,
+                ..walker_in(from)
+            };
+            w.set_state(to);
+            assert_eq!(w.target_speed, target, "{from:?} to {to:?}");
+        }
+    }
+
     /// The constructor's orientation (`CCObject::CCObject`, 0x006999E8) is (0, 1, 0): a facing of 0.
     #[test]
     fn a_new_controller_faces_along_y() {
         let w = MovementController::<()>::default();
         assert_eq!(w.orientation, Vec3::Y);
         assert_eq!(w.facing(), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod start_restart_tests {
+    //! The anim controller's side of a move, frame by frame in the order the walk system takes it: `UpdateSpeed`
+    //! (0x00A635D0) writes the target speed, `PushAnimInput` (0x00A63520) gives it to `SetInput` (0x00A6B180), and
+    //! `UpdateMotion` (0x00A6BD80) in mode 4 begins the start again for a run.
+
+    use super::*;
+    use crate::movement::MoveFlags;
+    use crate::movement::transition::restarts_start;
+
+    /// Fixture: a walking speed (an appearance's Game_WalkSpeed), metres a second.
+    const WALK: f32 = 1.5;
+    /// Fixture: a running speed (Game_RunSpeed).
+    const RUN: f32 = 4.5;
+    /// Fixture: a 60 Hz frame as the controller takes it, whole milliseconds.
+    const FRAME_MS: i32 = 16;
+    /// Fixture: how far the start clip has played, milliseconds, inside the restart's quarter second.
+    const EARLY_MS: i32 = 100;
+    /// Fixture: a stop clip's row its clips' event 25 named.
+    const STOP_ROW: i32 = 74;
+
+    fn walker() -> MovementController {
+        MovementController {
+            walk_speed: WALK,
+            run_speed: RUN,
+            path: vec![Vec3::ZERO, Vec3::Y * 10.0],
+            next: 1,
+            ..Default::default()
+        }
+    }
+
+    /// One frame of a mover: the speed toward `pace` (a start held: at once) and the target speed pushed to the anim
+    /// controller; answers whether `UpdateMotion` in mode 4 begins the start again.
+    fn frame(w: &mut MovementController, pace: f32, start_held: bool) -> bool {
+        w.step_speed(true, pace, FRAME_MS, true);
+        let previous = w.push_anim_target();
+        start_held && restarts_start(EARLY_MS, previous, w.anim_target_speed, w.run_speed)
+    }
+
+    /// A walk set off and turned to a run while its start clip has played less than a quarter second: the next frame's
+    /// target speed is a run's where the last was a walk's, and the start is begun again (0x00A6BDEF), once.
+    #[test]
+    fn update_motion_0x00a6bd80_begins_a_walks_start_again_for_a_run() {
+        let mut w = walker();
+        w.set_off();
+        // The set-off frame (mode 1 to 4): `UpdateMotion` takes the mode-1 branch, no restart test.
+        assert!(!frame(&mut w, WALK, false));
+        assert_eq!(w.anim_target_speed, WALK);
+        // The run asked: +0xD8 the walk's, +0x138 the run's.
+        assert!(frame(&mut w, RUN, true));
+        // The frame after: both the run's.
+        assert!(!frame(&mut w, RUN, true));
+    }
+
+    /// A run set off as a run is never begun again: its first input's target is a run's, and the set-off frame takes the
+    /// mode-1 branch, so no frame in mode 4 sees a walk's before a run's.
+    #[test]
+    fn update_motion_0x00a6bd80_leaves_a_runs_start() {
+        let mut w = walker();
+        w.set_off();
+        assert!(!frame(&mut w, RUN, false));
+        assert!(!frame(&mut w, RUN, true));
+        // A run turned to a walk is not a restart either (0x00A6BDDC: last frame's is a run's).
+        assert!(!frame(&mut w, WALK, true));
+    }
+
+    /// A stop (state 3) zeroes the target speed (0x00A63800), so the input after it holds no run speed.
+    #[test]
+    fn set_state_0x00a63800_stop_zeroes_the_target_the_anim_input_takes() {
+        let mut w = walker();
+        w.set_off();
+        frame(&mut w, RUN, false);
+        w.stop_at_end();
+        assert_eq!(w.push_anim_target(), RUN);
+        assert_eq!(w.anim_target_speed, 0.0);
+    }
+
+    /// `OnEnterStartMode` (0x00A6B710) forgets the stop clip named and the loops' phase; the start's lock (+0x6E) and the
+    /// standing ask are not its.
+    #[test]
+    fn on_enter_start_mode_0x00a6b710_forgets_the_stop_and_the_phase() {
+        let mut w = walker();
+        w.stop_row = STOP_ROW;
+        w.leaf_phase.set_from_text("21");
+        w.start_locked = true;
+        w.turning = Some(Vec3::X);
+        w.enter_start_mode();
+        assert_eq!(w.stop_row, 0);
+        assert_eq!(w.leaf_phase, LeafPhase::default());
+        assert!(w.start_locked);
+        assert_eq!(w.turning, Some(Vec3::X));
+    }
+
+    /// `UpdateMotion`'s head (0x00A6BD88..0x00A6BD98): a move that turns from forward to backward forgets the stop clip
+    /// named; one that keeps its way keeps it; flags with no motion bit (`UpdateNoMotion`) forget nothing but are kept, so
+    /// the next frame compares with them (0x00A6BF59).
+    #[test]
+    fn update_motion_0x00a6bd80_forgets_the_stop_when_the_backward_bit_changes() {
+        let forward = MoveFlags {
+            forward: true,
+            ..MoveFlags::NONE
+        };
+        let backward = MoveFlags {
+            backward: true,
+            ..MoveFlags::NONE
+        };
+        let mut w = walker();
+        w.stop_row = STOP_ROW;
+        w.update_anim_flags(forward);
+        assert_eq!(w.stop_row, STOP_ROW, "no backward bit before nor now");
+        w.update_anim_flags(forward);
+        assert_eq!(w.stop_row, STOP_ROW, "the same way");
+        w.update_anim_flags(backward);
+        assert_eq!(w.stop_row, 0, "forward to backward");
+
+        w.stop_row = STOP_ROW;
+        w.update_anim_flags(MoveFlags::NONE);
+        assert_eq!(
+            w.stop_row, STOP_ROW,
+            "no motion bit: `UpdateNoMotion`, nothing forgotten"
+        );
+        assert_eq!(w.kept_flags, MoveFlags::NONE);
+        w.update_anim_flags(forward);
+        assert_eq!(
+            w.stop_row, STOP_ROW,
+            "compared with the kept none, not the backward before it"
+        );
     }
 }
 

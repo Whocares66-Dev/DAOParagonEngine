@@ -499,10 +499,31 @@ pub struct MoveFlags {
 }
 
 impl MoveFlags {
+    /// No bit: `Update`'s flags in the controller's states 0 and 3 (0x00A6BF22), and the constructor's +0x40 and +0x44
+    /// (0x00A69F22, 0x00A69F28). The strafe's weight is kept apart (+0x4C) and is not part of the flags; it is
+    /// `ComputeMoveFlags`'s 1 here.
+    pub const NONE: MoveFlags = MoveFlags {
+        forward: false,
+        backward: false,
+        turn_left: false,
+        turn_right: false,
+        strafe_left: false,
+        strafe_right: false,
+        height_changed: false,
+        strafe_weight: 1.0,
+    };
+
     /// Either turn bit (4 or 8): the run's lean is asked only while one is set, and its controller reset while none is
     /// (0x00A6B7A0, 0x00A69BD0).
     pub fn turning(&self) -> bool {
         self.turn_left || self.turn_right
+    }
+
+    /// Any of bits 1, 2, 0x10 and 0x20 (`Update` 0x00A6BF00 tests the flags against 0x33 at 0x00A6BF29): with one the
+    /// anim controller runs `UpdateMotion` (0x00A6BD80), with none `UpdateNoMotion` (0x00A6BCC0). The turn bits and the
+    /// height bit alone are no motion.
+    pub fn moves(&self) -> bool {
+        self.forward || self.backward || self.strafe_left || self.strafe_right
     }
 
     /// The strafe's reading as `UpdateStrafeWeights` (0x00A6B9B0, [`crate::strafe::weights`]) takes it.
@@ -565,6 +586,17 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
         flags.height_changed = (input.previous_z - input.z).abs() > HEIGHT_CHANGE;
     }
     flags
+}
+
+/// The flags `MovementAnimController::Update` (0x00A6BF00) acts on: none while the controller stands or stops (the anim
+/// controller's +0x13C, the state `MovementController::SetState` 0x00A63800 tells it through
+/// `MovementAnimController::SetState` 0x00A69C90, is 0 or 3: 0x00A6BF09..0x00A6BF22), else [`compute_move_flags`]'s. The
+/// same flags are kept at +0x44 at the end of the update (0x00A6BF59) for the next frame's compare.
+pub fn anim_move_flags(motion: Motion, input: &MoveInput) -> MoveFlags {
+    match motion {
+        Motion::Idle | Motion::Stopping => MoveFlags::NONE,
+        Motion::Moving | Motion::Turning => compute_move_flags(input),
+    }
 }
 
 /// The angle, degrees, a desired facing must be off the facing for a standing turn to begin (`SetDesiredFacing` 0x00A638B0's
@@ -1830,6 +1862,46 @@ mod tests {
         assert!(!faced.turning());
         let nan = compute_move_flags(&move_input(UP, Vec3::new(f32::NAN, 0.0, 0.0), UP, 1.0, false));
         assert!(!nan.turning());
+    }
+
+    /// `MovementAnimController::Update` 0x00A6BF00: no flags while the controller stands or stops (0x00A6BF22), even with a
+    /// speed and a desired facing off the facing; `ComputeMoveFlags`'s while it moves or turns.
+    #[test]
+    fn update_0x00a6bf00_gives_no_flags_standing_or_stopping() {
+        let input = move_input(UP, Vec3::new(-1.0, 0.0, 0.0), UP, 3.0, false);
+        for motion in [Motion::Idle, Motion::Stopping] {
+            assert_eq!(anim_move_flags(motion, &input), MoveFlags::NONE, "{motion:?}");
+        }
+        for motion in [Motion::Moving, Motion::Turning] {
+            assert_eq!(
+                anim_move_flags(motion, &input),
+                compute_move_flags(&input),
+                "{motion:?}"
+            );
+        }
+    }
+
+    /// 0x00A6BF29: bits 1, 2, 0x10 and 0x20 are motion (`UpdateMotion`); the turn bits and the height bit alone are not
+    /// (`UpdateNoMotion`).
+    #[test]
+    fn update_0x00a6bf00_moves_on_the_way_and_strafe_bits_alone() {
+        let none = MoveFlags::NONE;
+        assert!(!none.moves());
+        let mut motions = [none; 4];
+        motions[0].forward = true;
+        motions[1].backward = true;
+        motions[2].strafe_left = true;
+        motions[3].strafe_right = true;
+        for motion in motions {
+            assert!(motion.moves(), "{motion:?}");
+        }
+        let mut stills = [none; 3];
+        stills[0].turn_left = true;
+        stills[1].turn_right = true;
+        stills[2].height_changed = true;
+        for still in stills {
+            assert!(!still.moves(), "{still:?}");
+        }
     }
 
     /// 0x00A6A12E: the strafe's weight is 1 unless the strafe sets it, a call with no speed included.
