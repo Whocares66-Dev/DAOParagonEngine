@@ -1067,6 +1067,113 @@ mod tests {
         );
     }
 
+    /// engineevents.gda (table 0x72, [`ENGINE_EVENTS`]) with a Script for one event type.
+    struct EngineEvents(i32, &'static str);
+
+    impl crate::world::game::Data for EngineEvents {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == ENGINE_EVENTS && column == "Script" && row == self.0).then(|| self.1.to_owned())
+        }
+    }
+
+    /// Scripts by name, each a bare return.
+    fn scripts_named(names: &[&str]) -> Table {
+        Table(
+            names
+                .iter()
+                .map(|n| ((*n).to_owned(), Arc::new(Script::assemble(*n, vec![Op::Retn]))))
+                .collect(),
+        )
+    }
+
+    /// A creature whose own script is `obj`.
+    fn object_with_script(world: &mut World) -> u32 {
+        let o = world.add(ObjectType::Creature, "o", "o", world.module(), Vec3::ZERO);
+        world.get_mut(o).unwrap().script = "obj".into();
+        o
+    }
+
+    /// `CCObject::RunEventScript` (0x00698960): engineevents.gda's Script at the event type's row (`FindTable(0x72)` at
+    /// 0x006989BF, the column hash 0xF333FE09 read at 0x006989DF) is the script where it names one (0x006989E6 `JNZ` past the
+    /// fallbacks), over the event's own and the object's.
+    #[test]
+    fn run_event_script_0x00698960_takes_the_tables_script_first() {
+        let mut world = World::default();
+        let o = object_with_script(&mut world);
+        let table: &dyn crate::world::game::Data = &EngineEvents(100, "rules");
+        assert_eq!(event_script(&world, Some(table), o, 100, Some("own")), "rules");
+        assert_eq!(
+            event_script(&world, Some(table), o, 101, Some("own")),
+            "own",
+            "another type's row names none"
+        );
+        let mut done = Dispatched::default();
+        let mut scripts = scripts_named(&["rules", "own", "obj"]);
+        run_event_now(&mut world, &mut scripts, Some(table), &mut done, o, EventData::new(100));
+        assert_eq!(done.ran.len(), 1);
+        assert_eq!((done.ran[0].0.as_str(), done.ran[0].1), ("rules", o));
+    }
+
+    /// `CCObject::RunEventScript` (0x00698960): with no script from the table, the event's own (the wstring at +0x2C) where its
+    /// length (+0x40) is not 0 (`CMP [EAX+0x40], 0; JNZ` at 0x006989EE, `ADD EAX, 0x2C` at 0x006989F9); an empty one is none.
+    #[test]
+    fn run_event_script_0x00698960_takes_the_events_own_script_next() {
+        let mut world = World::default();
+        let o = object_with_script(&mut world);
+        let table: &dyn crate::world::game::Data = &EngineEvents(100, "");
+        assert_eq!(event_script(&world, Some(table), o, 100, Some("own")), "own");
+        assert_eq!(event_script(&world, Some(table), o, 100, Some("")), "obj");
+    }
+
+    /// `CCObject::RunEventScript` (0x00698960): with no script from the table nor the event, the object's own (+0x26C,
+    /// `LEA ECX, [EDI+0x26C]` at 0x006989F0).
+    #[test]
+    fn run_event_script_0x00698960_falls_back_to_the_objects_script() {
+        let mut world = World::default();
+        let o = object_with_script(&mut world);
+        let table: &dyn crate::world::game::Data = &EngineEvents(100, "rules");
+        assert_eq!(event_script(&world, Some(table), o, 7, None), "obj");
+    }
+
+    /// `CCObject::RunEventScript` (0x00698960) with no rules (`g_rules` null, `JZ` at 0x006989B8) or no table (`FindTable` null,
+    /// 0x006989C6): the choice is the event's own script, then the object's.
+    #[test]
+    fn run_event_script_0x00698960_with_no_table_takes_the_events_then_the_objects() {
+        let mut world = World::default();
+        let o = object_with_script(&mut world);
+        assert_eq!(event_script(&world, None, o, 100, Some("own")), "own");
+        assert_eq!(event_script(&world, None, o, 100, None), "obj");
+    }
+
+    /// `CCObject::RunEventScript` (0x00698960) hands the event to `DeliverEventScript` (0x006985F0, CALL at 0x00698A0E): run at
+    /// once, nothing queued; a type the object has switched off runs nothing (0x00698633); after the script, the object's
+    /// listeners are told (EVENT_TYPE_LISTENER, 0x006986B8).
+    #[test]
+    fn run_event_script_0x00698960_delivers_at_once_through_the_gate_and_to_the_listeners() {
+        let mut world = World::default();
+        let o = object_with_script(&mut world);
+        let listener = world.add(ObjectType::Creature, "l", "l", world.module(), Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "heard".into();
+        world.listen(o, listener, 100);
+        let mut scripts = scripts_named(&["obj", "heard"]);
+        let queued = world.queue_len();
+        let mut done = Dispatched::default();
+        run_event_now(&mut world, &mut scripts, None, &mut done, o, EventData::new(100));
+        let ran: Vec<(&str, u32, i32)> = done.ran.iter().map(|r| (r.0.as_str(), r.1, r.2)).collect();
+        assert_eq!(ran, [("obj", o, 100), ("heard", listener, LISTENER)]);
+        assert_eq!(world.queue_len(), queued, "nothing queued");
+        world.get_mut(o).unwrap().disabled_events.insert(100);
+        let mut done = Dispatched::default();
+        run_event_now(&mut world, &mut scripts, None, &mut done, o, EventData::new(100));
+        assert!(done.ran.is_empty(), "a switched-off type runs nothing");
+    }
+
     /// `World_Update` (0x0064B010) returns at its first test when the app's hold byte is set (0x0064B027): the frame's drain
     /// of the AI events is not reached, so the queued events wait for the hold's end.
     #[test]
