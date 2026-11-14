@@ -464,9 +464,12 @@ impl WalkGrid {
         self.kind(row, column) == KIND_DOOR
     }
 
-    /// A cell's placeable counter, bits 4 and 5 (0x00A49160).
+    /// A cell's placeable counter, bits 4 and 5 (`Pathfinding::Grid::CellCounter` 0x00A49160: `SHR EAX, 0x4; AND EAX, 0x3`
+    /// at 0x00A49190): 0 off the grid (0x00A4916F-0x00A49185) and on a grid holding no cells (its array null, 0x00A49166).
     fn placeable_counter(&self, row: i32, column: i32) -> u8 {
-        self.index(row, column).map_or(0, |i| (self.bytes[i] >> 4) & 3)
+        self.index(row, column)
+            .and_then(|i| self.bytes.get(i))
+            .map_or(0, |b| (b >> 4) & 3)
     }
 
     /// A cell's crowding counter as the host's debugging shows it.
@@ -3099,6 +3102,65 @@ pub(crate) mod tests {
         g.remove_counter(1, 1);
         assert!(g.bytes.is_empty());
         assert_eq!(g.kind(1, 1), OFF_GRID);
+    }
+
+    /// `CellCounter` (0x00A49160): a cell's counter is its byte's bits 4-5; the kind and the ring never show.
+    #[test]
+    fn cell_counter_0x00a49160_answers_bits_four_and_five() {
+        let g = make(vec![0xCF, 0x1F, 0xE7, 0x30], 2);
+        assert_eq!(
+            [
+                g.placeable_counter(0, 0),
+                g.placeable_counter(0, 1),
+                g.placeable_counter(1, 0),
+                g.placeable_counter(1, 1)
+            ],
+            [0, 1, 2, 3]
+        );
+    }
+
+    /// `CellCounter` (0x00A49160): cell (row, column) is byte row * columns + column, the columns the stride.
+    #[test]
+    fn cell_counter_0x00a49160_reads_row_major_by_the_columns() {
+        let bytes = vec![0x00, 0x10, 0x20, 0x30, 0x00, 0x10];
+        let mut g = filled(2, 3, 0);
+        g.bytes = bytes.clone();
+        assert_eq!(
+            [
+                g.placeable_counter(0, 2),
+                g.placeable_counter(1, 0),
+                g.placeable_counter(1, 2)
+            ],
+            [2, 3, 1]
+        );
+        let mut g = filled(3, 2, 0);
+        g.bytes = bytes;
+        assert_eq!(
+            [
+                g.placeable_counter(0, 1),
+                g.placeable_counter(1, 0),
+                g.placeable_counter(2, 1)
+            ],
+            [1, 2, 1]
+        );
+    }
+
+    /// `CellCounter` (0x00A49160): a cell off the grid answers 0, not the row before's last cell nor the next row's
+    /// first; the last row and column read their byte.
+    #[test]
+    fn cell_counter_0x00a49160_off_grid_is_zero() {
+        let g = filled(3, 4, 0x20);
+        for (r, c) in [(-1, 0), (0, -1), (1, -1), (3, 0), (0, 4), (1, 4), (4, 5)] {
+            assert_eq!(g.placeable_counter(r, c), 0, "({r}, {c})");
+        }
+        assert_eq!([g.placeable_counter(2, 3), g.placeable_counter(0, 0)], [2, 2]);
+    }
+
+    /// `CellCounter` (0x00A49160): a grid holding no cells answers 0, even inside its rows and columns.
+    #[test]
+    fn cell_counter_0x00a49160_no_cells_is_zero() {
+        let g = make(Vec::new(), 3);
+        assert_eq!([g.placeable_counter(0, 0), g.placeable_counter(1, 2)], [0, 0]);
     }
 
     /// `GetLightSubset` (0x00A49010): 255 is none in the 16-bit list as in the 8-bit one; any other entry, 0xFFFF
