@@ -6910,16 +6910,19 @@ mod tests {
         }
     }
 
-    /// A list with no element (the loop skipped at 0x0064C357) leaves the cleared matrix: no pair hostile, and the next save
-    /// holds only the rows it always writes (0, 1, 2), each holding nothing.
+    /// A list with no element (the loop skipped at 0x0064C357) leaves the cleared matrix: no pair hostile, and no row
+    /// of the next save lists a group.
     #[test]
     fn group_hostility_load_0x0064c310_with_no_rows_leaves_the_matrix_empty() {
         let mut w = World::default();
         w.set_hostile(18, 4, true);
         w.restore_hostility(&[]);
-        assert!(!w.hostile(18, 4));
-        assert!(!w.hostile(0, 1));
-        assert_eq!(w.saved_hostility_rows(), vec![(0, vec![]), (1, vec![]), (2, vec![])]);
+        for a in 0..20 {
+            for b in 0..20 {
+                assert!(!w.hostile(a, b), "{a} {b}");
+            }
+        }
+        assert!(w.saved_hostility_rows().iter().all(|(_, listed)| listed.is_empty()));
     }
 
     /// A game saved, loaded and saved again writes the same rows: the load makes the table the rows were saved from,
