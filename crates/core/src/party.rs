@@ -6152,6 +6152,54 @@ mod party_tests {
         assert_eq!(selection(&w), [hero, members[0]]);
     }
 
+    /// `CCParty::OnSelectionChanged` 0x00637220 (0x00637329-0x0063736F): control is the selection's first, whatever order the
+    /// selection was made in, and nobody (-1) once the selection is empty.
+    #[test]
+    fn on_selection_changed_0x00637220_controls_the_selections_first_or_nobody() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        assert!(crate::set_selection_list(&mut w, &[members[1], hero], true));
+        assert_eq!(crate::controlled(&w), members[1]);
+        w.party_state.selection.clear();
+        assert_eq!(crate::controlled(&w), crate::OBJECT_INVALID);
+    }
+
+    /// `CCParty::OnSelectionChanged` 0x00637220 (+0xB70 slot +0x54: 1 at 0x006372BD for each selected, 0 at 0x00637322 for each
+    /// active member outside the selection): the flag `IsControlled` answers is exactly membership of the selection.
+    #[test]
+    fn on_selection_changed_0x00637220_marks_the_selected_and_unmarks_the_rest() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        select_all(&mut w);
+        for o in [hero, members[0], members[1]] {
+            assert_eq!(
+                call(&mut w, hero, crate::script_commands::IS_CONTROLLED, &[O(o)]),
+                [I(1)]
+            );
+        }
+        crate::set_selection(&mut w, members[0], false);
+        assert_eq!(
+            call(&mut w, hero, crate::script_commands::IS_CONTROLLED, &[O(members[0])]),
+            [I(1)]
+        );
+        for o in [hero, members[1]] {
+            assert_eq!(
+                call(&mut w, hero, crate::script_commands::IS_CONTROLLED, &[O(o)]),
+                [I(0)]
+            );
+        }
+    }
+
+    /// `CCParty::OnSelectionChanged` 0x00637220 (`RebuildBar` at 0x006373B5): the bar's selected count follows each change.
+    #[test]
+    fn on_selection_changed_0x00637220_rebuilds_the_bars_selected_count() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        crate::set_selection(&mut w, members[0], false);
+        assert_eq!(party_bar(&w).selected, 1);
+        select_all(&mut w);
+        assert_eq!(party_bar(&w).selected, 3);
+    }
+
     /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (JZ at 0x00636ED3): nobody selected and nobody living,
     /// 0 == 0, neither collapses nor appends: the selection stays empty.
     #[test]

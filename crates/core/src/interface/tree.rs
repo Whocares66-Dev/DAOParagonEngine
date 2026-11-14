@@ -534,6 +534,15 @@ impl Tree {
         self.selected = self.members.iter().position(|m| m.id == id).unwrap_or(usize::MAX);
     }
 
+    /// The screens' share of `CCParty::OnSelectionChanged` (0x00637220): every change of the selection, whether or not it
+    /// moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the screens'
+    /// creature is the controlled one again and a follower the arrows or an alert picked is dropped. The `SelectedChar`
+    /// token it also sets (0x00637420) is the controlled creature, read live.
+    pub fn on_selection_changed(&mut self, controlled: u32) {
+        self.last_controlled = controlled;
+        self.selected_char = None;
+    }
+
     /// Whether any full-screen screen is up (not the loot panel's container).
     pub fn any_screen(&self) -> bool {
         self.screen != Screen::None || !self.pushed.is_empty()
@@ -1660,6 +1669,23 @@ mod tests {
     #[test]
     fn the_version_string_is_the_build_number_after_a_v() {
         assert_eq!(Tree::default().get("Client.VersionString").as_deref(), Some("v13263"));
+    }
+
+    /// `CCParty::OnSelectionChanged` 0x00637220 ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A)
+    /// on every change: a follower the arrows picked is dropped for the controlled creature, even where control did not move.
+    #[test]
+    fn on_selection_changed_0x00637220_makes_the_controlled_creature_the_screens_again() {
+        let mut tree = Tree::default();
+        tree.on_selection_changed(1);
+        tree.set_selected_char(Some(2));
+        assert_eq!(tree.selected_char, Some(2));
+        tree.on_selection_changed(1);
+        assert_eq!(tree.selected_char, None, "the same controlled creature: still reset");
+        assert_eq!(tree.last_controlled, 1);
+        tree.set_selected_char(Some(2));
+        tree.on_selection_changed(3);
+        assert_eq!(tree.selected_char, None);
+        assert_eq!(tree.last_controlled, 3);
     }
 
     /// The start menu counts `GameModePregame.CreditEntryNames` (GetNumMembers) and reads each entry's title (the list at

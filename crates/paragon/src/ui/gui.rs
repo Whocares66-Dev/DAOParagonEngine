@@ -1434,16 +1434,11 @@ fn refresh_tree(
     }
     let controlled = paragon_core::controlled(w);
     tree.in_camp = paragon_core::in_camp(w);
-    // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220 →
-    // `SetSelectedChar`).
-    // Every selection change does it, whether or not it moves control: the observer sets the `SelectedChar` token and
-    // calls `SetSelectedChar(controlled)` at its end (0x00637430), so a follower picked with the arrows is dropped for the
-    // controlled creature even where the first selected is the same.
+    // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220).
     let selection_now = paragon_core::selection(w);
     let selection_changed = selection_changes.read().count() > 0;
     if tree.last_controlled != controlled || selection_changed {
-        tree.last_controlled = controlled;
-        tree.selected_char = None;
+        tree.on_selection_changed(controlled);
     }
     // Nobody controlled: no member is the selected one.
     let selected_id = tree.selected_char.unwrap_or(controlled);
