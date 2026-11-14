@@ -1908,6 +1908,153 @@ mod tests {
         assert_eq!((s.settled, s.iterations), (2, 0));
     }
 
+    /// `count` points on y = 1 1 m apart from x = 1: every corner of them is removable (neighbours 2 m apart).
+    fn packed(count: usize) -> Vec<f32> {
+        (0..count).map(|i| 1.0 + i as f32).collect()
+    }
+
+    /// CornerPass 0x00A4D13A: the tolerance is CORNER (the float 1.5 at 0x00B5931C): edges of exactly twice it are not
+    /// cut at their midpoints (the corner goes whole); edges longer are.
+    #[test]
+    fn corner_pass_cuts_with_the_corner_tolerance() {
+        let g = open(40);
+        let edge = 2.0 * CORNER;
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.0 + edge, 1.0), (1.0 + edge, 1.0 + edge)]);
+        s.tail = 3;
+        s.corner_window(&g);
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (1.0 + edge, 1.0 + edge)]));
+        let edge = 2.0 * CORNER + 0.5;
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.0 + edge, 1.0), (1.0 + edge, 1.0 + edge)]);
+        s.tail = 3;
+        s.corner_window(&g);
+        let half = edge / 2.0;
+        assert_eq!(
+            s.points,
+            pts(&[
+                (1.0, 1.0),
+                (1.0 + half, 1.0),
+                (1.0 + edge, 1.0 + half),
+                (1.0 + edge, 1.0 + edge)
+            ])
+        );
+    }
+
+    /// CornerPass 0x00A4D154: each pass counts an iteration in W.40.
+    #[test]
+    fn corner_pass_counts_an_iteration() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = on_line(&packed(8));
+        s.tail = 7;
+        s.iterations = 2;
+        s.corner_window(&g);
+        assert_eq!(s.iterations, 3);
+    }
+
+    /// CornerPass 0x00A4D181 to 0x00A4D1B0: the tail and the run's end shift by the change in the point count and so
+    /// stay on their points.
+    #[test]
+    fn corner_pass_shifts_the_tail_and_the_run_end_by_the_points_removed() {
+        let g = open(40);
+        let xs = packed(8);
+        let mut s = small_mover();
+        s.points = on_line(&xs);
+        s.tail = 7;
+        s.run_end = 7;
+        s.follow(3);
+        s.corner_window(&g);
+        // Corners 4 and 6 go (cut_corners_in_window_steps_past_the_point_after_a_removed_corner).
+        assert_eq!((s.tail, s.run_end), (5, 5));
+        assert_eq!(s.points[5], on_line(&[xs[7]])[0]);
+    }
+
+    /// CornerPass 0x00A4D1B8 and 0x00A4D1C0 to 0x00A4D1D0: a window that answered 0 settles: W.3C on by 5, W.40 back
+    /// to 0.
+    #[test]
+    fn corner_pass_settles_a_window_with_nothing_changed() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = on_line(&spaced(10));
+        s.tail = 9;
+        s.settled = 1;
+        s.iterations = 7;
+        s.corner_window(&g);
+        assert_eq!((s.settled, s.iterations), (6, 0));
+    }
+
+    /// CornerPass 0x00A4D1BA `CMP [ESI+0x40], 0xa; JLE`: a pass that changed something settles once W.40 is over 10
+    /// (the 11th), not at 10.
+    #[test]
+    fn corner_pass_settles_a_changing_window_on_its_eleventh_iteration() {
+        let g = open(40);
+        for (before, settles) in [(9, false), (10, true)] {
+            let mut s = small_mover();
+            s.points = on_line(&packed(20));
+            s.tail = 19;
+            s.iterations = before;
+            s.corner_window(&g);
+            // Corners 1, 3, ..., 17 go: 9 removed, the tail 10.
+            assert_eq!(s.tail, 10);
+            if settles {
+                assert_eq!((s.settled, s.iterations), (5, 0));
+            } else {
+                assert_eq!((s.settled, s.iterations), (0, 10));
+            }
+        }
+    }
+
+    /// CornerPass 0x00A4D1C7 to 0x00A4D1CD: settling moves W.3C on by 5 but no further than the tail as shifted by the
+    /// pass.
+    #[test]
+    fn corner_pass_settles_no_further_than_the_shifted_tail() {
+        let g = open(40);
+        // Nothing changed: the tail 9 holds W.3C at 9, not 11.
+        let mut s = small_mover();
+        s.points = on_line(&spaced(10));
+        s.tail = 9;
+        s.settled = 6;
+        s.corner_window(&g);
+        assert_eq!(s.settled, 9);
+        // Changed on the 11th iteration: the tail 19 shifts to 10, which holds W.3C at 10, not 13.
+        let mut s = small_mover();
+        s.points = on_line(&packed(20));
+        s.tail = 19;
+        s.settled = 8;
+        s.iterations = 10;
+        s.corner_window(&g);
+        assert_eq!((s.tail, s.settled), (10, 10));
+    }
+
+    /// CornerPass 0x00A4D1BE: a pass that changed something with W.40 at 10 or under leaves W.3C.
+    #[test]
+    fn corner_pass_leaves_the_corner_mark_while_the_window_changes() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = on_line(&packed(8));
+        s.tail = 7;
+        s.settled = 2;
+        s.corner_window(&g);
+        assert_eq!((s.settled, s.iterations), (2, 1));
+    }
+
+    /// CornerPass 0x00A4D1DA answers 3: the driver's step on an odd slice with the corner pass unsettled is a pass, with
+    /// or without a change.
+    #[test]
+    fn corner_pass_is_always_a_pass() {
+        let g = open(40);
+        for xs in [packed(8), spaced(8)] {
+            let mut s = small_mover();
+            s.points = on_line(&xs);
+            s.tail = 7;
+            assert!(s.can_corner_pass());
+            assert!(!s.corner_settled());
+            assert!(!s.step(&g, 1, false, false));
+            assert!(s.iterations == 1 || s.settled == 5);
+        }
+    }
+
     /// A straight line of `count` points a quarter metre apart from (1, 1): any 11 of them span 2.5 m, under twice
     /// SMOOTH_SIZE, so a Collapse of them re-spaces nothing.
     fn quarter_line(count: usize) -> Vec<Vec3> {
