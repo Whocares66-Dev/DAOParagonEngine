@@ -555,17 +555,29 @@ impl<N> MovementController<N> {
         aim.or_else(|| (self.desired_facing != Vec3::ZERO).then_some(self.desired_facing))
     }
 
-    /// The standing turn's end (`MovementController::Update` 0x00A644E0, state 4, 0x00A645B3..0x00A645FD): with no clip held
-    /// (`held`), the desired facing zero (`IsZeroXYZ`) or faced within [`TURN_ANGLE`] (`Vector3::AngleBetween` 0x004D4C90 of
-    /// the orientation and +0x8C), `SetState(0)`; the ask is answered and dropped.
-    pub fn end_turn_when_faced(&mut self, held: bool) {
+    /// The standing turn's end (`MovementController::Update` 0x00A644E0, state 4, 0x00A645B3..0x00A645FD): with the desired
+    /// facing zero (`IsZeroXYZ` 0x0062EA50) or faced within [`TURN_ANGLE`] (`Vector3::AngleBetween` 0x004D4C90 of the
+    /// orientation and +0x8C under the double at 0x00B596E0; a NaN angle goes on turning, the `JP` at 0x00A645DE), and the
+    /// controller free, `SetState(0)`; the ask is answered and dropped. Free is the same test `SetDesiredFacing` makes: the
+    /// byte +0x74 clear (`drawn`, 0x00A645E0), or no root-motion clip held (the anim controller's +0x10 null or its +0xC0 zero,
+    /// 0x00A645E6..0x00A645F7: `root_clip_held`). A creature not drawn ends its turn once faced, a clip held or not.
+    pub fn end_turn_when_faced(&mut self, drawn: bool, root_clip_held: bool) {
         if self.motion == Motion::Turning
-            && !held
+            && (!drawn || !root_clip_held)
             && (self.desired_facing == Vec3::ZERO || self.orientation.angle_between(self.desired_facing) < TURN_ANGLE)
         {
             self.set_state(Motion::Idle);
             self.turning = None;
         }
+    }
+
+    /// Whether the stop is over (`MovementController::Update` 0x00A644E0, state 3, 0x00A64575..0x00A6458D), after the anim
+    /// controller's update: in state 3 with the byte +0x74 clear (`drawn`, 0x00A64580), or the anim controller's mode (+0x54)
+    /// out of its start, stop and turn ([`crate::end_shared::MODE_START_STOP_TURN`], `TEST [EAX+0x54], 0x1C` at 0x00A64589:
+    /// `transition_held` false, Paragon's anim controller being in those modes exactly while it holds their clip). The caller
+    /// then ends it ([`Self::end_stop`]); a creature not drawn ends its stop at once, its stop clip held or not.
+    pub fn stop_over(&self, drawn: bool, transition_held: bool) -> bool {
+        self.motion == Motion::Stopping && (!drawn || !transition_held)
     }
 
     /// The stop's end (`MovementController::Update` 0x00A644E0, state 3, once the anim controller has left its stop):
@@ -1713,16 +1725,143 @@ mod update_tests {
             ..Default::default()
         };
         let mut faced = turning(Vec3::from_angle(0.5));
-        faced.end_turn_when_faced(true);
+        faced.end_turn_when_faced(true, true);
         assert_eq!(faced.motion, Motion::Turning, "a clip held");
-        faced.end_turn_when_faced(false);
+        faced.end_turn_when_faced(true, false);
         assert_eq!((faced.motion, faced.turning), (Motion::Idle, None));
         let mut off = turning(Vec3::X);
-        off.end_turn_when_faced(false);
+        off.end_turn_when_faced(true, false);
         assert_eq!(off.motion, Motion::Turning);
         let mut none = turning(Vec3::ZERO);
-        none.end_turn_when_faced(false);
+        none.end_turn_when_faced(true, false);
         assert_eq!(none.motion, Motion::Idle);
+    }
+
+    /// `MovementController::Update` (0x00A644E0) in state 3 or 4: `TurnTowardMovement` (0x00A64560) turns it and the speed is 0
+    /// at once (0x00A64565), whether or not a way is given; neither `StepPosition` nor `FollowPath` steps it.
+    #[test]
+    fn update_0x00a644e0_states_three_and_four_turn_and_zero_the_speed() {
+        for motion in [Motion::Stopping, Motion::Turning] {
+            for way in [false, true] {
+                let mut walker = MovementController::<()> {
+                    motion,
+                    speed: 3.0,
+                    desired_facing: Vec3::X,
+                    ..Default::default()
+                };
+                walker.step_speed(way, 4.0, FRAME_MS, false);
+                assert_eq!(walker.speed, 0.0, "{motion:?} way {way}");
+                assert_eq!(walker.target_speed, 0.0, "{motion:?}: no UpdateSpeed");
+                assert_eq!(walker.turn_target(None), Some(Vec3::X), "{motion:?}");
+            }
+        }
+    }
+
+    /// 0x00A6453B..0x00A64545: a driven controller in state 1 or 2 steps along its desired direction (`StepPosition`), not a
+    /// path; one not driven steps no direction.
+    #[test]
+    fn update_0x00a644e0_a_driven_controller_steps_its_desired_direction() {
+        let mut walker = MovementController::<()> {
+            motion: Motion::Moving,
+            desired: Some(Vec2::X),
+            driven: true,
+            ..Default::default()
+        };
+        assert_eq!(walker.driving(), Some(Vec2::X));
+        walker.driven = false;
+        assert_eq!(walker.driving(), None);
+    }
+
+    /// State 3's tail (0x00A64575..0x00A6458D): a creature not drawn (+0x74 clear) ends its stop whatever its anim controller
+    /// holds; a drawn one once its anim controller has left start, stop and turn (+0x54 & 0x1C zero).
+    #[test]
+    fn update_0x00a644e0_a_stop_ends_not_drawn_or_out_of_the_transition() {
+        let stopping = MovementController::<()> {
+            motion: Motion::Stopping,
+            ..Default::default()
+        };
+        assert!(stopping.stop_over(false, true));
+        assert!(stopping.stop_over(false, false));
+        assert!(stopping.stop_over(true, false));
+    }
+
+    /// State 3's tail: drawn, with its anim controller still in a start, stop or turn mode, the stop goes on (the `JNZ` at
+    /// 0x00A6458D past `SetState`); and only state 3 has this tail.
+    #[test]
+    fn update_0x00a644e0_a_drawn_stop_holds_while_its_transition_plays() {
+        let stopping = MovementController::<()> {
+            motion: Motion::Stopping,
+            ..Default::default()
+        };
+        assert!(!stopping.stop_over(true, true));
+        for motion in [Motion::Idle, Motion::Moving, Motion::Turning] {
+            let walker = MovementController::<()> {
+                motion,
+                ..Default::default()
+            };
+            assert!(!walker.stop_over(false, false), "{motion:?}");
+        }
+    }
+
+    /// State 4's tail (0x00A645E0..0x00A645F7): faced, a creature not drawn ends its turn with a root-motion clip held; a drawn
+    /// one only with none.
+    #[test]
+    fn update_0x00a644e0_a_faced_turn_ends_unless_drawn_with_a_root_clip() {
+        let turning = || MovementController::<()> {
+            motion: Motion::Turning,
+            desired_facing: Vec3::from_angle(0.5),
+            turning: Some(Vec3::from_angle(0.5)),
+            ..Default::default()
+        };
+        let mut not_drawn = turning();
+        not_drawn.end_turn_when_faced(false, true);
+        assert_eq!((not_drawn.motion, not_drawn.turning), (Motion::Idle, None));
+        let mut drawn = turning();
+        drawn.end_turn_when_faced(true, true);
+        assert_eq!(drawn.motion, Motion::Turning);
+        drawn.end_turn_when_faced(true, false);
+        assert_eq!(drawn.motion, Motion::Idle);
+        // Off by more than TURN_ANGLE, no creature ends it.
+        let mut off = MovementController::<()> {
+            motion: Motion::Turning,
+            desired_facing: Vec3::X,
+            ..Default::default()
+        };
+        off.end_turn_when_faced(false, false);
+        assert_eq!(off.motion, Motion::Turning);
+    }
+
+    /// The tail's `SetState(0)` (0x00A63800, called at 0x00A645FD and 0x00A64593) is SetState's own: the speeds zeroed, the
+    /// drive over and the move target cleared.
+    #[test]
+    fn update_0x00a644e0_the_tails_idle_is_set_states() {
+        let mut turned = MovementController::<()> {
+            motion: Motion::Turning,
+            desired_facing: Vec3::Y,
+            speed: 2.0,
+            target_speed: 2.0,
+            driven: true,
+            move_target: Some(7),
+            ..Default::default()
+        };
+        turned.end_turn_when_faced(false, false);
+        assert_eq!(turned.motion, Motion::Idle);
+        assert_eq!(
+            (turned.speed, turned.target_speed, turned.driven, turned.move_target),
+            (0.0, 0.0, false, None)
+        );
+        let mut stopped = MovementController::<()> {
+            motion: Motion::Stopping,
+            desired_facing: Vec3::Y,
+            speed: 2.0,
+            driven: true,
+            move_target: Some(7),
+            ..Default::default()
+        };
+        assert!(stopped.stop_over(false, true));
+        stopped.end_stop(false, false);
+        assert_eq!(stopped.motion, Motion::Idle);
+        assert_eq!((stopped.speed, stopped.driven, stopped.move_target), (0.0, false, None));
     }
 
     /// The turn of a sub-action's own update (`TurnToward` 0x007A51F0): only for a creature not drawn, idle or turning; the
