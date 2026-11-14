@@ -5114,6 +5114,67 @@ mod tests {
         assert!(w.add_event_delta_time(to, 2, 10, EventData::new(2), None));
     }
 
+    /// `ClientAIMaster::AddEventDeltaTime` (0x0064A230) has the AI master's rule, run on the one queue: a failed
+    /// `AddTime` (milliseconds not below a day, -2) is tested at 0x0064A280 and answers 0 with nothing queued
+    /// (0x0064A2C3), whatever the days, while the queue already there stays as it was.
+    #[test]
+    fn client_add_event_delta_time_0x0064a230_refuses_milliseconds_not_below_a_day() {
+        let mut w = World::default();
+        let to = w.hero();
+        assert!(w.add_event_delta_time(to, 0, 100, EventData::new(1), None));
+        assert!(!w.add_event_delta_time(to, 0, DAY_MS as i32, EventData::new(2), None));
+        assert!(!w.add_event_delta_time(to, 2, DAY_MS as i32 + 5, EventData::new(3), None));
+        assert!(!w.add_event_delta_time(to, -1, i32::MAX, EventData::new(4), None));
+        assert_eq!(kinds(&w), [1]);
+    }
+
+    /// No milliseconds (`TEST EDI,EDI / JBE` at 0x0064A284/0x0064A2A6) go through `AddEventNow` (0x00649E40, CALL at
+    /// 0x0064A2B5) whatever the days: behind each event already due at the same time, those queued with milliseconds
+    /// included.
+    #[test]
+    fn client_add_event_delta_time_0x0064a230_no_milliseconds_go_behind_their_time() {
+        let mut w = World::default();
+        let to = w.hero();
+        let day = f64::from(DAY_SECONDS);
+        w.now = day - 1.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(1), None);
+        w.now = 0.0;
+        w.add_event_delta_time(to, 1, 0, EventData::new(2), None);
+        w.add_event_delta_time(to, 1, 0, EventData::new(3), None);
+        assert_eq!(kinds(&w), [1, 2, 3]);
+        assert_eq!(due(&w, 2), day);
+    }
+
+    /// Any other count, a negative one included (JBE after TEST takes zero alone), goes through `AddEventLater`
+    /// (0x00649FA0, CALL at 0x0064A2A8): in front of each event already due at the same time.
+    #[test]
+    fn client_add_event_delta_time_0x0064a230_other_milliseconds_go_before_their_time() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 3.0;
+        w.add_event_delta_time(to, 0, 0, EventData::new(1), None);
+        w.now = 2.0;
+        w.add_event_delta_time(to, 0, 1000, EventData::new(2), None);
+        w.now = 4.0;
+        w.add_event_delta_time(to, 0, -1000, EventData::new(3), None);
+        assert_eq!(kinds(&w), [3, 2, 1]);
+        assert_eq!(due(&w, 3), 3.0);
+    }
+
+    /// The event is due the world's time (`WorldTime` 0x00A35AF0, CALL at 0x0064A24D) plus the days and milliseconds, as
+    /// `AddTime` (0x00A35B90, CALL at 0x0064A27B) sums them, carrying a day where the time of day reaches one.
+    #[test]
+    fn client_add_event_delta_time_0x0064a230_is_due_the_delay_after_now() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.set_clocks(3, DAY_MS as i32 - 200, 0.0);
+        w.add_event_delta_time(to, 2, 700, EventData::new(1), None);
+        w.add_event_delta_time(to, 0, 100, EventData::new(2), None);
+        assert_eq!(w.timer_after(due(&w, 1) - w.now), (6, 500));
+        assert_eq!(w.timer_after(due(&w, 2) - w.now), (3, DAY_MS as i32 - 100));
+        assert_eq!(due(&w, 1), w.now + (2 * DAY_MS + 700) as f64 / 1000.0);
+    }
+
     /// `Money::UpdateDenominations` (0x007C9F50): gold is the total / 10000 truncated (the reciprocal 0x68DB8BAD
     /// shifted by 12 with the sign bit added, 0x007C9F6B..0x007C9F7A).
     #[test]
