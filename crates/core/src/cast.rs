@@ -3,6 +3,8 @@
 //! ability's shot and where a projectile flies to. The app (`paragon`, scripting/abilities.rs) reads the creature's clips and
 //! trees, calls these, and plays the clips.
 
+pub mod use_ability;
+
 use crate::World;
 use crate::math::Vec3;
 use crate::swing::IMPACT_AT;

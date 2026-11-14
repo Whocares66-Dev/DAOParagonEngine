@@ -107,15 +107,32 @@ pub(super) fn ranged_goal(
     most: f32,
     least: f32,
 ) -> Vec2 {
+    with_functions(world, install, cache, talks, |f| {
+        ranged_goal_in(f, install, grid, object, here, place, most, least)
+    })
+}
+
+/// [`ranged_goal`] where the script functions are already in hand (a rule of core's asking its host).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ranged_goal_in(
+    f: &mut paragon_core::Functions<'_>,
+    install: &daolib_sys::Index,
+    grid: Option<&crate::movement::walk::Grid>,
+    object: u32,
+    here: Vec2,
+    place: Vec3,
+    most: f32,
+    least: f32,
+) -> Vec2 {
     let (most, least) = clamp_range(most, least);
     let Some(grid) = grid else {
         return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
     };
-    let probe = with_functions(world, install, cache, talks, |f| f.safe_probe(object, false));
+    let probe = f.safe_probe(object, false);
     super::move_update::plain_goal(
         &grid.0,
         &probe,
-        mover_of(install, &world.0, object),
+        mover_of(install, f.world, object),
         place,
         here,
         most,

@@ -964,6 +964,43 @@ pub(crate) fn clear_body(world: &mut World, owner: u32, who: u32) {
     }
 }
 
+/// Whether a place of a ring fits on the walk grid, and the height there: its circle of `space` free (the circle test
+/// 0x00A46FC0 from `MeleeRing::StandPoint` 0x007CBA90), the height the cell's. None where the area has no walk grid: the
+/// circle test answers 0 for an area with none (0x00A46FE0).
+pub fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
+    let g = grid?;
+    g.is_free_with(at, space, true, false).then(|| g.cell_height(at))
+}
+
+/// `CCCreature::MeleeRingSpot`'s (0x006A8EE0) way with the walk grid: `claim` run with the attacker's own creature stamp
+/// lifted from the grid where it has one (0x006A8F25, `MovementPath::LiftObstacle` 0x00A627D0 at 0x006A8F30) and put back
+/// after it (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make the places about it unfit;
+/// as it is where the level has no grid.
+pub fn with_own_stamp_lifted<T>(
+    grid: Option<&mut crate::movement::walkgrid::WalkGrid>,
+    attacker: u32,
+    claim: impl FnOnce(Option<&crate::movement::walkgrid::WalkGrid>) -> T,
+) -> T {
+    match grid {
+        Some(g) => g.with_lifted(attacker, |lifted| claim(Some(lifted))),
+        None => claim(None),
+    }
+}
+
+/// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp lifted),
+/// each place tried at the attacker's personal space: none where the ring has no room.
+pub fn melee_place(
+    f: &mut Functions<'_>,
+    grid: Option<&mut crate::movement::walkgrid::WalkGrid>,
+    attacker: u32,
+    target: u32,
+) -> Option<Vec2> {
+    with_own_stamp_lifted(grid, attacker, |grid| {
+        let space = per_space(f, attacker);
+        melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p, space))
+    })
+}
+
 /// [`refresh_rings`] for every owner, by id: what a test of the rings runs in place of the whole loop
 /// ([`crate::world_update`]).
 #[cfg(test)]
@@ -1135,6 +1172,17 @@ mod tests {
         assert_eq!(wrap_angle(0.0), 0.0);
         assert_eq!(wrap_angle(-QUARTER), FULL_TURN - QUARTER);
         assert_eq!(wrap_angle(FULL_TURN + QUARTER), QUARTER);
+    }
+
+    /// 0x006A8EE0 over a level with no walk grid: no place of the ring fits (the circle test answers 0, 0x00A46FE0), so
+    /// the ring has no room.
+    #[test]
+    fn the_melee_ring_has_no_place_without_a_walk_grid() {
+        let mut world = World::default();
+        let attacker = creature(&mut world, Vec3::ZERO);
+        let target = creature(&mut world, Vec3::X);
+        let mut f = Functions::new(&mut world);
+        assert_eq!(melee_place(&mut f, None, attacker, target), None);
     }
 
     /// A creature in the hero's area, so at an AI level and updated (a ring's refresh is its owner's update's).

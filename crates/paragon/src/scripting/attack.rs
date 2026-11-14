@@ -29,7 +29,7 @@ use paragon_core::{SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
 
 // The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
-pub(super) use paragon_core::approach::{TIMEOUT, approach_timeout};
+pub(super) use paragon_core::approach::TIMEOUT;
 pub(crate) use paragon_core::approach::{fighting, is_in_combat, quick_stall};
 pub use paragon_core::swing::SwingEvents;
 pub(super) use paragon_core::swing::{ATTACK_SWING, AttackState, CombatAnimTable};
@@ -73,35 +73,8 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
 // place (its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and the swing's
 // InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
 
-/// The host's half of `MeleeRing::PointFits` (0x007CB0E0) for an attacker of PersonalSpace `space`: the height of the walk
-/// grid's cell under the point (`GetCellHeight` 0x00A473A0, CALL 0x007CB103; `WalkGrid::cell_height`) where no cell within the
-/// attacker's PersonalSpace is unwalkable or under a creature's stamp (`CircleClear` 0x00A46FC0 with flags 1 and 0, CALL
-/// 0x007CB15E; `WalkGrid::is_free_with`; the radius is the claim's `space`, passed by `MeleeRing::Claim` 0x007CC2B0 through
-/// `MeleeRing::StandPoint` 0x007CBA90). The slope from the ring's centre is core's (`paragon_core::melee_ring_spot`). None
-/// where the area has no walk grid: the circle test answers 0 for an area with none (0x00A46FE0).
-fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
-    let g = grid?;
-    g.is_free_with(at.core(), space, true, false)
-        .then(|| g.cell_height(at.core()))
-}
-
-/// `CCCreature::MeleeRingSpot` (0x006A8EE0) over the walk grid: `claim` run with the attacker's own creature stamp lifted from
-/// the grid where it has one (0x006A8F25, `MovementPath::LiftObstacle` 0x00A627D0 at 0x006A8F30) and put back after it
-/// (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make the places about it unfit
-/// (`WalkGrid::with_lifted`); as it is where the level has no grid.
-fn with_own_stamp_lifted<T>(
-    grid: Option<&mut crate::movement::walk::Grid>,
-    attacker: u32,
-    claim: impl FnOnce(Option<&crate::movement::walkgrid::WalkGrid>) -> T,
-) -> T {
-    match grid {
-        Some(g) => g.0.with_lifted(attacker, |lifted| claim(Some(lifted))),
-        None => claim(None),
-    }
-}
-
-/// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp lifted):
-/// none where the ring has no room.
+/// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0 over the walk grid, its
+/// own stamp lifted: `paragon_core::melee_place`): none where the ring has no room.
 pub(super) fn melee_place(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -111,11 +84,8 @@ pub(super) fn melee_place(
     attacker: u32,
     target: u32,
 ) -> Option<Vec2> {
-    with_own_stamp_lifted(grid, attacker, |grid| {
-        with_functions(world, install, cache, talks, |f| {
-            let space = paragon_core::per_space(f, attacker);
-            paragon_core::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p.glam(), space))
-        })
+    with_functions(world, install, cache, talks, |f| {
+        paragon_core::melee_place(f, grid.map(|g| &mut g.0), attacker, target)
     })
     .glam()
 }
@@ -151,7 +121,8 @@ pub(super) fn aim_wait_failure(
         shooter,
         target,
         point.core(),
-        facing,
+        // The shooter's orientation vector, which the cone is measured from: the walker's facing is its bearing in radians.
+        paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0),
         // The call at 0x007A24CD (`Combat::LineOfSight` 0x0067C750, its ray over 0x0067C610 and 0x0067C3F0 from 0x0067C8C4).
         || shot_sight(ground, ray, target),
         |r| {
@@ -903,7 +874,7 @@ impl Attacking<'_> {
         });
         let events = body.performer.swing_events.get(&node);
         let impacts = swing_impacts(events, now, 1.0, seconds);
-        let reacts = reactions(events, now, 1.0);
+        let reacts = paragon_core::swing::reactions(events, now, 1.0);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
             "{now:.2} s: object {object} turn-attacks {target}: {results:?}, row {}, to {:.0} degrees",
@@ -978,9 +949,9 @@ impl Attacking<'_> {
         // ring place, at the space 0.0.
         let (world, install, cache, talks) = (&mut *self.world, self.install, &mut *self.cache, self.talks);
         let lunge = if seconds > 0.0 {
-            with_own_stamp_lifted(self.grid.as_deref_mut(), object, |grid| {
+            paragon_core::with_own_stamp_lifted(self.grid.as_deref_mut().map(|g| &mut g.0), object, |grid| {
                 with_functions(world, install, cache, talks, |f| {
-                    paragon_core::swing_lunge(f, object, target, &|p| ring_fits(grid, p.glam(), 0.0))
+                    paragon_core::swing_lunge(f, object, target, &|p| paragon_core::ring_fits(grid, p, 0.0))
                 })
             })
         } else {
@@ -1005,7 +976,7 @@ impl Attacking<'_> {
         // 1.07 to 1.27 s); a clip whose events cannot be read at a fraction of the swing.
         let events = clip.and_then(|(node, _)| body.performer.swing_events.get(&node));
         let impacts = swing_impacts(events, now, speed, seconds);
-        let reacts = reactions(events, now, speed);
+        let reacts = paragon_core::swing::reactions(events, now, speed);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
             "{now:.2} s: object {object} swings at {target}: {results:?} as {result} (forced {forced}) for {seconds:.2} s, row {row}"
@@ -1029,13 +1000,10 @@ impl Attacking<'_> {
     /// A blow struck: ATTACK_IMPACT per hand (`RaiseAttackImpact` 0x006A6080) and the weapons' on-hit events.
     fn strike(&mut self, object: u32, target: u32, blow: &paragon_core::Swing, shot: bool) {
         let now = self.now;
-        paragon_core::attack_impact(&mut self.world.0, object, target, blow);
-        // The weapons' on-hit events of the landed blows (item_props.rs).
         let data = InstallData::new(self.install, self.talks);
         let mut functions = paragon_core::Functions::new(&mut self.world.0);
         functions.data = Some(&data);
-        paragon_core::landed_blow(&mut functions, object, target, blow, shot);
-        let results: Vec<i32> = blow.hands.iter().map(|h| h.result).collect();
+        let results = paragon_core::swing::strike(&mut functions, object, target, blow, shot);
         self.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
     }
 
@@ -1047,157 +1015,102 @@ impl Attacking<'_> {
     pub(super) fn fly_arrows(&mut self, object: u32, performer: &mut Performer) {
         let now = self.now;
         let mut away = std::mem::take(&mut performer.arrows_away);
-        for a in away.iter_mut() {
-            let target = a.target;
-            let shot = &mut a.shot;
-            if !shot.arrived
-                && shot.stuck.is_none()
-                && let Some(mut arrow) = shot.arrow
-                && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(&self.world.0, target, shot.hook))
-            // 0x007E919D
-            {
-                let due = shot.miss.is_none() && now >= a.impact.at;
-                let dt = (now - shot.last).max(0.0);
-                shot.last = now;
-                // The shooter's space as it is now, asked at each sweep (`IsInsideCasterSpace` 0x007E6A10).
-                let skip = {
-                    let data = InstallData::new(self.install, self.talks);
-                    let mut f = paragon_core::Functions::new(&mut self.world.0);
-                    f.data = Some(&data);
-                    paragon_core::arrow_sweep_skip(&f, object)
-                };
-                let ground = self.ground;
-                let mut ray = |p: paragon_core::math::Vec3, q: paragon_core::math::Vec3, m: u32| {
-                    ground
-                        .and_then(|g| g.arrow_ray(p.to_array(), q.to_array(), m))
-                        .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
-                };
-                let world = &mut *self.world;
-                // `CProjectile::ComputeStuckPosition` 0x007E6A80: the C runtime's `rand()` (0x008E6A8E), taken modulo 100 there.
-                let mut roll = || world.0.random.crt_rand();
-                // With a miss's target id -1 the original target is not excluded from the sweep (0x007E8CF9).
-                let ignored = if shot.miss.is_some() {
-                    paragon_core::OBJECT_INVALID
-                } else {
-                    target
-                };
-                let before = arrow.at.glam();
-                let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
-                    Some(flight) => arrow.update(flight, dt, aim, skip, object, ignored, &mut roll, &mut ray),
-                    // At the planned impact (or with no row read) the arrow finishes its path in one step.
-                    None => arrow.finish(
-                        aim,
-                        Some(skip),
-                        shot.flight.map_or(0.0, |f| f.length),
-                        object,
-                        ignored,
-                        &mut roll,
-                        &mut ray,
-                    ),
-                };
-                shot.arrow = Some(arrow);
-                shot.arrived = arrived || due;
-                // Its drawing: turned along its flight (0x007E9170), the step's way, or toward its aim before it moves.
-                let at = arrow.at.glam();
-                let heading = (at - before)
-                    .try_normalize()
-                    .or_else(|| (aim.glam() - at).try_normalize())
-                    .unwrap_or(Vec3::Y);
-                let phase = if stop.is_some() || shot.arrived {
-                    // At the arrival (0x007E90B0) it sticks into the object it ends on when there is one (0x007E79D0): a
-                    // creature hit (the attack's target), or an object a stop struck, kept where it stopped (its result 5,
-                    // or a miss's 3). A wall leaves no object (the stop's id unwritten, a float's bits: no object); a
-                    // miss's flight has none (its target -1).
-                    let (stuck_in, kept) = match stop {
-                        Some(stop) => (stop.object, true),
-                        None if shot.miss.is_some() => (None, true),
-                        None => (Some(target), false),
-                    };
-                    crate::render::arrows::ArrowPhase::Arrived {
-                        at,
-                        heading,
-                        target: stuck_in,
-                        kept,
-                        hook: shot.hook.unwrap_or(1),
-                    }
-                } else {
-                    crate::render::arrows::ArrowPhase::Flying { at, heading }
-                };
-                self.arrows.push(crate::render::arrows::ArrowSeen {
-                    shooter: object,
-                    key: shot.key,
-                    row: shot.row,
-                    phase,
-                });
-                // A miss that flew its whole way with nothing met (past 1000 m) is removed with no impact (0x007E9630).
-                if shot.miss.is_some() && arrived && stop.is_none() {
-                    a.impact.done = true;
-                }
-                if let Some(stop) = stop {
-                    shot.stuck = Some(stop);
-                    // A wall's surface sounds at the static hit, before the arrival (0x007E8CCE calls 0x007E67F0).
-                    if let Some(surface) = stop.surface {
-                        self.shots.push(crate::audio::creature_sound::ProjectileSound {
-                            shooter: object,
-                            target,
-                            row: shot.row,
-                            phase: crate::audio::creature_sound::ProjectilePhase::Wall {
-                                at: stop.point.glam(),
-                                surface,
-                            },
-                        });
-                    }
-                    // A miss stays a miss (only a non-3 becomes 5); a wall behind it is struck all the same.
-                    if shot.miss.is_none() {
-                        paragon_core::block_arrow(&mut a.swing);
-                    }
-                    if !a.impact.done {
-                        a.impact.at = a.impact.at.min(now);
-                    }
-                    let line = format!(
-                        "{now:.2} s: object {object}'s arrow is stopped at {:?} (sits at {:?}) by {:?}, {:.1} m flown",
-                        stop.point, stop.stuck, stop.object, arrow.flown
-                    );
-                    self.say(line);
-                }
-            }
-            if !a.impact.done && now >= a.impact.at {
-                a.impact.done = true;
-                // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past, a block stops short).
-                let hit = a
-                    .swing
-                    .hands
-                    .first()
-                    // `CProjectile` arrival 0x007E90B0: a result of 0, 3 (miss), 5 (blocked) or 8 strikes no target.
-                    .is_some_and(|h| !matches!(h.result, 0 | 3 | 5 | 8));
-                self.shots.push(crate::audio::creature_sound::ProjectileSound {
-                    shooter: object,
-                    target,
-                    row: a.shot.row,
-                    phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit },
-                });
-                let blow = a.swing.clone();
-                self.strike(object, target, &blow, true);
-            }
-        }
-        // An arrow is done once it has struck (or been lost) and come to rest.
-        away.retain(|a| !(a.impact.done && (a.shot.arrived || a.shot.stuck.is_some())));
+        let data = InstallData::new(self.install, self.talks);
+        let mut functions = paragon_core::Functions::new(&mut self.world.0);
+        functions.data = Some(&data);
+        let mut host = Arrows {
+            ground: self.ground,
+            trace: &mut *self.trace,
+            log: self.log,
+            shots: &mut *self.shots,
+            arrows: &mut *self.arrows,
+        };
+        paragon_core::swing::fly_arrows(&mut functions, &mut host, &mut away, object, now);
         performer.arrows_away.append(&mut away);
     }
 }
 
-/// A clip's reactions (event 2) as the swing's timeline holds them, each for its hand, over the clip's speed.
-fn reactions(events: Option<&SwingEvents>, now: f32, speed: f32) -> Vec<Impact> {
-    events.map_or_else(Vec::new, |e| {
-        e.reacts
-            .iter()
-            .map(|&(t, hand)| Impact {
-                at: now + t / speed,
-                hand: Some(hand),
-                done: false,
-            })
-            .collect()
-    })
+/// What the arrows' flight (core's `swing::fly_arrows`) asks of its host: the level's ray, the frame's arrows for their
+/// drawing and the projectiles' sounds.
+struct Arrows<'a> {
+    ground: Option<&'a crate::movement::ground::Ground>,
+    trace: &'a mut ScriptTrace,
+    log: bool,
+    shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
+    arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
+}
+
+impl paragon_core::swing::ArrowsHost for Arrows<'_> {
+    fn say(&mut self, line: String) {
+        if self.log {
+            info!("{line}");
+        }
+        self.trace.push(line);
+    }
+
+    fn arrow_ray(
+        &self,
+        from: paragon_core::math::Vec3,
+        to: paragon_core::math::Vec3,
+        mask: u32,
+    ) -> Option<(paragon_core::math::Vec3, paragon_core::Struck)> {
+        self.ground
+            .and_then(|g| g.arrow_ray(from.to_array(), to.to_array(), mask))
+            .map(|(at, struck)| (paragon_core::math::Vec3::from_array(at), struck))
+    }
+
+    fn seen(
+        &mut self,
+        shooter: u32,
+        shot: &Shot,
+        before: paragon_core::math::Vec3,
+        at: paragon_core::math::Vec3,
+        aim: paragon_core::math::Vec3,
+        sight: paragon_core::swing::ArrowSight,
+    ) {
+        let at = at.glam();
+        // The way the arrow is drawn pointing: along its step, else toward its aim (the drawing's own, arrows.rs).
+        let heading = (at - before.glam())
+            .try_normalize()
+            .or_else(|| (aim.glam() - at).try_normalize())
+            .unwrap_or(Vec3::Y);
+        let phase = match sight {
+            paragon_core::swing::ArrowSight::Arrived { target, kept, hook } => {
+                crate::render::arrows::ArrowPhase::Arrived {
+                    at,
+                    heading,
+                    target,
+                    kept,
+                    hook,
+                }
+            }
+            paragon_core::swing::ArrowSight::Flying => crate::render::arrows::ArrowPhase::Flying { at, heading },
+        };
+        self.arrows.push(crate::render::arrows::ArrowSeen {
+            shooter,
+            key: shot.key,
+            row: shot.row,
+            phase,
+        });
+    }
+
+    fn met_wall(&mut self, shooter: u32, target: u32, row: i32, at: paragon_core::math::Vec3, surface: i32) {
+        self.shots.push(crate::audio::creature_sound::ProjectileSound {
+            shooter,
+            target,
+            row,
+            phase: crate::audio::creature_sound::ProjectilePhase::Wall { at: at.glam(), surface },
+        });
+    }
+
+    fn arrived(&mut self, shooter: u32, target: u32, row: i32, hit: bool) {
+        self.shots.push(crate::audio::creature_sound::ProjectileSound {
+            shooter,
+            target,
+            row,
+            phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit },
+        });
+    }
 }
 
 impl Attacking<'_> {

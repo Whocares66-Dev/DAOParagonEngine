@@ -207,6 +207,12 @@ impl Vec3 {
         f64::from(dot).acos() as f32
     }
 
+    /// `Vector3::AngleBetweenUnitDegrees` (0x004D4BF0): [`Self::angle_between_unit`] (CALL 0x004D4B80 at 0x004D4BFB) times
+    /// the double at 0x00AF0E50 ([`DEGREES_PER_RADIAN`], 0x004D4C00), rounded to a float.
+    pub fn angle_between_unit_degrees(self, b: Self) -> f32 {
+        (f64::from(self.angle_between_unit(b)) * DEGREES_PER_RADIAN) as f32
+    }
+
     /// `Vector3::AngleBetweenRadians` (0x004D4C20): the unsigned angle in radians between two vectors on the ground. Each is
     /// copied with its z 0 (`FLDZ` at 0x004D4C40), `b` normalised first (CALL 0x00451A30 at 0x004D4C5B), then `self`
     /// (0x004D4C6E), by [`Self::normalized`], so one too short is (1, 0, 0); the answer is [`Self::angle_between_unit`] of
@@ -374,6 +380,24 @@ mod tests {
         assert_eq!(Vec3::Y.cross(Vec3::X), -Vec3::Z);
         let v = Vec3::new(1.5, -2.0, 0.25);
         assert_eq!(v.cross(v), Vec3::ZERO);
+    }
+
+    /// 0x004D4BF0: the unit vectors' angle in degrees by the exe's factor; a dot at or past 1 either way is 0 or pi exactly.
+    #[test]
+    fn the_angle_between_unit_vectors_in_degrees() {
+        let quarter = Vec3::X.angle_between_unit_degrees(Vec3::Y);
+        assert_eq!(
+            quarter,
+            (f64::from(std::f32::consts::FRAC_PI_2) * DEGREES_PER_RADIAN) as f32
+        );
+        assert!((quarter - 90.0).abs() < 1e-3);
+        assert_eq!(Vec3::X.angle_between_unit_degrees(Vec3::X), 0.0);
+        assert!((Vec3::X.angle_between_unit_degrees(-Vec3::X) - 180.0).abs() < 1e-3);
+        assert_eq!(
+            Vec3::Z.angle_between_unit_degrees(Vec3::Y),
+            quarter,
+            "three components count"
+        );
     }
 
     /// 0x00451A30: a squared length of 1e-6 or less, zero included, is (1, 0, 0); a longer vector is unit; a NaN is scaled.

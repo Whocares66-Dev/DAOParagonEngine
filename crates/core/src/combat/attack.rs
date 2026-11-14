@@ -3756,7 +3756,7 @@ mod combat_tests {
                 shooter,
                 OBJECT_INVALID,
                 Some(point),
-                0.0,
+                Vec3::Y,
                 || true,
                 |ray| {
                     assert_eq!(ray.from, Vec3::new(0.0, 0.0, 1.8));
@@ -3774,7 +3774,7 @@ mod combat_tests {
             shooter,
             OBJECT_INVALID,
             Some(point),
-            0.0,
+            Vec3::Y,
             || true,
             |_| panic!("no ray"),
         );
@@ -3793,7 +3793,7 @@ mod combat_tests {
             shooter,
             OBJECT_INVALID,
             None,
-            std::f32::consts::PI,
+            -Vec3::Y,
             || true,
             |ray| {
                 assert_eq!(ray.to, Vec3::new(0.0, 0.0, 1.8));

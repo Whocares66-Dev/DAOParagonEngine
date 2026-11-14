@@ -5,7 +5,7 @@
 
 use crate::World;
 use crate::math::Vec3;
-use crate::math::angle::acos_approx;
+use crate::vm::functions::Functions;
 use std::time::Duration;
 
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
@@ -437,21 +437,12 @@ pub fn arrow_aim_of(world: &World, target: u32, hook: Option<u32>) -> Option<Vec
     })
 }
 
-/// Whether what lies `to` from a creature of this facing is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410: the
-/// direction is three-dimensional, the facing flat). The walker's facing, in radians: `atan2(-x, y)`.
-pub fn past_aim_cone(facing: f32, to: Vec3) -> bool {
-    let facing = Vec3::new(-facing.sin(), facing.cos(), 0.0);
-    // As glam's `normalize_or_zero` and `angle_between` do it (glam 0.33, as Bevy 0.20 uses), step by step, so the angle is
-    // the same to the bit.
-    let dot = |a: Vec3, b: Vec3| a.x * b.x + a.y * b.y + a.z * b.z;
-    let rcp = 1.0 / dot(to, to).sqrt();
-    let unit = if rcp.is_finite() && rcp > 0.0 {
-        to * rcp
-    } else {
-        Vec3::ZERO
-    };
-    let cosine = dot(facing, unit) / (dot(facing, facing) * dot(unit, unit)).sqrt();
-    acos_approx(cosine).to_degrees() > AIM_CONE
+/// Whether what lies `to` from a creature is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410): the way to
+/// it made unit by `Vector3::Normalized` (0x00451A30, so no way is (1, 0, 0)), its angle with the creature's orientation
+/// vector (+0x130, as it stands: three components, not a facing angle) by `Vector3::AngleBetweenUnitDegrees`
+/// (0x004D4BF0), past it over [`AIM_CONE`] (`67.5 < angle`).
+pub fn past_aim_cone(orientation: Vec3, to: Vec3) -> bool {
+    orientation.angle_between_unit_degrees(to.normalized()) > AIM_CONE
 }
 
 /// One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410; DAOLib dev/ABILITIES.md, "The aim"):
@@ -461,13 +452,13 @@ pub fn past_aim_cone(facing: f32, to: Vec3) -> bool {
 /// `ShotPending` 0x007A6490, a shooter's attack), so with none the point is the origin and is tested like any other.
 /// The line of sight is `sees`, asked only of a target that exists; of a point (`Combat::LineOfSightToPoint` 0x0067C700, called
 /// at 0x007A252D with ignore id -1) it is `sees_point` over [`point_sight_ray`], and a shooter in no area fails it (0x0067C713),
-/// before the cone (0x007A2537).
+/// before the cone (0x007A2537), which is measured from `orientation`, the shooter's orientation vector (+0x130).
 pub fn aim_wait_failure(
     world: &World,
     shooter: u32,
     target: u32,
     point: Option<Vec3>,
-    facing: f32,
+    orientation: Vec3,
     sees: impl FnOnce() -> bool,
     sees_point: impl FnOnce(crate::SightRay) -> bool,
 ) -> Option<i32> {
@@ -490,7 +481,7 @@ pub fn aim_wait_failure(
             }
         }
     };
-    past_aim_cone(facing, Vec3::new(there.x - here.x, there.y - here.y, there.z - here.z)).then_some(crate::FAILED)
+    past_aim_cone(orientation, there - here).then_some(crate::FAILED)
 }
 
 /// The clips a ranged shot has to play, by their lengths in seconds (none: the creature has no such clip).
@@ -592,6 +583,157 @@ pub fn plan_shot(
         load_at,
         steps,
     }
+}
+
+/// The fourth of the results `CProjectile`'s arrival (0x007E90B0) strikes no target for, beside none (0), a miss
+/// ([`crate::RESULT_MISS`]) and a block ([`crate::RESULT_BLOCKED`]).
+const RESULT_NO_TARGET: i32 = 8;
+
+/// A blow landed: ATTACK_IMPACT for its hands ([`crate::attack_impact`]) and what a landed blow does to the weapons'
+/// properties ([`crate::landed_blow`]). The hands' results, for the trace.
+pub fn strike(f: &mut Functions<'_>, attacker: u32, target: u32, blow: &crate::Swing, shot: bool) -> Vec<i32> {
+    crate::attack_impact(f.world, attacker, target, blow);
+    crate::landed_blow(f, attacker, target, blow, shot);
+    blow.hands.iter().map(|h| h.result).collect()
+}
+
+/// A swing's impact reactions (event 2, `OnAttackImpactReactionEvent` 0x006AB040), each due at its time into the clip
+/// over the clip's speed.
+pub fn reactions(events: Option<&SwingEvents>, now: f32, speed: f32) -> Vec<Impact> {
+    events.map_or_else(Vec::new, |e| {
+        e.reacts
+            .iter()
+            .map(|&(t, hand)| Impact {
+                at: now + t / speed,
+                hand: Some(hand),
+                done: false,
+            })
+            .collect()
+    })
+}
+
+/// How an arrow shows after a frame of its flight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ArrowSight {
+    Flying,
+    /// It has stopped or arrived: what it sticks in (none for a wall or a miss), whether it is kept where it is, and the
+    /// target's hook it flew to.
+    Arrived {
+        target: Option<u32>,
+        kept: bool,
+        hook: u32,
+    },
+}
+
+/// What the arrows' flight asks of its host: the level's ray, and where to show and sound what happened.
+pub trait ArrowsHost {
+    /// A line for the script trace.
+    fn say(&mut self, line: String);
+    /// The level's ray for a projectile from `from` to `to` under `mask` (the world's ray, 0x00648C60): where it met a
+    /// shape and what it struck.
+    fn arrow_ray(&self, from: Vec3, to: Vec3, mask: u32) -> Option<(Vec3, crate::Struck)>;
+    /// An arrow after this frame's step: `before` where it was, `at` where it is, `aim` where it flies to.
+    fn seen(&mut self, shooter: u32, shot: &Shot, before: Vec3, at: Vec3, aim: Vec3, sight: ArrowSight);
+    /// An arrow met a wall at `at` whose surface has a sound row (0x007E67F0 plays it there).
+    fn met_wall(&mut self, shooter: u32, target: u32, row: i32, at: Vec3, surface: i32);
+    /// An arrow's impact came due: `hit` when it struck its target.
+    fn arrived(&mut self, shooter: u32, target: u32, row: i32, hit: bool);
+}
+
+/// The arrows a creature has loosed, each flown a frame (`CProjectile::UpdateFlying` 0x007E9170, stepping by the frame's
+/// own dt) and struck with when its impact is due; an arrow whose impact is done and which has arrived or stuck is let
+/// go. An arrow flies on whatever became of the command that loosed it.
+pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut Vec<ArrowAway>, object: u32, now: f32) {
+    for a in away.iter_mut() {
+        let target = a.target;
+        let shot = &mut a.shot;
+        if !shot.arrived
+            && shot.stuck.is_none()
+            && let Some(mut arrow) = shot.arrow
+            && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(f.world, target, shot.hook))
+        // 0x007E919D
+        {
+            // An arrow whose impact is due is brought to its target at once.
+            let due = shot.miss.is_none() && now >= a.impact.at;
+            let dt = (now - shot.last).max(0.0);
+            shot.last = now;
+            let skip = crate::arrow_sweep_skip(f, object);
+            let mut ray = |p: Vec3, q: Vec3, m: u32| host.arrow_ray(p, q, m);
+            let world = &mut *f.world;
+            let mut roll = || world.random.crt_rand();
+            // A miss flies to its own point and is stopped by anything in its way, its target too.
+            let ignored = if shot.miss.is_some() {
+                crate::OBJECT_INVALID
+            } else {
+                target
+            };
+            let before = arrow.at;
+            let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
+                Some(flight) => arrow.update(flight, dt, aim, skip, object, ignored, &mut roll, &mut ray),
+                None => arrow.finish(
+                    aim,
+                    Some(skip),
+                    shot.flight.map_or(0.0, |f| f.length),
+                    object,
+                    ignored,
+                    &mut roll,
+                    &mut ray,
+                ),
+            };
+            shot.arrow = Some(arrow);
+            shot.arrived = arrived || due;
+            let sight = if stop.is_some() || shot.arrived {
+                let (stuck_in, kept) = match stop {
+                    Some(stop) => (stop.object, true),
+                    None if shot.miss.is_some() => (None, true),
+                    None => (Some(target), false),
+                };
+                ArrowSight::Arrived {
+                    target: stuck_in,
+                    kept,
+                    hook: shot.hook.unwrap_or(1),
+                }
+            } else {
+                ArrowSight::Flying
+            };
+            host.seen(object, shot, before, arrow.at, aim, sight);
+            // A miss that reached its point with nothing in its way strikes nothing.
+            if shot.miss.is_some() && arrived && stop.is_none() {
+                a.impact.done = true;
+            }
+            if let Some(stop) = stop {
+                shot.stuck = Some(stop);
+                if let Some(surface) = stop.surface {
+                    host.met_wall(object, target, shot.row, stop.point, surface);
+                }
+                if shot.miss.is_none() {
+                    crate::block_arrow(&mut a.swing);
+                }
+                if !a.impact.done {
+                    a.impact.at = a.impact.at.min(now);
+                }
+                host.say(format!(
+                    "{now:.2} s: object {object}'s arrow is stopped at {:?} (sits at {:?}) by {:?}, {:.1} m flown",
+                    stop.point, stop.stuck, stop.object, arrow.flown
+                ));
+            }
+        }
+        if !a.impact.done && now >= a.impact.at {
+            a.impact.done = true;
+            // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past, a block stops short).
+            let hit = a.swing.hands.first().is_some_and(|h| {
+                !matches!(
+                    h.result,
+                    0 | crate::RESULT_MISS | crate::RESULT_BLOCKED | RESULT_NO_TARGET
+                )
+            });
+            host.arrived(object, target, a.shot.row, hit);
+            let blow = a.swing.clone();
+            let results = strike(f, object, target, &blow, true);
+            host.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
+        }
+    }
+    away.retain(|a| !(a.impact.done && (a.shot.arrived || a.shot.stuck.is_some())));
 }
 
 #[cfg(test)]
@@ -924,21 +1066,24 @@ mod tests {
 
     #[test]
     fn the_aim_cone_is_67_and_a_half_degrees_from_the_facing() {
-        // Facing +y, as a walker's atan2(-x, y) of 0 is.
+        // Facing +y.
         let at = |degrees: f32| {
             let r = degrees.to_radians();
             Vec3::new(r.sin(), r.cos(), 0.0)
         };
-        assert!(!past_aim_cone(0.0, at(0.0)));
-        assert!(!past_aim_cone(0.0, at(67.0)));
-        assert!(!past_aim_cone(0.0, at(-67.0)));
-        assert!(past_aim_cone(0.0, at(68.0)));
-        assert!(past_aim_cone(0.0, at(-68.0)));
+        assert!(!past_aim_cone(Vec3::Y, at(0.0)));
+        assert!(!past_aim_cone(Vec3::Y, at(67.0)));
+        assert!(!past_aim_cone(Vec3::Y, at(-67.0)));
+        assert!(past_aim_cone(Vec3::Y, at(68.0)));
+        assert!(past_aim_cone(Vec3::Y, at(-68.0)));
         // Three-dimensional: straight ahead and far up is past it.
-        assert!(past_aim_cone(0.0, Vec3::new(0.0, 1.0, 3.0)));
-        // A facing of 90 degrees, atan2(-x, y) of (-1, 0).
-        assert!(!past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::new(-1.0, 0.0, 0.0)));
-        assert!(past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::new(1.0, 0.0, 0.0)));
+        assert!(past_aim_cone(Vec3::Y, Vec3::new(0.0, 1.0, 3.0)));
+        // No way at all is (1, 0, 0) by Normalized: a quarter turn from +y, past the cone; from +x, inside it.
+        assert!(past_aim_cone(Vec3::Y, Vec3::ZERO));
+        assert!(!past_aim_cone(Vec3::X, Vec3::ZERO));
+        // Facing -x.
+        assert!(!past_aim_cone(-Vec3::X, Vec3::new(-1.0, 0.0, 0.0)));
+        assert!(past_aim_cone(-Vec3::X, Vec3::new(1.0, 0.0, 0.0)));
     }
 
     #[test]
@@ -952,23 +1097,23 @@ mod tests {
         world.get_mut(target).unwrap().properties.insert(health, 10.0);
         let failure =
             |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
-        assert_eq!(failure(&world, target, None, 0.0), None);
-        assert_eq!(failure(&world, target, None, std::f32::consts::PI), Some(crate::FAILED));
+        assert_eq!(failure(&world, target, None, Vec3::Y), None);
+        assert_eq!(failure(&world, target, None, -Vec3::Y), Some(crate::FAILED));
         // No such object: the point, or with none the origin (`GetVector`'s zero vector); the sight closures here see both.
         let gone = crate::OBJECT_INVALID;
-        for facing in [0.0, std::f32::consts::PI] {
+        for facing in [Vec3::Y, -Vec3::Y] {
             assert_eq!(
                 failure(&world, gone, None, facing),
                 failure(&world, gone, Some(Vec3::ZERO), facing)
             );
         }
-        assert_eq!(failure(&world, gone, Some(Vec3::new(0.0, 1.0, 0.0)), 0.0), None);
+        assert_eq!(failure(&world, gone, Some(Vec3::new(0.0, 1.0, 0.0)), Vec3::Y), None);
         assert_eq!(
-            failure(&world, gone, Some(Vec3::new(0.0, -1.0, 0.0)), 0.0),
+            failure(&world, gone, Some(Vec3::new(0.0, -1.0, 0.0)), Vec3::Y),
             Some(crate::FAILED)
         );
         world.get_mut(target).unwrap().properties.insert(health, 0.0);
-        assert_eq!(failure(&world, target, None, 0.0), Some(crate::TARGET_DESTROYED));
+        assert_eq!(failure(&world, target, None, Vec3::Y), Some(crate::TARGET_DESTROYED));
     }
 
     #[test]
