@@ -1068,10 +1068,8 @@ mod tests {
     #[test]
     fn the_aim_cone_is_67_and_a_half_degrees_from_the_facing() {
         // Facing +y.
-        let at = |degrees: f32| {
-            let r = degrees.to_radians();
-            Vec3::new(r.sin(), r.cos(), 0.0)
-        };
+        // Clockwise from +y, where `Vector3::FromAngle` (0x004EAE30) turns the other way.
+        let at = |degrees: f32| Vec3::from_angle(-degrees);
         assert!(!past_aim_cone(Vec3::Y, at(0.0)));
         assert!(!past_aim_cone(Vec3::Y, at(67.0)));
         assert!(!past_aim_cone(Vec3::Y, at(-67.0)));

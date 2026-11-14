@@ -10,8 +10,7 @@
 
 use crate::combat::ability::Flight;
 use crate::effects::{EFFECT, EffectData};
-use crate::math::Vec2;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec2, Vec3};
 use crate::vm::commands::{
     GET_ATTACK_IMPACT_DAMAGE_EFFECT, SET_AIM_LOOP_DURATION, SET_ATTACK_DURATION, SET_ATTACK_RESULT,
 };
@@ -278,28 +277,23 @@ impl Flying {
         let toward = |from: Vec3| (aim - from).normalized();
         if !self.launched {
             self.launched = true;
-            let forward = if flight.simulation {
-                // A solved arc (GetLaunchRotation 0x007E7F20): the yaw toward the aim, the pitch from ComputeLaunchAngle.
+            // `GetLaunchRotation` (0x007E7F20): `Quaternion::FromYawPitchRoll` of two angles in degrees, the yaw `ToAngle`
+            // of the normalized direction to the aim (one straight above or below answers 0, along +y) and the pitch
+            // `ComputeLaunchAngle`'s for a solved arc, else the direction's `Elevation`. `Launch` (0x007E80E0) takes the
+            // model's way from that rotation's y axis (`Quaternion::GetYAxis` 0x004CBD30).
+            let n = toward(self.at);
+            let pitch = if flight.simulation {
                 let d = aim - self.at;
                 let x = d.x.hypot(d.y);
                 let Some(pitch) = launch_angle(flight.initial, flight.mass, x, d.z, self.wide_angle) else {
                     self.unreachable = true;
                     return (None, true);
                 };
-                let (sin, cos) = pitch.to_radians().sin_cos();
-                // The yaw is `ToAngle` of the normalized direction (0x007E7F56): (1, 0, 0) within a millimetre of the aim, else
-                // its level part; one straight above or below has none, which `ToAngle` answers 0, along +y.
-                let n = d.normalized();
-                let level = n.x.hypot(n.y);
-                let (hx, hy) = if level > 0.0 {
-                    (n.x / level, n.y / level)
-                } else {
-                    (0.0, 1.0)
-                };
-                Vec3::new(hx * cos, hy * cos, sin)
+                pitch
             } else {
-                toward(self.at)
+                n.elevation()
             };
+            let forward = Quat::from_yaw_pitch_roll(n.to_angle(), pitch, 0.0).y_axis();
             // The model leaves along the launch's direction (`GetLaunchRotation` 0x007E7F20), whatever its speed.
             self.velocity = forward * flight.initial;
             self.heading = forward;
@@ -1073,7 +1067,7 @@ pub fn swing_lunge(
     {
         return Ok(None);
     }
-    let (here, facing) = (a.position, a.facing().to_radians());
+    let (here, orientation) = (a.position, a.orientation);
     // 0x007A8AF8-0x007A8B08 slot 0x98 (`MeleeRingSpot`) with `PUSH 0x0; PUSH 0x1; PUSH 0.0`; 0x007A8B0C `JZ 0x007a8bdb`
     // (`MOV EAX, 0xfffffffb`, -5).
     let Some(spot) = crate::combat::melee_ring::melee_ring_place(f, attacker, target, true, fits) else {
@@ -1087,17 +1081,10 @@ pub fn swing_lunge(
     }
     let strike = crate::combat::melee_ring::striking_point(f, target, here);
     let way = strike - spot;
-    let length = way.length();
-    if length <= 0.0 {
-        return Ok(None);
-    }
-    // The facing vector (+0x130) of the world's facing: (-sin, cos, 0).
-    let forward = Vec3::new(-facing.sin(), facing.cos(), 0.0);
-    let cosine =
-        (forward.x * way.x / length + forward.y * way.y / length + forward.z * way.z / length).clamp(-1.0, 1.0);
-    // 0x007A8B89 `AngleBetween(+0x130, ..)`, 0x007A8B8E `FCOMP double [0x00af7068]`, 0x007A8B99 `TEST AH, 0x5; JP 0x007a8bac`:
-    // the lunge only below 30 degrees.
-    if cosine.acos().to_degrees() >= LUNGE_CONE {
+    // 0x007A8B75 `Vector3::Normalized` of the way (its (1, 0, 0) where there is none), 0x007A8B89 `Vector3::AngleBetween` of
+    // the orientation (+0x130) and it: the angle on the ground, in degrees. 0x007A8B8E `FCOMP double [0x00af7068]`,
+    // 0x007A8B99 `TEST AH, 0x5; JP 0x007a8bac`: the lunge only below 30 degrees.
+    if orientation.angle_between(way.normalized()) >= LUNGE_CONE {
         return Ok(None);
     }
     // StartRootMotionLunge 0x006A3C5F `CALL GetEffectsFlags`, 0x006A3C64 `TEST AL, 0x1; JNZ 0x006a3ca8` (nothing set); else
@@ -1133,18 +1120,13 @@ pub fn turn_attack_wanted(f: &Functions<'_>, attacker: u32, target: u32) -> bool
     if f.world.get(target).is_none() || !crate::world::creature::appearance_has_turn_attacks(data, a.appearance) {
         return false;
     }
-    let (here, facing) = (a.position, a.facing().to_radians());
+    let (here, orientation) = (a.position, a.orientation);
     let aim = crate::combat::melee_ring::striking_point(f, target, here);
-    let d = aim - here;
-    let length = d.length();
-    if length <= 0.0 {
-        return false;
-    }
-    let forward = Vec3::new(-facing.sin(), facing.cos(), 0.0);
-    let cosine = (forward.x * d.x / length + forward.y * d.y / length + forward.z * d.z / length).clamp(-1.0, 1.0);
-    // 0x007A630F `AngleBetweenUnitDegrees(+0x130, ..)`, 0x007A631F `FSUB double [0x00b02cc0]` (90), `FABS`, 0x007A6337 `FCOMP
-    // float [0x00b1d57c]` (45), 0x007A633F `TEST AH, 0x41; JNP 0x007a640c` (the side attack when below or equal).
-    (cosine.acos().to_degrees() - 90.0).abs() <= 45.0
+    // 0x007A62FE `Vector3::Normalized` of the way to the striking point (its (1, 0, 0) where there is none), 0x007A630F
+    // `AngleBetweenUnitDegrees(+0x130, ..)`, 0x007A631F `FSUB double [0x00b02cc0]` (90), `FABS`, 0x007A6337 `FCOMP float
+    // [0x00b1d57c]` (45), 0x007A633F `TEST AH, 0x41; JNP 0x007a640c` (the side attack when below or equal).
+    let angle = orientation.angle_between_unit_degrees((aim - here).normalized());
+    (angle - 90.0).abs() <= 45.0
 }
 
 /// A creature's head height where it has no model or no `head` node (0x00B0F44C).
@@ -1671,12 +1653,9 @@ pub fn deathblow_position(
         let Some(row) = row.filter(|r| r.percentage > 0.0) else {
             return result;
         };
-        let (sin, cos) = (-row.angle_targ).to_radians().sin_cos();
-        let turned = Vec3::new(
-            orientation.x * cos - orientation.y * sin,
-            orientation.x * sin + orientation.y * cos,
-            orientation.z,
-        );
+        // 0x006A37A5 `Quaternion::FromYawPitchRoll(-AngleTarg, 0, 0)`, degrees, then `RotateVector` of the target's
+        // orientation (+0x130).
+        let turned = Quat::from_yaw_pitch_roll(-row.angle_targ, 0.0, 0.0).rotate(orientation);
         let d2 = (target + turned * row.distance).distance_squared(attacker);
         if d2 < DEATHBLOW_SYNC_MAX_DISTANCE * DEATHBLOW_SYNC_MAX_DISTANCE && d2 < best {
             (best, result) = (d2, i as u8 + 1);
@@ -1703,12 +1682,11 @@ fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u32, appearan
             angle_targ: float("AngleTarg")?,
         })
     });
-    let facing = t.facing().to_radians();
     i32::from(deathblow_position(
         a.position,
         per_space(f, attacker),
         t.position,
-        Vec3::new(-facing.sin(), facing.cos(), 0.0),
+        t.orientation,
         rows,
     ))
 }
@@ -1955,10 +1933,23 @@ mod tests {
     /// Fixture: a caster's personal space (apr_base `PerSpace`).
     const CASTER_SPACE: f32 = 0.4;
 
+    /// The launch's way is the y axis of `GetLaunchRotation`'s quaternion (0x007E7F20), whose yaw passes through degrees
+    /// (`ToAngle`'s factor at 0x00AF0E50, `FromYawPitchRoll`'s at 0x00AF14C0, not exact inverses): a launch along an axis
+    /// is within this of it, per metre.
+    const LAUNCH_SLACK: f32 = 1e-6;
+
+    #[track_caller]
+    fn assert_near(got: Vec3, wanted: Vec3, scale: f32) {
+        assert!(
+            got.distance(wanted) <= LAUNCH_SLACK * scale,
+            "{got:?}, wanted {wanted:?}"
+        );
+    }
+
     #[test]
     fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
         let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
-        assert_eq!(arrow.velocity, Vec3::new(60.0, 0.0, 0.0));
+        assert_near(arrow.velocity, Vec3::new(60.0, 0.0, 0.0), 60.0);
         arrow.flown = 2.0;
         let (stop, _) = arrow.update(
             &ARROW,
@@ -2207,8 +2198,8 @@ mod tests {
     fn compute_stuck_position_follows_the_models_facing_not_the_hit_points_direction() {
         // Flying along +x, the hit point off to the side at +y: the arrow moves on along +x only.
         let (stop, arrow, _) = stopped_at(2.0, Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 1.0, 0.0), 0);
-        assert_eq!(arrow.heading(), Vec3::new(1.0, 0.0, 0.0));
-        assert_eq!(stop.stuck, Vec3::new(4.5, 1.0, 0.0));
+        assert_near(arrow.heading(), Vec3::new(1.0, 0.0, 0.0), 1.0);
+        assert_near(stop.stuck, Vec3::new(4.5, 1.0, 0.0), 4.5);
     }
 
     /// At a roll of 0 the depth is 0.75 of the model's length (+0x46C): len - (0.25 x len + 0).
@@ -2217,8 +2208,7 @@ mod tests {
         assert_eq!(stuck_depth(2.0, 0), 1.5);
         assert_eq!(stuck_depth(0.9126, 0), 0.9126 - 0.9126 * 0.25);
         let (stop, _, _) = stopped_at(0.8, Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), 0);
-        assert_eq!(stop.stuck, Vec3::new(3.0 + stuck_depth(0.8, 0), 0.0, 0.0));
-        assert!((stop.stuck.x - 3.6).abs() < 1e-6);
+        assert_near(stop.stuck, Vec3::new(3.0 + stuck_depth(0.8, 0), 0.0, 0.0), 3.6);
     }
 
     /// depth = len - (0.25 x len + 0.25 x len x roll / 100): 0.0025 x len less per roll unit, 0.5025 x len at roll 99.
@@ -2972,6 +2962,58 @@ mod tests {
         );
         world.set_dead_for_test(attacker, true);
         assert_eq!(run(&mut world, &mut scripts, attacker, target), Err(NO_SHOOTER));
+    }
+
+    /// The lunge's cone is `Vector3::AngleBetween`'s (0x004D4C90, the call at 0x007A8B89): the angle on the ground, neither
+    /// vector's z read. A target standing well above the attacker is still straight ahead of it.
+    #[test]
+    fn the_lunges_cone_is_measured_on_the_ground() {
+        let open = |_: Vec2| Some(0.0);
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
+        world.get_mut(attacker).unwrap().set_facing(-90.0);
+        // Fixture: high enough that the way from the ring place to the striking point is steeper than the cone is wide.
+        world.get_mut(target).unwrap().position.z = 3.0;
+        let mut f = crate::world::game::human_spaces(&mut world);
+        let at = f.world.get(attacker).unwrap().position;
+        let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
+        let way = crate::combat::melee_ring::striking_point(&f, target, at) - spot;
+        let steep = Vec3::X.angle_between_unit_degrees(way.normalized());
+        assert!(steep > LUNGE_CONE, "the fixture's way is {steep} degrees off the level");
+    }
+
+    /// The side attack's angle is `AngleBetweenUnitDegrees` (0x004D4BF0, the call at 0x007A630F) of the orientation as the
+    /// creature holds it (+0x130) and the way: an angle in space. A creature whose orientation is pitched up 60 degrees
+    /// toward a target dead ahead has it 60 degrees off, within 45 of a right angle.
+    #[test]
+    fn the_side_attacks_angle_is_in_space_from_the_orientation_as_held() {
+        struct Ogre;
+        impl crate::world::game::Data for Ogre {
+            fn m2da_int(&self, table: i32, column: &str, _row: i32, _: &str) -> Option<i32> {
+                (table == TABLE_APPEARANCE && column == "HasTurnAttacks").then_some(1)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut world, _, attacker, target) = fight(1, 0);
+        // The target at (2, 0) from the attacker at the origin.
+        let wanted = |world: &mut World, orientation: Vec3| {
+            world.get_mut(attacker).unwrap().orientation = orientation;
+            let mut f = Functions::new(world);
+            f.data = Some(&Ogre);
+            turn_attack_wanted(&f, attacker, target)
+        };
+        assert!(!wanted(&mut world, Vec3::X), "dead ahead: a turn, not a side attack");
+        let pitched = Quat::from_yaw_pitch_roll(-90.0, 60.0, 0.0).y_axis();
+        assert!(
+            (pitched.to_angle() + 90.0).abs() < 1e-3,
+            "its bearing is still the target's"
+        );
+        assert!(wanted(&mut world, pitched), "60 degrees off in space");
     }
 
     /// The swing's lunge closes the gap to the attacker's ring place when it stands off it and faces the target (Swing
