@@ -40,7 +40,7 @@ failures() {
     sed 's/\x1b\[[0-9;]*m//g' | awk '
         match($0, /\(exit code: [^)]*\)/) {print "the test binary died " substr($0, RSTART, RLENGTH); next}
         /has overflowed its stack/ {print; next}
-        /^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-300 | head -24
+        /^error/ {e = 1; print; next} /^warning/ {e = 0; next} /^ +-->/ {if (e) print; next} /panicked|FAILED/' | cut -c1-300
 }
 
 checks() {  # <base> <log dir>: the checks over the working tree against base
@@ -65,17 +65,18 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     else
     python "$CHAIN/lint.py" "$log/patch.diff" --tree . > "$log/lint.log" 2>&1
     local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
-    [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log" | head -12; }
+    [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log"; }
     fi
     # The checks above take seconds; a failure there never costs the build below.
     if [ $fail != 0 ]; then echo "(core clippy and tests not run: fix the above first)"; return; fi
     if [ -z "$(builds_needed "$base")" ]; then echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"; return; fi
     build clippy -p paragon-core --all-targets -- -D warnings > "$log/clippy.log" 2>&1
     local rc=$?; say "core clippy" $rc
-    [ $rc = 0 ] || grep -E '^(error|warning)|^ +-->' "$log/clippy.log" | head -16  # each lint with where it is
+    # Every finding, not the first few: whoever fixes them fixes them all in one pass, not one rerun per screenful.
+    [ $rc = 0 ] || grep -E '^(error|warning)|^ +-->' "$log/clippy.log"  # each lint with where it is
     build test -p paragon-core > "$log/core-tests.log" 2>&1
     rc=$?; say "core tests" $rc
-    [ $rc = 0 ] || grep -E 'FAILED|panicked' "$log/core-tests.log" | head -10
+    [ $rc = 0 ] || { failures < "$log/core-tests.log"; echo "(the whole output: $(cd "$log" && pwd)/core-tests.log)"; }
     # The script commands' pops and pushes against script.ldf's declared types (crates/data/tests/ldf_types.rs; it reads the
     # install): run when the patch touches the VM or a file that routes a command (`command ==`, `match command`), the
     # files where a handler's pops are picked by hand (LoadCutscene popped a string where the exe pops a resource).
@@ -89,7 +90,7 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     if [ -n "$touched" ] && [ $fail = 0 ]; then
         build test -p paragon-data --test ldf_types > "$log/ldf-types.log" 2>&1
         rc=$?; say "script commands' types match script.ldf" $rc
-        [ $rc = 0 ] || sed 's/\[[0-9;]*m//g' "$log/ldf-types.log" | sed -n '/commands that do not pop/,/^note:/p' | head -40
+        [ $rc = 0 ] || sed 's/\[[0-9;]*m//g' "$log/ldf-types.log" | sed -n '/commands that do not pop/,/^note:/p'
     fi
     # A porter's check (FIX=1) also type-checks the app: five of one night's six failed gate builds were a batch broken
     # alone in a build or test the core-only check never ran. The gate builds the app itself, so only the porter's check

@@ -26,6 +26,9 @@ import packet as pk
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.environ.get("PARAGON_REPO") or os.path.dirname(os.path.dirname(HERE))
 SLOTS = os.path.join(os.path.dirname(REPO), "port-slot-")  # a slot's folders are this and t, h or nothing, then its name
+# How much of an error or failure list goes back to a porter: all of it in practice. A list cut to its last few
+# thousand characters showed a porter some failures, so it fixed those and ran again to see the rest.
+FINDINGS = 40000
 RECORDS = os.environ.get("PORT_RECORDS") or os.path.join(pk.CACHE, "port")
 # Opus at medium effort, Fable to compare: on ten functions (2026-11-12) it had the better outcome on three and Sonnet at
 # high effort on one, for a third more money; half of Sonnet's pairs disagreed and went to the stronger agent anyway.
@@ -157,7 +160,7 @@ def cargo(*args, cwd, env):
         rc, out = build()
     if fails_by_itself(out, declared) and not STOP:
         STOP.append("the build fails by itself, not by the batch's code, in %s:\n%s" % (cwd, "\n".join(
-            l for l in out.splitlines() if re.search(r"^error|= note|rust-lld|panicked|LNK\d", l))[-2500:]))
+            l for l in out.splitlines() if re.search(r"^error|= note|rust-lld|panicked|LNK\d", l))[-FINDINGS:]))
     return rc, out
 
 
@@ -274,7 +277,7 @@ def typechecks(wt, env):
         rc, out = cargo("check", "-p", package, "--tests", cwd=wt, env=env)
         if rc:
             return "cargo check -p %s --tests fails:\n" % package + "\n".join(
-                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-3000:]
+                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-FINDINGS:]
     return None
 
 
@@ -435,12 +438,12 @@ def run_tests(wt, env, tests):
                         if whole else "the batch's tests fail (cargo test -p %s %s -- <them>)") % (package, " ".join(targets))
                 return head + ":\n" + "\n".join(
                     [l for l in out.splitlines() if re.search(r"^error|panicked|assertion|^\s+(left|right):|FAILED|^\s+-->|undefined symbol", l)]
-                    + ["did not run: " + t for t in unseen if not rc])[-4000:]
+                    + ["did not run: " + t for t in unseen if not rc])[-FINDINGS:]
     if ran != set(tests):
         rc, out = cargo("check", "-p", "paragon", "--tests", cwd=wt, env=env)
         if rc:
             return "the app's tests do not type-check (cargo check -p paragon --tests):\n" + "\n".join(
-                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-4000:]
+                l for l in out.splitlines() if re.search(r"^error|^\s+-->", l))[-FINDINGS:]
     return None
 
 
@@ -454,7 +457,7 @@ def batch_check(wt, env, log, tests, since):
         f.write(diff)
     rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
     if rc:
-        return "the lint flags:\n" + out[-4000:]
+        return "the lint flags:\n" + out[-FINDINGS:]
     packages = [p for folder, (p, _, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in files_of(diff))]
     # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
     for p in packages:
@@ -465,7 +468,7 @@ def batch_check(wt, env, log, tests, since):
         rc, out = cargo(*clippy, cwd=wt, env=env)
         if rc:
             return "clippy fails (cargo %s):\n" % " ".join(clippy) + "\n".join(
-                l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-4000:]
+                l for l in out.splitlines() if re.search(r"^(error|warning)|^\s+-->", l))[-FINDINGS:]
     return run_tests(wt, env, tests)
 
 
