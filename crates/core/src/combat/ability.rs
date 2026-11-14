@@ -725,17 +725,20 @@ pub const TARGET_BODY: i32 = 0x40;
 pub const TARGET_FOLLOWER_VS_FOLLOWER: i32 = 0x80;
 
 /// Whether `target` is valid for an ability of `target_type` cast by `caster`: the engine's test after the cast's checks
-/// (`0x00742E00`, read in the exe 2026-10-20; DAOLib dev/ABILITIES.md names it), which ends the command at once, no mana
-/// spent, where it fails. The ground bit lets no target (-1) through. A creature: itself needs the self bit; a dead
-/// one, the body bit; a living one that is not hostile to the caster (a neutral too), the friendly bit; one that is, the
-/// hostile bit, except that a follower against a follower is allowed only by the 0x80 bit. A placeable needs the
-/// placeable bit. The scripts' `Ability_IsAbilityTargetValid` checks only death and dying (it is not a hostility test).
+/// (`Commands::IsValidAbilityTarget` 0x00742E00; DAOLib dev/ABILITIES.md names it), which ends the command at once, no
+/// mana spent, where it fails. The ground bit lets no target (-1) through; an id `GetObjectById` does not find (none, the
+/// module, an area, the party) is invalid. A creature (type byte 6): itself needs the self bit; one whose health (slot
+/// 0x120, an int) is exactly 0, the body bit (0x00742E68: below 0 goes on as living); a living one that is not hostile
+/// to the caster (`IsObjectHostile(target, caster)`, a neutral too), the friendly bit; one that is, the hostile bit,
+/// except that where both are in the active party (`CCParty::IsInParty` 0x00631830, not the pool) only the 0x80 bit
+/// allows it. A placeable (10) needs the placeable bit, an area of effect (12) its bit; any other object is valid. The
+/// scripts' `Ability_IsAbilityTargetValid` checks only death and dying (it is not a hostility test).
 pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -> bool {
     use crate::world::ObjectType;
     if target_type & TARGET_GROUND != 0 && target == OBJECT_INVALID {
         return true;
     }
-    let Some(t) = world.get(target) else {
+    let Some(t) = world.object(target) else {
         return false;
     };
     match t.kind {
@@ -743,13 +746,13 @@ pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -
             if target == caster {
                 return target_type & TARGET_SELF != 0;
             }
-            if world.creature_dead(target) {
+            if world.health_of(target) == 0 {
                 return target_type & TARGET_BODY != 0;
             }
             if !crate::combat::hostile_to(world, target, caster) {
                 return target_type & TARGET_FRIENDLY != 0;
             }
-            if crate::party::in_pool(world, caster) && crate::party::in_pool(world, target) {
+            if crate::party::in_party(world, caster) && crate::party::in_party(world, target) {
                 return target_type & TARGET_FOLLOWER_VS_FOLLOWER != 0;
             }
             target_type & TARGET_HOSTILE != 0
@@ -1962,6 +1965,208 @@ mod target_tests {
         let aoe = world.add(ObjectType::AreaOfEffect, "a", "a", world.module(), Vec3::ZERO);
         assert!(target_valid(&world, hero, aoe, TARGET_AREA_OF_EFFECT));
         assert!(!target_valid(&world, hero, aoe, TARGET_HOSTILE));
+    }
+
+    /// Every bit but the ground bit.
+    const ALL_BUT_GROUND: i32 = 0xFF & !TARGET_GROUND;
+
+    fn set_health(world: &mut World, o: u32, health: f32) {
+        world
+            .get_mut(o)
+            .unwrap()
+            .properties
+            .insert((crate::combat::HEALTH, crate::world::properties::CURRENT), health);
+    }
+
+    /// The default world's hero (ACTIVE in the party) and `n` followers made ACTIVE, every one alive.
+    fn party(n: usize) -> (World, u32, Vec<u32>) {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.set_dead_for_test(hero, false);
+        world.get_mut(hero).unwrap().state.insert("group", 0);
+        let followers = (0..n)
+            .map(|i| {
+                let f = world.add(ObjectType::Creature, &format!("f{i}"), "", world.module(), Vec3::ZERO);
+                crate::party::set_follower_state(&mut world, f, crate::party::ACTIVE);
+                world.set_dead_for_test(f, false);
+                f
+            })
+            .collect();
+        (world, hero, followers)
+    }
+
+    /// 0x00742E05-0x00742E18: the ground bit with target -1 is valid before any lookup.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_ground_bit_lets_no_target_through() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        assert!(target_valid(&world, hero, OBJECT_INVALID, TARGET_GROUND));
+        assert!(target_valid(
+            &world,
+            hero,
+            OBJECT_INVALID,
+            TARGET_GROUND | TARGET_HOSTILE
+        ));
+    }
+
+    /// 0x00742E20-0x00742E2D: without the ground bit, -1 finds no object and is invalid whatever the other bits.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_no_target_without_ground_bit_is_invalid() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        assert!(!target_valid(&world, hero, OBJECT_INVALID, ALL_BUT_GROUND));
+    }
+
+    /// 0x00742E20-0x00742E2D: an id `GetObjectById` does not answer (none, an area, the module) is invalid, even with every
+    /// bit; the ground bit lets only -1 through.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_an_id_get_object_by_id_misses_is_invalid() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        assert!(!target_valid(&world, hero, area, 0xFF));
+        assert!(!target_valid(&world, hero, world.module(), 0xFF));
+        assert!(!target_valid(&world, hero, 9999, 0xFF));
+    }
+
+    /// 0x00742E3C-0x00742E52: the caster on itself needs only the self bit, dead or not, whatever its hostility.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_self_needs_only_the_self_bit() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        assert!(target_valid(&world, hero, hero, TARGET_SELF));
+        assert!(!target_valid(&world, hero, hero, ALL_BUT_GROUND & !TARGET_SELF));
+        world.set_dead_for_test(hero, true);
+        assert!(target_valid(&world, hero, hero, TARGET_SELF));
+        assert!(!target_valid(&world, hero, hero, TARGET_BODY));
+    }
+
+    /// 0x00742E68-0x00742E7A: another creature at health 0 needs the body bit, hostile or friendly.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_a_creature_at_health_zero_needs_the_body_bit() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let foe = creature(&mut world, 1, "foe");
+        let friend = creature(&mut world, 0, "friend");
+        set_health(&mut world, foe, 0.0);
+        set_health(&mut world, friend, 0.0);
+        for body in [foe, friend] {
+            assert!(target_valid(&world, hero, body, TARGET_BODY));
+            assert!(!target_valid(&world, hero, body, ALL_BUT_GROUND & !TARGET_BODY));
+        }
+        // Health is read as an int: 0.4 truncates to 0, a body.
+        set_health(&mut world, foe, 0.4);
+        assert!(target_valid(&world, hero, foe, TARGET_BODY));
+        assert!(!target_valid(&world, hero, foe, TARGET_HOSTILE));
+    }
+
+    /// 0x00742E68: only health exactly 0 takes the body branch; a creature below 0 is tested as a living one.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_negative_health_is_tested_as_living() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let foe = creature(&mut world, 1, "foe");
+        set_health(&mut world, foe, -3.0);
+        assert!(target_valid(&world, hero, foe, TARGET_HOSTILE));
+        assert!(!target_valid(&world, hero, foe, TARGET_BODY));
+    }
+
+    /// 0x00742E89-0x00742E9C: a living creature not hostile to the caster (`IsObjectHostile(target, caster)`), a neutral
+    /// too, needs the friendly bit.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_a_living_non_hostile_creature_needs_the_friendly_bit() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let ally = creature(&mut world, 0, "ally");
+        let neutral = creature(&mut world, 3, "neutral");
+        for t in [ally, neutral] {
+            assert!(target_valid(&world, hero, t, TARGET_FRIENDLY));
+            assert!(!target_valid(&world, hero, t, ALL_BUT_GROUND & !TARGET_FRIENDLY));
+        }
+    }
+
+    /// 0x00742ED7-0x00742EF8: a living hostile creature, the two not both in the active party, needs the hostile bit; the
+    /// 0x80 bit does not allow it.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_a_living_hostile_creature_needs_the_hostile_bit() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let foe = creature(&mut world, 1, "foe");
+        assert!(target_valid(&world, hero, foe, TARGET_HOSTILE));
+        assert!(!target_valid(&world, hero, foe, ALL_BUT_GROUND & !TARGET_HOSTILE));
+        assert!(!target_valid(&world, hero, foe, TARGET_FOLLOWER_VS_FOLLOWER));
+    }
+
+    /// 0x00742E9D-0x00742ED6: caster and a hostile target both in the active party (`CCParty::IsInParty`) need the 0x80
+    /// bit; the hostile bit alone is refused. Two members not hostile take the friendly test first.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_party_against_party_needs_the_0x80_bit() {
+        let (mut world, hero, f) = party(2);
+        let (turned, ally) = (f[0], f[1]);
+        // Turned on the hero: another group with reaction override 1 (IsObjectHostile 0x0064B900).
+        world.get_mut(turned).unwrap().state.insert("group", 1);
+        world.get_mut(turned).unwrap().state.insert("reaction_override", 1);
+        assert!(crate::combat::hostile_to(&world, turned, hero));
+        assert!(target_valid(&world, hero, turned, TARGET_FOLLOWER_VS_FOLLOWER));
+        assert!(!target_valid(&world, hero, turned, TARGET_HOSTILE));
+        assert!(!target_valid(
+            &world,
+            hero,
+            turned,
+            ALL_BUT_GROUND & !TARGET_FOLLOWER_VS_FOLLOWER
+        ));
+        assert!(target_valid(&world, hero, ally, TARGET_FRIENDLY));
+        assert!(!target_valid(&world, hero, ally, TARGET_FOLLOWER_VS_FOLLOWER));
+    }
+
+    /// 0x00742EAB: the test is `IsInParty` (the active party), not the pool: a hostile follower AVAILABLE in the pool but
+    /// out of the party is judged by the hostile bit.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_a_pooled_follower_out_of_the_party_needs_the_hostile_bit() {
+        let (mut world, hero, f) = party(1);
+        let reserve = f[0];
+        crate::party::set_follower_state(&mut world, reserve, crate::party::AVAILABLE);
+        assert!(crate::party::in_pool(&world, reserve));
+        world.get_mut(reserve).unwrap().state.insert("group", 1);
+        world.get_mut(reserve).unwrap().state.insert("reaction_override", 1);
+        assert!(target_valid(&world, hero, reserve, TARGET_HOSTILE));
+        assert!(!target_valid(&world, hero, reserve, TARGET_FOLLOWER_VS_FOLLOWER));
+    }
+
+    /// 0x00742EF9-0x00742F08: a placeable (type byte 10) needs the placeable bit.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_a_placeable_needs_the_placeable_bit() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let plc = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
+        assert!(target_valid(&world, hero, plc, TARGET_PLACEABLE));
+        assert!(!target_valid(&world, hero, plc, ALL_BUT_GROUND & !TARGET_PLACEABLE));
+    }
+
+    /// 0x00742F09-0x00742F11: an area of effect (type byte 12) needs its bit.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_an_area_of_effect_needs_its_bit() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let aoe = world.add(ObjectType::AreaOfEffect, "a", "a", world.module(), Vec3::ZERO);
+        assert!(target_valid(&world, hero, aoe, TARGET_AREA_OF_EFFECT));
+        assert!(!target_valid(
+            &world,
+            hero,
+            aoe,
+            ALL_BUT_GROUND & !TARGET_AREA_OF_EFFECT
+        ));
+    }
+
+    /// 0x00742F0C-0x00742F18: any other object `GetObjectById` finds is valid with no bit at all.
+    #[test]
+    fn is_valid_ability_target_0x00742e00_any_other_object_is_valid_whatever_the_bits() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        for kind in [ObjectType::Item, ObjectType::Waypoint, ObjectType::Trigger] {
+            let o = world.add(kind, "o", "o", world.module(), Vec3::ZERO);
+            assert!(target_valid(&world, hero, o, 0), "{kind:?}");
+        }
     }
 
     /// Fireball's row (a spell, AutoDraw 2), Critical Strike's (a talent, AutoDraw 1) and a talent asking nothing; base item
