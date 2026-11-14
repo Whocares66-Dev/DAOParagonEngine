@@ -96,7 +96,8 @@ pub fn sync(
             .is_some_and(|w| std::mem::take(&mut w.bypass_change_detection().obstacle_due));
         // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath` 0x006B3620,
         // `LiftObstacle`); INFERRED (#169): that a later move of it places none, as a dead creature's.
-        let lying = dead || paragon_core::has_simulate_death(o);
+        let playing_dead = paragon_core::has_simulate_death(o);
+        let lying = dead || playing_dead;
         // The stamp `PlaceObstacle` (0x006A3BC0) would place now: its place, its ghost flag, soft while it walks or runs.
         let stands = CreatureStamp {
             position: position.core(),
@@ -104,7 +105,10 @@ pub fn sync(
             ghost: is_ghost(o),
             soft: walker.as_ref().is_some_and(|w| w.stamps_soft()),
         };
-        let Some(want) = CreatureStamp::place_obstacle(lying, o.is_active(), stands) else {
+        // Its gates are `IsDead` and the active byte (+0x2C5) alone: a creature whose deactivation is pending (+0x421, on
+        // its way out) is active still and places.
+        let want = CreatureStamp::place_obstacle(dead, o.active, stands).filter(|_| !playing_dead);
+        let Some(want) = want else {
             // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts anyway
             // and the IsDead gate refuses the new stamp. SetActive off lifts.
             // The hook's DecayBehaviour test (0x006B364A) is all it asks: a creature playing dead keeps its stamp as a dead one.

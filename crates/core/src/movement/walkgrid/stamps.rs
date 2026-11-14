@@ -57,9 +57,15 @@ impl CreatureStamp {
     /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`, its
     /// ghost flag `+0xC90` and soft where its movement state `+0xB20` is 1 or 2, [`crate::movement::movement_controller::MovementController::stamps_soft`]),
     /// or none: a dead creature (`IsDead`, slot 0x1D0, at 0x006A3BCC) or an inactive one (its byte `+0x2C5`, 0x006A3BD2) places
-    /// nothing, and its stamp is left as it is. The stamp is written by `MovementPath::SetObstacle` (0x00A629F0,
-    /// [`WalkGrid::place_creature`]), which lifts the old one first; its owner, the creature's area (`+0x254`), is the grid it
-    /// is placed on.
+    /// nothing, and its stamp is left as it is. `active` is that byte alone ([`crate::world::Object::active`]), not
+    /// `CCObject::IsActive` (0x00699FA0), which also asks `+0x421`: a creature whose deactivation is pending places still. The
+    /// stamp is written by `MovementPath::SetObstacle` (0x00A629F0, [`WalkGrid::place_creature`]), which lifts the old one
+    /// first; its owner, the creature's area (`+0x254`), is the grid it is placed on.
+    ///
+    /// Left: the callers that lift a stamp about a search and call this to put it back (`CCObject::RequestPath` 0x0073EA80,
+    /// `CCCreature::MeleeRingSpot` 0x006A8EE0, `CSSubActionHandler::ChooseAwayGoal` 0x007A5450) write the lifted stamp again as
+    /// it was ([`WalkGrid::with_lifted`]), where the exe's is made anew from the state then: a stamp left soft by a cancelled
+    /// walk turns hard there. The movement state is the controller's, which those calls do not hold for the walk-to target.
     pub fn place_obstacle(dead: bool, active: bool, stamp: CreatureStamp) -> Option<CreatureStamp> {
         (!dead && active).then_some(stamp)
     }
@@ -392,6 +398,31 @@ mod tests {
         assert_eq!(count(&g, |b| b & KIND_MASK == KIND_GHOST), 4);
         assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 0);
         assert_eq!(count(&g, |b| b >> RING_SHIFT != 0), 0);
+    }
+
+    /// 0x006A3BD2 reads the byte +0x2C5 alone, not `CCObject::IsActive` (0x00699FA0, which also asks +0x421): a creature
+    /// whose deactivation is pending is active still and places its stamp; once the byte is clear it places none.
+    #[test]
+    fn place_obstacle_0x006a3bc0_asks_the_active_byte_alone_not_a_pending_deactivation() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::new(5.0, 5.0, 0.0));
+        let o = w.get_mut(c).unwrap();
+        o.active = true;
+        o.deactivating = true;
+        assert!(!o.is_active(), "IsActive answers false with the deactivation pending");
+        let stands = at(5.0, 5.0, PERSONAL_SPACE);
+        let mut g = open(20);
+        place_obstacle_on(&mut g, c, false, o.active, stands);
+        assert_eq!(g.creature_stamp(c), Some(&stands));
+        assert_eq!(count(&g, |b| b & KIND_MASK == KIND_STANDING), 4);
+        o.active = false;
+        o.deactivating = false;
+        place_obstacle_on(&mut g, c, false, o.active, at(7.0, 7.0, PERSONAL_SPACE));
+        assert_eq!(
+            g.creature_stamp(c),
+            Some(&stands),
+            "inactive: nothing placed, the old stamp not lifted"
+        );
     }
 
     /// `SetObstacle` (0x00A629F0) lifts first (0x00A629FC): placing again moves the stamp, the old cells back to kind 1 and
