@@ -5680,6 +5680,153 @@ mod party_tests {
         assert!(w.interface.sounds.is_empty());
     }
 
+    /// `CCParty::SetSelection` 0x006368F0 (0x00636955-0x00636982): a selection that is exactly the id asked for returns 0 at once:
+    /// no Click though `click` is 1, no input-group refresh, no change flagged, the catch-up kept.
+    #[test]
+    fn set_selection_0x006368f0_of_the_selection_already_made_changes_nothing() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let m = members[0];
+        assert!(crate::set_selection(&mut w, m, false));
+        w.interface.sounds.clear();
+        w.party_state.input_group_refreshes.clear();
+        w.party_state.selection_changed = false;
+        w.party_state.catch_up.insert(m, 1.0);
+        let serial = w.party_state.selection_serial;
+        assert!(!crate::set_selection(&mut w, m, true));
+        assert!(w.interface.sounds.is_empty());
+        assert!(w.party_state.input_group_refreshes.is_empty());
+        assert!(!w.party_state.selection_changed);
+        assert_eq!(w.party_state.selection_serial, serial);
+        assert_eq!(w.party_state.catch_up.get(&m), Some(&1.0));
+        assert_eq!(selection(&w), vec![m]);
+    }
+
+    /// 0x00636A7D (the selection emptied) and 0x00636AAC (the id pushed): a creature selected is the whole selection, the others
+    /// dropped, and so the controlled creature; the answer is 1 (0x00636B1B).
+    #[test]
+    fn set_selection_0x006368f0_replaces_the_whole_selection_with_the_creature() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![hero, members[0]];
+        assert!(crate::set_selection(&mut w, members[1], false));
+        assert_eq!(selection(&w), vec![members[1]]);
+        assert_eq!(crate::controlled(&w), members[1]);
+        assert!(w.party_state.selection_changed);
+    }
+
+    /// 0x00636A89 (-1 skips the push) and 0x00636A9F (no creature found): the selection is left empty, nobody controlled, and the
+    /// answer is 0; an object that is no creature is no creature found.
+    #[test]
+    fn set_selection_0x006368f0_of_no_creature_empties_the_selection() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![hero, members[0]];
+        assert!(!crate::set_selection(&mut w, crate::vm::value::OBJECT_INVALID, false));
+        assert!(selection(&w).is_empty());
+        assert_eq!(crate::controlled(&w), crate::vm::value::OBJECT_INVALID);
+        let area = w.get(hero).unwrap().area;
+        let chest = w.add(
+            crate::ObjectType::Placeable,
+            "chest",
+            "",
+            area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        w.party_state.selection = vec![hero];
+        assert!(!crate::set_selection(&mut w, chest, false));
+        assert!(w.party_state.selection.is_empty());
+    }
+
+    /// 0x00636952: the early return asks for a selection of one; where the id is selected among others, it is not refused but
+    /// made the selection alone, answering 1.
+    #[test]
+    fn set_selection_0x006368f0_of_one_among_several_selected_narrows_to_it() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![members[0], hero];
+        w.party_state.input_group_refreshes.clear();
+        assert!(crate::set_selection(&mut w, members[0], false));
+        assert_eq!(selection(&w), vec![members[0]]);
+        assert_eq!(w.party_state.input_group_refreshes, vec![members[0]]);
+    }
+
+    /// 0x00636B20: `RefreshInputEffectGroups` is run on the creature selected, once a call; for -1 on nobody.
+    #[test]
+    fn set_selection_0x006368f0_refreshes_the_input_groups_of_the_creature_found() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.input_group_refreshes.clear();
+        crate::set_selection(&mut w, members[0], false);
+        crate::set_selection(&mut w, hero, false);
+        assert_eq!(crate::take_input_group_refreshes(&mut w), vec![members[0], hero]);
+        crate::set_selection(&mut w, crate::vm::value::OBJECT_INVALID, false);
+        assert!(crate::take_input_group_refreshes(&mut w).is_empty());
+    }
+
+    /// 0x00636B25-0x00636B73: the training event goes by the party's leader (+0x1E8), not by the hero: with a follower made
+    /// leader, selecting the hero is selecting another character and sends `SendEvent(0x424, 0)`.
+    #[test]
+    fn set_selection_0x006368f0_sends_the_training_event_for_anyone_but_the_leader() {
+        let (mut w, area) = world();
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        crate::set_follower_state(&mut w, other, 1);
+        super::set_leader(&mut w, other);
+        w.interface.training_mode = 2;
+        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+            step: 1,
+            kind: super::SELECTED_ANOTHER,
+            event: None,
+        });
+        crate::set_selection(&mut w, other, false);
+        assert_eq!(
+            crate::test_support::events(&mut w)
+                .iter()
+                .filter(|e| e.1 == super::SELECTED_ANOTHER)
+                .count(),
+            0,
+            "the leader is not another character"
+        );
+        let hero = w.hero();
+        crate::set_selection(&mut w, hero, false);
+        let sent: Vec<u32> = crate::test_support::events(&mut w)
+            .iter()
+            .filter(|e| e.1 == super::SELECTED_ANOTHER)
+            .map(|e| e.0)
+            .collect();
+        assert_eq!(sent, vec![hero]);
+    }
+
+    /// 0x00636B9D-0x00636BA6: the Click wants both the creature found and `click` 1: a found creature with `click` 0, and -1
+    /// with `click` 1, play nothing.
+    #[test]
+    fn set_selection_0x006368f0_clicks_only_for_a_found_creature_and_a_click() {
+        use crate::{SELECTION_CLICK, SoundRequest};
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        w.interface.sounds.clear();
+        crate::set_selection(&mut w, members[0], false);
+        assert!(w.interface.sounds.is_empty());
+        crate::set_selection(&mut w, crate::vm::value::OBJECT_INVALID, true);
+        assert!(w.interface.sounds.is_empty());
+        let hero = w.hero();
+        assert!(crate::set_selection(&mut w, hero, true));
+        assert_eq!(
+            w.interface.sounds,
+            vec![SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
+    }
+
+    /// 0x00636B94: the follow's catch-up is reset whatever the id, -1 too.
+    #[test]
+    fn set_selection_0x006368f0_resets_the_catch_up_for_any_id() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        w.party_state.catch_up.insert(members[0], 1.0);
+        assert!(!crate::set_selection(&mut w, crate::vm::value::OBJECT_INVALID, false));
+        assert!(!w.party_state.catch_up.contains_key(&members[0]));
+    }
+
     /// `GameModeExplore::UpdateSelectedTargetMarker` 0x00712700: the first selected member's target (0x00712787), none as soon as another's
     /// differs (0x007127A6), a dead member's counting as none (`AttackTarget` 0x0070B980), and none with no one selected.
     #[test]
