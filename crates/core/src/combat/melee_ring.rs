@@ -2924,6 +2924,156 @@ mod tests {
         assert!(place_free(false, false, NOBODY, 7, false));
     }
 
+    /// Fixture: the run tests' target row, its disabled arc closing one place.
+    const RUN_TARGET_ROW: i32 = 10;
+    /// Fixture: an attacker row so narrow its run is its centre place alone.
+    const RUN_TINY_ROW: i32 = 11;
+    const RUN_TINY_SPACE: f32 = 0.05;
+
+    /// apr_base rows for the run tests: [`RUN_TARGET_ROW`]'s disabled arc is the 9 degrees of place `closed` from its facing
+    /// (none where `None`), [`WIDE_ROW`] and [`RUN_TINY_ROW`] are wider and narrower attackers, every other row is [`PLAIN_SPACE`].
+    struct ClosedPlace(Option<i32>);
+
+    impl crate::world::game::Data for ClosedPlace {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row, self.0) {
+                (TABLE_APPEARANCE, "PerSpace", WIDE_ROW, _) => Some(WIDE_SPACE),
+                (TABLE_APPEARANCE, "PerSpace", RUN_TINY_ROW, _) => Some(RUN_TINY_SPACE),
+                (TABLE_APPEARANCE, "PerSpace", _, _) => Some(PLAIN_SPACE),
+                (TABLE_APPEARANCE, "MeleeRingDisabledStart", RUN_TARGET_ROW, Some(p)) => Some(p as f32 * STEP),
+                (TABLE_APPEARANCE, "MeleeRingDisabledEnd", RUN_TARGET_ROW, Some(p)) => Some((p + 1) as f32 * STEP),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A target of [`RUN_TARGET_ROW`] at the origin facing +Y (its arc's bearings are the places' own).
+    fn run_target(world: &mut World) -> u32 {
+        let t = of_row(world, RUN_TARGET_ROW, Vec3::ZERO);
+        world.get_mut(t).unwrap().orientation = Vec3::Y;
+        t
+    }
+
+    /// The place `attacker` is given on `target`'s ring with place `closed` disabled, every point fitting; `claim` claims it.
+    fn run_place(world: &mut World, attacker: u32, target: u32, closed: Option<i32>, claim: bool) -> u32 {
+        let tables = ClosedPlace(closed);
+        let mut f = Functions::new(world);
+        f.data = Some(&tables);
+        let got = melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0)).unwrap();
+        place_of_point(Vec2::ZERO, got)
+    }
+
+    /// The place an attacker of `row` at `degrees` from the target is given, with place `closed` disabled, on a fresh ring.
+    fn run_place_from(row: i32, degrees: f32, closed: Option<i32>) -> u32 {
+        let mut world = World::default();
+        let target = run_target(&mut world);
+        let from = toward(Vec2::ZERO, degrees, 5.0);
+        let a = of_row(&mut world, row, from.extend(0.0));
+        run_place(&mut world, a, target, closed, false)
+    }
+
+    /// The h of an attacker of `space` on a [`PLAIN_SPACE`] target's ring: `Claim` (0x007CC2B0) passes `WidthInPlaces` less 1
+    /// (0x007CC3A2) as RunFree's count, halved (0x007CB019).
+    fn run_h(space: f32) -> i32 {
+        let radius = ring_radius(PLAIN_SPACE);
+        let den = (radius - 0.1) + space;
+        ((width_in_places(radius, radius / den * space) - 1) >> 1) as i32
+    }
+
+    /// `MeleeRing::RunFree` 0x007CB010: the count Claim passes is the run's width less one, 2h, and RunFree halves it
+    /// (0x007CB019): a wide attacker's run reaches h places each side, so a closed place h away keeps it off place 0 and one
+    /// h + 1 away does not.
+    #[test]
+    fn run_free_checks_half_the_count_each_side_of_the_centre() {
+        let h = run_h(WIDE_SPACE);
+        assert!(h >= 2, "{h}");
+        assert_ne!(run_place_from(WIDE_ROW, 4.5, Some(h)), 0);
+        assert_ne!(run_place_from(WIDE_ROW, 4.5, Some(PLACES as i32 - h)), 0);
+        assert_eq!(run_place_from(WIDE_ROW, 4.5, Some(h + 1)), 0);
+        assert_eq!(run_place_from(WIDE_ROW, 4.5, Some(PLACES as i32 - h - 1)), 0);
+    }
+
+    /// 0x007CB020..0x007CB028: with h = 0 RunFree is true without looking at a place, so an attacker whose run is one place
+    /// wide takes place 0 with its neighbours either side closed.
+    #[test]
+    fn run_free_of_a_one_place_run_checks_no_neighbour() {
+        assert_eq!(run_h(RUN_TINY_SPACE), 0);
+        assert_eq!(run_place_from(RUN_TINY_ROW, 4.5, None), 0);
+        assert_eq!(run_place_from(RUN_TINY_ROW, 4.5, Some(1)), 0);
+        assert_eq!(run_place_from(RUN_TINY_ROW, 4.5, Some(PLACES as i32 - 1)), 0);
+    }
+
+    /// 0x007CB0B7..0x007CB0C0: every place of the run free, RunFree is true and the place under the attacker is taken.
+    #[test]
+    fn run_free_a_run_free_throughout_is_taken() {
+        assert_eq!(run_place_from(PLAIN_ROW, 4.5, None), 0);
+        assert_eq!(run_place_from(WIDE_ROW, 4.5, None), 0);
+        assert_eq!(run_place_from(PLAIN_ROW, 184.5, None), 20);
+    }
+
+    /// 0x007CB087, 0x007CB0AD: one place not free, on either side at any k from 1 to h, makes RunFree false and the claim
+    /// moves off place 0.
+    #[test]
+    fn run_free_any_one_place_of_the_run_not_free_fails_it() {
+        let h = run_h(WIDE_SPACE);
+        for k in 1..=h {
+            assert_ne!(run_place_from(WIDE_ROW, 4.5, Some(k)), 0, "c + {k}");
+            assert_ne!(run_place_from(WIDE_ROW, 4.5, Some(PLACES as i32 - k)), 0, "c - {k}");
+        }
+    }
+
+    /// RunFree starts at k = 1 (0x007CB01B); the centre place is `Claim`'s own `PlaceFree` (0x007CC3EF) before it calls
+    /// RunFree (0x007CC406): closed, it is not taken, even by a run one place wide.
+    #[test]
+    fn run_free_the_centre_place_is_claims_own_check() {
+        assert_ne!(run_place_from(PLAIN_ROW, 4.5, Some(0)), 0);
+        assert_ne!(run_place_from(RUN_TINY_ROW, 4.5, Some(0)), 0);
+    }
+
+    /// 0x007CB04A, 0x007CB058: the run's indices wrap by `WrapPlaceIndex`, so place 39's run reaches 0 and place 0's reaches 39.
+    #[test]
+    fn run_free_a_run_wraps_round_the_ring() {
+        assert_eq!(run_h(PLAIN_SPACE), 1);
+        let last = PLACES as u32 - 1;
+        assert_eq!(run_place_from(PLAIN_ROW, 355.5, None), last);
+        assert_ne!(run_place_from(PLAIN_ROW, 355.5, Some(0)), last);
+        assert_ne!(run_place_from(PLAIN_ROW, 355.5, Some(PLACES as i32 - 2)), last);
+        assert_eq!(run_place_from(PLAIN_ROW, 355.5, Some(1)), last);
+        assert_ne!(run_place_from(PLAIN_ROW, 4.5, Some(PLACES as i32 - 1)), 0);
+    }
+
+    /// 0x007CB07B..0x007CB080, 0x007CB0A1..0x007CB0A6: each place of the run is `PlaceFree` with the claim's attacker. Another's
+    /// margin on place 1 (its claim on place 4: run 3 to 5, margin 1, 2, 6, 7) keeps a run about place 0 off it; the same
+    /// claim on place 5 (margin 2, 3) is beyond the run; the attacker's own claim and margin there leave it free to it.
+    #[test]
+    fn run_free_places_are_free_to_the_claims_attacker() {
+        assert_eq!(run_h(PLAIN_SPACE), 1);
+        for (other, want_zero) in [(4, false), (5, true)] {
+            let mut world = World::default();
+            let target = run_target(&mut world);
+            let degrees = other as f32 * STEP + STEP / 2.0;
+            let b = of_row(&mut world, PLAIN_ROW, toward(Vec2::ZERO, degrees, 5.0).extend(0.0));
+            assert_eq!(run_place(&mut world, b, target, None, true), other);
+            let a = of_row(&mut world, PLAIN_ROW, toward(Vec2::ZERO, 4.5, 5.0).extend(0.0));
+            assert_eq!(
+                run_place(&mut world, a, target, None, false) == 0,
+                want_zero,
+                "other on {other}"
+            );
+        }
+        let mut world = World::default();
+        let target = run_target(&mut world);
+        let a = of_row(&mut world, PLAIN_ROW, toward(Vec2::ZERO, 4.5, 5.0).extend(0.0));
+        assert_eq!(run_place(&mut world, a, target, None, true), 0);
+        assert_eq!(run_place(&mut world, a, target, None, false), 0);
+    }
+
     /// `MeleeRing::CeilToPlace` 0x007CAE80: an arc of whole places, divided by the ring's 9 degrees, is that many places.
     #[test]
     fn ceil_to_place_of_whole_places_is_that_many_places() {
