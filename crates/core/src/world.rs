@@ -2581,13 +2581,16 @@ impl World {
     /// `HostilityRow::AddHostileGroup` 0x0064BC00). The engine asks the row of the higher group whether it lists the lower
     /// (`AIMaster::IsCreatureHostileToGroup` 0x0064B9E0, `HostilityRow::IsHostileTo` 0x0064B810), so a row's listing of a
     /// higher group is never consulted, and no pair the rows do not hold is hostile after the load, the new matrix's two
-    /// pairs (`hostile`) included.
+    /// pairs (`hostile`) included. Every saved row becomes a row of the table (a new `HostilityRow` pushed for each element,
+    /// 0x0064C3AA), one holding no group too, so a game loaded and saved again keeps it: the group paired with itself, which
+    /// `hostile` never answers, files the row (`groups_set`).
     pub fn restore_hostility(&mut self, rows: &[(i32, Vec<i32>)]) {
         self.hostile.clear();
         for key in [(0, 1), (1, 2)] {
             self.hostile.insert(key, false);
         }
         for (group, listed) in rows {
+            self.hostile.insert((*group, *group), false); // 0x0064C3AA
             for &lower in listed.iter().filter(|&&l| l < *group) {
                 self.hostile.insert((lower, *group), true);
             }
@@ -6781,6 +6784,78 @@ mod tests {
         let rows = w.saved_hostility_rows();
         assert!(rows.contains(&(40, vec![3])));
         assert!(!rows.iter().any(|(g, _)| *g == 3));
+    }
+
+    /// `GroupHostility::Load` (0x0064C310) clears the matrix before the rows (`ClearHostility` at 0x0064C343): a pair set
+    /// before the load is hostile after it only where a saved row lists it, the new matrix's (0, 1) and (1, 2) included.
+    #[test]
+    fn group_hostility_load_0x0064c310_clears_the_matrix_first() {
+        let mut w = World::default();
+        w.set_hostile(10, 3, true);
+        w.set_hostile(20, 5, true);
+        w.restore_hostility(&[(20, vec![5])]);
+        assert!(!w.hostile(10, 3));
+        assert!(!w.hostile(3, 10));
+        assert!(w.hostile(20, 5));
+        assert!(!w.hostile(0, 1));
+        assert!(!w.hostile(1, 2));
+    }
+
+    /// Each element of the list is a new row of its own (pushed at 0x0064C3AA): its listed lower groups are hostile to its
+    /// group either way round, and to no other row's group.
+    #[test]
+    fn group_hostility_load_0x0064c310_makes_a_row_of_each_element() {
+        let mut w = World::default();
+        w.restore_hostility(&[(8, vec![2, 6]), (15, vec![0, 9])]);
+        for (a, b) in [(8, 2), (8, 6), (15, 0), (15, 9)] {
+            assert!(w.hostile(a, b), "{a} {b}");
+            assert!(w.hostile(b, a), "{b} {a}");
+        }
+        assert!(!w.hostile(8, 9));
+        assert!(!w.hostile(15, 6));
+        let groups: Vec<i32> = w.saved_hostility_rows().iter().map(|(g, _)| *g).collect();
+        assert!(groups.contains(&8) && groups.contains(&15));
+    }
+
+    /// A saved row holding no group is pushed like any other (0x0064C3AA), so the save written after the load has it again,
+    /// holding nothing.
+    #[test]
+    fn group_hostility_load_0x0064c310_keeps_a_row_holding_no_group() {
+        let mut w = World::default();
+        w.restore_hostility(&[(9, vec![]), (14, vec![4])]);
+        let rows = w.saved_hostility_rows();
+        assert!(rows.contains(&(9, vec![])));
+        assert!(rows.contains(&(14, vec![4])));
+        for b in 0..9 {
+            assert!(!w.hostile(9, b), "{b}");
+        }
+    }
+
+    /// A list with no element (the loop skipped at 0x0064C357) leaves the cleared matrix: no pair hostile, and the next save
+    /// holds only the rows it always writes (0, 1, 2), each holding nothing.
+    #[test]
+    fn group_hostility_load_0x0064c310_with_no_rows_leaves_the_matrix_empty() {
+        let mut w = World::default();
+        w.set_hostile(18, 4, true);
+        w.restore_hostility(&[]);
+        assert!(!w.hostile(18, 4));
+        assert!(!w.hostile(0, 1));
+        assert_eq!(w.saved_hostility_rows(), vec![(0, vec![]), (1, vec![]), (2, vec![])]);
+    }
+
+    /// A game saved, loaded and saved again writes the same rows: the load makes the table the rows were saved from,
+    /// rows holding no group included (a pair set and then set not hostile, `RemoveHostileGroup` 0x0064BB10).
+    #[test]
+    fn group_hostility_load_0x0064c310_reads_back_what_the_save_wrote() {
+        let mut w = World::default();
+        w.set_hostile(18, 0, true);
+        w.set_hostile(4, 18, true);
+        w.set_hostile(11, 6, true);
+        w.set_hostile(11, 6, false);
+        let rows = w.saved_hostility_rows();
+        let mut loaded = World::default();
+        loaded.restore_hostility(&rows);
+        assert_eq!(loaded.saved_hostility_rows(), rows);
     }
 
     /// GameModeDialog's slot 11 (0x00561A60) answers its +0x2BC, clear while the conversation runs, and its slots 10 and 12
