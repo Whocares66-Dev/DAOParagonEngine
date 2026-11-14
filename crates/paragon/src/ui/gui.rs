@@ -674,6 +674,12 @@ fn blank_image(size: (u32, u32)) -> Image {
     image
 }
 
+/// The most a frame steps the interface, in seconds: `IGraphicsInternal::UpdateFrame` (0x0052A470) gives `UpdateGUI` the game's
+/// frame time where it is at most the double 0.10000000149011612 at 0x00AE7D70 (the compare at 0x0052A4B5), else the float 0.1
+/// at 0x00AE7BD8. The rest of UpdateFrame (the loading task's wait, the scenes' ticks, the physics step and the render
+/// thread's) is Bevy's schedule.
+const GUI_FRAME_STEP_LIMIT: f32 = 0.1;
+
 /// The node a movie's picture is on.
 #[derive(Component)]
 pub(crate) struct MovieNode(pub(crate) String);
@@ -2867,9 +2873,8 @@ fn drive(
     if size.0 == 0 || size.1 == 0 {
         return;
     }
-    // The interface's dt is at most 0.1 s a frame (IGraphicsInternal::UpdateFrame 0x0052A470, at 0x0052A4B5; limits 0x00AE7D70, 0x00AE7BD8): after a long frame its
-    // animation runs slower than real time rather than jumping.
-    let dt = time.delta_secs().min(0.1);
+    // After a long frame the interface's animation runs slower than real time rather than jumping.
+    let dt = time.delta_secs().min(GUI_FRAME_STEP_LIMIT);
     // The views are the interface's rectangle (ResizeView 0x005111B0); the data the movies observe stays the window's.
     let (view_x, view) = pillarbox.interface(size);
     // The pointer: the window's, or what the remote control set (a test with no window to point at), in the interface's
