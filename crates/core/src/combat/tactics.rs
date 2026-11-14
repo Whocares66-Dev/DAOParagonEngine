@@ -356,7 +356,7 @@ mod tests {
     use crate::math::Vec3;
     use crate::vm::commands::{
         GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT,
-        GET_TACTIC_TARGET_OBJECT, SET_NUM_TACTICS,
+        GET_TACTIC_TARGET_OBJECT, IS_PERCEIVING_HOSTILES, RESET_REACTION, SET_NUM_TACTICS, SET_REACTION_OVERRIDE,
     };
     use crate::vm::value::{OBJECT_INVALID, Value};
     use crate::world::{ObjectType, World};
@@ -738,6 +738,109 @@ mod tests {
         assert_eq!(tactics_of(&w, c).unwrap(), before);
         assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
         assert_eq!(w.interface.alert_requests.len(), alerts);
+    }
+
+    /// A creature of `group` in `area`, for `CCCreature::IsPerceivingHostiles` (0x006AC230).
+    fn of_group(w: &mut World, area: u32, group: i32) -> u32 {
+        let o = w.add(ObjectType::Creature, "g", "g", area, Vec3::ZERO);
+        w.get_mut(o).unwrap().state.insert("group", group);
+        o
+    }
+
+    /// An area holding a perceiver of group 3, with groups 3 and 5 hostile and 3 and 4 not.
+    fn perceiver(w: &mut World) -> (u32, u32) {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        w.set_hostile(3, 5, true);
+        w.set_hostile(3, 4, false);
+        (area, of_group(w, area, 3))
+    }
+
+    fn perceives_hostiles(w: &mut World, c: u32) -> Vec<Value> {
+        call(w, c, IS_PERCEIVING_HOSTILES, &[O(c)])
+    }
+
+    /// 0x006AC258 JZ 0x006AC281: an empty perceived set (+0xC18) answers FALSE.
+    #[test]
+    fn an_empty_perceived_set_perceives_no_hostile() {
+        let mut w = World::default();
+        let (_, c) = perceiver(&mut w);
+        assert_eq!(perceives_hostiles(&mut w, c), [I(0)]);
+    }
+
+    /// Only the set is walked: friends in it answer FALSE, and a hostile standing beside the creature but not in its set
+    /// counts for nothing.
+    #[test]
+    fn friends_alone_in_the_set_and_a_hostile_outside_it_answer_false() {
+        let mut w = World::default();
+        let (area, c) = perceiver(&mut w);
+        let kin = of_group(&mut w, area, 3);
+        let neutral = of_group(&mut w, area, 4);
+        let _foe = of_group(&mut w, area, 5);
+        w.get_mut(c).unwrap().creature.perceived.extend([kin, neutral]);
+        assert_eq!(perceives_hostiles(&mut w, c), [I(0)]);
+    }
+
+    /// 0x006AC268 CMP EAX,1 / JZ 0x006AC28A: one hostile anywhere in the set, first, among friends or last, answers TRUE.
+    #[test]
+    fn one_hostile_anywhere_in_the_set_answers_true() {
+        for at in 0..3 {
+            let mut w = World::default();
+            let (area, c) = perceiver(&mut w);
+            let mut list = vec![of_group(&mut w, area, 3), of_group(&mut w, area, 4)];
+            list.insert(at, of_group(&mut w, area, 5));
+            w.get_mut(c).unwrap().creature.perceived = list;
+            assert_eq!(perceives_hostiles(&mut w, c), [I(1)], "hostile at {at}");
+        }
+    }
+
+    /// The test is IsObjectHostile's (0x006A2B80 to 0x0064BB40) with the perceiver first: a reaction override of 1 on
+    /// either side makes a neutral of another group count; one of 0 makes a hostile group's member not count.
+    #[test]
+    fn a_reaction_override_decides_which_perceived_creature_counts() {
+        let mut w = World::default();
+        let (area, c) = perceiver(&mut w);
+        let neutral = of_group(&mut w, area, 4);
+        w.get_mut(c).unwrap().creature.perceived.push(neutral);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(neutral), I(1)]);
+        assert_eq!(perceives_hostiles(&mut w, c), [I(1)], "the perceived one's override");
+        call(&mut w, c, RESET_REACTION, &[O(neutral)]);
+        assert_eq!(perceives_hostiles(&mut w, c), [I(0)]);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
+        assert_eq!(perceives_hostiles(&mut w, c), [I(1)], "the perceiver's override");
+
+        let mut w = World::default();
+        let (area, c) = perceiver(&mut w);
+        let foe = of_group(&mut w, area, 5);
+        w.get_mut(c).unwrap().creature.perceived.push(foe);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(foe), I(0)]);
+        assert_eq!(perceives_hostiles(&mut w, c), [I(0)]);
+    }
+
+    /// No test of death: a dead hostile still in the set makes the answer TRUE.
+    #[test]
+    fn a_dead_hostile_still_in_the_set_counts() {
+        let mut w = World::default();
+        let (area, c) = perceiver(&mut w);
+        let foe = of_group(&mut w, area, 5);
+        w.set_dead_for_test(foe, true);
+        w.get_mut(c).unwrap().creature.perceived.push(foe);
+        assert!(w.creature_dead(foe));
+        assert_eq!(perceives_hostiles(&mut w, c), [I(1)]);
+    }
+
+    /// Nothing is changed: the set is the same after the question, whatever the answer.
+    #[test]
+    fn asking_leaves_the_perceived_set_as_it_was() {
+        let mut w = World::default();
+        let (area, c) = perceiver(&mut w);
+        let list = vec![
+            of_group(&mut w, area, 4),
+            of_group(&mut w, area, 5),
+            of_group(&mut w, area, 3),
+        ];
+        w.get_mut(c).unwrap().creature.perceived = list.clone();
+        assert_eq!(perceives_hostiles(&mut w, c), [I(1)]);
+        assert_eq!(w.get(c).unwrap().creature.perceived, list);
     }
 }
 
