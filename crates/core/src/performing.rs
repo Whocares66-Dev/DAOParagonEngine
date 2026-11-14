@@ -2074,6 +2074,62 @@ mod tests {
         assert_eq!(set.names().map(str::to_owned).collect::<Vec<_>>(), before);
     }
 
+    /// `MovementController::SetCombatSpeed` (0x00A631D0): the byte +0xF9 takes the argument, on or off, from whatever it held
+    /// (0x00A631D4), and readers see it.
+    #[test]
+    fn set_combat_speed_0x00a631d0_stores_the_flag_given() {
+        let mut cache = ClipCache::<u32>::default();
+        assert!(!cache.combat_trees(), "the constructor's flag is clear");
+        cache.set_combat_flag(true);
+        assert!(cache.combat_trees());
+        cache.set_combat_flag(false);
+        assert!(!cache.combat_trees());
+    }
+
+    /// 0x00A631D4 comes before the test of the anim controller (+0x70, 0x00A631DF): a creature with no movement clips, whose
+    /// cache knows no row nor tree, still holds the flag.
+    #[test]
+    fn set_combat_speed_0x00a631d0_stores_the_flag_without_an_anim_controller() {
+        let mut cache = ClipCache::<u32>::new([]);
+        cache.set_combat_flag(true);
+        assert!(cache.combat_trees());
+        assert_eq!(cache.trees().names().count(), 0, "the flag alone touches no tree");
+    }
+
+    /// `SetCombatTrees` (0x006A7F30) calls `SetCombatSpeed` (0x006A7F97) and only then moves its trees: the flag set is kept
+    /// through the list's change, and setting it moves no tree itself (the swap is `MovementAnimController::SetCombat`'s and
+    /// `SetCombatTrees`' own).
+    #[test]
+    fn set_combat_speed_0x00a631d0_flag_outlives_set_combat_trees_reorder() {
+        use crate::animation::trees::{AppearanceTrees, TreeSet};
+        let a = AppearanceTrees {
+            model: "humanoid.anb".into(),
+            combat_model: "combat_humanoid.anb".into(),
+            ..AppearanceTrees::default()
+        };
+        let mut cache = ClipCache::<u32>::default();
+        cache.set_trees(TreeSet::for_appearance(&a, false, &|_| false));
+        let before: Vec<String> = cache.trees().names().map(str::to_owned).collect();
+        cache.set_combat_flag(true);
+        assert_eq!(cache.trees().names().map(str::to_owned).collect::<Vec<_>>(), before);
+        cache.arrange(|t| t.set_combat_trees(true, &a, &[]), |_, _| None);
+        assert!(cache.combat_trees());
+    }
+
+    /// The same value again changes nothing: +0xF9 is rewritten as it was and `SetCombat` returns at once where its byte +0x6C
+    /// already holds it (0x00A6BE48).
+    #[test]
+    fn set_combat_speed_0x00a631d0_same_value_changes_nothing() {
+        for on in [false, true] {
+            let mut cache = ClipCache::<u32>::new([(1, (7, 1.0))]);
+            cache.set_combat_flag(on);
+            let rows: Vec<_> = (0..3).map(|r| cache.get(&r).copied()).collect();
+            cache.set_combat_flag(on);
+            assert_eq!(cache.combat_trees(), on);
+            assert_eq!((0..3).map(|r| cache.get(&r).copied()).collect::<Vec<_>>(), rows);
+        }
+    }
+
     /// The release of an effect's lent tree (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, `ApplyAnimationTree` kind 2): a clip
     /// playing from the tree is played again, its row if it loops, else the pause (row 1); one of the creature's own is left.
     #[test]
