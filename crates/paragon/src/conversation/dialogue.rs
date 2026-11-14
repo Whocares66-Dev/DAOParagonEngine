@@ -49,6 +49,7 @@ use crate::conversation::participants::{Participants, admit, erase, release_effe
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
+use paragon_core::conversation::speaker_name_strref;
 use paragon_core::conversation::{self as rules, Request};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -1247,18 +1248,6 @@ fn arrive_through(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: 
             None => return false,
         }
     }
-}
-
-/// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: 0x0068E35A `call GetObjectById`,
-/// 0x0068E367 `lea ecx, [eax+0xd4]` its name, 0x0068E381 `mov eax, [ebx+4]` the strref, 0x0068E3D4 `call
-/// AddConversationLine`): the object's current name's strref (core's `name_strref`: the template's LocName as `ReadFields`
-/// 0x0069AAD0 reads it, which `SetLocName` replaces and `SetName`'s `LocString::SetText` 0x004D1BB0 leaves), 0xFFFFFFFF
-/// where it has none.
-fn speaker_name_strref(world: &paragon_core::World, speaker: u32) -> u32 {
-    world
-        .get(speaker)
-        .and_then(|o| o.state.get("name_strref"))
-        .map_or(u32::MAX, |&s| s as u32)
 }
 
 /// An NPC line played (`PlayLine` 0x007F1EF0 with +0x3C set: the start line as the mode's enter plays it, and every line

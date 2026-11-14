@@ -125,6 +125,28 @@ pub fn slot1_weight(human: bool, male: bool, flag_b29: bool, global_14: f32) -> 
     }
 }
 
+/// apr_base's human row.
+pub const HUMAN: i32 = 3;
+
+/// The two slots' weights for a creature, as `SetBodyOverlayWeightSlot0` and `...Slot1` give them.
+pub fn weights(
+    appearance: i32,
+    gender: i32,
+    chest: Option<ChestItem>,
+    flag_b29: bool,
+    global_13: f32,
+    global_14: f32,
+) -> (f32, f32) {
+    let human = appearance == HUMAN;
+    let slot0 = slot0_weight(&Slot0 {
+        human_female: human && gender == 2,
+        flag_b29,
+        chest,
+        global_13,
+    });
+    (slot0, slot1_weight(human, gender == 1, flag_b29, global_14))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +371,22 @@ mod tests {
         assert_eq!(slot1_weight(true, true, false, 0.2), 0.2);
         assert_eq!(slot1_weight(true, false, false, 0.2), 0.1);
         assert_eq!(slot1_weight(false, true, false, 0.2), 0.0);
+    }
+
+    fn chest(class: u16) -> Option<ChestItem> {
+        Some(ChestItem {
+            armour_class: class,
+            row_named: false,
+        })
+    }
+
+    /// A human woman in heavy chest armour gets the largest overlay, a man none from the chest and the global from slot 1; a
+    /// dwarf nothing (0x006A6D90, 0x006A6F60).
+    #[test]
+    fn the_slots_follow_race_gender_and_chest() {
+        assert_eq!(weights(3, 2, chest(12), false, 0.1, 0.2), (0.2, 0.1));
+        assert_eq!(weights(3, 2, None, false, 0.1, 0.2), (0.0, 0.1));
+        assert_eq!(weights(3, 1, chest(12), false, 0.1, 0.25), (0.0, 0.25));
+        assert_eq!(weights(1, 2, chest(12), false, 0.1, 0.2), (0.0, 0.0));
     }
 }

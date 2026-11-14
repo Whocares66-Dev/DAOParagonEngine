@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::ScriptCache;
 use bevy::log::{info, warn};
+use paragon_core::sorted;
 use paragon_core::{PlotData, PlotFlagData};
 
 static PLOTS: OnceLock<BTreeMap<String, Arc<PlotData>>> = OnceLock::new();
@@ -79,12 +80,6 @@ fn read(install: &daolib_sys::Index) -> BTreeMap<String, Arc<PlotData>> {
 pub fn all(install: &daolib_sys::Index) -> &'static [Arc<PlotData>] {
     static ALL: OnceLock<Vec<Arc<PlotData>>> = OnceLock::new();
     ALL.get_or_init(|| sorted(PLOTS.get_or_init(|| read(install))))
-}
-
-fn sorted(plots: &BTreeMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
-    let mut out: Vec<Arc<PlotData>> = plots.values().cloned().collect();
-    out.sort_by(|a, b| (a.entry_type, a.priority, &a.resref).cmp(&(b.entry_type, b.priority, &b.resref)));
-    out
 }
 
 /// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's

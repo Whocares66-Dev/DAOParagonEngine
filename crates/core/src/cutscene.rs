@@ -1308,6 +1308,41 @@ pub fn release_rows(shown: crate::conversation::ReleaseShown, before: Option<i32
     std::iter::once(current).chain(shown.replay).collect()
 }
 
+/// The follower animation hack's entry for a tag (table 289 follower_ani_hack_tags, its AllowedList's table, filled once at
+/// first use into the map 0x00C38E10: FindFollowerAniHackEntry 0x007E2210). Names ending in `*` are prefixes, the rest
+/// get `.ani`; each lower-cased.
+#[derive(Clone, Debug, Default)]
+pub struct AniHack {
+    allowed: Vec<String>,
+    prefixes: Vec<String>,
+    pub idle: String,
+}
+
+impl AniHack {
+    /// Whether an animation action of this clip file stays (0x007E34B0-0x007E35A3): the exact name, as StringList::Contains
+    /// compares, else a prefix in any case.
+    pub fn keeps(&self, clip: &str) -> bool {
+        self.allowed.iter().any(|a| a == clip)
+            || self
+                .prefixes
+                .iter()
+                .any(|p| clip.get(..p.len()).is_some_and(|c| c.eq_ignore_ascii_case(p)))
+    }
+
+    pub fn add(&mut self, animation: &str) {
+        let lower = animation.to_ascii_lowercase();
+        match lower.strip_suffix('*') {
+            Some(prefix) => self.prefixes.push(prefix.to_owned()),
+            None => self.allowed.push(lower + ".ani"),
+        }
+    }
+}
+
+/// The share of the screen's height each bar takes, in percent, for a window's aspect.
+pub fn letterbox(aspect: f32) -> f32 {
+    ((1.0 - aspect / (16.0 / 9.0)) * 50.0).max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1793,6 +1828,24 @@ mod tests {
             follower_pose_step(0.5, 1.0, 2.0, 1.0, 0.0, 0.0, true, true),
             PoseStep::Before { .. }
         ));
+    }
+
+    #[test]
+    fn the_hack_keeps_exact_clips_and_prefixes_and_strips_a_humanoid_pose_from_a_creature_that_plays_none() {
+        let mut hack = AniHack::default();
+        hack.add("cs*");
+        hack.add("MH.dg_tk_up");
+        assert!(hack.keeps("mh.dg_tk_up.ani"));
+        // The exact list compares as it is, and a prefix in any case.
+        assert!(!hack.keeps("MH.dg_tk_up.ani"));
+        assert!(hack.keeps("CS_shale.awaken.ani"));
+        assert!(!hack.keeps("mh.po_body_01.ani"));
+        assert!(!hack.keeps("c"));
+        assert!(strips_with_no_entry(true, true, Some(false)));
+        assert!(!strips_with_no_entry(true, true, Some(true)));
+        assert!(!strips_with_no_entry(true, true, None));
+        assert!(!strips_with_no_entry(false, true, Some(false)));
+        assert!(!strips_with_no_entry(true, false, Some(false)));
     }
 }
 

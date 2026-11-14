@@ -37,11 +37,6 @@ use paragon_core::{
 };
 use std::time::Duration;
 
-/// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
-/// (Direct, Area): the clips a creature is given for its abilities (level.rs); and a ranged attack's shot, `Aim`
-/// (249) and `Fire` (243).
-pub const CASTS: [i32; 12] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, AIM_LOOP, FIRE, WITHDRAW];
-
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
 pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] {
@@ -56,6 +51,7 @@ pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] 
     [first(7), first(9), first(10)]
 }
 pub(super) use paragon_core::cast::MISSING_NODE_MS;
+pub use paragon_core::performing::CASTS;
 
 /// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
 /// read).

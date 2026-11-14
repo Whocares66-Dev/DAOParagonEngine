@@ -406,6 +406,23 @@ pub fn decides_run_or_walk(fresh_path: bool, motion: Motion) -> bool {
     fresh_path || motion == Motion::Idle
 }
 
+/// RequestPath's time limit for each A* call of its slice, in seconds (0x0073EDEA-0x0073EE44): a factor of 1, or over AI
+/// level 3 `level - 3 + 1.0` (the double at 0x00ADE218) at most 2.0 (the double at 0x00AE7108), times the scale at
+/// 0x00C0C6A0 (1.0; RequestPath alone reads it) and 0.003 (the double at 0x00B1B7E0).
+pub fn search_limit(level: i32) -> f32 {
+    const SCALE: f32 = 1.0;
+    // The double at 0x00B1B7E0.
+    const SLICE_S: f32 = 0.003;
+    // `CMP EAX, 0x3` in RequestPath (0x0073EA80, at 0x0073EDF2).
+    let factor = if level > 3 {
+        // `ADD EAX, -0x3` in RequestPath 0x0073EA80 (at 0x0073EDFB), the cap the double at 0x00AE7108.
+        ((level - 3) as f32 + 1.0).min(2.0)
+    } else {
+        1.0
+    };
+    SCALE * factor * SLICE_S
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,6 +861,14 @@ mod tests {
         assert!(in_melee_reach(centre, [0.0, 0.0, 0.9], [0.0, 0.0, 0.0]));
         assert!(!in_melee_reach(centre, [3.0, 0.0, 0.0], [2.96, 0.0, 0.0]));
         assert!(in_melee_reach(centre, [3.0, 0.0, 0.0], [3.0, 0.0, 0.0]));
+    }
+
+    /// RequestPath's time limit (0x0073EDEA-0x0073EE44): 3 ms an A* call, twice that over AI level 3 and no more.
+    #[test]
+    fn the_search_limit_is_3_ms_and_6_over_ai_level_3() {
+        assert_eq!(super::search_limit(3), 0.003);
+        assert_eq!(super::search_limit(4), 0.006);
+        assert_eq!(super::search_limit(1), 0.003);
     }
 }
 

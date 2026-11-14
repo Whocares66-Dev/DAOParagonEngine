@@ -7,7 +7,7 @@ use super::install_data::InstallData;
 use super::interact;
 use super::move_update;
 use super::multi_move;
-use super::performer::effects::{execute_effect_subaction, executing_effect};
+use super::performer::effects::executing_effect;
 use super::performer::{
     BLEND, MOVE_BLEND, Performer, play_overlay_animation, run_flag, runs, sheathing, step_animation,
 };
@@ -21,12 +21,6 @@ use paragon_core::{
     MOVE_TO_POINTS, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS,
     TURN, USE_ABILITY, USE_OBJECT,
 };
-
-/// `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight (`AnimBase::GetWeightById` above 0): the animation playing in the
-/// main node, or the draw or sheathe overlay that has run any time (it rises from 0, as `performing::overlay_blocked` has it).
-fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usize)>, row: i32, now: f32) -> bool {
-    playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began)
-}
 
 /// The movement paths the script world cleared (`World::path_clears`: `MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea`
 /// 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search dropped where it stands, no stop asked
@@ -2231,6 +2225,8 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
 }
 
 pub(super) use carry_out::speak_to;
+use paragon_core::executing_effect_subactions;
+use paragon_core::performing::is_animation_active;
 
 /// Sub-action 12's first step (`carry_out::talk_waits`, Talk 0x007A3700): a target gone or dead fails the command (-1); else
 /// the talk waits a step, and the next speaks ([`Performer::talk_due`]).
@@ -2324,24 +2320,6 @@ pub(crate) fn live_subactions(
         let data = crate::save::savecommand::saved_from_command(c).data;
         (data.ints, data.bools)
     })
-}
-
-/// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows (it
-/// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
-/// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
-fn executing_effect_subactions(world: &paragon_core::World, object: u32) -> Option<Vec<paragon_core::Subaction>> {
-    // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5 is 0,
-    // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before `StepCommands`): its 32
-    // stands queued, as the game's file has it, and is not begun here.
-    if !world.get(object)?.active {
-        return None;
-    }
-    let shown = execute_effect_subaction(world, object)?;
-    let kept = world.get(object)?.resumed.as_ref().filter(|subs| {
-        subs.iter()
-            .any(|s| s.kind == shown.kind && s.ints.first() == shown.ints.first())
-    });
-    Some(kept.cloned().unwrap_or_else(|| vec![shown]))
 }
 
 /// The running game's commands' sub-actions for a save, derived from the performers when it is taken (no per-frame copy:

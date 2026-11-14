@@ -571,6 +571,24 @@ impl PoseClip {
     }
 }
 
+/// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows (it
+/// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
+/// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
+pub fn executing_effect_subactions(world: &crate::World, object: u32) -> Option<Vec<crate::Subaction>> {
+    // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5 is 0,
+    // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before `StepCommands`): its 32
+    // stands queued, as the game's file has it, and is not begun here.
+    if !world.get(object)?.active {
+        return None;
+    }
+    let shown = execute_effect_subaction(world, object)?;
+    let kept = world.get(object)?.resumed.as_ref().filter(|subs| {
+        subs.iter()
+            .any(|s| s.kind == shown.kind && s.ints.first() == shown.ints.first())
+    });
+    Some(kept.cloned().unwrap_or_else(|| vec![shown]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

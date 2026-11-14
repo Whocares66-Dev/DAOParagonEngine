@@ -45,6 +45,8 @@
 // 0x0068d050 GameModeDialog::HandleMessage_SelectResponseMessage
 // 0x0068f470 GameModeDialog::AbortConversation
 
+pub mod participants;
+
 use crate::world::{ConversationGlobals, World};
 use std::collections::HashSet;
 
@@ -1110,6 +1112,18 @@ pub const VOICED_BARK_SECONDS: f32 = 2.0;
 /// started, 7 s where none did.
 pub fn bark_seconds(voiced: bool) -> f32 {
     if voiced { VOICED_BARK_SECONDS } else { BARK_SECONDS }
+}
+
+/// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: 0x0068E35A `call GetObjectById`,
+/// 0x0068E367 `lea ecx, [eax+0xd4]` its name, 0x0068E381 `mov eax, [ebx+4]` the strref, 0x0068E3D4 `call
+/// AddConversationLine`): the object's current name's strref (core's `name_strref`: the template's LocName as `ReadFields`
+/// 0x0069AAD0 reads it, which `SetLocName` replaces and `SetName`'s `LocString::SetText` 0x004D1BB0 leaves), 0xFFFFFFFF
+/// where it has none.
+pub fn speaker_name_strref(world: &crate::World, speaker: u32) -> u32 {
+    world
+        .get(speaker)
+        .and_then(|o| o.state.get("name_strref"))
+        .map_or(u32::MAX, |&s| s as u32)
 }
 
 #[cfg(test)]

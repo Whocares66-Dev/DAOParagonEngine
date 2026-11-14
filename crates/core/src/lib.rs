@@ -178,8 +178,8 @@ pub use creature_update::{
 };
 pub use effects::animation::{
     DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, begin_execute_effect, effect_start_row,
-    end_execute_effect, execute_effect_subaction, executing_effect, pending_effect, pose_end_row, shows_an_effect,
-    top_effect,
+    end_execute_effect, execute_effect_subaction, executing_effect, executing_effect_subactions, pending_effect,
+    pose_end_row, shows_an_effect, top_effect,
 };
 pub use effects::animation::{
     SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED, animation_priority, top_animation_effect,
@@ -361,7 +361,7 @@ pub use world::plots::PLOT_GROUP_TYPE;
 pub use world::plots::read_from_save as read_journal_from_save;
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{
-    FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, find_plot, root_plot_of,
+    FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT, find_plot, root_plot_of, sorted,
 };
 pub use world::properties::TreeOrder;
 pub use world::properties::{

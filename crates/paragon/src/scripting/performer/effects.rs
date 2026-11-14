@@ -604,7 +604,6 @@ pub(in crate::scripting) fn effect_poses(
     }
 }
 
-pub(in crate::scripting) use paragon_core::execute_effect_subaction;
 use paragon_core::shows_an_effect;
 
 /// The step's start of a 32 for the creature whose turn it is (`CCObject::StepCommands` 0x0073D320 beginning the next

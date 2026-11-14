@@ -27,9 +27,8 @@ use super::performer::{Performer, load_row};
 use super::{ScriptObject, ScriptWorld};
 use crate::creature::clipset::ClipSet;
 use bevy::prelude::*;
-use paragon_core::animation::body_overlay::{
-    Applied, COMBAT_TREES_BLEND, ChestItem, MODE_MAX, Slot0, WeightRequests, slot0_weight, slot1_weight,
-};
+pub use paragon_core::animation::body_overlay::weights;
+use paragon_core::animation::body_overlay::{Applied, COMBAT_TREES_BLEND, ChestItem, MODE_MAX, WeightRequests};
 use paragon_core::animation::clip_set::WeightTween;
 
 /// anim_base row 99, the overlay.
@@ -43,8 +42,6 @@ const WIELD_MODEL_OVERLAY: u32 = 0x543C_C507;
 const GLOBAL_COLUMN: i32 = 0x3FC1_3DE1;
 const GLOBAL_SLOT0: i32 = 0x13;
 const GLOBAL_SLOT1: i32 = 0x14;
-/// apr_base's human row.
-const HUMAN: i32 = 3;
 const CHEST: i32 = 4;
 
 /// A creature's overlay: its request list, the clip's node once it is made and the weight on its way.
@@ -118,25 +115,6 @@ impl BodyOverlay {
             self.tween.set_weight(self.requests.combined(), blend);
         }
     }
-}
-
-/// The two slots' weights for a creature, as `SetBodyOverlayWeightSlot0` and `...Slot1` give them.
-pub fn weights(
-    appearance: i32,
-    gender: i32,
-    chest: Option<ChestItem>,
-    flag_b29: bool,
-    global_13: f32,
-    global_14: f32,
-) -> (f32, f32) {
-    let human = appearance == HUMAN;
-    let slot0 = slot0_weight(&Slot0 {
-        human_female: human && gender == 2,
-        flag_b29,
-        chest,
-        global_13,
-    });
-    (slot0, slot1_weight(human, gender == 1, flag_b29, global_14))
 }
 
 /// Gives each creature its overlay.
@@ -226,23 +204,6 @@ pub(super) fn overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn chest(class: u16) -> Option<ChestItem> {
-        Some(ChestItem {
-            armour_class: class,
-            row_named: false,
-        })
-    }
-
-    /// A human woman in heavy chest armour gets the largest overlay, a man none from the chest and the global from slot 1; a
-    /// dwarf nothing (0x006A6D90, 0x006A6F60).
-    #[test]
-    fn the_slots_follow_race_gender_and_chest() {
-        assert_eq!(weights(3, 2, chest(12), false, 0.1, 0.2), (0.2, 0.1));
-        assert_eq!(weights(3, 2, None, false, 0.1, 0.2), (0.0, 0.1));
-        assert_eq!(weights(3, 1, chest(12), false, 0.1, 0.25), (0.0, 0.25));
-        assert_eq!(weights(1, 2, chest(12), false, 0.1, 0.2), (0.0, 0.0));
-    }
 
     /// The clip is wanted at the first apply with a weight, then only its weight moves; a change asks again, an unchanged
     /// pair does not.

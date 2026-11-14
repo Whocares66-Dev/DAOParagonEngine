@@ -821,6 +821,12 @@ impl crate::world::Journal {
     }
 }
 
+pub fn sorted(plots: &BTreeMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
+    let mut out: Vec<Arc<PlotData>> = plots.values().cloned().collect();
+    out.sort_by(|a, b| (a.entry_type, a.priority, &a.resref).cmp(&(b.entry_type, b.priority, &b.resref)));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

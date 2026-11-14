@@ -896,30 +896,4 @@ mod death_loot_tests {
         );
         assert_eq!(InstallData::file_of("ts_x.GDA"), "ts_x.gda");
     }
-
-    #[test]
-    fn a_cast_clip_that_is_the_pause_is_none() {
-        use crate::scripting::abilities::CASTS;
-        use crate::scripting::performer::own_clip;
-        let cast = CASTS[2];
-        assert_eq!(
-            own_clip(cast, Some("c_rat.pause.ani".into()), Some("c_rat.pause.ani")),
-            None
-        );
-        assert_eq!(
-            own_clip(cast, Some("c_golema.ua_acast.ani".into()), Some("c_golema.dormant.ani")).as_deref(),
-            Some("c_golema.ua_acast.ani")
-        );
-        // Another row (a swing) is kept even where it is the pause's file.
-        assert_eq!(
-            own_clip(100, Some("c_rat.pause.ani".into()), Some("c_rat.pause.ani")).as_deref(),
-            Some("c_rat.pause.ani")
-        );
-        assert_eq!(own_clip(cast, None, Some("p.ani")), None);
-        // An evade that is the pause (the wolf's) is none.
-        assert_eq!(
-            own_clip(181, Some("c_wolf.pause.ani".into()), Some("c_wolf.pause.ani")),
-            None
-        );
-    }
 }

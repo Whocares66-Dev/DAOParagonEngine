@@ -4,7 +4,7 @@
 
 pub(super) mod effects;
 
-use super::abilities::{CASTS, MISSING_NODE_MS, cast_events};
+use super::abilities::{MISSING_NODE_MS, cast_events};
 use super::attack::{AttackState, Body, CombatAnimTable, SwingEvents};
 use super::install_data::InstallData;
 use super::route::Searching;
@@ -464,7 +464,7 @@ pub(super) fn hang_weapons(
     }
 }
 
-pub use paragon_core::performing::{EVADE_V1, EVADE_V2, OVERLAYS, UPPER};
+pub use paragon_core::performing::{EVADE_V1, OVERLAYS, UPPER};
 
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
@@ -2277,6 +2277,7 @@ pub(super) fn fetch_clips(
 }
 
 use paragon_core::performing::Tree;
+pub use paragon_core::performing::own_clip;
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
 /// searched first (the tree is loaded with `ApplyAnimationTree` kind 1, which moves it to position 0 of the creature's tree list:
@@ -2520,16 +2521,6 @@ pub(crate) fn let_clip_run_out(
             |r| clips.get(&r).map(|c| c.0),
         );
     }
-}
-
-/// An ability's clip as the creature's own: core's lookup falls back to the creature's pause where its trees have
-/// no clip for an animation (the rat's and the stone golem's have no cast), and the engine plays nothing then. A
-/// clip of a cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept. So is an evade's
-/// (rows 181 and 176): the wolf's and the ogre's trees have none, a target without the row never evades (HasAnimation(181),
-/// 0x006AAE20 gate 2, DAOLib dev/ANIMATION.md "Evade / miss"), and its pause played as the evade cut its own swings short.
-pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<String> {
-    let own = !CASTS.contains(&row) && row != EVADE_V1 && row != EVADE_V2;
-    file.filter(|f| own || Some(f.as_str()) != pause)
 }
 
 #[cfg(test)]

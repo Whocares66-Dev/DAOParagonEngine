@@ -356,36 +356,6 @@ pub struct Playing {
     auto_lift: Option<f32>,
 }
 
-/// The follower animation hack's entry for a tag (table 289 follower_ani_hack_tags, its AllowedList's table, filled once at
-/// first use into the map 0x00C38E10: FindFollowerAniHackEntry 0x007E2210). Names ending in `*` are prefixes, the rest
-/// get `.ani`; each lower-cased.
-#[derive(Clone, Debug, Default)]
-struct AniHack {
-    allowed: Vec<String>,
-    prefixes: Vec<String>,
-    idle: String,
-}
-
-impl AniHack {
-    /// Whether an animation action of this clip file stays (0x007E34B0-0x007E35A3): the exact name, as StringList::Contains
-    /// compares, else a prefix in any case.
-    fn keeps(&self, clip: &str) -> bool {
-        self.allowed.iter().any(|a| a == clip)
-            || self
-                .prefixes
-                .iter()
-                .any(|p| clip.get(..p.len()).is_some_and(|c| c.eq_ignore_ascii_case(p)))
-    }
-
-    fn add(&mut self, animation: &str) {
-        let lower = animation.to_ascii_lowercase();
-        match lower.strip_suffix('*') {
-            Some(prefix) => self.prefixes.push(prefix.to_owned()),
-            None => self.allowed.push(lower + ".ani"),
-        }
-    }
-}
-
 /// The map 0x00C38E10, by the tag in lower case.
 fn ani_hacks(install: &daolib_sys::Index) -> HashMap<String, AniHack> {
     const TABLE: i32 = 289;
@@ -420,6 +390,7 @@ fn ani_hacks(install: &daolib_sys::Index) -> HashMap<String, AniHack> {
 }
 
 use paragon_core::cutscene::strips_with_no_entry;
+use paragon_core::cutscene::{AniHack, letterbox};
 
 /// An animation's row by its AnimName, for the hack's idle: the clip of the creature's own trees (the actor's tree name
 /// +0x45C is emptied, 0x007E3618; inferred that an empty one means those).
@@ -1881,11 +1852,6 @@ struct Subtitle;
 #[derive(Component)]
 struct Letterbox;
 
-/// The share of the screen's height each bar takes, in percent, for a window's aspect.
-fn letterbox(aspect: f32) -> f32 {
-    ((1.0 - aspect / (16.0 / 9.0)) * 50.0).max(0.0)
-}
-
 fn setup_subtitle(mut commands: Commands) {
     for top in [true, false] {
         commands.spawn((
@@ -2300,7 +2266,7 @@ fn bind(
                     .bark_clears
                     .push(paragon_core::conversation::BarkClear::of(object, false));
             }
-            if first && bind_effects(world, scripts, object) && participants.is_none() {
+            if first && bind_effects(&mut world.0, scripts, object) && participants.is_none() {
                 playing.froze.push(object);
             }
             // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
@@ -6056,24 +6022,6 @@ mod tests {
         playing.cut.lod_origin_orientation = Quat::from_rotation_z(90f32.to_radians()).to_array();
         // The curve's (1, 0, 0) turned to (0, 1, 0), plus the origin: (0, 3, 0), on the stage: (-3, 0, 0) from it.
         assert!((playing.lod_position() - Vec3::new(7.0, 0.0, 0.0)).length() < 1e-5);
-    }
-
-    #[test]
-    fn the_hack_keeps_exact_clips_and_prefixes_and_strips_a_humanoid_pose_from_a_creature_that_plays_none() {
-        let mut hack = AniHack::default();
-        hack.add("cs*");
-        hack.add("MH.dg_tk_up");
-        assert!(hack.keeps("mh.dg_tk_up.ani"));
-        // The exact list compares as it is, and a prefix in any case.
-        assert!(!hack.keeps("MH.dg_tk_up.ani"));
-        assert!(hack.keeps("CS_shale.awaken.ani"));
-        assert!(!hack.keeps("mh.po_body_01.ani"));
-        assert!(!hack.keeps("c"));
-        assert!(strips_with_no_entry(true, true, Some(false)));
-        assert!(!strips_with_no_entry(true, true, Some(true)));
-        assert!(!strips_with_no_entry(true, true, None));
-        assert!(!strips_with_no_entry(false, true, Some(false)));
-        assert!(!strips_with_no_entry(true, false, Some(false)));
     }
 
     #[test]

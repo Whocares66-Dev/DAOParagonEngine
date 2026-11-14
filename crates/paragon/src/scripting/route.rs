@@ -28,27 +28,11 @@ pub(crate) fn mover_of(
     }
 }
 
-/// RequestPath's time limit for each A* call of its slice, in seconds (0x0073EDEA-0x0073EE44): a factor of 1, or over AI
-/// level 3 `level - 3 + 1.0` (the double at 0x00ADE218) at most 2.0 (the double at 0x00AE7108), times the scale at
-/// 0x00C0C6A0 (1.0; RequestPath alone reads it) and 0.003 (the double at 0x00B1B7E0).
-fn search_limit(level: i32) -> f32 {
-    const SCALE: f32 = 1.0;
-    // The double at 0x00B1B7E0.
-    const SLICE_S: f32 = 0.003;
-    // `CMP EAX, 0x3` in RequestPath (0x0073EA80, at 0x0073EDF2).
-    let factor = if level > 3 {
-        // `ADD EAX, -0x3` in RequestPath 0x0073EA80 (at 0x0073EDFB), the cap the double at 0x00AE7108.
-        ((level - 3) as f32 + 1.0).min(2.0)
-    } else {
-        1.0
-    };
-    SCALE * factor * SLICE_S
-}
-
 /// What a walker's path search answers on a call ([`request_path`]): 4 still searching, a path as the call leaves it
 /// (done, the 1; or growing, the 2, 3 and 7), the 1 of a search found before, no path (5, 8) or a shut door (6, the
 /// creature's PathBlocker noted).
 pub(super) use crate::movement::walkgrid::Answer as PathAnswer;
+use paragon_core::approach::search_limit;
 
 /// What a walk is for, done once its search answers ([`step_search`]): the sub-action's own end of the move update's
 /// answer.
@@ -903,14 +887,6 @@ mod search_tests {
         let done = |x: &PathAnswer| matches!(x, PathAnswer::Path { done: true, .. });
         assert!(answers(true).iter().any(done), "far: done with the legs");
         assert!(!answers(false).iter().any(done), "near: held for the walker");
-    }
-
-    /// RequestPath's time limit (0x0073EDEA-0x0073EE44): 3 ms an A* call, twice that over AI level 3 and no more.
-    #[test]
-    fn the_search_limit_is_3_ms_and_6_over_ai_level_3() {
-        assert_eq!(super::search_limit(3), 0.003);
-        assert_eq!(super::search_limit(4), 0.006);
-        assert_eq!(super::search_limit(1), 0.003);
     }
 
     #[test]

@@ -11,6 +11,10 @@ use crate::commands::{
     ATTACK, CommandData, FLAG_RUN, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION, USE_ABILITY,
     USE_OBJECT,
 };
+use crate::swing::AIM;
+use crate::swing::AIM_LOOP;
+use crate::swing::FIRE;
+use crate::swing::WITHDRAW;
 use crate::world::game::Data;
 use crate::world::{Object, World};
 use std::collections::{HashMap, HashSet};
@@ -1082,6 +1086,27 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
     }
 }
 
+/// `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight (`AnimBase::GetWeightById` above 0): the animation playing in the
+/// main node, or the draw or sheathe overlay that has run any time (it rises from 0, as `performing::overlay_blocked` has it).
+pub fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usize)>, row: i32, now: f32) -> bool {
+    playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began)
+}
+
+/// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
+/// (Direct, Area): the clips a creature is given for its abilities (level.rs); and a ranged attack's shot, `Aim`
+/// (249) and `Fire` (243).
+pub const CASTS: [i32; 12] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, AIM_LOOP, FIRE, WITHDRAW];
+
+/// An ability's clip as the creature's own: core's lookup falls back to the creature's pause where its trees have
+/// no clip for an animation (the rat's and the stone golem's have no cast), and the engine plays nothing then. A
+/// clip of a cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept. So is an evade's
+/// (rows 181 and 176): the wolf's and the ogre's trees have none, a target without the row never evades (HasAnimation(181),
+/// 0x006AAE20 gate 2, DAOLib dev/ANIMATION.md "Evade / miss"), and its pause played as the evade cut its own swings short.
+pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<String> {
+    let own = !CASTS.contains(&row) && row != EVADE_V1 && row != EVADE_V2;
+    file.filter(|f| own || Some(f.as_str()) != pause)
+}
+
 /// #277: which walks run (`run_flag`, `runs`, `is_long_path`: the move update and 0x00A62E00).
 #[cfg(test)]
 mod tests {
@@ -2007,6 +2032,30 @@ mod tests {
         assert_eq!(lent_tree_replay(Some(2019), true, loops), Some(1));
         assert_eq!(lent_tree_replay(None, true, loops), Some(1));
         assert_eq!(lent_tree_replay(Some(2054), false, loops), None);
+    }
+
+    #[test]
+    fn a_cast_clip_that_is_the_pause_is_none() {
+        let cast = CASTS[2];
+        assert_eq!(
+            own_clip(cast, Some("c_rat.pause.ani".into()), Some("c_rat.pause.ani")),
+            None
+        );
+        assert_eq!(
+            own_clip(cast, Some("c_golema.ua_acast.ani".into()), Some("c_golema.dormant.ani")).as_deref(),
+            Some("c_golema.ua_acast.ani")
+        );
+        // Another row (a swing) is kept even where it is the pause's file.
+        assert_eq!(
+            own_clip(100, Some("c_rat.pause.ani".into()), Some("c_rat.pause.ani")).as_deref(),
+            Some("c_rat.pause.ani")
+        );
+        assert_eq!(own_clip(cast, None, Some("p.ani")), None);
+        // An evade that is the pause (the wolf's) is none.
+        assert_eq!(
+            own_clip(181, Some("c_wolf.pause.ani".into()), Some("c_wolf.pause.ani")),
+            None
+        );
     }
 }
 
