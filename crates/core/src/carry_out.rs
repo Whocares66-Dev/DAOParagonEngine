@@ -1760,9 +1760,24 @@ mod subaction_tests {
         assert_eq!(OVERLAY_SHEATHE, 0x6D);
     }
 
-    /// 0x006ABBF0: a non-humanoid with no command queues row 0x65 and leaves the trees (0x006ABD36); with one, trees off.
+    const TREES_OFF: CombatChange = CombatChange {
+        draw: Draw::None,
+        trees: Some(false),
+    };
+    const NOTHING: CombatChange = CombatChange {
+        draw: Draw::None,
+        trees: None,
+    };
+    fn drawn_humanoid() -> CombatSeen {
+        CombatSeen {
+            weapons_drawn: true,
+            ..seen(true)
+        }
+    }
+
+    /// 0x006ABD38..0x006ABDA3: a non-humanoid with no command queues row 0x65 and returns without SetCombatTrees.
     #[test]
-    fn leave_combat_non_humanoid() {
+    fn leave_combat_idle_non_humanoid_queues_exit_without_trees() {
         assert_eq!(
             leave_combat(seen(false), none),
             CombatChange {
@@ -1770,52 +1785,184 @@ mod subaction_tests {
                 trees: None
             }
         );
+        // Byte +0xA, weapons and movement are a humanoid's alone: they change nothing here.
+        let any = CombatSeen {
+            weapons_drawn: true,
+            moving: true,
+            kept: true,
+            ..seen(false)
+        };
+        assert_eq!(leave_combat(any, none).draw, Draw::Animation(EXIT));
+    }
+
+    /// 0x006ABD5F..0x006ABD8C: SetInteger(0, 0x65), SetInteger(3, 1), QueueNewCommand(0xE, data, front 1, static 1, player 0, -1).
+    #[test]
+    fn exit_command_is_a_static_play_animation_of_row_0x65_in_front() {
+        assert_eq!(EXIT, 0x65);
+        let c = exit_command();
+        assert_eq!(c.kind, PLAY_ANIMATION);
+        assert_eq!(c.ints, vec![EXIT, 1, 0, 1]);
+        assert!(c.is_static);
+        assert!(!c.player_issued);
+        let mut w = World::default();
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.add_command(
+            cr,
+            CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            },
+        );
+        assert!(crate::queue_new_command(
+            &mut crate::Functions::new(&mut w),
+            cr,
+            exit_command(),
+            -1,
+            true
+        ));
+        assert_eq!(
+            w.get(cr).unwrap().commands.front().map(|c| c.kind),
+            Some(PLAY_ANIMATION)
+        );
+    }
+
+    /// 0x006ABD36: a non-humanoid with a command current queues nothing and calls SetCombatTrees(0).
+    #[test]
+    fn leave_combat_busy_non_humanoid_turns_trees_off() {
         let busy = CombatSeen {
             has_current: true,
             ..seen(false)
         };
+        assert_eq!(leave_combat(busy, none), TREES_OFF);
+    }
+
+    /// 0x006ABC3B: a humanoid whose combat record's byte +0xA is set ends there: no trees, no sheathe, no overlay.
+    #[test]
+    fn leave_combat_kept_humanoid_does_nothing() {
+        for (weapons_drawn, moving) in [(true, false), (true, true), (false, false)] {
+            let kept = CombatSeen {
+                weapons_drawn,
+                moving,
+                kept: true,
+                ..seen(true)
+            };
+            assert_eq!(leave_combat(kept, none), NOTHING);
+        }
+    }
+
+    /// 0x006ABC48: a humanoid with weapons not drawn calls SetCombatTrees(0) and nothing else, whatever its movement.
+    #[test]
+    fn leave_combat_undrawn_humanoid_turns_trees_off() {
+        assert_eq!(leave_combat(seen(true), none), TREES_OFF);
+        let going = CombatSeen {
+            moving: true,
+            has_current: true,
+            ..seen(true)
+        };
+        assert_eq!(leave_combat(going, none), TREES_OFF);
+    }
+
+    /// 0x006ABC55..0x006ABD2C: drawn and standing, the Sheathing queued and no SetCombatTrees; a command current does not matter.
+    #[test]
+    fn leave_combat_standing_drawn_humanoid_queues_sheathe_without_trees() {
+        let sheathe = CombatChange {
+            draw: Draw::Sheathing,
+            trees: None,
+        };
+        assert_eq!(leave_combat(drawn_humanoid(), none), sheathe);
+        let busy = CombatSeen {
+            has_current: true,
+            ..drawn_humanoid()
+        };
+        assert_eq!(leave_combat(busy, none), sheathe);
+    }
+
+    /// 0x006ABCE9..0x006ABD15: SetInteger(0, 0), SetInteger(1, delay), QueueNewCommand(0x27, data, 0, 0, 0, 0, 0): at the back, not
+    /// static, not the player's, override 0 (clears nothing).
+    #[test]
+    fn sheathe_command_is_a_sheathing_without_draw_flag_queued_at_the_back() {
+        let c = sheathing_command(false, || 0);
+        assert_eq!(c.kind, SHEATHING);
+        assert_eq!(c.ints, vec![0, WEAPON_SHEATHE_DELAY_MIN_MS]);
+        assert!(!c.is_static);
+        assert!(!c.player_issued);
+        let mut w = World::default();
+        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.add_command(
+            cr,
+            CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            },
+        );
+        assert!(crate::queue_new_command(
+            &mut crate::Functions::new(&mut w),
+            cr,
+            c,
+            0,
+            false
+        ));
+        let kinds: Vec<i32> = w.get(cr).unwrap().commands.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, vec![WAIT, SHEATHING]);
+    }
+
+    /// 0x006ABCA1..0x006ABCC6: delay = max(min, 0) + rand() % (max - min), the sheathe's bounds 1000 and 3000; one draw of the C
+    /// runtime's shared stream.
+    #[test]
+    fn sheathe_delay_is_min_plus_one_crt_rand_modulo_the_span() {
+        let span = (WEAPON_SHEATHE_DELAY_MAX_MS - WEAPON_SHEATHE_DELAY_MIN_MS) as u32;
+        for r in [0u32, 1, 1999, 2000, 12345, 0x7FFF] {
+            assert_eq!(
+                sheathing_command(false, || r).ints[1],
+                WEAPON_SHEATHE_DELAY_MIN_MS + (r % span) as i32
+            );
+        }
+        assert_eq!(sheathing_command(false, || 12345).ints[1], 1345);
+        assert_eq!(sheathing_command(false, || 0x7FFF).ints[1], 1767);
+        let mut stream = crate::random::Randoms::default();
+        let mut other = stream;
+        let want = other.crt_rand();
+        let mut calls = 0;
+        let c = sheathing_command(false, || {
+            calls += 1;
+            stream.crt_rand()
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(c.ints[1], 1000 + (want % 2000) as i32);
+        assert_eq!(stream, other);
+    }
+
+    /// 0x006ABC4E..0x006ABC89: drawn and moving, rows 0x65 and 0x6C inactive: the 0x6D overlay, no command and no SetCombatTrees.
+    #[test]
+    fn leave_combat_moving_drawn_humanoid_plays_sheathe_overlay() {
+        let going = CombatSeen {
+            moving: true,
+            ..drawn_humanoid()
+        };
         assert_eq!(
-            leave_combat(busy, none),
+            leave_combat(going, none),
             CombatChange {
-                draw: Draw::None,
-                trees: Some(false)
+                draw: Draw::Overlay(OVERLAY_SHEATHE),
+                trees: None
             }
+        );
+        // Rows the leave does not test (100, 0x6D) do not stop it.
+        assert_eq!(
+            leave_combat(going, |r| r == ENTER || r == OVERLAY_SHEATHE).draw,
+            Draw::Overlay(OVERLAY_SHEATHE)
         );
     }
 
-    /// 0x006ABBF0: byte +0xA ends it (0x006ABC3B); undrawn, trees off (0x006ABC48); drawn and standing, the sheathe (0x006ABC55); drawn
-    /// and going, the overlay 0x6D unless 0x65 or 0x6C is active (0x006ABC62, 0x006ABC73).
+    /// 0x006ABC62, 0x006ABC73: drawn and moving with row 0x65 or 0x6C active: nothing at all, no trees.
     #[test]
-    fn leave_combat_humanoid() {
-        let drawn = CombatSeen {
-            weapons_drawn: true,
-            ..seen(true)
+    fn leave_combat_moving_drawn_humanoid_with_exit_or_draw_active_does_nothing() {
+        let going = CombatSeen {
+            moving: true,
+            ..drawn_humanoid()
         };
-        let kept = CombatSeen { kept: true, ..drawn };
-        assert_eq!(
-            leave_combat(kept, none),
-            CombatChange {
-                draw: Draw::None,
-                trees: None
-            }
-        );
-        assert_eq!(
-            leave_combat(seen(true), none),
-            CombatChange {
-                draw: Draw::None,
-                trees: Some(false)
-            }
-        );
-        assert_eq!(
-            leave_combat(drawn, none),
-            CombatChange {
-                draw: Draw::Sheathing,
-                trees: None
-            }
-        );
-        let going = CombatSeen { moving: true, ..drawn };
-        assert_eq!(leave_combat(going, none).draw, Draw::Overlay(OVERLAY_SHEATHE));
-        assert_eq!(leave_combat(going, |r| r == 0x65).draw, Draw::None);
-        assert_eq!(leave_combat(going, |r| r == 0x6C).draw, Draw::None);
+        assert_eq!(leave_combat(going, |r| r == EXIT), NOTHING);
+        assert_eq!(leave_combat(going, |r| r == OVERLAY_DRAW), NOTHING);
     }
 }
