@@ -411,11 +411,14 @@ impl WalkGrid {
             .then(|| (row * self.columns + column) as usize)
     }
 
-    /// The sound byte of the cell a point is in (`CellSoundData`: the low nibble the footstep surface, the high the
-    /// vegetation), as the grid holds it: a -1 cell reads 0xFF, surface 15 (carpet) and vegetation 15, not 0. 0 off the grid
-    /// and where the area has none.
+    /// The sound byte of the cell a point is in (`CellSoundData` 0x00A49290: the low nibble the footstep surface, the high
+    /// the vegetation), as the grid holds it: a -1 cell reads 0xFF, surface 15 (carpet) and vegetation 15, not 0. 0 off the
+    /// grid and where the area has none. The cell is the one `Pathfinding::World::GetCellData` (0x00A46870) reads its sound
+    /// out parameter from: `RowOfPoint` and `ColumnOfPoint` ([`Self::point_cell`], CALLs at 0x00A4689C and 0x00A468A6), so
+    /// a point below the grid's base reads its first row or column. A grid of no columns or rows has no cell (0x00A4688B,
+    /// 0x00A46891) and its out parameter is left as the caller set it, 0 (`CCCreature::UpdateSoundEmitters` 0x006AA5D9).
     pub fn sound_byte(&self, p: Vec2) -> u8 {
-        let (row, column) = self.cell_of(p);
+        let (row, column) = self.point_cell(p);
         self.index(row, column)
             .and_then(|i| self.sounds.get(i).copied())
             .map_or(0, |b| b as u8)
@@ -423,9 +426,12 @@ impl WalkGrid {
 
     /// The light subset of the cell a point is in (0x00A49010, which turns 255 into -1, in the 8-bit list and the
     /// 16-bit one alike): none off the grid, for 255, or where the file has no subsets. The engine also takes a list coarser than the grid by a power of
-    /// two (0x00A48FB0); every file's has one a cell, the only form read here.
+    /// two (0x00A48FB0); every file's has one a cell, the only form read here. The cell is the one
+    /// `Pathfinding::World::GetCellData` (0x00A46870) reads its light subset out parameter from: `RowOfPoint` and
+    /// `ColumnOfPoint` ([`Self::point_cell`], CALLs at 0x00A4689C and 0x00A468A6), so a point below the grid's base reads
+    /// its first row or column; a grid of no columns or rows has no cell (0x00A4688B, 0x00A46891), none.
     pub fn light_subset(&self, p: Vec2) -> Option<usize> {
-        let (row, column) = self.cell_of(p);
+        let (row, column) = self.point_cell(p);
         if self.light_subsets.len() != (self.rows.max(0) * self.columns.max(0)) as usize {
             return None;
         }
@@ -2870,6 +2876,46 @@ pub(crate) mod tests {
         assert_eq!(g.sound_byte(Vec2::new(5.0, 5.0)), 0);
         g.sounds = Arc::new(Vec::new());
         assert_eq!(g.sound_byte(Vec2::new(0.25, 0.25)), 0);
+    }
+
+    /// `GetCellData` (0x00A46870) reads the cell `RowOfPoint` and `ColumnOfPoint` give, the grid's padding taken off and
+    /// 0.5 added: at a padding of a whole cell, x = 0.6 is column 0 (trunc((0.6 - 0.5) / 0.5 + 0.5) = 0), not the
+    /// column 1 a floor of x over the cell gives; at the test padding it is column 1.
+    #[test]
+    fn get_cell_data_0x00a46870_reads_the_cell_by_row_and_column_of_point() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.sounds = Arc::new(vec![0x11, 0x22, 0x33, 0x44]);
+        g.light_subsets = Arc::new(vec![1, 2, 3, 4]);
+        let p = Vec2::new(EDGE_X, 0.1);
+        assert_eq!(g.sound_byte(p), 0x22);
+        assert_eq!(g.light_subset(p), Some(2));
+        g.padding = WIDE_PADDING;
+        assert_eq!(g.sound_byte(p), 0x11);
+        assert_eq!(g.light_subset(p), Some(1));
+    }
+
+    /// `GetCellData` (0x00A46870): a point below the grid's base reads the first row and column (`RowOfPoint` 0x00A4942F
+    /// takes a negative index as 0), for the sound byte and the light subset alike.
+    #[test]
+    fn get_cell_data_0x00a46870_below_the_base_reads_the_first_cells() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.sounds = Arc::new(vec![0x11, 0x22, 0x33, 0x44]);
+        g.light_subsets = Arc::new(vec![1, 2, 3, 4]);
+        assert_eq!(g.sound_byte(Vec2::new(-3.0, -3.0)), 0x11);
+        assert_eq!(g.light_subset(Vec2::new(-3.0, -3.0)), Some(1));
+        assert_eq!(g.sound_byte(Vec2::new(0.75, -3.0)), 0x22);
+        assert_eq!(g.light_subset(Vec2::new(-3.0, 0.75)), Some(3));
+    }
+
+    /// `GetCellData` (0x00A46870): a grid of no columns or rows has no cell (0x00A4688B, 0x00A46891), so the sound reads the
+    /// caller's 0 and the light subset none.
+    #[test]
+    fn get_cell_data_0x00a46870_a_grid_without_cells_has_none() {
+        let g = make(Vec::new(), 0);
+        assert_eq!(g.sound_byte(Vec2::new(-1.0, -1.0)), 0);
+        assert_eq!(g.light_subset(Vec2::new(-1.0, -1.0)), None);
+        assert_eq!(g.sound_byte(Vec2::ZERO), 0);
+        assert_eq!(g.light_subset(Vec2::ZERO), None);
     }
 
     /// `GetCellHeight` (0x00A473A0): a point below the grid's base reads its first row and column (`RowOfPoint` 0x00A4942F
