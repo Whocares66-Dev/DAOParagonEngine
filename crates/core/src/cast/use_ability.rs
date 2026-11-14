@@ -120,8 +120,9 @@ pub struct Casting {
     /// When the clip's "Projectile Load" (event 9) makes the projectile, for a use that flies one: `CCCreature::OnAnimEventProjectileLoad`
     /// (0x006B6F60, CALL 0x0069EBF0 at 0x006B729A) hands the caster's cast record to it and resets the caster's, at the load, not the launch.
     pub load: Option<f32>,
-    /// The resistance of the record the load handed on, which the impact the launch makes carries.
-    pub loaded: Option<i32>,
+    /// The cast record the load handed to the projectile: the launch's event reads its ability and vector
+    /// (`RaiseProjectileLaunched` 0x006AFA40), and the impact the launch makes carries its resistance.
+    pub loaded: Option<crate::CastRecord>,
     /// The creature's seconds out of the scene ([`crate::scene_away`]) the phase's animation times have been put back for.
     pub away: f64,
 }
@@ -526,7 +527,7 @@ impl Casting {
         if self.load.is_some_and(|at| now >= at) {
             self.load = None;
             // The record copied to the projectile and the caster's reset.
-            self.loaded = Some(crate::launch_record(f.world, object).resistance); // CALL 0x006B72A2, CALL 0x006B72B0
+            self.loaded = Some(crate::launch_record(f.world, object)); // CALL 0x006B72A2, CALL 0x006B72B0
             // The look-at's loaded set from 0x006B72DD, until the launch clears it (`RaiseProjectileLaunched` 0x006AFA40).
             if let Some(o) = f.world.get_mut(object) {
                 o.creature.loaded.load_look_at(); // the stores at 0x006B72DD of 0x006B6F60
@@ -1084,9 +1085,12 @@ impl Casting {
                 // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
                 crate::shot_fired(f, object);
             }
-            crate::projectile_launched(f, object, ability, target, to); // slot 55's call, 0x00694F3A
-            // The record was handed on at the load (0x006B6F60, `Casting::load`, always due by the launch).
-            let result = self.loaded.unwrap_or(crate::CastRecord::RESET.resistance);
+            // The record was handed on at the load (0x006B6F60, `Casting::load`, always due by the launch); the launch's
+            // event reads it (0x006AFA97), not the use.
+            crate::projectile_launched(f, object, self.loaded.as_ref()); // slot 55's call, 0x00694F3A
+            let result = self
+                .loaded
+                .map_or(crate::CastRecord::RESET.resistance, |r| r.resistance);
             let from = host.here();
             let distance = from.xy().distance(to.xy());
             let seconds = flight.seconds_to(distance);

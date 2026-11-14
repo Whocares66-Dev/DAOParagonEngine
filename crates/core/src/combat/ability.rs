@@ -956,22 +956,29 @@ pub fn cast_start(
 
 /// The projectile's launch (the creature's vtable entry 55, `0x006AFA40`, `CCCreature::RaiseProjectileLaunched`; not
 /// 0x006AFA50: DAOLib dev/ABILITIES.md), for a launch with a cast record: the look-at's loaded byte cleared (0x006AFA6F),
-/// then, the projectile there (0x006AFA8F) and its record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_
-/// LAUNCHED` run at once on the caster with `ability_core`: creator the caster, object 0 the caster and no other (only
-/// `SetObject(0)`, `SetInteger(0)` and `SetVector(0)` are called, 0x006AFB07: a script reading object 1 or 2 gets none),
-/// int 0 the ability, location 0 the projectile's target point (the engine's vector 0 is the record's dwords
-/// from +0x10, 0x006AFB07 `SetVector(0)`). `ability_core` sets a projectile ability's cooldown here. It ends by popping the loaded queue
-/// (`CCObject::RaiseProjectileLaunched`, [`crate::end_shared::LoadedShots::launched`]), whose oldest id it answers. A weapon
-/// shot's launch has a record with no ability (0), so it raises no event and is only that clear and pop, which the attack
-/// does itself.
-pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: Vec3) -> Option<u32> {
-    if ability != 0 {
+/// then, the projectile there (`record`, the cast record the load handed it, [`launch_record`]; 0x006AFA8F) and that
+/// record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` run at once on the caster with
+/// `ability_core`: creator the caster, its target the caster (`DeliverEventScript` 0x006985F0 fills a target left -1),
+/// object 0 the caster and no other (only `SetObject(0)`, `SetInteger(0)` and `SetVector(0)` are called, 0x006AFB07: a
+/// script reading object 1 or 2 gets none), int 0 the record's ability (0x006AFB16), location 0 the record's vector
+/// (+0x10, 0x006AFB25 `SetVector(0)`) in the caster's area. `ability_core` sets a projectile ability's cooldown here. It
+/// ends by popping the loaded queue (`CCObject::RaiseProjectileLaunched` 0x006985A0 at 0x006AFB69,
+/// [`crate::end_shared::LoadedShots::launched`]), whose oldest id it answers. A weapon shot's launch has a record with no
+/// ability (0), so it raises no event and is only that clear and pop, which the attack does itself.
+pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, record: Option<&CastRecord>) -> Option<u32> {
+    if let Some(record) = record.filter(|r| r.ability != 0) {
+        let ability = record.ability;
         let mut e = EventData::new(PROJECTILE_LAUNCHED);
         e.creator = caster;
         e.target = caster;
         e.ints = vec![ability];
         e.objects = vec![caster];
-        e.locations = vec![location_of(f.world, caster, target, point)];
+        e.locations = vec![Location {
+            area: f.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+            position: record.point,
+            facing: 0.0,
+            orientation: None,
+        }];
         if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
             f.log
                 .push(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
@@ -1693,11 +1700,149 @@ mod tests {
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
         f.world.get_mut(caster).unwrap().locals.ints.clear();
-        projectile_launched(&mut f, caster, ARCANE_BOLT, target, Vec3::ZERO);
+        let record = CastRecord {
+            ability: ARCANE_BOLT,
+            target,
+            ..CastRecord::RESET
+        };
+        projectile_launched(&mut f, caster, Some(&record));
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         // Object 0 the caster alone (0x006AFB07).
         // An object the event does not set reads as the array's default.
         assert_eq!(objects(&world, caster), [caster, u32::MAX, u32::MAX]);
+    }
+
+    /// The launch run with ability_core keeping the event it was given (SetLocalEvent(OBJECT_SELF, "e",
+    /// GetCurrentEvent())): the id popped and the event, none where no script ran.
+    fn launch(world: &mut World, caster: u32, record: Option<&CastRecord>) -> (Option<u32>, Option<EventData>) {
+        let keeper = Arc::new(Script::assemble(
+            ABILITY_CORE,
+            vec![
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Const(Value::String("e".into())),
+                Op::SelfObject,
+                Op::Action {
+                    command: crate::vm::commands::SET_LOCAL_EVENT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut scripts = Table(HashMap::from([(ABILITY_CORE.to_owned(), keeper)]));
+        world.get_mut(caster).unwrap().locals.events.clear();
+        let mut f = Functions::new(world);
+        f.scripts = Some(&mut scripts);
+        let popped = projectile_launched(&mut f, caster, record);
+        (popped, world.get(caster).unwrap().locals.events.get("e").cloned())
+    }
+
+    /// A record the load hands on: its ability `ability`, its vector (1, 2, 3).
+    fn handed(ability: i32, target: u32) -> CastRecord {
+        CastRecord {
+            ability,
+            point: Vec3::new(1.0, 2.0, 3.0),
+            ..filled_record(target)
+        }
+    }
+
+    /// 0x006AFA6F: the look-at's loaded byte is cleared at every launch, with an event or none.
+    #[test]
+    fn raise_projectile_launched_clears_the_look_at_byte() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        for record in [Some(handed(ARCANE_BOLT, target)), Some(CastRecord::RESET), None] {
+            world.get_mut(caster).unwrap().creature.loaded.load_look_at();
+            launch(&mut world, caster, record.as_ref());
+            assert!(!world.get(caster).unwrap().creature.loaded.look_loaded);
+        }
+    }
+
+    /// 0x006AFA8F: no projectile behind the launch, no event; the queue is still popped (0x006AFB69).
+    #[test]
+    fn raise_projectile_launched_without_a_projectile_raises_nothing() {
+        let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
+        world
+            .get_mut(caster)
+            .unwrap()
+            .creature
+            .loaded
+            .on_anim_event_projectile_load(70);
+        let (popped, event) = launch(&mut world, caster, None);
+        assert_eq!(event, None);
+        assert_eq!(popped, Some(70));
+    }
+
+    /// 0x006AFAAA: a record with no ability (a weapon shot's, or one reset) raises no event.
+    #[test]
+    fn raise_projectile_launched_for_a_record_with_no_ability_raises_nothing() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let record = CastRecord {
+            ability: 0,
+            ..handed(ARCANE_BOLT, target)
+        };
+        let queued = world.queue_len();
+        assert_eq!(launch(&mut world, caster, Some(&record)).1, None);
+        assert_eq!(launch(&mut world, caster, Some(&CastRecord::RESET)).1, None);
+        assert_eq!(world.queue_len(), queued);
+    }
+
+    /// 0x006AFAE6-0x006AFB4C: PROJECTILE_LAUNCHED run at once on the caster's ability_core, the caster its creator, its target
+    /// (DeliverEventScript 0x006985F0 fills the -1) and its one object.
+    #[test]
+    fn raise_projectile_launched_runs_the_event_at_once_on_the_caster() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let queued = world.queue_len();
+        let e = launch(&mut world, caster, Some(&handed(ARCANE_BOLT, target)))
+            .1
+            .expect("ability_core ran");
+        assert_eq!(world.queue_len(), queued, "run, not queued");
+        assert_eq!(e.kind, PROJECTILE_LAUNCHED);
+        assert_eq!(e.creator, caster);
+        assert_eq!(e.target, caster);
+        assert_eq!(e.objects, [caster]);
+    }
+
+    /// 0x006AFB0C-0x006AFB16: int 0, the only int, is the ability of the record the load handed on, not the use's.
+    #[test]
+    fn raise_projectile_launched_gives_the_records_ability() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let e = launch(&mut world, caster, Some(&handed(ARCANE_BOLT + 1, target)))
+            .1
+            .unwrap();
+        assert_eq!(e.ints, [ARCANE_BOLT + 1]);
+    }
+
+    /// 0x006AFB25: location 0 is the record's vector, not the target's place (10, 0, 0), in the caster's area.
+    #[test]
+    fn raise_projectile_launched_is_at_the_records_vector() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let e = launch(&mut world, caster, Some(&handed(ARCANE_BOLT, target)))
+            .1
+            .unwrap();
+        assert_eq!(e.locations.len(), 1);
+        assert_eq!(e.locations[0].position, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(e.locations[0].area, world.get(caster).unwrap().area);
+    }
+
+    /// 0x006AFB69 (`CCObject::RaiseProjectileLaunched` 0x006985A0): after the event the oldest loaded projectile is popped and
+    /// answered, the rest kept in order.
+    #[test]
+    fn raise_projectile_launched_pops_the_oldest_loaded_projectile() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        for id in [70, 71, 72] {
+            world
+                .get_mut(caster)
+                .unwrap()
+                .creature
+                .loaded
+                .on_anim_event_projectile_load(id);
+        }
+        let (popped, event) = launch(&mut world, caster, Some(&handed(ARCANE_BOLT, target)));
+        assert!(event.is_some());
+        assert_eq!(popped, Some(70));
+        assert_eq!(world.get(caster).unwrap().creature.loaded.queue, [71, 72]);
     }
 
     /// An effect's clip with N impact events raises hits 1..N to ability_core, as the vanilla log of #262 has
@@ -2759,7 +2904,13 @@ mod item_tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&ItemRows);
-        projectile_launched(&mut f, hero, POULTICE, hero, Vec3::ZERO);
+        let record = CastRecord {
+            ability: POULTICE,
+            target: hero,
+            item,
+            ..CastRecord::RESET
+        };
+        projectile_launched(&mut f, hero, Some(&record));
         assert_eq!(objects(&world), [hero, u32::MAX, u32::MAX]);
         world.now = 1.0;
         let mut f = Functions::new(&mut world);
@@ -4000,7 +4151,7 @@ mod abilities_tests {
             .loaded
             .on_anim_event_projectile_load(71);
         let queued = w.queue_len();
-        let popped = crate::projectile_launched(&mut Functions::new(&mut w), caster, 0, OBJECT_INVALID, Vec3::ZERO);
+        let popped = crate::projectile_launched(&mut Functions::new(&mut w), caster, Some(&crate::CastRecord::RESET));
         assert_eq!(popped, Some(70));
         assert_eq!(w.queue_len(), queued, "no event for ability 0");
         assert!(!w.get(caster).unwrap().creature.loaded.look_loaded);

@@ -1310,7 +1310,10 @@ mod cast_end_tests {
         world.0.get_mut(caster).unwrap().creature.cast.resistance = RESISTANCE;
         state.load = Some(0.0);
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
-        assert_eq!((state.load, state.loaded), (None, Some(RESISTANCE)));
+        assert_eq!(
+            (state.load, state.loaded.map(|r| r.resistance)),
+            (None, Some(RESISTANCE))
+        );
         assert!(
             world.0.get(caster).unwrap().creature.loaded.look_loaded,
             "the look-at's loaded set"
