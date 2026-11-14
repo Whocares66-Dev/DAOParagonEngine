@@ -485,6 +485,9 @@ pub fn movement_sound_gait(state: u8, gait: f32, dt: f32) -> f32 {
     }
 }
 
+/// ambient_anim_patterns' number among the m2da tables (`PUSH 0xAA` at 0x006A2748).
+const TABLE_AMBIENT: i32 = 170;
+
 /// `CCCreature::ChooseAmbientIdle` (0x006A26D0), run at the end of a creature's instance being read (`ReadFields` 0x006C06F0, at
 /// 0x006C0BB1, after `ApplySpawnDead` and only for the template's own pass, flag 2): a creature whose AMBIENT_SYSTEM_STATE
 /// local has both ENABLED and SPAWNSTART stands in the first pose of its AMBIENT_ANIM_PATTERN, the row
@@ -499,7 +502,6 @@ pub fn ambient_idle_row(
     loops: &dyn Fn(i32) -> bool,
     transition_to: &dyn Fn(i32) -> i32,
 ) -> Option<i32> {
-    const TABLE_AMBIENT: i32 = 170;
     let o = world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
     let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
     if state & AMBIENT_ENABLED == 0 || state & AMBIENT_SPAWNSTART == 0 {
@@ -965,43 +967,118 @@ mod tests {
         assert_eq!(movement_sound_gait(3, gait, 0.0), 0.0);
     }
 
-    /// `ChooseAmbientIdle` (0x006A26D0): only a creature with the system enabled and a spawn start takes the pattern's first pose,
-    /// which is followed to the idle loop.
-    #[test]
-    fn a_spawned_ambient_creature_stands_in_its_patterns_first_pose() {
-        struct Rows;
-        impl crate::world::game::Data for Rows {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                (table == 170 && column == "Action0" && row == 5).then_some(800.0)
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
+    /// ambient_anim_patterns with one row: pattern 5's `Action0`.
+    struct Action0(f32);
+
+    impl crate::world::game::Data for Action0 {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
         }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == TABLE_AMBIENT && column == "Action0" && row == 5).then_some(self.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A creature with these ambient locals.
+    fn ambient_creature(state: i32, pattern: i32) -> (World, u32) {
         let (mut w, c) = setup();
-        let loops = |r: i32| r == 802;
-        let next = |r: i32| r + 1;
-        let ask = |w: &World| ambient_idle_row(w, &Rows, c, &loops, &next);
-        assert_eq!(ask(&w), None, "no ambient system");
         let o = w.get_mut(c).unwrap();
-        o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), AMBIENT_ENABLED);
-        o.locals.ints.insert("AMBIENT_ANIM_PATTERN".into(), 5);
-        assert_eq!(ask(&w), None, "enabled alone is not a spawn start");
-        w.get_mut(c)
-            .unwrap()
-            .locals
-            .ints
-            .insert("AMBIENT_SYSTEM_STATE".into(), AMBIENT_ENABLED | AMBIENT_SPAWNSTART);
-        assert_eq!(ask(&w), Some(802), "800 goes on to the loop at 802");
-        w.get_mut(c)
-            .unwrap()
-            .locals
-            .ints
-            .insert("AMBIENT_ANIM_PATTERN".into(), 6);
-        assert_eq!(ask(&w), None, "a pattern with no row");
+        o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), state);
+        o.locals.ints.insert("AMBIENT_ANIM_PATTERN".into(), pattern);
+        (w, c)
+    }
+
+    /// `ChooseAmbientIdle` on a creature, every row looping.
+    fn idle_of(w: &World, data: &Action0, c: u32) -> Option<i32> {
+        ambient_idle_row(w, data, c, &|_| true, &|r| r + 1)
+    }
+
+    /// 0x006A2701 `TEST AL, 0x1` and 0x006A2709 `TEST AL, 0x2`: ENABLED and SPAWNSTART both, or no idle.
+    #[test]
+    fn choose_ambient_idle_0x006a26d0_needs_enabled_and_spawnstart() {
+        let data = Action0(800.0);
+        for (state, idle) in [
+            (0, None),
+            (AMBIENT_ENABLED, None),
+            (AMBIENT_SPAWNSTART, None),
+            (AMBIENT_ENABLED | AMBIENT_SPAWNSTART, Some(800)),
+        ] {
+            let (w, c) = ambient_creature(state, 5);
+            assert_eq!(idle_of(&w, &data, c), idle, "state {state:#x}");
+        }
+    }
+
+    /// 0x006A272F `TEST EAX, EAX; JLE`: a pattern of 0 or below gives no idle.
+    #[test]
+    fn choose_ambient_idle_0x006a26d0_needs_a_pattern_above_0() {
+        let data = Action0(800.0);
+        for pattern in [0, -5] {
+            let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, pattern);
+            assert_eq!(idle_of(&w, &data, c), None, "pattern {pattern}");
+        }
+    }
+
+    /// 0x006A2748 (table 0xAA, `Action0`), 0x006A2752 `CMP AL, 1; JNZ`, 0x006A275A `_ftol2_sse`: the pattern's row, truncated
+    /// toward zero; a pattern with no row gives no idle.
+    #[test]
+    fn choose_ambient_idle_0x006a26d0_reads_action0_truncated() {
+        let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
+        assert_eq!(idle_of(&w, &Action0(800.9), c), Some(800));
+        let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 6);
+        assert_eq!(idle_of(&w, &Action0(800.0), c), None);
+    }
+
+    /// 0x006A2761 `TEST ESI, ESI; JL`: a negative row gives no idle, before any loop test or TransitionTo; -0.5 truncates
+    /// toward zero to 0, not negative, and the walk runs from it.
+    #[test]
+    fn choose_ambient_idle_0x006a26d0_a_negative_row_gives_none() {
+        let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
+        let loops = |_: i32| -> bool { panic!("a negative row is not tested") };
+        let next = |_: i32| -> i32 { panic!("a negative row is not followed") };
+        assert_eq!(ambient_idle_row(&w, &Action0(-1.0), c, &loops, &next), None);
+        assert_eq!(
+            ambient_idle_row(&w, &Action0(-0.5), c, &|r| r == 1, &|r| r + 1),
+            Some(1)
+        );
+    }
+
+    /// 0x006A276B `IsAnimationLooping`, `JNZ 0x006A2793`: a looping row is set as it is, TransitionTo not asked.
+    #[test]
+    fn choose_ambient_idle_0x006a26d0_a_looping_row_is_set_as_it_is() {
+        let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
+        let next = |_: i32| -> i32 { panic!("TransitionTo asked of a looping row") };
+        assert_eq!(
+            ambient_idle_row(&w, &Action0(800.0), c, &|r| r == 800, &next),
+            Some(800)
+        );
+    }
+
+    /// 0x006A2774 `CMP EDI, 5; JGE`: TransitionTo is followed to the first looping row, five steps at most; with none looping
+    /// the row after the fifth step is set.
+    #[test]
+    fn choose_ambient_idle_0x006a26d0_follows_transition_to_five_steps_at_most() {
+        let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
+        let next = |r: i32| r + 1;
+        let data = Action0(800.0);
+        assert_eq!(ambient_idle_row(&w, &data, c, &|r| r == 802, &next), Some(802));
+        assert_eq!(ambient_idle_row(&w, &data, c, &|r| r == 805, &next), Some(805));
+        assert_eq!(
+            ambient_idle_row(&w, &data, c, &|r| r == 806, &next),
+            Some(805),
+            "five steps, no sixth"
+        );
+        assert_eq!(ambient_idle_row(&w, &data, c, &|_| false, &next), Some(805));
+    }
+
+    /// 0x006A2793 `TEST ESI, ESI; JZ`: a row of 0 at the end is not set.
+    #[test]
+    fn choose_ambient_idle_0x006a26d0_a_final_row_of_0_is_not_set() {
+        let (w, c) = ambient_creature(AMBIENT_ENABLED | AMBIENT_SPAWNSTART, 5);
+        assert_eq!(ambient_idle_row(&w, &Action0(800.0), c, &|r| r == 0, &|_| 0), None);
+        assert_eq!(idle_of(&w, &Action0(0.0), c), None);
     }
 
     /// Scripts that have none and record each one asked for, to see a script run at once.
