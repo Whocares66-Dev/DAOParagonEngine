@@ -724,6 +724,12 @@ pub const STRIKING_EXTRA: f32 = 1.0;
 /// (`CreateMeleeRings` 0x006AC39E; DAOLib dev/TURN_BASED.md,
 /// "Slot 29 (vtable +0x74) is not the position for a creature"). That is 1 m more lenient than `InMeleeReach`'s
 /// centres, which the approach arrives by.
+///
+/// The distance is worked as the exe works it (0x006A3E0E-0x006A3E39): x and y differences as floats, their squares summed
+/// and rounded to a float, its square root rounded again ([`crate::combat::perception::distance_2d`]). The reach is the
+/// spaces plus 1.2 rounded to a float (0x006A3DF2), plus 1.0 rounded again (0x006A3E4B): float sums, as both doubles are
+/// floats widened. The test is out of reach only where the reach is below the distance (`TEST AH, 0x5; JP` at
+/// 0x006A3E57): a distance that is not a number (unordered) is in reach.
 pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return false;
@@ -732,8 +738,9 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
         return true;
     }
     let point = crate::combat::melee_ring::striking_point(f, target, a.position);
-    let d = (a.position.x - point.x).hypot(a.position.y - point.y);
-    d <= reach(f, attacker, target) + STRIKING_EXTRA
+    let d = crate::combat::perception::distance_2d(a.position, point);
+    let within = reach(f, attacker, target) + STRIKING_EXTRA;
+    within.partial_cmp(&d) != Some(std::cmp::Ordering::Less)
 }
 
 /// The bit of `GetEffectsFlags` (`0x00A64740`) that the swing's first run tests on the attacker (`& 4`, 0x007A8832):
@@ -2707,6 +2714,141 @@ mod tests {
             .add(ObjectType::Placeable, "d", "d", area, Vec3::new(9.0, 0.0, 0.0));
         assert!(in_striking_reach(&f, attacker, door));
         assert!((reach(&f, attacker, door) - 1.55).abs() < 1e-6);
+    }
+
+    /// The fight with its target's appearance `appearance` placed at `at`, the attacker at the origin, under [`Wolves`]'
+    /// tables; whether the attacker is within striking reach, and the reach (both spaces + 1.2 + 1.0).
+    fn striking_at(appearance: i32, at: Vec3) -> (bool, f32) {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().appearance = appearance;
+        world.get_mut(target).unwrap().position = at;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wolves);
+        (
+            in_striking_reach(&f, attacker, target),
+            reach(&f, attacker, target) + STRIKING_EXTRA,
+        )
+    }
+
+    /// A target that is not a creature (its type byte is not 6, 0x006A3DCE `JNZ 0x006a3e67`) is in striking reach
+    /// however far it stands: an item, a trigger or a placeable 500 m off.
+    #[test]
+    fn striking_reach_a_non_creature_is_always_in_reach() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let area = world.get(attacker).unwrap().area;
+        let far = Vec3::new(500.0, -300.0, 40.0);
+        let others: Vec<u32> = [ObjectType::Item, ObjectType::Trigger, ObjectType::Placeable]
+            .into_iter()
+            .map(|kind| world.add(kind, "o", "o", area, far))
+            .collect();
+        let f = Functions::new(&mut world);
+        for other in others {
+            assert!(in_striking_reach(&f, attacker, other));
+        }
+    }
+
+    /// A creature target is in reach at a ground distance of at most both spaces + 1.2 + 1.0 (0x006A3DE4, 0x006A3E45),
+    /// out of it beyond (0x006A3E5C): 0.35 + 0.35 + 1.2 + 1.0 = 2.9 here.
+    #[test]
+    fn striking_reach_is_both_spaces_and_melee_reach_and_a_metre() {
+        let (_, within) = striking_at(7, Vec3::new(1.0, 0.0, 0.0));
+        assert!((within - (0.35 + 0.35 + MELEE_REACH + STRIKING_EXTRA)).abs() < 1e-6);
+        assert!(striking_at(7, Vec3::new(2.8, 0.0, 0.0)).0);
+        assert!(striking_at(7, Vec3::new(0.0, -2.85, 0.0)).0);
+        assert!(!striking_at(7, Vec3::new(2.95, 0.0, 0.0)).0);
+        assert!(!striking_at(7, Vec3::new(-2.1, 2.1, 0.0)).0, "2.97 m on the diagonal");
+    }
+
+    /// A distance equal to the reach is in reach: only reach < distance fails (`TEST AH, 0x5; JP` at 0x006A3E57). One
+    /// float step farther is out.
+    #[test]
+    fn striking_reach_at_exactly_the_reach_is_in() {
+        let (_, within) = striking_at(7, Vec3::new(1.0, 0.0, 0.0));
+        assert!(striking_at(7, Vec3::new(within, 0.0, 0.0)).0);
+        assert!(striking_at(7, Vec3::new(0.0, within, 0.0)).0);
+        let beyond = f32::from_bits(within.to_bits() + 1);
+        assert!(!striking_at(7, Vec3::new(beyond, 0.0, 0.0)).0);
+    }
+
+    /// Height does not count: z is multiplied out as 0 * 0 (0x006A3E26-0x006A3E2A). A target 2.8 m out on the ground is in
+    /// reach 30 m above or below; one 3.0 m out is not, at the attacker's height or not.
+    #[test]
+    fn striking_reach_ignores_height() {
+        assert!(striking_at(7, Vec3::new(2.8, 0.0, 30.0)).0);
+        assert!(striking_at(7, Vec3::new(2.8, 0.0, -30.0)).0);
+        assert!(!striking_at(7, Vec3::new(3.0, 0.0, 0.0)).0);
+        assert!(!striking_at(7, Vec3::new(3.0, 0.0, -1.0)).0);
+    }
+
+    /// Both personal spaces widen the reach (`PersonalSpaces` 0x00695320 at 0x006A3DDF): a target whose `PerSpace` is 0.45
+    /// is in reach at 2.95 m (0.35 + 0.45 + 2.2 = 3.0), one of 0.35 is not (2.9); no ring offset in these tables.
+    #[test]
+    fn striking_reach_counts_both_personal_spaces() {
+        struct Wide;
+        impl crate::world::game::Data for Wide {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                match (table, column, row) {
+                    (TABLE_APPEARANCE, "PerSpace", 9) => Some(0.45),
+                    (TABLE_APPEARANCE, "PerSpace", _) => Some(0.35),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().position = Vec3::new(2.95, 0.0, 0.0);
+        let mut reaches = |appearance: i32| {
+            world.get_mut(target).unwrap().appearance = appearance;
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Wide);
+            in_striking_reach(&f, attacker, target)
+        };
+        assert!(reaches(9));
+        assert!(!reaches(7));
+        // The attacker's own space counts as the target's does.
+        world.get_mut(target).unwrap().appearance = 7;
+        world.get_mut(attacker).unwrap().appearance = 9;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Wide);
+        assert!(in_striking_reach(&f, attacker, target));
+    }
+
+    /// The distance is worked as the exe works it: the squared ground distance rounded to a float (0x006A3E2C), its root
+    /// rounded to a float (0x006A3E39), compared with the reach (each sum a float, 0x006A3DF2, 0x006A3E4B). Points around
+    /// the reach's circle, a float step either side, are judged as that formula judges them.
+    #[test]
+    fn striking_reach_rounds_the_distance_as_the_exe() {
+        let (_, within) = striking_at(7, Vec3::new(1.0, 0.0, 0.0));
+        let exe = |x: f32, y: f32| {
+            let (dx, dy) = (f64::from(0.0 - x), f64::from(0.0 - y));
+            let d = f64::from((dx * dx + dy * dy) as f32).sqrt() as f32;
+            d <= within
+        };
+        for step in 0..360 {
+            let angle = (step as f32).to_radians() * 0.25;
+            let (x, y) = (within * angle.cos(), within * angle.sin());
+            for (x, y) in [
+                (x, y),
+                (f32::from_bits(x.to_bits() + 1), y),
+                (x, f32::from_bits(y.to_bits() + 1)),
+                (f32::from_bits(x.to_bits().saturating_sub(1)), y),
+            ] {
+                assert_eq!(striking_at(7, Vec3::new(x, y, 0.0)).0, exe(x, y), "at ({x}, {y})");
+            }
+        }
+    }
+
+    /// A distance that is not a number is in reach: the compare is unordered, `TEST AH, 0x5` finds C0 and C2 both set and
+    /// the `JP` at 0x006A3E5A is taken to the answer 1.
+    #[test]
+    fn striking_reach_a_distance_not_a_number_is_in() {
+        assert!(striking_at(7, Vec3::new(f32::NAN, 0.0, 0.0)).0);
+        assert!(striking_at(7, Vec3::new(0.0, f32::NAN, 0.0)).0);
     }
 
     /// `CCObject`'s slot 39 (`Stub::ReturnZeroFloat` 0x0083A430, `fldz`) answers 0.0 for an object of any kind but a
