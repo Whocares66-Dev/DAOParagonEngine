@@ -5724,7 +5724,7 @@ gog,decision,note
 0x005d95c0,replaced,"CClientExoApp::LoadModule: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da500,replaced,"CClientExoApp::LoadGameFromSlot: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da7b0,replaced,"CClientExoApp::LoadGameFromFile: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
-0x005daa30,replaced,"CClientExoApp::HandleMessage_GUIDialogResultMessage: The add-in prompt's answer (1 enable the listed add-ins and apply, 2 a popup, 3 note it) before it loads the save from its slot or file: Paragon loads a save with the add-ins given by PARAGON_ADDINS (main.rs); no prompt."
+0x005daa30,replaced,"CClientExoApp::HandleMessage_GUIDialogResultMessage: the box closed first, as every answer does (ui/popup.rs, the missing module box's bare answer 0). The add-in prompt's answers (1 enable the listed add-ins and apply, 2 a popup, 3 note it) before it loads the save from its slot or file: Paragon loads a save with the add-ins given by PARAGON_ADDINS (main.rs); no prompt."
 0x005dad90,replaced,CClientExoApp::HandleMessage_LoadModuleSkipUnauthorizedMessage: Closes the dialog and loads the module with the unauthorized-content skip flag: no authorization of modules in Paragon.
 0x005dae50,replaced,"SmartData::ArrayFromText<?>: Text conversion of a smart value (GUI, ini and console fields): Rust parse and format replace it."
 0x005daeb0,replaced,"RIMTreeManager::RIMTreeManager: resource manager, source, RIM or ERF handling; core install::Index, Erf and Inflate resolve and read it (DAOLib dev/FILES.md), through daolib-sys Index."

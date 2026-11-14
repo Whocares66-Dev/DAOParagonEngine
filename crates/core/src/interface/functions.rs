@@ -1088,6 +1088,7 @@ impl Functions<'_> {
                         input,
                         default_input,
                         notice: None,
+                        argument: None,
                     });
                 }
             }

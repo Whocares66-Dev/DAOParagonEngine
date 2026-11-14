@@ -1000,6 +1000,7 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
             input: false,
             default_input: 0,
             notice: None,
+            argument: None,
         }]
     );
     assert_eq!(

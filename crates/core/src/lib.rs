@@ -233,7 +233,7 @@ pub use interface::levelup::{
     Points, SKILL_POINTS, SPECIALIZATION_POINTS, Spending, Step, TALENT_POINTS, plan as plan_level_up,
     points as level_up_points,
 };
-pub use interface::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad, failed_popup};
+pub use interface::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad, failed_popup, load_add_in_names};
 pub use interface::panels;
 pub use party::PARTY_GROUP;
 pub use party::is_pickable;

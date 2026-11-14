@@ -374,7 +374,9 @@ impl Tree {
         }
     }
 
-    /// `SaveLoad.SelectHero <n>`: the hero the save screen lists the saves of. The engine delivers a movie's `SendMessage`
+    /// `SaveLoad.SelectHero <n>` (`SaveLoadProxy::HandleMessage_SelectHeroMessage` 0x006D1790): the hero the save screen lists
+    /// the saves of, an index of 0 or more inside the hero list (0x006D179D, 0x006D17C6) with a hero there (0x006D17E9) taken
+    /// (its name and save folder, one value here: the ledger's note on 0x006D1817). The engine delivers a movie's `SendMessage`
     /// synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), and saveload's `ConfirmHero` plays the
     /// Load scene straight after its send, whose `PlayerName_mc` reads `SaveLoad.CurrentHero` as it is made (SaveLoad.as).
     /// The caller lists the saves again at once, for any index, a bad one included (`RefreshSaves` called unconditionally,

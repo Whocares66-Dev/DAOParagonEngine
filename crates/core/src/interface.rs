@@ -53,6 +53,21 @@ pub struct Popup {
     /// A box with its one button's label and callback set by the engine rather than by a popups.gda row (`PopupData`'s
     /// first button string at +0x28 and the callback string at +0xC8: [`load_slot::failed_popup`]).
     pub notice: Option<Notice>,
+    /// What the text's one `%ls` is filled with, for a box the engine words itself (`ECBase::ECString::Format` on the
+    /// string's text, then `LocString::AssignText` on the box: [`load_slot::module_missing_popup`]); none for a plain string.
+    pub argument: Option<String>,
+}
+
+impl Popup {
+    /// The box's text from its string's text: the string as it is, or with its `%ls` filled by the argument
+    /// (`ECBase::ECString::Format` with the one wide-string argument, as `LoadModule` 0x005D95C0 formats its box at
+    /// 0x005DA3CF).
+    pub fn text(&self, string: &str) -> String {
+        match &self.argument {
+            Some(argument) => string.replacen("%ls", argument, 1),
+            None => string.to_owned(),
+        }
+    }
 }
 
 /// The one button of a box the engine builds itself: its label's string id and the message the button sends.

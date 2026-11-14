@@ -1602,6 +1602,23 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
     };
     let install = world.resource::<Install>().0.clone();
     let game = world.resource::<GameDir>().0.clone();
+    // `LoadModule` (0x005D95C0) with the save's campaign: a module whose file cannot be opened asks for the missing module
+    // box, named from the save's add-ins (`SaveGame::LoadAddInNames` 0x00647280 in the options' language), and loads
+    // nothing; the world shown stays. Paragon's own saves made with no base save name no campaign (capture.rs) and are of
+    // the module Paragon plays.
+    let module = &save.campaign.resource;
+    if !module.is_empty() && !crate::scripting::module_file_opens(&game, module) {
+        let add_ins = paragon_core::load_add_in_names(
+            save.add_ins.iter().map(|a| (a.uid.as_str(), a.names.as_slice())),
+            &daolib_sys::language(),
+        );
+        world
+            .resource_mut::<crate::scripting::ScriptWorld>()
+            .0
+            .interface
+            .module_missing(module, Some(&add_ins));
+        return Err(format!("save {name}: its module {module} cannot be opened"));
+    }
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
     let detail = world

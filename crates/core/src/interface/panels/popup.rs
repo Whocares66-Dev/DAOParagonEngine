@@ -2,6 +2,7 @@
 //! attributes (`ResetPopup` 0x00708C70). Moved from the app's ui/popup.rs (#392); its head says what was taken from where.
 
 use crate::GameMode;
+use crate::interface::load_slot::GUI_DIALOG_RESULT;
 
 /// What the gate leaves of the boxes asked for: while one is up nothing, else the first, the one waiting (0x00606BD0). How many
 /// it dropped.
@@ -150,6 +151,23 @@ pub fn script_dialog_result(message: &str) -> Option<Vec<i64>> {
     let args = message.strip_prefix(SCRIPT_DIALOG_RESULT)?;
     Some(args.split_whitespace().filter_map(|a| a.parse().ok()).collect())
 }
+
+/// The answer a `CClientExoApp.GUIDialogResult` text gives `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30;
+/// the message's +0x4, read at 0x005DAABE): its first number, 0 where it has none (the button of `LoadModule`'s missing
+/// module box sends the text bare, [`GUI_DIALOG_RESULT`]); none for any other text.
+pub fn gui_dialog_result(message: &str) -> Option<i64> {
+    let args = message.strip_prefix(GUI_DIALOG_RESULT)?;
+    if !args.is_empty() && !args.starts_with(' ') {
+        return None;
+    }
+    let answer = args.split_whitespace().next().and_then(|a| a.parse().ok());
+    Some(answer.unwrap_or(0))
+}
+
+/// The answers `HandleMessage_GUIDialogResultMessage` (0x005DAA30) acts on besides closing the box, each the add-in
+/// prompts' (`SUB EAX, 1` thrice from 0x005DAAC1; any other answer goes straight to 0x005DAD29): 1 enables the add-ins
+/// listed and loads the save, 2 asks again with the add-ins box (TLK 0x62A52), 3 loads it as it is.
+pub const ADD_IN_ANSWERS: std::ops::RangeInclusive<i64> = 1..=3;
 
 /// The message's first number (the box's row): read at +0x4 (`MOV ECX, [EDI + 0x4]` at 0x00709957).
 const FIRST_FIELD: usize = 0x4;
@@ -538,5 +556,30 @@ mod tests {
         assert_eq!(script_dialog_result(&text), Some(vec![1, 2, -1]));
         assert_eq!(script_dialog_result("GUIPopupLayer.Other 1 2 -1"), None);
         assert_eq!(script_dialog_result("PopupLayer.ShowDialogBoxFromGame"), None);
+    }
+
+    /// 0x005DAABE: the app's dialog result answers its first number; the missing module's box sends the text bare, which
+    /// answers 0, none of the add-in prompts' 1 to 3. Another message is not the app's.
+    #[test]
+    fn the_apps_dialog_result_answers_its_number_and_a_bare_one_none_of_the_add_in_prompts() {
+        assert_eq!(gui_dialog_result("CClientExoApp.GUIDialogResult"), Some(0));
+        assert!(!ADD_IN_ANSWERS.contains(&0));
+        assert_eq!(gui_dialog_result("CClientExoApp.GUIDialogResult 3 0"), Some(3));
+        assert!(ADD_IN_ANSWERS.contains(&3));
+        assert_eq!(gui_dialog_result("CClientExoApp.GUIDialogResultMessage"), None);
+        assert_eq!(gui_dialog_result("GUI.DialogBoxClosed"), None);
+    }
+
+    /// 0x005DA3CF: the missing module's box is its string's text with the module's name in its `%ls`; a box with no
+    /// argument shows its string as it is.
+    #[test]
+    fn a_box_with_an_argument_fills_its_strings_ls() {
+        let missing = crate::interface::load_slot::module_missing_popup("Leliana's Song".to_owned());
+        assert_eq!(
+            missing.text("The module \"%ls\" is missing."),
+            "The module \"Leliana's Song\" is missing."
+        );
+        let plain = crate::failed_popup();
+        assert_eq!(plain.text("100% %ls"), "100% %ls");
     }
 }

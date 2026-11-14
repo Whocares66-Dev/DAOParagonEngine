@@ -46,7 +46,8 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::panels::popup::{
-    BUTTONS, OWNER_ARG, PopupData, SCRIPT_DIALOG_RESULT, resolves, script_dialog_result, set_popup_data,
+    ADD_IN_ANSWERS, BUTTONS, OWNER_ARG, PopupData, SCRIPT_DIALOG_RESULT, gui_dialog_result, resolves,
+    script_dialog_result, set_popup_data,
 };
 
 /// A box's button columns in its popups row, in order.
@@ -100,7 +101,8 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         i64::from(p.owner)
     };
     let mut data = PopupData {
-        message: text(p.message),
+        // A box the engine words itself has its string's `%ls` filled (`LoadModule`'s missing module, 0x005DA3CF).
+        message: p.text(&text(p.message)),
         input: p.input,
         input_text: if p.default_input > 0 {
             text(p.default_input)
@@ -149,6 +151,10 @@ pub(crate) fn message(
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
 ) -> bool {
+    if let Some(answer) = gui_dialog_result(message) {
+        handle_message_gui_dialog_result_message(tree, answer);
+        return true;
+    }
     let Some(n) = script_dialog_result(message) else {
         return false;
     };
@@ -171,6 +177,21 @@ pub(crate) fn message(
     );
     // The popup layer's message is taken whatever the handler answers: no other handler has it.
     true
+}
+
+/// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30): the box is closed first, whatever the answer
+/// (`DialogBoxClosedMessage` sent to the GUI system at 0x005DAA9F). The answers 1 to 3 ([`ADD_IN_ANSWERS`]) are the add-in
+/// prompts' (enable the listed add-ins and load the save, ask again with the add-ins box, load it as it is): those boxes are
+/// `LoadModule`'s unauthorized add-in box (TLK 0x6311E) and this handler's own, which Paragon does not raise, its add-ins
+/// being PARAGON_ADDINS's (main.rs; the ledger's note on 0x005DAA30), so an answer of theirs is only logged. Any other
+/// answer, the missing module box's 0 among them, then reaches 0x005DAD29: in the pregame (mode 8) the start menu (scene
+/// 0x12) is shown where it is not. That step is not taken here: Paragon's popup layer shows a box only in a game ([`show`],
+/// the front end 2), never over the start menu, so the box this closes was never up in the pregame.
+fn handle_message_gui_dialog_result_message(tree: &SharedTree, answer: i64) {
+    tree.0.lock().unwrap().handle_message_dialog_box_closed_message();
+    if ADD_IN_ANSWERS.contains(&answer) {
+        warn!("gui: the add-in prompt's answer {answer}: Paragon raises no add-in prompt");
+    }
 }
 
 /// `GUI::GUIPopupLayer::HandleMessage_ScriptDialogResultMessage` (0x007098C0): EVENT_TYPE_POPUP_RESULT made from the message
@@ -310,6 +331,18 @@ mod tests {
         assert!(d[0].2, "up during the delivery");
         let t = tree.0.lock().unwrap();
         assert!(!t.popup && !t.popup_gui);
+    }
+
+    /// 0x005DAA9F: the app's dialog result closes the box before anything else, the missing module box's bare answer (0)
+    /// and an add-in prompt's alike.
+    #[test]
+    fn the_apps_dialog_result_closes_the_box() {
+        for answer in [0, 3] {
+            let (tree, _, _) = boxed("");
+            handle_message_gui_dialog_result_message(&tree, answer);
+            let t = tree.0.lock().unwrap();
+            assert!(!t.popup && !t.popup_gui, "answer {answer}");
+        }
     }
 
     /// 0x00709977: the input text is the layer's at the press, read before the delivery.

@@ -1237,7 +1237,7 @@ App,0x005d9530,10609,CClientExoApp::`scalar deleting destructor',not-needed,,,CC
 App,0x005d95c0,10611,CClientExoApp::LoadModule,ported,crates/core/src/interface/panels/messages.rs,,"CClientExoApp::LoadModule: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 App,0x005da500,10612,CClientExoApp::LoadGameFromSlot,ported,crates/core/src/interface/load_slot.rs,,"CClientExoApp::LoadGameFromSlot: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 App,0x005da7b0,10613,CClientExoApp::LoadGameFromFile,replaced,,,"CClientExoApp::LoadGameFromFile: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
-App,0x005daa30,10614,CClientExoApp::HandleMessage_GUIDialogResultMessage,replaced,,,"CClientExoApp::HandleMessage_GUIDialogResultMessage: The add-in prompt's answer (1 enable the listed add-ins and apply, 2 a popup, 3 note it) before it loads the save from its slot or file: Paragon loads a save with the add-ins given by PARAGON_ADDINS (main.rs); no prompt."
+App,0x005daa30,10614,CClientExoApp::HandleMessage_GUIDialogResultMessage,ported,crates/core/src/interface/load_slot.rs,,"CClientExoApp::HandleMessage_GUIDialogResultMessage: the box closed first, as every answer does (ui/popup.rs, the missing module box's bare answer 0). The add-in prompt's answers (1 enable the listed add-ins and apply, 2 a popup, 3 note it) before it loads the save from its slot or file: Paragon loads a save with the add-ins given by PARAGON_ADDINS (main.rs); no prompt."
 App,0x005dad90,10615,CClientExoApp::HandleMessage_LoadModuleSkipUnauthorizedMessage,replaced,,,CClientExoApp::HandleMessage_LoadModuleSkipUnauthorizedMessage: Closes the dialog and loads the module with the unauthorized-content skip flag: no authorization of modules in Paragon.
 App,0x005daf60,10618,CClientExoApp::CClientExoApp_copy,not-needed,,,"CClientExoApp::CClientExoApp_copy: Destructor, copy constructor and Clone of CClientExoApp."
 App,0x005db4a0,10619,CClientExoApp::`scalar deleting destructor',not-needed,,,CClientExoApp::`scalar deleting destructor': Destructor: Rust drops it.
@@ -17450,7 +17450,7 @@ Save,0x006460e0,12678,SaveGame::CreateSlotFolder,ported,crates/paragon/src/save/
 Save,0x006461b0,12679,SaveGame::LoadFromSlot,ported,crates/core/src/interface/views.rs,,"SaveGame::LoadFromSlot: finds the slot's file and reads it; daolib_sys::save::find_save and Save::parse do it, the host loads the result."
 Save,0x00646280,12680,SaveGame::Write,ported,crates/paragon/src/save/saving.rs,,
 Save,0x00646740,12681,SaveGame::RecordStorySoFarLevelUp,ported,crates/core/src/chargen.rs,yes,"SaveGame::RecordStorySoFarLevelUp: appends a level-up to the tree's story so far, which no part of a game reads back."
-Save,0x00647280,12683,SaveGame::LoadAddInNames,read,,yes,
+Save,0x00647280,12683,SaveGame::LoadAddInNames,ported,crates/core/src/interface/load_slot.rs,yes,
 Save,0x00647710,12684,SaveGame::BuildMetaTemplate,replaced,,yes,SaveGame::BuildMetaTemplate: the .das.met writer's schema; core's SaveMeta::Blank and Write replace it.
 Save,0x006478b0,12685,SaveGame::BuildGameStateTemplate,replaced,,yes,"SaveGame::BuildGameStateTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
 Save,0x00647990,12686,SaveGame::BuildVersionTemplate,replaced,,yes,"SaveGame::BuildVersionTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
@@ -17530,7 +17530,7 @@ Save,0x006d15b0,15242,SaveLoadProxy::`scalar deleting destructor',not-needed,,,"
 Save,0x006d15d0,15243,SaveLoadProxy::ChooseHeroAndRefreshSaves,ported,crates/core/src/screens.rs,,
 Save,0x006d15e0,15244,SaveLoadProxy::HandleMessage_ResumeGameMessage,ported,crates/core/src/screens.rs,,
 Save,0x006d16b0,15245,SaveLoadProxy::HandleMessage_DeleteSaveGameMessage,replaced,,,SaveLoadProxy::HandleMessage_DeleteSaveGameMessage: Paragon deletes only its own saves (ui/saves.rs SaveJob.delete and delete_das); the player's original saves are never deleted.
-Save,0x006d1790,15246,SaveLoadProxy::HandleMessage_SelectHeroMessage,unread,,,
+Save,0x006d1790,15246,SaveLoadProxy::HandleMessage_SelectHeroMessage,ported,crates/core/src/interface/screens.rs,,
 Save,0x006d1850,15247,SaveLoadProxy::ImportHeroFromSave,ported,crates/core/src/chargen.rs,yes,
 Save,0x006d1a50,15248,SaveLoadProxy::SetMode,ported,crates/core/src/interface/views.rs,,
 Save,0x006d1ac0,15249,SaveLoadProxy::RegisterHandler_ResumeGameMessage,not-needed,,,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
