@@ -1394,6 +1394,13 @@ pub fn select_all(world: &mut World) {
     world.party_state.selection_changed = true;
 }
 
+/// The run/walk key (`CCParty::HandleMessage_ToggleRunWalkMessage` 0x0062EC60): flips the party's run/walk toggle
+/// (+0x4A8) and answers that it took the message.
+pub fn handle_message_toggle_run_walk_message(world: &mut World) -> bool {
+    world.party_state.run = !world.party_state.run;
+    true
+}
+
 /// The party AI switch of a follower (`IsPartyAIEnabled`, the tactics' `Enabled`, +0x5C): the
 /// tactics screen's AI button sets it, the host's here. Only followers have tactics (a
 /// follower-map entry's): one outside the pool has none and answers false.
@@ -3866,6 +3873,31 @@ mod tests {
         w.party_state.selection = vec![hero, jory];
         on_death(&mut w, hero);
         assert_eq!(selection(&w), [jory]);
+    }
+
+    #[test]
+    fn toggle_run_walk_0x0062ec60_makes_a_running_party_walk() {
+        let mut w = World::default();
+        w.party_state.run = true;
+        handle_message_toggle_run_walk_message(&mut w);
+        assert!(!w.party_state.run);
+    }
+
+    #[test]
+    fn toggle_run_walk_0x0062ec60_makes_a_walking_party_run() {
+        let mut w = World::default();
+        w.party_state.run = false;
+        handle_message_toggle_run_walk_message(&mut w);
+        assert!(w.party_state.run);
+    }
+
+    #[test]
+    fn toggle_run_walk_0x0062ec60_always_takes_the_message() {
+        let mut w = World::default();
+        w.party_state.run = true;
+        assert!(handle_message_toggle_run_walk_message(&mut w));
+        assert!(handle_message_toggle_run_walk_message(&mut w));
+        assert!(w.party_state.run);
     }
 
     #[test]
