@@ -266,9 +266,10 @@ pub struct ArrowAway {
 /// time order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SwingEvents {
-    /// Seconds into the clip and the hand (0 main, 1 off) of each event 1. A clip may carry several: the rage demon's
-    /// atk_v3 has a "|Left" one at 0.53 s and a plain one at 1.17 s.
-    pub impacts: Vec<(f32, usize)>,
+    /// Seconds into the clip, the hand (0 main, 1 off) and whether the main hand's weapon strikes
+    /// ([`crate::swing_is_main_hand`] of its string) of each event 1. A clip may carry several: the rage demon's atk_v3 has
+    /// a "|Left" one at 0.53 s and a plain one at 1.17 s.
+    pub impacts: Vec<(f32, usize, bool)>,
     pub reacts: Vec<(f32, usize)>,
 }
 
@@ -276,11 +277,11 @@ impl SwingEvents {
     /// The events of a clip as (id, seconds, text).
     pub fn of<'a>(events: impl IntoIterator<Item = (u32, f64, &'a str)> + Clone) -> SwingEvents {
         let of = |id: u32| {
-            let mut out: Vec<(f32, usize)> = events
+            let mut out: Vec<(f32, usize, bool)> = events
                 .clone()
                 .into_iter()
                 .filter(|e| e.0 == id)
-                .map(|e| (e.1 as f32, crate::impact_hand(e.2)))
+                .map(|e| (e.1 as f32, crate::impact_hand(e.2), crate::swing_is_main_hand(e.2)))
                 .collect();
             out.sort_by(|a, b| a.0.total_cmp(&b.0));
             out
@@ -291,7 +292,7 @@ impl SwingEvents {
         let id_of_entry = |entry: u32| entry + 1;
         SwingEvents {
             impacts: of(id_of_entry(0)),
-            reacts: of(id_of_entry(1)),
+            reacts: of(id_of_entry(1)).into_iter().map(|(t, hand, _)| (t, hand)).collect(),
         }
     }
 }
@@ -303,15 +304,17 @@ pub fn swing_impacts(events: Option<&SwingEvents>, now: f32, speed: f32, seconds
         Some(e) => e
             .impacts
             .iter()
-            .map(|&(t, hand)| Impact {
+            .map(|&(t, hand, main_hand)| Impact {
                 at: now + t / speed,
                 hand: Some(hand),
+                main_hand,
                 done: false,
             })
             .collect(),
         None => vec![Impact {
             at: now + seconds * IMPACT_AT,
             hand: Some(0),
+            main_hand: true,
             done: false,
         }],
     }
@@ -377,6 +380,9 @@ impl SwingState {
 pub struct Impact {
     pub at: f32,
     pub hand: Option<usize>,
+    /// Its event's string lacks "|Left" (`CCCreature::SwingIsMainHand` 0x0069E690, [`crate::swing_is_main_hand`]): the main
+    /// hand's item, not the off hand's, is the blow's weapon for its on-hit events. True where no event names it.
+    pub main_hand: bool,
     pub done: bool,
 }
 
@@ -598,6 +604,7 @@ pub fn reactions(events: Option<&SwingEvents>, now: f32, speed: f32) -> Vec<Impa
             .map(|&(t, hand)| Impact {
                 at: now + t / speed,
                 hand: Some(hand),
+                main_hand: true,
                 done: false,
             })
             .collect()
@@ -1207,9 +1214,9 @@ mod tests {
     fn a_left_impact_belongs_to_the_off_hand() {
         let of = |e: &[(u32, f64, &str)]| SwingEvents::of(e.iter().copied());
         let v1 = of(&[(19, 0.83, " "), (1, 0.97, "|Left")]);
-        assert_eq!(v1.impacts, [(0.97, 1)]);
+        assert_eq!(v1.impacts, [(0.97, 1, false)]);
         let v3 = of(&[(1, 0.53, "|Left"), (19, 1.07, ""), (1, 1.17, "")]);
-        assert_eq!(v3.impacts, [(0.53, 1), (1.17, 0)]);
+        assert_eq!(v3.impacts, [(0.53, 1, false), (1.17, 0, true)]);
         let v6 = of(&[(7, 0.87, ""), (19, 0.9, "|Left")]);
         assert!(v6.impacts.is_empty());
     }
@@ -1217,7 +1224,7 @@ mod tests {
     #[test]
     fn impacts_and_reactions_come_in_time_order_each_with_its_hand() {
         let e = SwingEvents::of([(1, 1.2, ""), (2, 0.87, "|Left"), (2, 0.8, ""), (1, 0.5, "|Left")]);
-        assert_eq!(e.impacts, [(0.5, 1), (1.2, 0)]);
+        assert_eq!(e.impacts, [(0.5, 1, false), (1.2, 0, true)]);
         assert_eq!(e.reacts, [(0.8, 0), (0.87, 1)]);
     }
 
@@ -1254,11 +1261,13 @@ mod tests {
             reacts: vec![Impact {
                 at: 0.5,
                 hand: Some(0),
+                main_hand: true,
                 done: false,
             }],
             impacts: vec![Impact {
                 at: 1.0,
                 hand: Some(0),
+                main_hand: true,
                 done: false,
             }],
             until: 2.0,

@@ -230,6 +230,7 @@ impl AttackState {
             let mut impact = s.impacts.pop().unwrap_or(Impact {
                 at: now,
                 hand: None,
+                main_hand: true,
                 done: false,
             });
             // A miss (result 3 alone) is retargeted at the release (0x007E822A -> `ScatterMissAim` 0x007E76D0): a fixed point
@@ -266,9 +267,12 @@ impl AttackState {
             }
             s.impacts[i].done = true;
             // An impact raises the blow of its own hand; a hand with no record raises none (the demon's "|Left" clips).
-            let blow = s.impacts[i]
+            let mut blow = s.impacts[i]
                 .hand
                 .map_or_else(|| s.swing.clone(), |h| s.swing.of_hand(h));
+            // The weapon of its on-hit events: the off hand's where the event's string has "|Left" (`SwingIsMainHand`
+            // 0x0069E690, called at 0x006A61A1).
+            blow.left = !s.impacts[i].main_hand;
             // ATTACK_IMPACT per hand (`RaiseAttackImpact` 0x006A6080) and the weapons' on-hit events.
             let results = strike(f, object, target, &blow, false);
             host.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
@@ -666,6 +670,7 @@ impl AttackState {
             impacts: vec![Impact {
                 at: impact_at,
                 hand: None,
+                main_hand: true,
                 done: false,
             }],
             until,
@@ -797,11 +802,13 @@ mod tests {
             reacts: vec![Impact {
                 at: 0.5,
                 hand: Some(0),
+                main_hand: true,
                 done: false,
             }],
             impacts: vec![Impact {
                 at: 1.0,
                 hand: Some(0),
+                main_hand: true,
                 done: false,
             }],
             until: 2.0,
@@ -993,6 +1000,7 @@ mod tests {
         shot.impacts[0] = Impact {
             at: 3.0,
             hand: None,
+            main_hand: true,
             done: false,
         };
         shot.until = 2.5;

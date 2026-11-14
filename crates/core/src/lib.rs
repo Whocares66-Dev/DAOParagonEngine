@@ -123,8 +123,8 @@ pub use combat::ability::{
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_area_of_effect};
 pub use combat::attack::{
     APPEARANCE_RADIUS, ARROW_MASK, ATTACK_IMPACT, ArrowStop, AttackRecord, COMMAND_PENDING, CREATURE_SIGHT_MASK,
-    DEATHBLOW_REFUSED, DEFAULT_HEAD, DeathblowChoice, FAILED, Flying, Hand, LONGEST_FLIGHT, MELEE_REACH, NO_IGNORE,
-    PLACEABLE_SIGHT_MASK, PLC_AT_DEST_AREA_TAG, RESULT_BLOCKED, RESULT_DEATHBLOW, RESULT_MISS,
+    DEATHBLOW_REFUSED, DEFAULT_HEAD, DeathblowChoice, FAILED, Flying, Hand, LEFT_SWING, LONGEST_FLIGHT, MELEE_REACH,
+    NO_IGNORE, PLACEABLE_SIGHT_MASK, PLC_AT_DEST_AREA_TAG, RESULT_BLOCKED, RESULT_DEATHBLOW, RESULT_MISS,
     SIGHT_BLOCKING_BASE_TYPE, SIGHT_BLOCKING_DOOR, SightRay, Struck, Swing, SwingTiming, SyncRow, TARGET_DESTROYED,
     TURN_DISABLED, TURN_TOWARD_DONE, TurnRun, ability_projectile, arrow_stopped_by, arrow_sweep_skip, attack_end,
     attack_impact, attack_pending, attack_sight_ray, block_arrow, combat_humanoid, combat_humanoid_look,
@@ -132,7 +132,8 @@ pub use combat::attack::{
     in_striking_reach, line_of_sight_passes, miss_destination, per_space, per_space_of, placeable_blocks_sight,
     placeable_strike_point, point_sight_ray, ranged_flight, ranged_flight_seconds, ranged_projectile,
     ranged_projectile_crust, ranged_range, ranged_run, ranged_sight_offset, ranged_spaces, reach, script_placement,
-    sight_cut, sight_ray, sight_ray_from, swing_run_failure, swing_timing, turn_disabled, turn_toward_run,
+    sight_cut, sight_ray, sight_ray_from, swing_is_main_hand, swing_run_failure, swing_timing, turn_disabled,
+    turn_toward_run,
 };
 pub use combat::attack::{
     LUNGE_MS, NO_SHOOTER, PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PLAY_REFUSED, PendingTurn,

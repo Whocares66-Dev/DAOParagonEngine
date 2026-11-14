@@ -749,7 +749,8 @@ fn clip_sounds(
         }
         let ground = game_at(g);
         let controlled = so.0 == w.hero();
-        let left = ev.text.contains("|Left");
+        // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
+        let left = !paragon_core::swing_is_main_hand(&ev.text);
         let surface = sound_tables::surface_of(surface_byte(grid.as_deref(), ground));
         let state = voices.0.entry(ev.entity).or_default();
         // The emitter the event's sound plays on, where `update_sound_emitters` last put it (an object that is no creature has

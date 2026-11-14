@@ -520,8 +520,8 @@ pub struct Swing {
     pub hands: [Hand; 2],
     pub duration: Option<f32>,
     pub aim_loop: Option<f32>,
-    /// The swing's animation name has "|Left" in it (`0x0069E690` tests the name at swing+0x1C): the blow is the off
-    /// hand's, and its on-hit weapon is the off hand's item ([`crate::items::item_props::landed_blow`]).
+    /// The impact event's string has "|Left" in it ([`swing_is_main_hand`] false, `0x0069E690` testing the string at the
+    /// event's +0x1C): its on-hit weapon is the off hand's item ([`crate::items::item_props::landed_blow`]).
     pub left: bool,
 }
 
@@ -546,7 +546,8 @@ impl Swing {
     }
 
     /// The swing as one animation event of its clip strikes it: only the hand that event is for keeps its record (an
-    /// impact event raises the blow of its own hand, `0x006A6230`; a hand with no record, result 0, raises none).
+    /// impact event raises the blow of its own hand, `0x006A6230`; a hand with no record, result 0, raises none). Which
+    /// hand's weapon the blow's on-hit events take is the event's own test, [`swing_is_main_hand`], not this hand.
     pub fn of_hand(&self, hand: usize) -> Swing {
         let mut one = self.clone();
         for (i, h) in one.hands.iter_mut().enumerate() {
@@ -554,9 +555,18 @@ impl Swing {
                 *h = Hand::default();
             }
         }
-        one.left = hand == 1;
         one
     }
+}
+
+/// The text `CCCreature::SwingIsMainHand` looks for in an impact event's string (the wide string at 0x00B0F2EC).
+pub const LEFT_SWING: &str = "|Left";
+
+/// `CCCreature::SwingIsMainHand` (0x0069E690): whether an animation event's string (its +0x1C) lacks [`LEFT_SWING`]
+/// (`ECString::Find` 0x004C0FB0 from 0 answering -1, 0x0069E6E8), case and all. False makes the off hand's item the
+/// blow's weapon for its on-hit events (`RaiseAttackImpact` 0x006A6080 at 0x006A61A1, slot 1 for false) and its sounds'.
+pub fn swing_is_main_hand(event_text: &str) -> bool {
+    !event_text.contains(LEFT_SWING)
 }
 
 /// Which hand an AttackImpact event (animation event 1) is for: the off hand's when its string names "Left" (the dual
@@ -4192,6 +4202,48 @@ mod combat_tests {
         let blow = swing.of_hand(impacts[0].hand.expect("an impact of its clip names its hand"));
         assert_eq!(blow.hands[1].result, HIT, "the off hand's record strikes");
         assert_eq!(blow.hands[0].result, 0);
+    }
+
+    /// `CCCreature::SwingIsMainHand` (0x0069E690): a string with "|Left" anywhere in it (0x00B0F2EC, `Find` at 0x0069E6E3
+    /// not -1) is not the main hand's.
+    #[test]
+    fn swing_is_main_hand_0x0069e690_is_false_with_bar_left() {
+        assert!(!crate::swing_is_main_hand(crate::LEFT_SWING));
+        assert!(!crate::swing_is_main_hand("|Left"));
+        assert!(!crate::swing_is_main_hand("|PlayHit|Left"));
+        assert!(!crate::swing_is_main_hand("x|Leftover"));
+    }
+
+    /// `CCCreature::SwingIsMainHand` (0x0069E690): a string without "|Left" (`Find` -1, SETZ at 0x0069E6EF) is the main
+    /// hand's, "Left" with no bar and the empty string among them.
+    #[test]
+    fn swing_is_main_hand_0x0069e690_is_true_without_bar_left() {
+        for text in ["", " ", "|PlayHit", "Left", "LeftHand", "| Left"] {
+            assert!(crate::swing_is_main_hand(text), "{text:?}");
+        }
+    }
+
+    /// `CCCreature::SwingIsMainHand` (0x0069E690): `ECString::Find` (0x004C0FB0) matches case and all, so "|left" and
+    /// "|LEFT" are the main hand's.
+    #[test]
+    fn swing_is_main_hand_0x0069e690_matches_case() {
+        assert!(crate::swing_is_main_hand("|left"));
+        assert!(crate::swing_is_main_hand("|LEFT"));
+    }
+
+    /// `RaiseAttackImpact` (0x006A6080) takes the on-hit weapon by `SwingIsMainHand` of the impact event (0x006A61A1, slot 1 for
+    /// false), not by the hand `OnAnimEventAttackImpact` (0x006A6230) picks with "Left": an event "Left" with no bar raises the
+    /// off hand's record yet strikes with the main hand's item; "|Left" with the off hand's; a plain one with the main hand's.
+    #[test]
+    fn swing_is_main_hand_0x0069e690_picks_the_on_hit_weapon_apart_from_the_hand() {
+        use crate::swing::{SwingEvents, swing_impacts};
+        let events = SwingEvents::of([(1, 0.2, "Left"), (1, 0.4, "|Left"), (1, 0.6, "")]);
+        let impacts = swing_impacts(Some(&events), 0.0, 1.0, 1.0);
+        let got: Vec<(Option<usize>, bool)> = impacts.iter().map(|i| (i.hand, i.main_hand)).collect();
+        assert_eq!(got, [(Some(1), true), (Some(1), false), (Some(0), true)]);
+        // A clip whose events cannot be read strikes once, the main hand's.
+        let unread = swing_impacts(None, 0.0, 1.0, 1.0);
+        assert!(unread[0].main_hand);
     }
 }
 
