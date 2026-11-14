@@ -41,8 +41,9 @@ pub use stamps::CreatureStamp;
 /// distance a hair under a whole number of steps still counts it.
 const DISTANCE_SLACK: f32 = 0.01;
 
-/// The A*'s weight on the estimate, the double 1.2 at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394).
-const ESTIMATE_WEIGHT: f64 = 1.2;
+/// The A*'s weight on the estimate, the double at 0xAFEBC0 (`AbstractSearch::PushOpenNode` 0x00A53394): 1.2000000476837158,
+/// the float 1.2 widened, not the double nearest 1.2.
+const ESTIMATE_WEIGHT: f64 = 1.2f32 as f64;
 /// The four bits a place byte keeps of each sixteenth (`OverrideSuperEntrancePlace` 0x00A4A9D8, `AND BL, 0xf`).
 const NIBBLE_MASK: i32 = 0xF;
 
@@ -2632,9 +2633,11 @@ fn coarse_astar(
             if state != HeapState::Closed && !(state == HeapState::Open && g_next >= cost[key]) {
                 cost[key] = g_next;
                 parent[key] = Some(top.key);
+                // `AbstractSearch::PushOpenNode` (0x00A53340): g is the parent's g plus the step's cost, stored as a float
+                // (0x00A5337A); f is the cost from the node to the goal (the same environment call, the goal's, 0x00A53392)
+                // times the weight plus that g, rounded to the float once as it is stored (0x00A5339F); the parent is noted
+                // (0x00A533A4) and the node pushed (`AStarSearch::HeapPush` 0x00A53200).
                 let item = HeapItem {
-                    // 0x00A53394: the weight is the double 1.2 (0xAFEBC0) and the sum is made in the x87's precision,
-                    // rounded to the float once as it is stored.
                     f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(estimate(next))) as f32,
                     g: g_next,
                     key,
@@ -4883,6 +4886,87 @@ pub(crate) mod tests {
                 n if n == b => 5.0,
                 _ => 0.0,
             },
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, b, g]));
+    }
+
+    /// PushOpenNode (0x00A53340): a node's g is its parent's g plus the step (0x00A53372), so a route's cost adds up over
+    /// its steps. S to G direct costs 2.5; S, A, B, G costs 1 a step, 3 in all, so G, pushed at 2.5, is not relaxed.
+    #[test]
+    fn push_open_node_adds_the_step_to_the_parents_g() {
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| match n {
+                n if n == s => vec![a, g],
+                n if n == a => vec![b],
+                _ => vec![g],
+            },
+            |x, y| if x == s && y == g { 2.5 } else { 1.0 },
+            |_| 0.0,
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, g]));
+    }
+
+    /// PushOpenNode notes the node it was pushed from as the parent (0x00A533A4), and a lower g found later replaces it:
+    /// G, pushed from S at 5, is reached through A at 2, and the route runs through A.
+    #[test]
+    fn push_open_node_notes_the_current_node_as_parent() {
+        let (s, a, g) = ((0, 0), (1, 0), (2, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| if n == s { vec![g, a] } else { vec![g] },
+            |x, y| if x == s && y == g { 5.0 } else { 1.0 },
+            |_| 0.0,
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, a, g]));
+    }
+
+    /// The weight is the double at 0xAFEBC0, the float 1.2 widened (0x00A53394), and f is rounded to a float once
+    /// (0x00A5339F). A at g 0, estimate 50000: f is 60000.0023841858 wide, 60000.00390625 as a float (with the double
+    /// nearest 1.2 it would be 60000). B at g 60000.00390625, estimate 0, has that f too: a tie, and the larger g, B's,
+    /// goes first; its step to G costs 0, so G ties A again with the larger g and the route runs through B. With 1.2
+    /// itself A would be under B by more than the heap's tolerance and the route would run through A.
+    #[test]
+    fn push_open_node_weighs_the_estimate_by_the_float_1_2_widened() {
+        assert_eq!(ESTIMATE_WEIGHT, 1.2000000476837158);
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| if n == s { vec![a, b] } else { vec![g] },
+            |x, y| match (x, y) {
+                (x, y) if x == s && y == b => 60000.00390625,
+                (x, _) if x == a => 1.0,
+                _ => 0.0,
+            },
+            |n| if n == a { 50000.0 } else { 0.0 },
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, b, g]));
+    }
+
+    /// The pushed node goes on the engine's open list (`AStarSearch::HeapPush` 0x00A53200): among f's within the
+    /// tolerance the larger g comes first. A at g 0, estimate 10, and B at g 12, estimate 0, tie at 12; B goes first and
+    /// its G, at g 12, beats A again, so the route runs through B though A's step to G is as cheap.
+    #[test]
+    fn push_open_node_puts_the_larger_g_first_among_equal_f() {
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| if n == s { vec![a, b] } else { vec![g] },
+            |x, y| if x == s && y == b { 12.0 } else { 0.0 },
+            |n| if n == a { 10.0 } else { 0.0 },
             None,
             &Clock::default(),
         );
