@@ -22,8 +22,9 @@ var nativeCall = flash.external.ExternalInterface.call;
 flash.external.ExternalInterface.call = function()
 {
    var r = nativeCall.apply(flash.external.ExternalInterface, arguments);
-   // The engine's GetAbilityAttributes sets this variable of the movie rather than answering it.
-   if(arguments[0] == "GetAbilityAttributes")
+   // The engine's GetAbilityAttributes sets this variable of the movie rather than answering it, and sets nothing for a
+   // path naming no ability (0x00714570: the Invoke of _root.ReturnedAbilityAttributes only once the path resolves).
+   if(arguments[0] == "GetAbilityAttributes" && r != undefined)
    {
       _root.ReturnedAbilityAttributes = r;
    }
