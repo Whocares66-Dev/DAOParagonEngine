@@ -1168,6 +1168,32 @@ pub fn handle_message_set_sound_set(
     true
 }
 
+/// The probability the voice page's audition plays its entry at: the `FLD1` at 0x0060BA56.
+pub const TEST_SOUND_SET_PROBABILITY: f32 = 1.0;
+
+/// `GUI::DragonAgeGUISystem::HandleMessage_TestSoundSetMessage` (0x0060BA20): the voice page's audition. Unhandled (false,
+/// 0x0060BA72) where the scene is not the creation screen (the `GUICharGen` cast at 0x0060BA38) or its paperdoll has no
+/// creature (+0x110's +0x5C attribute, 0x0060BA54). Else the message's entry (+4, 0x0060BA62) is played on the paper creature
+/// (`ECX` at 0x0060BA66) by `ForScript_PlaySoundSet` (0x006B5740) at [`TEST_SOUND_SET_PROBABILITY`], forced (the 1 at
+/// 0x0060BA58), and the message is handled (0x0060BA6D).
+pub fn handle_message_test_sound_set(
+    world: &mut crate::World,
+    chargen_screen: bool,
+    paper_creature: Option<u32>,
+    entry: i32,
+) -> bool {
+    let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
+        return false;
+    };
+    world.interface.sounds.push(crate::SoundRequest::SoundSet {
+        creature,
+        entry,
+        probability: TEST_SOUND_SET_PROBABILITY,
+        force: true,
+    });
+    true
+}
+
 /// The paperdoll's camera mode (its +0x144 attribute, which `UpdateCamera` 0x007B38A0 sets to its preset) that is the head's:
 /// the 1 `CommandApplyMorph::Execute` compares it with (`CMP EAX,0x1` at 0x007C14AC).
 pub const HEAD_CAMERA_MODE: i32 = 1;
@@ -3413,6 +3439,35 @@ mod tests {
         assert!(handle_message_set_sound_set(&mut w, true, Some(hero), "voice"));
         assert_eq!(crate::sound_set(&w, hero), "voice");
         assert!(w.sound_set_loads.is_empty(), "an equal name loads nothing again");
+    }
+
+    /// The audition plays only on the creation screen's paper creature (0x0060BA38, 0x0060BA54): elsewhere, or with none,
+    /// the message is unhandled and nothing plays.
+    #[test]
+    fn test_sound_set_0x0060ba20_needs_the_creation_screen_and_its_paper_creature() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        assert!(!handle_message_test_sound_set(&mut w, false, Some(hero), 3));
+        assert!(!handle_message_test_sound_set(&mut w, true, None, 3));
+        assert!(w.interface.sounds.is_empty());
+    }
+
+    /// The paper creature plays the message's entry at probability 1, forced (0x0060BA56, 0x0060BA58), and the message is
+    /// handled.
+    #[test]
+    fn test_sound_set_0x0060ba20_plays_the_entry_on_the_paper_creature_forced() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        assert!(handle_message_test_sound_set(&mut w, true, Some(hero), 7));
+        assert_eq!(
+            w.interface.sounds,
+            [crate::SoundRequest::SoundSet {
+                creature: hero,
+                entry: 7,
+                probability: 1.0,
+                force: true,
+            }]
+        );
     }
 
     fn saved() -> SavedHero {

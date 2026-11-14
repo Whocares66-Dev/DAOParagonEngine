@@ -4199,17 +4199,12 @@ fn chargen_message(
             let screen = tree.front_end == 1;
             return paragon_core::chargen::handle_message_set_sound_set(&mut world.0, screen, paper, args.trim());
         }
-        "GUI.TestSoundSet" if tree.front_end != 1 => return false,
         "GUI.TestSoundSet" => {
-            if let Some(entry) = tokens.first().and_then(|t| t.parse::<i32>().ok()) {
-                let creature = world.0.hero();
-                world.0.interface.sounds.push(paragon_core::SoundRequest::SoundSet {
-                    creature,
-                    entry,
-                    probability: 1.0,
-                    force: true,
-                });
-            }
+            let hero = world.0.hero();
+            let paper = world.0.get(hero).is_some().then_some(hero);
+            let screen = tree.front_end == 1;
+            let entry = tokens.first().and_then(|t| t.parse::<i32>().ok()).unwrap_or_default();
+            return paragon_core::chargen::handle_message_test_sound_set(&mut world.0, screen, paper, entry);
         }
         // `CharGenStartAppearanceScene <forward> <seeded>` (0x00739D20): whichever page it begins, the head is reset
         // (`CAppearance::ResetHead` 0x0074BA60, called at 0x00739E44, and the head saved before is forgotten,
