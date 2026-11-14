@@ -637,8 +637,8 @@ impl WalkGrid {
     }
 
     /// `Pathfinding::World::CanWalkStraight` (0x00A46710): the straight-walk test on the walk grid of the from location's
-    /// area. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46721) gives for that area (the first
-    /// location's +0x20, 0x00A46717; the goal's area is not read): none
+    /// area. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46721) gives for that area (`MOV EAX, [EDI + 0x20]`
+    /// at 0x00A46717, EDI the first location; the goal is only passed on to the grid's test, 0x00A4673E): none
     /// answers false (0x00A46728 to 0x00A4674E); otherwise it is the grid the test runs on (stored at +0xDC, 0x00A46733)
     /// and the answer is [`WalkGrid::direct_flagged`]'s (0x00A4BB80) with the two flags as passed.
     pub fn can_walk_straight(
