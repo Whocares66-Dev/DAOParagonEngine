@@ -128,7 +128,7 @@ const ACTION_UNLOCK: i32 = 3;
 /// GetObjectCursorName` 0x0070CDA0, the controlled `creature`): `action` is the placeable's primary action (`GetAction` 0).
 /// Any action but Unlock is enabled; an Unlock is enabled when the placeable needs no key (+0x5E4 clear) and its lock is
 /// under 10000 and the creature has HIDDEN_ROGUE, else when the key tagged as the placeable's (+0x574) is in the creature's
-/// backpack (`FindByTag` with the tag as it stands, an empty one too). It always ends with `RefreshActionLabels(enabled)`
+/// backpack (`FindByTag` with the tag as it stands, an empty one too, compared with case). It always ends with `RefreshActionLabels(enabled)`
 /// (0x006A88E2), so the placeable's two label texts take the disabled variants while it cannot be done.
 pub fn can_perform_placeable_action(
     world: &mut crate::world::World,
@@ -158,12 +158,13 @@ fn placeable_action_enabled(world: &crate::world::World, creature: u32, placeabl
     if state("key_required") == 0 && state("pick_lock_level") < PICK_LOCK_LIMIT && c.abilities.contains(&HIDDEN_ROGUE) {
         return true;
     }
-    // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter.
+    // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter. Each item's tag (+0xB8) is
+    // compared exactly, with case (`std::operator==` 0x004C0DE0 at 0x00761408, a `wstring::compare`).
     let key = p.strings.get("key_tag").map_or("", |k| k.as_str());
     world
         .backpack(creature)
         .iter()
-        .any(|i| world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(key)))
+        .any(|i| world.get(*i).is_some_and(|i| i.tag == key))
 }
 
 /// `CCPlaceable::RefreshActionLabels` 0x0074C760 is [`Functions::refresh_action_labels`], run at the state change (0x0074FBAA), at
@@ -1288,36 +1289,192 @@ mod placeable_rule_tests {
         (w, creature, chest)
     }
 
-    /// 0x006A8860: an action but Unlock (3) is always enabled (0x006A8875); an Unlock needs the key in the backpack (0x006A88CD) when
-    /// the creature may not pick the lock; the key's tag is compared as it stands, an empty one too.
-    #[test]
-    fn can_perform_placeable_action_0x006a8860_an_unlock_needs_the_key_or_the_skill() {
-        let (mut w, creature, chest) = lock();
-        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 1));
-        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
-        let key = w.add(ObjectType::Item, "key", "key", w.module(), Vec3::ZERO);
-        w.get_mut(creature).unwrap().inventory.push(key);
-        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
-        // No key tag at all is the empty tag: an item with an empty tag opens it.
-        w.get_mut(chest).unwrap().strings.remove("key_tag");
-        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
-        let blank = w.add(ObjectType::Item, "", "blank", w.module(), Vec3::ZERO);
-        w.get_mut(creature).unwrap().inventory.push(blank);
-        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
+    /// An item of a tag put in the creature's backpack.
+    fn give(w: &mut World, creature: u32, tag: &str) {
+        let item = w.add(ObjectType::Item, tag, "item", w.module(), Vec3::ZERO);
+        w.get_mut(creature).unwrap().inventory.push(item);
     }
 
-    /// 0x006A8860 (0x006A88AA): a placeable needing no key (+0x5E4 clear), its lock under 10000, and a creature that knows
-    /// HIDDEN_ROGUE (0xFB4) needs no key.
+    /// 0x006A8860 (0x006A8877): an action but Unlock is enabled, whatever the lock, the key or the abilities.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_any_action_but_unlock_is_enabled() {
+        let (mut w, creature, chest) = lock();
+        for action in [0, 1, 2, 4] {
+            assert!(can_perform_placeable_action(&mut w, None, creature, chest, action));
+        }
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+    }
+
+    /// 0x006A8860 (0x006A88AA): a placeable needing no key (+0x5E4 clear), its lock under 10000, and a creature that has
+    /// HIDDEN_ROGUE (0xFB4) can unlock it with no key.
     #[test]
     fn can_perform_placeable_action_0x006a8860_hidden_rogue_picks_a_light_lock() {
         let (mut w, creature, chest) = lock();
         w.get_mut(chest).unwrap().state.insert("key_required", 0);
-        w.get_mut(chest).unwrap().state.insert("pick_lock_level", 30);
-        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
-        w.get_mut(creature).unwrap().abilities.add_ability(0xFB4);
-        assert!(can_perform_placeable_action(&mut w, None, creature, chest, 3));
-        w.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
-        assert!(!can_perform_placeable_action(&mut w, None, creature, chest, 3));
+        w.get_mut(chest)
+            .unwrap()
+            .state
+            .insert("pick_lock_level", super::PICK_LOCK_LIMIT - 1);
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+        w.get_mut(creature).unwrap().abilities.add_ability(super::HIDDEN_ROGUE);
+        assert!(can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+    }
+
+    /// 0x006A8860 (`JGE` 0x006A8894): a lock of 10000 or more is not picked by HIDDEN_ROGUE; the key opens it.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_a_heavy_lock_needs_the_key() {
+        let (mut w, creature, chest) = lock();
+        w.get_mut(chest).unwrap().state.insert("key_required", 0);
+        w.get_mut(chest)
+            .unwrap()
+            .state
+            .insert("pick_lock_level", super::PICK_LOCK_LIMIT);
+        w.get_mut(creature).unwrap().abilities.add_ability(super::HIDDEN_ROGUE);
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+        give(&mut w, creature, "key");
+        assert!(can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+    }
+
+    /// 0x006A8860 (0x006A8888): a placeable that requires its key (+0x5E4 set) is not picked by HIDDEN_ROGUE, light lock or not.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_a_required_key_is_not_picked() {
+        let (mut w, creature, chest) = lock();
+        w.get_mut(chest).unwrap().state.insert("pick_lock_level", 1);
+        w.get_mut(creature).unwrap().abilities.add_ability(super::HIDDEN_ROGUE);
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+    }
+
+    /// 0x006A8860 (`FindByTag` 0x006A88CD, `SETNZ` 0x006A88D4): the key opens it when an item of the placeable's key tag is in the
+    /// creature's backpack; an item of another tag does not.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_the_key_in_the_backpack_unlocks() {
+        let (mut w, creature, chest) = lock();
+        give(&mut w, creature, "other");
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+        give(&mut w, creature, "key");
+        assert!(can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+    }
+
+    /// 0x006A8860: `FindByTag` compares the tag exactly, with case (`std::operator==` 0x004C0DE0, a `wstring::compare`).
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_the_key_tag_is_compared_with_case() {
+        let (mut w, creature, chest) = lock();
+        give(&mut w, creature, "KEY");
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+    }
+
+    /// 0x006A8860 (0x006A88B9): the key tag goes to `FindByTag` as it stands: with none, an item with an empty tag opens it.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_an_empty_key_tag_matches_an_empty_tag() {
+        let (mut w, creature, chest) = lock();
+        w.get_mut(chest).unwrap().strings.remove("key_tag");
+        give(&mut w, creature, "key");
+        assert!(!can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+        give(&mut w, creature, "");
+        assert!(can_perform_placeable_action(
+            &mut w,
+            None,
+            creature,
+            chest,
+            super::ACTION_UNLOCK
+        ));
+    }
+
+    /// A host whose state controller offers Unlock as every state's Action0 and nothing as Action1, and whose
+    /// placeable_interactions rows have no StrRef, so a label is "?" and the name of the column read.
+    struct Labels;
+
+    impl Data for Labels {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, column: &str, _: i32, _: &str) -> Option<String> {
+            Some(column.to_owned())
+        }
+        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+            Some([super::ACTION_UNLOCK, 0, 0, 0, 0, 0, 0])
+        }
+        fn placeable_state_count(&self, _: i32) -> Option<i32> {
+            Some(1)
+        }
+    }
+
+    /// 0x006A8860 (0x006A88E2, 0x006A88E9): every path refreshes the labels with the answer it returns: the disabled label while
+    /// the Unlock cannot be done, the enabled one once it can.
+    #[test]
+    fn can_perform_placeable_action_0x006a8860_refreshes_the_labels_with_its_answer() {
+        let (mut w, creature, chest) = lock();
+        let label = |w: &World| w.get(chest).unwrap().strings.get("action_label").cloned();
+        let enabled = can_perform_placeable_action(&mut w, Some(&Labels), creature, chest, super::ACTION_UNLOCK);
+        assert!(!enabled);
+        assert_eq!(label(&w).as_deref(), Some("?DisabledLabel"));
+        give(&mut w, creature, "key");
+        let enabled = can_perform_placeable_action(&mut w, Some(&Labels), creature, chest, super::ACTION_UNLOCK);
+        assert!(enabled);
+        assert_eq!(label(&w).as_deref(), Some("?Label"));
     }
 
     /// Fixture: when the destroy is due (a world time in seconds).
