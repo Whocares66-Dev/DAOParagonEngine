@@ -23,8 +23,9 @@ use crate::world::game::Data;
 ///   `.dlb` cut off, pushed last unless the list already has it), and kind 1 then `MoveTreeToPosition(name, 0)` (0x00A60810).
 /// - Kind 2 reads the playing animation's root tree before the tree is gone (`GetClipRootTreeName` 0x00A5F440 over
 ///   `FindTreeNameForClip` 0x00A5E730: the first tree of the list that has the clip), calls slot 0x94, `AnimBase::RemoveTree`
-///   (0x00A62030), and if the playing clip's tree was the one removed, plays it again with `CCCreature::Play` (slot 0xB0, 0x006AA7E0)
-///   at speed 1.0 and blend -2.0 (0x00AFF63C), the same animation if it loops, else animation 1, the pause.
+///   (0x00A62030), and if the playing clip's root tree is the name asked (its `.anb` cut off, compared with case: 0x006B5C38),
+///   plays it again with `CCCreature::Play` (slot 0xB0, 0x006AA7E0) at speed 1.0 and blend -2.0 (0x00AFF63C), the same animation
+///   if it loops, else animation 1, the pause. That is asked whether or not the set held the tree.
 pub const APPLY: i32 = 0;
 pub const APPLY_FIRST: i32 = 1;
 pub const REMOVE: i32 = 2;
@@ -133,8 +134,9 @@ impl TreeSet {
                     self.restamp();
                 }
                 let playing = playing?;
-                root.filter(|r| r.eq_ignore_ascii_case(bare(name)))
-                    .map(|_| if playing.loops { playing.row } else { 1 })
+                // The root starts empty and takes `GetClipRootTreeName`'s answer where it has one (0x006B5BB9), and is compared
+                // with the name, its `.anb` cut off, by `std::operator==` (0x004C0DE0 at 0x006B5C38): with case.
+                (root.unwrap_or_default() == bare(name)).then_some(if playing.loops { playing.row } else { 1 })
             }
             _ => None,
         }
@@ -631,6 +633,137 @@ mod tests {
         let mut s = set(&["a"]);
         assert_eq!(s.apply(REMOVE, "zz", None), None);
         assert_eq!(order(&s), ["a"]);
+    }
+
+    /// `ApplyAnimationTree` (0x006B5B30) at 0x006B5B6F: an empty name does nothing for any kind, a removal's replay included.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_empty_name_does_nothing() {
+        let has = has_in(&[("", 5), ("a", 5)]);
+        for kind in [APPLY, APPLY_FIRST, REMOVE] {
+            let mut s = set(&["a", "b"]);
+            let playing = Playing {
+                row: 5,
+                loops: true,
+                has: &has,
+            };
+            assert_eq!(s.apply(kind, "", Some(playing)), None);
+            assert_eq!(order(&s), ["a", "b"]);
+        }
+    }
+
+    /// 0x006B5CA4 (`AddTree`): kind 0 puts the tree last, its .anb, .cub or .dlb cut off, once.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_kind_0_adds_last_once() {
+        let mut s = set(&["own"]);
+        s.apply(APPLY, "x.anb", None);
+        s.apply(APPLY, "y.CUB", None);
+        s.apply(APPLY, "z.dlb", None);
+        s.apply(APPLY, "x.anb", None);
+        s.apply(APPLY, "x", None);
+        assert_eq!(order(&s), ["own", "x", "y", "z"]);
+    }
+
+    /// 0x006B5CB4: kind 1 moves the tree first after the add, one the set already holds as well.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_kind_1_puts_it_first() {
+        let mut s = set(&["a", "b", "c"]);
+        s.apply(APPLY_FIRST, "c.anb", None);
+        assert_eq!(order(&s), ["c", "a", "b"]);
+        s.apply(APPLY_FIRST, "n.anb", None);
+        assert_eq!(order(&s), ["n", "c", "a", "b"]);
+    }
+
+    /// 0x006B5BD6 (`RemoveTree`): kind 2 takes the tree out of the set.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_kind_2_removes() {
+        let mut s = set(&["a", "b", "c"]);
+        s.apply(REMOVE, "b.anb", None);
+        assert_eq!(order(&s), ["a", "c"]);
+    }
+
+    /// 0x006B5BB2: the root is read before the removal, the first tree that has the clip; only that tree's removal replays.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_replays_only_for_the_root_tree() {
+        let has = has_in(&[("a", 5), ("b", 5)]);
+        let playing = || Playing {
+            row: 5,
+            loops: true,
+            has: &has,
+        };
+        let mut s = set(&["a", "b"]);
+        assert_eq!(
+            s.apply(REMOVE, "a", Some(playing())),
+            Some(5),
+            "a is the root before it goes"
+        );
+        let mut s = set(&["a", "b"]);
+        assert_eq!(s.apply(REMOVE, "b", Some(playing())), None, "a comes first");
+    }
+
+    /// 0x006B5C44, 0x006B5C6E: a looping clip is played again as its row, a one-shot goes to the pause (row 1).
+    #[test]
+    fn apply_animation_tree_0x006b5b30_replay_row() {
+        let has = has_in(&[("a", 9)]);
+        for (loops, row) in [(true, 9), (false, 1)] {
+            let mut s = set(&["a"]);
+            let playing = Playing {
+                row: 9,
+                loops,
+                has: &has,
+            };
+            assert_eq!(s.apply(REMOVE, "a.anb", Some(playing)), Some(row));
+        }
+    }
+
+    /// 0x006B5C05 cuts the .anb off without case; 0x006B5C38 (`std::operator==` 0x004C0DE0) compares with the root with case.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_replay_compares_with_case() {
+        let has = has_in(&[("stance", 5)]);
+        let playing = || Playing {
+            row: 5,
+            loops: true,
+            has: &has,
+        };
+        let mut s = set(&["stance"]);
+        assert_eq!(s.apply(REMOVE, "stance.ANB", Some(playing())), Some(5));
+        let mut s = set(&["stance"]);
+        assert_eq!(s.apply(REMOVE, "Stance.anb", Some(playing())), None);
+        let mut s = set(&["stance"]);
+        assert_eq!(s.apply(REMOVE, "STANCE", Some(playing())), None);
+    }
+
+    /// 0x006B5BB9, 0x006B5C38: the replay compares names only, whether or not the set held the tree. With no tree holding the
+    /// clip the root stays empty, which a name of only ".anb" matches.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_replay_is_by_name_not_by_removal() {
+        let has = has_in(&[]);
+        let playing = || Playing {
+            row: 4,
+            loops: false,
+            has: &has,
+        };
+        let mut s = set(&["a"]);
+        assert_eq!(s.apply(REMOVE, ".anb", Some(playing())), Some(1));
+        assert_eq!(order(&s), ["a"], "the set held no such tree");
+        let mut s = set(&["a"]);
+        assert_eq!(s.apply(REMOVE, "zz", Some(playing())), None);
+    }
+
+    /// 0x006B5B8D: a kind other than 0, 1 and 2 changes no tree and plays nothing again.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_other_kinds_do_nothing() {
+        let has = has_in(&[("a", 5)]);
+        for kind in [3, 4, 100, -1] {
+            let mut s = set(&["a", "b"]);
+            let playing = Playing {
+                row: 5,
+                loops: true,
+                has: &has,
+            };
+            assert_eq!(s.apply(kind, "a", Some(playing)), None);
+            assert_eq!(s.apply(kind, "c", None), None);
+            assert_eq!(order(&s), ["a", "b"]);
+        }
     }
 
     #[test]
