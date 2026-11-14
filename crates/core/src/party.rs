@@ -1534,22 +1534,61 @@ fn next_approval_seq(world: &World) -> i32 {
         .map_or(0, |m| m + 1)
 }
 
-/// A load's approvals (the PRTY step 16275 of dev/SAVES.md, after the pool is placed): each record is made for its follower
-/// (as SetFollowerApprovalEnabled makes one) with the saved approval, kept as saved (the load writes the attribute as
-/// it is read); a record for an id no creature has is dropped.
+/// An approval changed by `amount`, held within -100..100: the 32-bit sum, wrapping as the exe's `ADD` does, at or
+/// below -100 is -100, at or above 100 is 100 (`CMP EAX,-0x64` 0x0063122C, `CMP EAX,0x64` 0x0063123A).
+fn approval_after(approval: i32, amount: i32) -> i32 {
+    approval.wrapping_add(amount).clamp(-APPROVAL, APPROVAL)
+}
+
+/// `CCParty::ModifyFollowerApproval` (0x006311A0): the first approval record of the follower (the party's list +0x300,
+/// matched on its id +0x58) has its approval (+0x68) changed by `amount` (`approval_after`); with no record nothing is
+/// changed. The list's own call that ends it (slot +0x24 on +0x300, 0x00631279) keeps no state Paragon has.
+fn modify_follower_approval(world: &mut World, follower: u32, amount: i32) {
+    if let Some(c) = world.get_mut(follower) {
+        if c.state.get("approval_enabled").copied().unwrap_or(0) != 0 {
+            let v = approval_after(c.state.get("approval").copied().unwrap_or(0), amount);
+            c.state.insert("approval", v);
+        }
+    }
+}
+
+/// A load's approvals (the PRTY step 16275 of dev/SAVES.md, after the pool is placed), as `CCParty::Load` (0x00637D50)
+/// makes them: each record's follower has SetFollowerApprovalEnabled(id, 1) (0x0063835C: a record, approval 0, made
+/// where it has none), then `ModifyFollowerApproval(id, saved)` (0x00638365: the saved approval added to it, held to
+/// -100..100), then its description (0x00638375). A record for an id no creature has is kept unplaced, as the exe's list
+/// would hold it.
 pub fn restore_approval(world: &mut World, records: &[(i32, i32, Option<u32>)]) {
     for &(id, level, desc) in records {
         let o = id as u32;
         if !is_creature(world, o) {
-            let seq = next_approval_seq(world);
-            world.party_state.approval_unplaced.push((seq, (id, level, desc)));
+            let unplaced = &world.party_state.approval_unplaced;
+            if let Some(at) = unplaced.iter().position(|(_, r)| r.0 == id) {
+                let r = &mut world.party_state.approval_unplaced[at].1;
+                r.1 = approval_after(r.1, level); // 0x00638365
+                r.2 = desc;
+            } else {
+                let seq = next_approval_seq(world);
+                world
+                    .party_state
+                    .approval_unplaced
+                    .push((seq, (id, approval_after(0, level), desc)));
+            }
             continue;
         }
-        let seq = next_approval_seq(world);
+        let had = world
+            .get(o)
+            .is_some_and(|c| c.state.get("approval_enabled").copied().unwrap_or(0) != 0);
+        if !had {
+            // SetFollowerApprovalEnabled(id, 1), 0x0063835C: a new record, approval 0.
+            let seq = next_approval_seq(world);
+            if let Some(c) = world.get_mut(o) {
+                c.state.insert("approval_enabled", 1);
+                c.state.insert("approval_seq", seq);
+                c.state.insert("approval", 0);
+            }
+        }
+        modify_follower_approval(world, o, level); // CALL 0x006311A0 at 0x00638365
         if let Some(c) = world.get_mut(o) {
-            c.state.insert("approval_enabled", 1);
-            c.state.insert("approval_seq", seq);
-            c.state.insert("approval", level);
             match desc {
                 Some(d) => c.state.insert("approval_description", d as i32),
                 None => c.state.remove("approval_description"),
@@ -2071,10 +2110,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let amount = m.pop_int()?;
                 let notify = m.pop_int()? != 0;
-                if self.state(o, "approval_enabled", 0) != 0 {
-                    let v = self.state(o, "approval", 0).saturating_add(amount);
-                    self.set_state(o, "approval", v.clamp(-APPROVAL, APPROVAL));
-                }
+                modify_follower_approval(self.world, o, amount); // 0x006311A0
                 if notify && amount != 0 && pool(self.world).contains(&o) {
                     queue_approval_notice(self.world, o, amount);
                 }
@@ -3332,6 +3368,101 @@ mod tests {
             approval_records(&fresh),
             [(f2 as i32, -30, Some(1234)), (g as i32, 0, None)]
         );
+    }
+
+    /// A world with a follower whose approval record SetFollowerApprovalEnabled made, its approval then set to `start`.
+    fn approving(start: i32) -> (World, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(start), I(0)]);
+        (w, hero, f)
+    }
+
+    fn approval_of(w: &mut World, hero: u32, f: u32) -> Vec<Value> {
+        call(w, hero, GET_FOLLOWER_APPROVAL, &[O(f)])
+    }
+
+    /// ModifyFollowerApproval (0x006311A0) adds the amount to the record's approval (`ADD EAX,EDI` at 0x0063122A).
+    #[test]
+    fn modify_follower_approval_0x006311a0_adds_the_amount() {
+        let (mut w, hero, f) = approving(10);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(5), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(15)]);
+        let (mut w, hero, f) = approving(-40);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(10), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-30)]);
+    }
+
+    /// A sum at or past 100 is 100 (`CMP EAX,0x64; JGE` at 0x0063123A, 0x0063125F).
+    #[test]
+    fn modify_follower_approval_0x006311a0_holds_the_top_at_100() {
+        let (mut w, hero, f) = approving(90);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(10), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(APPROVAL)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(50), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(APPROVAL)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-1), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(99)]);
+    }
+
+    /// A sum at or below -100 is -100 (`CMP EAX,-0x64; JLE` at 0x0063122C, 0x00631258).
+    #[test]
+    fn modify_follower_approval_0x006311a0_holds_the_bottom_at_minus_100() {
+        let (mut w, hero, f) = approving(-90);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-10), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-APPROVAL)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-500), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-APPROVAL)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(1), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-99)]);
+    }
+
+    /// A follower with no record has none made and its approval stays 0: the search finds nothing (0x00631218).
+    #[test]
+    fn modify_follower_approval_0x006311a0_without_a_record_changes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(25), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(0)]);
+        assert!(approval_records(&w).is_empty());
+    }
+
+    /// The sum is a 32-bit `ADD` (0x0063122A) compared signed: 1 + i32::MAX wraps negative, so it is -100, not 100.
+    #[test]
+    fn modify_follower_approval_0x006311a0_wraps_the_sum_as_32_bits() {
+        let (mut w, hero, f) = approving(1);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(i32::MAX), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-APPROVAL)]);
+        let (mut w, hero, f) = approving(-1);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(i32::MIN), I(0)]);
+        assert_eq!(approval_of(&mut w, hero, f), [I(APPROVAL)]);
+    }
+
+    /// `CCParty::Load` (0x00637D50) enables the record, then ModifyFollowerApproval(id, saved) (0x00638365): a saved value
+    /// past the range is held to it, and a second record of the same follower adds to the first.
+    #[test]
+    fn modify_follower_approval_0x006311a0_on_a_load_clamps_and_adds() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        restore_approval(
+            &mut w,
+            &[(f as i32, 150, None), (g as i32, 20, None), (g as i32, 30, Some(7))],
+        );
+        assert_eq!(approval_of(&mut w, hero, f), [I(APPROVAL)]);
+        assert_eq!(approval_of(&mut w, hero, g), [I(50)]);
+        assert_eq!(
+            approval_records(&w),
+            [(f as i32, APPROVAL, None), (g as i32, 50, Some(7))]
+        );
+        // An id no creature has yet: the same rule on the record kept for it.
+        let none = 9999;
+        restore_approval(&mut w, &[(none, -150, None), (none, 30, None)]);
+        assert!(approval_records(&w).contains(&(none, -70, None)));
     }
 
     /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0 (0x00718210); with no
