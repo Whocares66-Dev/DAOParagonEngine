@@ -1327,6 +1327,96 @@ mod tests {
         assert_eq!(host.asked, ["drop_path"]);
     }
 
+    /// An aimed use whose Fire step falls due at 1 s, its aim's loop at 5 s and its Withdraw at 6 s, its impact at 10 s.
+    fn aimed_use(world: &mut World) -> (u32, Casting) {
+        let phase = CastPhase::Aimed {
+            wait: (0.0, 0.0),
+            loop_at: Some(5.0),
+            fire_at: Some(1.0),
+            withdraw_at: Some(6.0),
+            impact_at: 10.0,
+            impacted: false,
+            until: 20.0,
+        };
+        let (caster, _, state) = casting(world, phase);
+        (caster, state)
+    }
+
+    /// A host with clips for the aim's loop, Fire and Withdraw, at `now`.
+    fn aim_host(now: f32) -> Recorded {
+        Recorded {
+            now,
+            clips: [(AIM_LOOP, 1.0), (FIRE, 1.0), (WITHDRAW, 1.0)].into_iter().collect(),
+            ..Recorded::default()
+        }
+    }
+
+    /// `SubActionPool::Release` (0x0073C810, called by `RunCurrentCommand` 0x0073CB60 after a handler's answer other than 0)
+    /// frees a finished sub-action's data and clears the caller's handle (0x0073C883, 0x0073C8F9): Fire's step, once it has
+    /// played, is gone from the use and does not run again.
+    #[test]
+    fn a_finished_sub_action_is_let_go_and_not_run_again() {
+        let mut world = World::default();
+        let (caster, state) = aimed_use(&mut world);
+        let mut host = aim_host(1.5);
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        let left = left.expect("the use goes on");
+        assert_eq!(host.played, [FIRE]);
+        let CastPhase::Aimed { fire_at, .. } = left.phase else {
+            panic!("the use left its aim");
+        };
+        assert_eq!(fire_at, None, "the finished step is no longer held");
+    }
+
+    /// The release lowers the live count by one and moves the last live record into the freed slot (0x0073C888,
+    /// 0x0073C8CB): the use's other steps stay, each still due at its own time.
+    #[test]
+    fn letting_one_sub_action_go_keeps_the_others() {
+        let mut world = World::default();
+        let (caster, state) = aimed_use(&mut world);
+        let mut host = aim_host(1.5);
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        let CastPhase::Aimed {
+            loop_at,
+            withdraw_at,
+            impact_at,
+            impacted,
+            until,
+            ..
+        } = left.expect("the use goes on").phase
+        else {
+            panic!("the use left its aim");
+        };
+        assert_eq!((loop_at, withdraw_at), (Some(5.0), Some(6.0)));
+        assert_eq!((impact_at, impacted, until), (10.0, false, 20.0));
+    }
+
+    /// A record not in the pool or already past its live count is left alone (0x0073C871, 0x0073C87F): a step let go is
+    /// not let go, nor played, a second time, and the steps still live are not touched by it.
+    #[test]
+    fn a_sub_action_already_let_go_is_not_let_go_again() {
+        let mut world = World::default();
+        let (caster, state) = aimed_use(&mut world);
+        let mut host = aim_host(1.5);
+        let mut f = Functions::new(&mut world);
+        let (left, _) = state.carry_out(&mut f, &mut host, caster);
+        host.now = 2.0;
+        let (left, _) = left.expect("the use goes on").carry_out(&mut f, &mut host, caster);
+        assert_eq!(host.played, [FIRE], "Fire is played once");
+        let CastPhase::Aimed {
+            fire_at,
+            loop_at,
+            withdraw_at,
+            ..
+        } = left.expect("the use goes on").phase
+        else {
+            panic!("the use left its aim");
+        };
+        assert_eq!((fire_at, loop_at, withdraw_at), (None, Some(5.0), Some(6.0)));
+    }
+
     /// The trace reads a depletable's current value (PROPERTY_VALUE_CURRENT) and nothing where the scripts set none.
     #[test]
     fn the_current_value_is_the_scripts() {
