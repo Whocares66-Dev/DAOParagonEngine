@@ -128,6 +128,11 @@ pub const ARRIVAL_REACH: f32 = 20.0;
 /// 0x00B59314).
 const STEP_HEIGHT: f32 = 0.5;
 
+/// `Pathfinding::Grid::s_infinityCellHeight` (0x00C4C0D0, loaded at 0x00A49325): +infinity, as its sibling
+/// `s_infinityClear` (0x00C4C0C0) is taken; `CellHeightDifference`'s answer for a cell off the grid or a grid with no
+/// heights, which no step height is at least.
+const INFINITY_CELL_HEIGHT: f32 = f32::INFINITY;
+
 /// The time the searches' stopwatches read: seconds on a clock that only goes forward. Vanilla measures real time, so
 /// the host supplies it ([`WalkGrid::with_clock`]); the rules read no clock of their own, and with none given (a grid alone,
 /// as in a test) time stands still.
@@ -504,13 +509,17 @@ impl WalkGrid {
             .map_or(0.0, |&h| f32::from(h) * self.height_unit)
     }
 
-    /// The height difference of two cells in metres (`Grid::CellHeightDifference` 0x00A49320), infinity where the grid has
-    /// no heights, so that `CanStep`'s compare with 0.5 fails (0x00A45608, the NaN-or-greater branch of the x87 test).
-    fn height_difference(&self, from: (i32, i32), to: (i32, i32)) -> f32 {
-        if self.heights.is_empty() {
-            return f32::INFINITY;
+    /// The height difference of two cells, both (row, column), in metres (`Grid::CellHeightDifference` 0x00A49320): the
+    /// absolute difference of their stored heights, taken in whole units (0x00A49381-0x00A49386) and then scaled
+    /// (0x00A49391). [`INFINITY_CELL_HEIGHT`] where the grid has no heights (0x00A4932E) or either cell is off the grid
+    /// (0x00A4933B-0x00A49367), so that a caller's compare with 0.5 fails (`CanStep` 0x00A45608, the NaN-or-greater
+    /// branch of the x87 test; `CanWalkStraight` 0x00A4BB80).
+    pub fn height_difference(&self, from: (i32, i32), to: (i32, i32)) -> f32 {
+        let stored = |(row, column): (i32, i32)| self.index(row, column).and_then(|i| self.heights.get(i)).copied();
+        match (stored(from), stored(to)) {
+            (Some(a), Some(b)) => (i32::from(a) - i32::from(b)).abs() as f32 * self.height_unit,
+            _ => INFINITY_CELL_HEIGHT,
         }
-        (self.height(to.0, to.1) - self.height(from.0, from.1)).abs()
     }
 
     /// The height of the cell a point is in (`CCArea::GetGridHeightAt` 0x0073DE20): its one tail call is
@@ -714,7 +723,9 @@ impl WalkGrid {
         let length = (to - from).length();
         let step = if length > 0.0 { self.cell * 0.5 / length } else { 2.0 };
         let mut counts = [0u32; 9];
-        let mut previous: Option<f32> = None;
+        // The cell of the sample before: the first sample's own at the start (0x00A4BCC8, 0x00A4BCD0), then the last
+        // sample's (0x00A4BE1B, 0x00A4BE1F).
+        let mut previous: Option<(i32, i32)> = None;
         // The samples: the start, then the point moved each pass by half a cell along the unit of the line on the ground
         // (`Vector3::Normalized` 0x00451A30 at 0x00A4BC7C, scaled at 0x00A4BC90 to 0x00A4BCA7, added at 0x00A4BE15).
         let stride = (to - from).normalized() * (self.cell * 0.5);
@@ -729,11 +740,12 @@ impl WalkGrid {
             if !ignore_counter && self.placeable_counter(r, c) != 0 {
                 return false;
             }
-            let height = self.height(r, c);
-            if previous.is_some_and(|h| (height - h).abs() > STEP_HEIGHT) {
+            // `CellHeightDifference` of the sample before's cell and this one's (0x00A4BDF1), more than 0.5 failing
+            // (0x00A4BDF6-0x00A4BE01): off the grid or on a grid with no heights, every sample fails.
+            if self.height_difference(previous.unwrap_or((r, c)), (r, c)) > STEP_HEIGHT {
                 return false;
             }
-            previous = Some(height);
+            previous = Some((r, c));
             for dr in -1..=1 {
                 for dc in -1..=1 {
                     if blocked(r + dr, c + dc) {
@@ -3399,6 +3411,99 @@ pub(crate) mod tests {
         let g = heighted(2, 3, vec![0, 0, 0, 0, 0, -32]);
         assert_eq!(g.cell_position(1, 2).z, -2.0);
         assert_eq!(g.cell_position(0, 0).z, 0.0);
+    }
+
+    /// `CellHeightDifference` (0x00A49320): a grid with no heights (+0x40 null) answers `s_infinityCellHeight`
+    /// (0x00C4C0D0) for any two cells, even two on the grid and a cell against itself (0x00A49325-0x00A4932E).
+    #[test]
+    fn cell_height_difference_0x00a49320_a_grid_without_heights_answers_infinity() {
+        let g = heighted(2, 3, Vec::new());
+        assert_eq!(g.height_difference((0, 0), (1, 2)), INFINITY_CELL_HEIGHT);
+        assert_eq!(g.height_difference((1, 1), (1, 1)), INFINITY_CELL_HEIGHT);
+    }
+
+    /// `CellHeightDifference` (0x00A49320): a first cell off the grid (row at or past the rows, column at or past the
+    /// columns, either negative) answers `s_infinityCellHeight` (0x00A4933B-0x00A4934E), not the second cell's height.
+    #[test]
+    fn cell_height_difference_0x00a49320_a_first_cell_off_the_grid_answers_infinity() {
+        let g = heighted(2, 3, vec![16; 12]);
+        assert_eq!(g.height_difference((1, 2), (0, 0)), 0.0, "both on the grid");
+        for off in [(2, 0), (0, 3), (-1, 0), (0, -1), (1, -1)] {
+            assert_eq!(g.height_difference(off, (0, 0)), INFINITY_CELL_HEIGHT, "{off:?}");
+        }
+    }
+
+    /// `CellHeightDifference` (0x00A49320): a second cell off the grid in any of the same ways answers
+    /// `s_infinityCellHeight` (0x00A49357-0x00A49367), not the first cell's height.
+    #[test]
+    fn cell_height_difference_0x00a49320_a_second_cell_off_the_grid_answers_infinity() {
+        let g = heighted(2, 3, vec![16; 12]);
+        for off in [(2, 0), (0, 3), (-1, 0), (0, -1), (1, -1)] {
+            assert_eq!(g.height_difference((0, 0), off), INFINITY_CELL_HEIGHT, "{off:?}");
+        }
+    }
+
+    /// `CellHeightDifference` (0x00A49320): two cells on the grid answer the absolute difference of their signed stored
+    /// heights (MOVSX 0x00A49377/0x00A4937D, SUB 0x00A49381, abs 0x00A49383-0x00A49386) times 0.0625 m (0x00B4A148):
+    /// never negative, the same either way round, 0 for a cell against itself.
+    #[test]
+    fn cell_height_difference_0x00a49320_is_the_absolute_difference_in_sixteenths() {
+        let g = heighted(1, 4, vec![24, -8, i16::MAX, i16::MIN]);
+        assert_eq!(g.height_difference((0, 0), (0, 1)), 2.0);
+        assert_eq!(g.height_difference((0, 1), (0, 0)), 2.0);
+        assert_eq!(g.height_difference((0, 1), (0, 1)), 0.0);
+        assert_eq!(
+            g.height_difference((0, 2), (0, 3)),
+            4095.9375,
+            "the whole i16 span, exact"
+        );
+        assert_eq!(g.height_difference((0, 3), (0, 2)), 4095.9375);
+    }
+
+    /// `CellHeightDifference` (0x00A49320): cell (row, column) is entry row * columns + column, the columns the stride
+    /// (0x00A4936F-0x00A4937D).
+    #[test]
+    fn cell_height_difference_0x00a49320_reads_row_by_row() {
+        let g = heighted(2, 3, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(g.height_difference((0, 0), (1, 0)), 0.1875);
+        assert_eq!(g.height_difference((0, 0), (0, 2)), 0.125);
+        assert_eq!(g.height_difference((0, 1), (1, 2)), 0.25);
+    }
+
+    /// `Pathfinder::CanWalkStraight` (0x00A4BB80) asks `CellHeightDifference` (0x00A4BDF1) of each sample's cell against
+    /// the one before, the first against itself, and fails over 0.5 m (0x00A4BDF6-0x00A4BE01): on a grid with no heights
+    /// every straight walk fails, even a walk that does not leave its cell.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_a_grid_without_heights_walks_nowhere() {
+        let mut g = heighted(10, 10, vec![0; 100]);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        assert!(g.direct(a, b, NARROW));
+        assert!(g.direct(a, a, NARROW));
+        g.heights = Arc::new(Vec::new());
+        assert!(!g.direct(a, b, NARROW));
+        assert!(!g.direct(a, a, NARROW), "the first sample against itself");
+        assert!(!g.direct_flagged(a, b, NARROW, true, true));
+    }
+
+    /// `Pathfinder::CanWalkStraight` (0x00A4BB80): a rise of 0.5 m between neighbouring samples' cells is walked, a
+    /// sixteenth more is not (FCOMP with 0x00B59324, `TEST AH,0x41`: only greater fails), and a drop is as a rise.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_a_half_metre_rise_between_samples_is_walked_and_no_more() {
+        let mut g = heighted(10, 10, vec![0; 100]);
+        let (a, b) = (g.centre(5, 1).xy(), g.centre(5, 8).xy());
+        let step_to = |g: &mut WalkGrid, sixteenths: i16| {
+            let mut heights = vec![0; 100];
+            for c in 5..10 {
+                heights[5 * 10 + c] = sixteenths;
+            }
+            g.heights = Arc::new(heights);
+        };
+        step_to(&mut g, 8);
+        assert!(g.direct(a, b, NARROW), "up 0.5 m");
+        assert!(g.direct(b, a, NARROW), "down 0.5 m");
+        step_to(&mut g, 9);
+        assert!(!g.direct(a, b, NARROW), "up 9/16 m");
+        assert!(!g.direct(b, a, NARROW), "down 9/16 m");
     }
 
     /// `CCArea::GetGridHeightAt` (0x0073DE20) is `GetCellHeight` (its tail call at 0x0073DE3C): a point below the grid's base
