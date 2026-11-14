@@ -981,7 +981,12 @@ pub(crate) const DEACTIVATED_BAND: i32 = 3;
 /// +0x6C `IsActive`, 0x00698E6A; 0x00698E9A pushes it unless `VectorIndexOf` finds it, 0x00698E8E); otherwise
 /// it is off the list (`VectorRemoveValue` at 0x00698EB9). A creature is scene-controlled once it has an appearance
 /// (`CCCreature::SetAppearance`, the call at 0x006C149C), and a placeable once its model loads (`CCPlaceable::LoadModel`, the call
-/// at 0x00752679, `model_loaded`). No other kind of object is. The list follows the world's order of ids.
+/// at 0x00752679, `model_loaded`); no other kind of object is, and a destroyed one is off it (`~CCObject`, the call at
+/// 0x0069A488: it is out of the world).
+///
+/// Left: the exe stores the list, in the order the objects were pushed (0x00698E9A), under the id `Attribute::Get` reads
+/// (0x00698E70). It is derived here, in the world's order of ids, with no id to fetch: the band pass sorts its queues by
+/// distance (`RebuildBands` 0x00618DC0), so the list's order gives no object its band.
 pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) -> Vec<u32> {
     world
         .ids()
@@ -2361,8 +2366,8 @@ mod tests {
         assert_eq!(scene_controlled_list(&w, |_| true), [c]);
     }
 
-    /// 0x00698E86 and 0x00698E8E: an object already on the list is not added a second time, however many times it is asked
-    /// for (here a placeable whose model is loaded and that is also asked for as a creature would be).
+    /// 0x00698E86 and 0x00698E8E: an object already on the list is not added a second time: each active creature and loaded
+    /// placeable is on it once.
     #[test]
     fn set_scene_controlled_0x00698e50_an_object_is_on_the_list_once() {
         let (mut w, area) = crate::test_support::world();
@@ -2390,6 +2395,23 @@ mod tests {
         w.get_mut(c).unwrap().active = true;
         assert_eq!(scene_controlled_list(&w, |_| true), [c]);
         w.get_mut(c).unwrap().active = false;
+        assert!(scene_controlled_list(&w, |_| true).is_empty());
+    }
+
+    /// 0x00698E5F to 0x00698EB9, from `~CCObject` (the call at 0x0069A488 with 0): a destroyed object is taken off the list,
+    /// the others staying on it.
+    #[test]
+    fn set_scene_controlled_0x00698e50_a_destroyed_object_is_off_the_list() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p] {
+            w.get_mut(o).unwrap().active = true;
+        }
+        assert_eq!(scene_controlled_list(&w, |_| true), [c, p]);
+        w.destroy(c);
+        assert_eq!(scene_controlled_list(&w, |_| true), [p]);
+        w.destroy(p);
         assert!(scene_controlled_list(&w, |_| true).is_empty());
     }
 

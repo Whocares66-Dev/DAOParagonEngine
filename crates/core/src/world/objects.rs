@@ -28,7 +28,7 @@
 //! - `RemoveAttachedObject` 0x006983D0: the AoE's owner link is its only attachment (aoe.rs); the list is derived.
 //! - `GetProjectileQueue` 0x006984F0: end_shared.rs LoadedShots (the object's projectile queue: a creature's, and a shooting placeable's, placeables.rs).
 //! - `AddAttachedObject` 0x00698C70: aoe.rs (AoeData.owner, attach 0x007E64D0).
-//! - `SetSceneControlled` 0x00698E50: party.rs active_changed: a creature or placeable is scene-controlled.
+//! - `SetSceneControlled` 0x00698E50: party.rs scene_controlled_list: the list derived, an active creature or placeable with its model loaded.
 //! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction radius 0); the group id default -1 is not kept (see report).
 //! - `SetFacingAngle` 0x00699EB0: Object.facing in degrees; the vector (sin(-a), cos(-a), 0).
 //! - `ForScript_SetLocName` 0x00699F80: Object.strings["name"].
