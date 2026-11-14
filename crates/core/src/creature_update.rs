@@ -575,72 +575,185 @@ mod tests {
         (w, c)
     }
 
-    /// `CCCreature::RefreshPoolMemberState` (0x006BBCB0): only while the dirty byte (+0xC3D, 0x006BBCE0) is set does a pool member take
-    /// the quickbar lock from the effects' flag 8, `CanChangeEquipment` (+0x5F4) from flag 9 (`NOT`, 0x006BBD87) and the summon-link
-    /// pair from a lone type 0x3F1 effect (0x006BBE47 to 0x006BBED3); a script's `SetCanChangeEquipment` in between stays.
-    #[test]
-    fn refresh_pool_member_state_0x006bbcb0_reads_the_effects_only_while_dirty() {
-        use crate::effects::EffectData;
-        // The attribute answers, the effects' ids and kind, and the link's place in the list this test builds.
-        const YES: i32 = 1;
-        const NO: i32 = 0;
-        const NO_ID: i32 = -1;
-        const FIRST_EFFECT: i32 = 1;
-        const SECOND_EFFECT: i32 = FIRST_EFFECT + 1;
-        const LINK: usize = 1;
-        const OTHER_EFFECT_KIND: i32 = crate::effects::TYPE_VISUAL_EFFECT;
+    /// A world for `RefreshPoolMemberState` (0x006BBCB0): the hero, in the pool and controlled, with a quickbar, its
+    /// effects dirty (a new creature starts so, `InitMembers`), and another creature outside the pool.
+    fn pool_world() -> (World, u32, u32) {
         let (mut w, other) = setup();
         let hero = w.hero();
+        w.party_state.selection = vec![hero];
+        w.party_state.input_group_refreshes.clear();
         w.interface.quickbars.insert(hero, Default::default());
-        let flags = |w: &World, key: &str| w.get(hero).unwrap().state.get(key).copied();
-        let effect = |id, kind, flags, objects: Vec<u32>| EffectData {
+        mark_effects_dirty(&mut w, hero);
+        (w, hero, other)
+    }
+
+    fn attribute(w: &World, id: u32, key: &str) -> Option<i32> {
+        w.get(id).unwrap().state.get(key).copied()
+    }
+
+    fn effect_of(id: i32, kind: i32, flags: i32, objects: Vec<u32>) -> crate::effects::EffectData {
+        crate::effects::EffectData {
             id,
             kind,
             flags,
             objects,
             ..Default::default()
-        };
-        // A new creature starts dirty (`InitMembers`): no flag 9, so the equipment may be changed, and no lock.
+        }
+    }
+
+    fn link(id: i32, objects: Vec<u32>) -> crate::effects::EffectData {
+        effect_of(id, crate::effects::holder::SUMMON_LINK, 0, objects)
+    }
+
+    /// 0x006BBCE0: with the dirty byte clear, nothing is read or set: a script's `SetCanChangeEquipment(0)` and the
+    /// bar's lock stay, though the effects say otherwise.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_does_nothing_while_clean() {
+        let (mut w, hero, other) = pool_world();
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(YES));
-        assert_eq!(flags(&w, IS_SUMMONED_CREATURE), Some(NO));
-        assert_eq!(flags(&w, SUMMONED_CREATURE_ID), Some(NO_ID));
-        // A script's SetCanChangeEquipment(0) stays while nothing marks the effects dirty.
+        crate::take_input_group_refreshes(&mut w);
         w.get_mut(hero).unwrap().state.insert(CAN_CHANGE_EQUIPMENT, 0);
+        w.interface.quickbars.get_mut(&hero).unwrap().locked = true;
+        w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(NO));
-        // Effects with flags 8 and 9 and a lone summon link naming the creature itself: the bar locked, the equipment locked,
-        // the link's second object.
-        let (lock, equip) = (1 << FLAG_QUICKBAR_LOCK_SHIFT, 1 << FLAG_EQUIPMENT_LOCK_SHIFT);
+        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(0));
+        assert!(w.interface.quickbars[&hero].locked);
+        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
+        assert!(crate::take_input_group_refreshes(&mut w).is_empty());
+    }
+
+    /// 0x006BBCE6: the dirty byte is cleared ahead of the party and pool tests, so a creature outside the pool loses it
+    /// and gets nothing else.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_clears_the_dirty_byte_outside_the_pool_too() {
+        let (mut w, _, other) = pool_world();
+        mark_effects_dirty(&mut w, other);
+        refresh_pool_member_state(&mut w, None, other);
+        assert!(!w.get(other).unwrap().creature.timers.effects_dirty);
+        assert_eq!(attribute(&w, other, CAN_CHANGE_EQUIPMENT), None);
+        assert_eq!(attribute(&w, other, IS_SUMMONED_CREATURE), None);
+        assert_eq!(attribute(&w, other, SUMMONED_CREATURE_ID), None);
+    }
+
+    /// 0x006BBD00 and 0x006BBD1A: no party, or a creature not in its pool, sets nothing beyond the clear.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_needs_a_party_and_the_pool() {
+        let (mut w, hero, _) = pool_world();
+        let party = w.party();
+        w.destroy(party);
+        refresh_pool_member_state(&mut w, None, hero);
+        assert!(!w.get(hero).unwrap().creature.timers.effects_dirty);
+        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), None);
+        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), None);
+        assert!(crate::take_input_group_refreshes(&mut w).is_empty());
+    }
+
+    /// 0x006BBD6D-0x006BBD78: the bar's lock is the effects' flag bit 8, set and cleared with it.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_locks_the_quickbar_by_flag_8() {
+        let (mut w, hero, _) = pool_world();
+        let lock = 1 << FLAG_QUICKBAR_LOCK_SHIFT;
         w.get_mut(hero)
             .unwrap()
             .effects
-            .push(effect(FIRST_EFFECT, OTHER_EFFECT_KIND, lock | equip, vec![]));
-        w.get_mut(hero).unwrap().effects.push(effect(
-            SECOND_EFFECT,
-            crate::effects::holder::SUMMON_LINK,
-            0,
-            vec![hero, other],
-        ));
-        mark_effects_dirty(&mut w, hero);
+            .push(effect_of(1, crate::effects::TYPE_VISUAL_EFFECT, lock, vec![]));
         refresh_pool_member_state(&mut w, None, hero);
         assert!(w.interface.quickbars[&hero].locked);
-        assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(NO));
-        assert_eq!(flags(&w, IS_SUMMONED_CREATURE), Some(NO));
-        assert_eq!(flags(&w, SUMMONED_CREATURE_ID), Some(other as i32));
-        // The link naming another creature first: summoned, no id.
-        w.get_mut(hero).unwrap().effects[LINK].objects = vec![other, hero];
+        w.get_mut(hero).unwrap().effects.clear();
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
-        assert_eq!(
-            (flags(&w, IS_SUMMONED_CREATURE), flags(&w, SUMMONED_CREATURE_ID)),
-            (Some(YES), Some(NO_ID))
-        );
-        // A creature outside the pool keeps its byte and its attributes.
+        assert!(!w.interface.quickbars[&hero].locked);
+    }
+
+    /// 0x006BBD84-0x006BBDA3: `CanChangeEquipment` is NOT flag bit 9: 1 with the bit clear, 0 with it set; bit 8 alone
+    /// leaves the equipment free.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_can_change_equipment_is_not_flag_9() {
+        let (mut w, hero, _) = pool_world();
+        let kind = crate::effects::TYPE_VISUAL_EFFECT;
+        w.get_mut(hero)
+            .unwrap()
+            .effects
+            .push(effect_of(1, kind, 1 << FLAG_QUICKBAR_LOCK_SHIFT, vec![]));
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(1));
+        w.get_mut(hero)
+            .unwrap()
+            .effects
+            .push(effect_of(2, kind, 1 << FLAG_EQUIPMENT_LOCK_SHIFT, vec![]));
+        mark_effects_dirty(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(attribute(&w, hero, CAN_CHANGE_EQUIPMENT), Some(0));
+    }
+
+    /// 0x006BBDC9-0x006BBDCF: a pool member that is not the controlled creature asks for no input-group refresh; the
+    /// controlled one does.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_refreshes_input_groups_for_the_controlled_one_only() {
+        let (mut w, hero, other) = pool_world();
+        crate::party::restore_follower_state(&mut w, other, crate::party::ACTIVE);
+        assert!(crate::party::in_pool(&w, other));
+        w.party_state.input_group_refreshes.clear();
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, None, other);
-        assert_eq!(flags(&w, CAN_CHANGE_EQUIPMENT), Some(NO));
-        assert!(!w.get(other).unwrap().state.contains_key(IS_SUMMONED_CREATURE));
+        assert_eq!(attribute(&w, other, CAN_CHANGE_EQUIPMENT), Some(1), "a pool member");
+        assert!(crate::take_input_group_refreshes(&mut w).is_empty());
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(crate::take_input_group_refreshes(&mut w), [hero]);
+    }
+
+    /// 0x006BBEAF-0x006BBED1: one link whose first object is another creature: summoned, no id.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_another_is_summoned() {
+        let (mut w, hero, other) = pool_world();
+        w.get_mut(hero).unwrap().effects.push(link(1, vec![other, hero]));
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(1));
+        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(-1));
+    }
+
+    /// 0x006BBE7E-0x006BBED3: one link whose first object is the creature itself: not summoned, the link's second object.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_a_lone_link_to_itself_names_its_summon() {
+        let (mut w, hero, other) = pool_world();
+        w.get_mut(hero).unwrap().effects.push(link(1, vec![hero, other]));
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
+        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(other as i32));
+    }
+
+    /// 0x006BBE47 and 0x006BBE55: no link, or two, give 0 and -1.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_no_link_or_several_is_neither() {
+        let (mut w, hero, other) = pool_world();
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
+        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(-1));
+        w.get_mut(hero).unwrap().effects.push(link(1, vec![hero, other]));
+        w.get_mut(hero).unwrap().effects.push(link(2, vec![hero, other]));
+        mark_effects_dirty(&mut w, hero);
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
+        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(-1));
+    }
+
+    /// 0x006BBDF0-0x006BBE05: only type 0x3F1 is matched; other effects beside one link leave it the lone link.
+    #[test]
+    fn refresh_pool_member_state_0x006bbcb0_counts_only_summon_links() {
+        let (mut w, hero, other) = pool_world();
+        let kind = crate::effects::TYPE_VISUAL_EFFECT;
+        w.get_mut(hero)
+            .unwrap()
+            .effects
+            .push(effect_of(1, kind, 0, vec![other, hero]));
+        w.get_mut(hero).unwrap().effects.push(link(2, vec![hero, other]));
+        w.get_mut(hero)
+            .unwrap()
+            .effects
+            .push(effect_of(3, kind, 0, vec![hero, hero]));
+        refresh_pool_member_state(&mut w, None, hero);
+        assert_eq!(attribute(&w, hero, IS_SUMMONED_CREATURE), Some(0));
+        assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(other as i32));
     }
 
     /// `GetEffectsFlags` (0x00A64740) starts from the base word of slot 0xC (0x00A64749), the appearance's DefaultEffectFlags,
