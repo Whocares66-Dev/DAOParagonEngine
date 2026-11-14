@@ -563,7 +563,9 @@ impl World {
         // ClearAllCommands(1, 1) (0x0073C930): nothing is under way now; what waits not static is dropped, silently
         // (0x0073C985), a static one kept.
         o.commands.retain(|c| c.is_static);
-        if immediate {
+        // The handler whose commands the deactivation drops is the end's own COMMAND_COMPLETE's: a silent end sent none
+        // (0x007469EE), so no later event of the same type and status is taken for it.
+        if immediate && !done.silent {
             self.deactivated_at_end.insert(object, (done.kind, status));
         }
     }
@@ -2237,5 +2239,80 @@ mod end_shared_tests {
         w.get_mut(c).unwrap().creature.lunging = true;
         end(&mut w, c, wait(true), FAILURE);
         assert!(!w.get(c).unwrap().creature.lunging);
+    }
+
+    /// 0x00746A6F (`ReleaseLookAtAndProjectiles` 0x00745D70): a shot loaded and not fired is let go at the command's end,
+    /// the look-at's loaded byte cleared and the projectile made taken off the creature's queue.
+    #[test]
+    fn end_shared_0x00746900_lets_go_the_loaded_shot() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.loaded.on_anim_event_projectile_load(7);
+        end(&mut w, c, wait(true), FAILURE);
+        let loaded = &w.get(c).unwrap().creature.loaded;
+        assert!(!loaded.look_loaded);
+        assert!(loaded.queue.is_empty());
+    }
+
+    /// 0x00746A97-0x00746AB5: both hands' attack records put back to result 0, target -1 and effect -1; 0x00746A7A and
+    /// 0x00746A85: the combat data's attack and aim loop times zeroed.
+    #[test]
+    fn end_shared_0x00746900_resets_both_hands_attack_records_and_the_times() {
+        use crate::combat::attack::Hand;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let record = &mut w.get_mut(c).unwrap().creature.attack;
+        record.hands = [Hand {
+            result: 1,
+            target: 5,
+            effect: 3,
+        }; 2];
+        record.duration = Some(1.5);
+        record.aim_loop = Some(0.5);
+        w.add_command(c, wait(false));
+        assert!(w.start_next(c).is_some());
+        w.clear_all_commands(c);
+        let record = &w.get(c).unwrap().creature.attack;
+        for hand in record.hands {
+            assert_eq!(
+                (hand.result, hand.target, hand.effect),
+                (0, crate::vm::value::OBJECT_INVALID, -1)
+            );
+        }
+        assert_eq!((record.duration, record.aim_loop), (None, None));
+    }
+
+    /// 0x00746ABF (`CastRecord::Reset` 0x00695420): the cast record is reset at a command's end, here a clear's, whose
+    /// queued COMMAND_COMPLETE the reset does not wait for.
+    #[test]
+    fn end_shared_0x00746900_resets_the_cast_record() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(c, wait(false));
+        assert!(w.start_next(c).is_some());
+        w.get_mut(c).unwrap().creature.cast.ability = 9;
+        w.clear_all_commands(c);
+        assert_eq!(w.get(c).unwrap().creature.cast, crate::combat::CastRecord::RESET);
+    }
+
+    /// 0x007469EE under `PlayAnimationEnd` (0x00746E80), which deactivates a marked object after the shared end: a silent
+    /// PlayAnimation's end runs no COMMAND_COMPLETE handler, so nothing is kept for a later event to be taken as its own; a
+    /// sending one's is kept until its event is delivered.
+    #[test]
+    fn end_shared_0x00746900_a_silent_ends_deactivation_waits_for_no_event() {
+        for silent in [true, false] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().deactivating = true;
+            let twitch = CommandData {
+                kind: PLAY_ANIMATION,
+                silent,
+                ..CommandData::default()
+            };
+            end(&mut w, c, twitch, FAILURE);
+            let o = w.get(c).unwrap();
+            assert!(!o.active && !o.deactivating, "silent {silent}");
+            assert_eq!(w.deactivated_at_end.contains_key(&c), !silent, "silent {silent}");
+        }
     }
 }
