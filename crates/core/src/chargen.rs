@@ -3797,6 +3797,37 @@ mod tests {
         assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(8));
     }
 
+    /// `CCParty::GetHero` (0x0062F390) answers the id the party holds as its hero (+0x1F8), as it is: an id whose object is
+    /// gone is still answered.
+    #[test]
+    fn get_hero_0x0062f390_answers_the_held_id_even_with_no_object() {
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        assert!(w.get(hero).is_some());
+        w.destroy(hero);
+        assert_eq!(w.hero(), hero);
+    }
+
+    /// `CCParty::GetHero` (0x0062F390) after `CreateHeroFromChargen` (0x0069DF10) put a new hero in: the new one, not the old.
+    #[test]
+    fn get_hero_0x0062f390_answers_the_hero_last_put_in() {
+        let mut w = crate::World::default();
+        let old = w.hero();
+        let mut made = crate::OBJECT_INVALID;
+        assert!(create_hero_from_chargen(
+            &mut w,
+            saved(),
+            true,
+            |_, hero| {
+                made = hero;
+                true
+            },
+            |_| {}
+        ));
+        assert_ne!(made, old);
+        assert_eq!(w.hero(), made);
+    }
+
     /// `CCParty::LoadFromSave` (0x0062F320) with no party block (0x0062F32E taken) loads neither the plot manager nor the
     /// inventory: the import refuses such a save before the party's load is reached.
     #[test]
