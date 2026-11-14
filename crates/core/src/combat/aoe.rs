@@ -1307,6 +1307,54 @@ mod tests {
         assert_eq!(w.get(aoe).unwrap().script, "plate");
     }
 
+    /// A floor plate's area of effect with a creature standing on it, its ENTER run: (plate, creature, area of effect).
+    fn plate_stood_on(w: &mut World) -> (u32, u32, u32) {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::new(10.0, 10.0, 0.0));
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        apply_on(w, plate, plate, 10, 2, 30.0);
+        let aoe = the_aoe(w).expect("an area of effect made");
+        frame(w, 16);
+        walk(w, c, Vec3::new(10.5, 10.6, 0.1));
+        assert_eq!(frame(w, 16), printed(ENTER, plate, c, 0, aoe, true));
+        (plate, c, aoe)
+    }
+
+    /// The plate's areas of effect taken out of their area (`RemoveFromArea` 0x007E5670 through
+    /// [`leave_areas_of_effect`]): what ran at once.
+    fn leave(w: &mut World, plate: u32) -> Vec<String> {
+        let mut scripts = Table;
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Persistent);
+        leave_areas_of_effect(&mut f, plate);
+        f.log
+    }
+
+    /// `CCObject::Area` (0x00695180) finds the area of effect's area (its area id names an area that is there), so
+    /// `RemoveFromArea` (0x007E5670, past its `JZ` at 0x007E567E) sends EXIT at once to the creature listed and inside.
+    #[test]
+    fn area_0x00695180_found_lets_remove_from_area_send_exit() {
+        let mut w = World::default();
+        let (plate, c, aoe) = plate_stood_on(&mut w);
+        let log = leave(&mut w, plate);
+        assert_eq!(log.first(), Some(&EXIT.to_string()), "EXIT ran at once: {log:?}");
+        assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(0)]);
+    }
+
+    /// `CCObject::Area` (0x00695180) answers none where the area id names nothing (`JZ` 0x0069518C to the `XOR EAX`), so
+    /// `RemoveFromArea` (0x007E5670, `JZ` at 0x007E567E) raises no EXIT and leaves the creature listed.
+    #[test]
+    fn area_0x00695180_none_makes_remove_from_area_raise_nothing() {
+        let mut w = World::default();
+        let (plate, c, aoe) = plate_stood_on(&mut w);
+        w.get_mut(aoe).unwrap().area = OBJECT_INVALID;
+        assert!(leave(&mut w, plate).is_empty());
+        assert!(w.get(c).unwrap().creature.regions.contains(&aoe));
+    }
+
     fn walk(world: &mut World, creature: u32, to: Vec3) {
         world.get_mut(creature).unwrap().position = to;
     }
