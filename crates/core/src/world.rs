@@ -5140,6 +5140,57 @@ mod tests {
         assert_eq!(drained(&mut w), [2]);
     }
 
+    /// `PopFrontEvent` (0x00649A20): with the queue empty (+0x50 is 0, 0x00649A24) nothing is popped (null, 0x00649A26)
+    /// and the queue stays empty; a later event queued is then handed on whole.
+    #[test]
+    fn pop_front_event_0x00649a20_pops_nothing_from_an_empty_queue() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 5.0;
+        assert!(w.next_due_to().is_none());
+        assert!(kinds(&w).is_empty());
+        w.queue_restored(to, restored(1, 4.0));
+        let (got_to, q) = w.next_due_to().expect("the queued event is popped");
+        assert_eq!((got_to, q.event.kind, q.at), (to, 1, 4.0));
+        assert!(kinds(&w).is_empty());
+    }
+
+    /// `PopFrontEvent` (0x00649A20) takes the list's front (`ListQueue::PopFront`, 0x005671E0), not the earliest: in a queue
+    /// a save left out of order, with both due, the front goes first though the one behind it is earlier.
+    #[test]
+    fn pop_front_event_0x00649a20_takes_the_front() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.queue_restored(to, restored(1, 2.0));
+        w.queue_restored(to, restored(2, 1.0));
+        w.now = 3.0;
+        let (got_to, q) = w.next_due_to().expect("the front is due");
+        assert_eq!((got_to, q.event.kind), (to, 1));
+        assert_eq!(
+            kinds(&w),
+            [2],
+            "the front is removed; the one behind it is now the front"
+        );
+    }
+
+    /// `PopFrontEvent` (0x00649A20) removes one event a pop: those behind the front stay queued in their order.
+    #[test]
+    fn pop_front_event_0x00649a20_removes_one_event_a_pop() {
+        let mut w = World::default();
+        let to = w.hero();
+        for kind in 1..=3 {
+            w.queue_restored(to, restored(kind, 1.0));
+        }
+        w.now = 2.0;
+        assert_eq!(w.next_due().map(|q| q.event.kind), Some(1));
+        assert_eq!(kinds(&w), [2, 3]);
+        assert_eq!(w.next_due().map(|q| q.event.kind), Some(2));
+        assert_eq!(kinds(&w), [3]);
+        assert_eq!(w.next_due().map(|q| q.event.kind), Some(3));
+        assert!(kinds(&w).is_empty());
+        assert!(w.next_due().is_none());
+    }
+
     /// `HostilityRow::FindGroupIndex` (0x0064B5B0) finds a group its row holds wherever it sits, first, between or last
     /// (the binary search's last compare, 0x0064B669), the row built by `AddHostileGroup` (0x0064BC00) whatever order the
     /// save listed it in (`HostilityRow::Load` 0x0064BD20), so `IsHostileTo` (0x0064B810) answers true, either way round.
