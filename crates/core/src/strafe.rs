@@ -571,6 +571,77 @@ mod tests {
         );
     }
 
+    /// Every apr_base row with a `PerSpace` of `space` and ring 0 closed all round (a disabled arc of 360 degrees, which
+    /// `NearestUsableRing` 0x007CC1A0 passes over), 0.4 m along the facing.
+    struct Closed {
+        space: f32,
+    }
+
+    impl crate::world::game::Data for Closed {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            match (table, column) {
+                (crate::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(self.space),
+                (crate::combat::attack::TABLE_APPEARANCE, "MeleeRingDisabledEnd") => Some(360.0),
+                (crate::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => Some(0.4),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// Slot 0x6C (0x006A83DD) is `CCObject::IsActive` (0x00699FA0): a target switched off, or one whose deactivation is
+    /// pending, is not taken.
+    #[test]
+    fn a_target_that_is_not_active_is_not_taken_0x006a83dd() {
+        let point = Vec3::new(0.1, 0.0, 0.0);
+        let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(foe).unwrap().deactivating = true;
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, false), None);
+        drop(f);
+        w.get_mut(foe).unwrap().deactivating = false;
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, false), Some(foe));
+        drop(f);
+        w.get_mut(foe).unwrap().active = false;
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, false), None);
+    }
+
+    /// A creature with no usable ring (`NearestUsableRing` null, 0x006A8432) keeps its position and its personal space
+    /// (0x006A840B): the range is 1.5 + 0.5 + 0.5 = 2.5 from where it stands, not 3.8 from the closed ring's centre 0.4 m
+    /// nearer.
+    #[test]
+    fn a_creature_with_no_usable_ring_is_measured_from_its_position_0x006a8432() {
+        let data = Closed { space: 0.5 };
+        let (mut w, hero, foe) = fight(Vec3::new(2.6, 0.0, 0.0));
+        w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        let point = Vec3::new(0.5, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), None);
+        w.get_mut(foe).unwrap().position = Vec3::new(2.4, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), Some(foe));
+    }
+
+    /// The range's three terms are summed before the one store as a float (0x006A8494..0x006A84AA). With both personal
+    /// spaces 0.5 + 2^-23, 1.5 + s + s is 2.5 + 2^-22 exactly, where a float sum of each step is 2.5 (1.5 + s rounds down to
+    /// 2.0, then 2.0 + s down to 2.5): a target 2.5 m off is within the range, one 2.5 + 2^-22 m off is at it and out.
+    #[test]
+    fn the_range_is_rounded_to_a_float_once_0x006a84aa() {
+        let data = Closed {
+            space: 0.5 + f32::EPSILON,
+        };
+        let (mut w, hero, foe) = fight(Vec3::new(2.5, 0.0, 0.0));
+        let point = Vec3::new(0.5, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), Some(foe));
+        w.get_mut(foe).unwrap().position = Vec3::new(2.5 + 2.0 * f32::EPSILON, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), None);
+    }
+
     fn near(a: Vec3, b: Vec3) -> bool {
         (a - b).length() < 1e-6
     }
