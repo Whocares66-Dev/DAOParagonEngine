@@ -1178,4 +1178,226 @@ mod search_tests {
         assert_eq!(walker.path, vec![last, last]);
         assert_eq!(walker.next, 1);
     }
+
+    /// One `walk` update of a walker standing at `here` over `grid`, out of the way of every creature.
+    fn walk_once(
+        approach: &mut Approach,
+        world: &mut World,
+        grid: Option<&mut WalkGrid>,
+        walker: &mut MovementController<()>,
+        blocked: &mut Blocked,
+        here: Vec2,
+        goal: Vec2,
+    ) -> Walk {
+        let cx = MoveCx {
+            object: 1,
+            ms: 33.0,
+            here,
+            z: 0.0,
+            world,
+            ctx: context(&nowhere),
+            grid,
+            walker,
+            strafes: false,
+            blocked,
+            view: &|_, _, _| true,
+            look_ahead: false,
+            stop_left: 0.0,
+        };
+        walk(approach, cx, goal, false)
+    }
+
+    /// `MoveUpdate` 0x007A9130: RequestPath's 4 (the search under way, 0x007A9437-0x007A947D) answers 0 and walks nothing;
+    /// the search is kept for the next update's call.
+    #[test]
+    fn move_update_a_search_under_way_walks_nothing_and_asks_again() {
+        let mut g = walled(Some((8, 20)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let (mut world, mut walker, mut blocked) = (
+            World::default(),
+            MovementController::<()>::default(),
+            Blocked::default(),
+        );
+        let mut approach = Approach::new(0.0, None);
+        let first = walk_once(&mut approach, &mut world, Some(&mut g), &mut walker, &mut blocked, a, b);
+        assert_eq!(first, Walk::Going(None));
+        assert!(walker.path.is_empty(), "no path walked on a 4");
+        assert_eq!(approach.search, Some((b, 1)), "the search is kept");
+        let second = walk_once(&mut approach, &mut world, Some(&mut g), &mut walker, &mut blocked, a, b);
+        assert!(
+            matches!(second, Walk::Going(Some(_))),
+            "the next call gives the path: {second:?}"
+        );
+        assert!(walker.path.len() >= 2);
+    }
+
+    /// `MoveUpdate` 0x007A9130: no path (RequestPath's 5 or 8, 0x007A9310-0x007A931C) stops the walker and fails the walk
+    /// with -4 (0x007A9880).
+    #[test]
+    fn move_update_no_path_fails_the_walk_with_minus_four() {
+        let (mut world, mut walker, mut blocked) = (
+            World::default(),
+            MovementController::<()>::default(),
+            Blocked::default(),
+        );
+        let mut approach = Approach::new(0.0, None);
+        let ended = walk_once(
+            &mut approach,
+            &mut world,
+            None,
+            &mut walker,
+            &mut blocked,
+            Vec2::ZERO,
+            Vec2::new(5.0, 0.0),
+        );
+        assert_eq!(ended, Walk::Ended(-4));
+    }
+
+    /// `MoveUpdate` 0x007A9130: a barred path (RequestPath's 6, 0x007A9336-0x007A934F) completes the walk with -9
+    /// (`PATH_ACTION_REQUIRED`), not -4, the blocker noted.
+    #[test]
+    fn move_update_a_barred_path_ends_with_path_action_required() {
+        let mut g = walled(Some((7, 0)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let (mut world, mut walker, mut blocked) = (
+            World::default(),
+            MovementController::<()>::default(),
+            Blocked::default(),
+        );
+        let mut approach = Approach::new(0.0, None);
+        let ended = (0..20).find_map(|_| {
+            match walk_once(&mut approach, &mut world, Some(&mut g), &mut walker, &mut blocked, a, b) {
+                Walk::Ended(status) => Some(status),
+                Walk::Going(_) => None,
+            }
+        });
+        assert_eq!(ended, Some(crate::PATH_ACTION_REQUIRED));
+        assert!(world.path_blockers.contains_key(&1));
+    }
+
+    /// `MoveUpdate`'s search block (0x007A9240-0x007A9262): flag 3 (a goal chosen) runs it and restarts the standing count
+    /// (integer 1 = 0, flag 8 = 1); state 2 runs it without the restart (`*this != 2`, 0x007A924C); neither only cancels.
+    #[test]
+    fn move_update_a_chosen_goal_restarts_the_standing_count_unless_a_repath() {
+        let chosen = search_block(true, false);
+        assert!(chosen.settles && chosen.restarts);
+        let both = search_block(true, true);
+        assert!(both.settles && !both.restarts, "state 2 skips the restart");
+        let repath = search_block(false, true);
+        assert!(repath.settles && !repath.restarts);
+        let neither = search_block(false, false);
+        assert!(!neither.settles && !neither.restarts);
+    }
+
+    /// `MoveUpdate` 0x007A9763-0x007A9780: within the band (`WithinBand` 0x007A3090, float 2 + 0.05 about vector 1) the
+    /// walk stops and answers 1, whatever the path; outside it goes on.
+    #[test]
+    fn move_update_within_the_band_arrives() {
+        let band = crate::approach::Band::ranged(Vec2::new(10.0, 0.0), 3.0, 1.0);
+        assert!(band.holds(Vec2::new(12.0, 0.0)), "2 m off a float 2 of 2");
+        assert!(band.holds(Vec2::new(12.04, 0.0)), "within the 0.05");
+        assert!(!band.holds(Vec2::new(12.1, 0.0)));
+        let (arrived, float2, gave_up) = crate::ranged_run(band.holds(Vec2::new(12.0, 0.0)), true, band.float2, 1.0);
+        assert!(arrived && !gave_up);
+        assert_eq!(float2, band.float2);
+    }
+
+    /// `MoveUpdate` 0x007A96FB-0x007A9737: within the band, a sight needed (flag 7) and none, float 2 is cut by 1 and the walk
+    /// goes on while float 2 - 1 is above both personal spaces.
+    #[test]
+    fn move_update_no_sight_cuts_float_two_by_one() {
+        assert_eq!(crate::ranged_run(true, false, 5.0, 1.0), (false, 4.0, false));
+        assert_eq!(crate::ranged_run(true, false, 2.5, 1.0), (false, 1.5, false));
+        // Outside the band the sight is not asked and float 2 stays.
+        assert_eq!(crate::ranged_run(false, false, 5.0, 1.0), (false, 5.0, false));
+    }
+
+    /// `MoveUpdate` 0x007A971C-0x007A973E: float 2 - 1 at most both personal spaces (`PersonalSpaces` 0x00695320), or not
+    /// ordered with them, gives the walk up (-6, made 1 by bit 4 at 0x007A9763), float 2 uncut.
+    #[test]
+    fn move_update_no_sight_at_the_personal_spaces_gives_up() {
+        assert_eq!(
+            crate::ranged_run(true, false, 2.0, 1.0),
+            (false, 2.0, true),
+            "the cut equal to the spaces"
+        );
+        assert_eq!(crate::ranged_run(true, false, 1.5, 1.0), (false, 1.5, true));
+        let (arrived, _, gave_up) = crate::ranged_run(true, false, f32::NAN, 1.0);
+        assert!(!arrived && gave_up, "a NaN compare jumps to -6");
+    }
+
+    /// `MoveUpdate`: within the band with the sight seen, the walk arrives (1).
+    #[test]
+    fn move_update_within_the_band_with_a_sight_arrives() {
+        assert_eq!(crate::ranged_run(true, true, 5.0, 1.0), (true, 5.0, false));
+        assert_eq!(
+            crate::ranged_run(true, true, 1.0, 1.0),
+            (true, 1.0, false),
+            "no cut where seen"
+        );
+    }
+
+    /// A stall armed by its first update, then `n` standing updates of `ms` each: the update it fails on, if any.
+    fn stands_until(ms: f32, quick: bool, ai_level: i32, n: usize) -> Option<usize> {
+        let mut stall = crate::Stall::default();
+        let here = Vec2::new(3.0, 3.0);
+        assert!(!stall.stood(here, ms, quick, ai_level), "the first update is a step");
+        (1..=n).find(|_| stall.stood(here, ms, quick, ai_level))
+    }
+
+    /// `MoveUpdate` 0x007A97BD, 0x007A9853-0x007A9864: a step of 2 cm or more (0.0004 squared) from the last update's place
+    /// arms the count and zeroes it.
+    #[test]
+    fn move_update_a_step_zeroes_the_standing_count() {
+        let mut stall = crate::Stall::default();
+        let mut here = Vec2::ZERO;
+        assert!(!stall.stood(here, 100.0, true, 4));
+        for _ in 0..9 {
+            assert!(!stall.stood(here, 100.0, true, 4));
+        }
+        // 900 ms stood; a 3 cm step starts the count again.
+        here.x += 0.03;
+        assert!(!stall.stood(here, 100.0, true, 4));
+        for _ in 0..10 {
+            assert!(!stall.stood(here, 100.0, true, 4), "1000 ms is not past the limit");
+        }
+        assert!(stall.stood(here, 100.0, true, 4), "1100 ms is");
+        // A 1 cm step (0.0001 squared) is standing.
+        let mut short = crate::Stall::default();
+        let mut at = Vec2::ZERO;
+        assert!(!short.stood(at, 100.0, true, 4));
+        let failed = (0..20).find(|_| {
+            at.x += 0.01;
+            short.stood(at, 100.0, true, 4)
+        });
+        assert_eq!(failed, Some(10), "the 11th short step passes 1000 ms");
+    }
+
+    /// `MoveUpdate` 0x007A97D1-0x007A984C: standing, armed, AI level above 1 and the update under 300 ms, the update's ms add
+    /// up; past 1000 ms (`s_standingLimitMs` 0x00C0F6C8, combat state and byte +0xCFC both set) the walk fails with -4.
+    #[test]
+    fn move_update_standing_past_the_limit_fails() {
+        assert_eq!(stands_until(100.0, true, 4, 30), Some(11), "1100 ms > 1000");
+        assert_eq!(stands_until(250.0, true, 2, 30), Some(5), "1250 ms > 1000");
+    }
+
+    /// `MoveUpdate` 0x007A981B-0x007A9830: out of combat or without byte +0xCFC, the limit is doubled (2000 ms).
+    #[test]
+    fn move_update_the_standing_limit_is_doubled_unless_quick() {
+        assert_eq!(stands_until(100.0, false, 4, 30), Some(21), "2100 ms > 2000");
+    }
+
+    /// `MoveUpdate` 0x007A97DA: at AI level 0 or 1 the count never runs.
+    #[test]
+    fn move_update_low_ai_levels_never_stand_too_long() {
+        assert_eq!(stands_until(100.0, true, 1, 200), None);
+        assert_eq!(stands_until(100.0, true, 0, 200), None);
+    }
+
+    /// `MoveUpdate` 0x007A97EF: an update of 300 ms or more adds nothing; one of 299 does.
+    #[test]
+    fn move_update_long_updates_add_nothing_to_the_standing_count() {
+        assert_eq!(stands_until(300.0, true, 4, 200), None);
+        assert_eq!(stands_until(299.0, true, 4, 200), Some(4), "1196 ms > 1000");
+    }
 }
