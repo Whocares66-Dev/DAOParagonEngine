@@ -1015,9 +1015,11 @@ mod tests {
     /// (`AdvanceWaypoint` 0x00A63E10).
     #[test]
     fn the_next_waypoint_is_the_index_as_set() {
-        let mut walker = MovementController::<()>::default();
-        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
-        walker.next = 1;
+        let mut walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            next: 1,
+            ..Default::default()
+        };
         assert_eq!(walker.next, 1);
         walker.pass_waypoint();
         assert_eq!(walker.next, 2);
@@ -1053,9 +1055,11 @@ mod tests {
     /// Reading the next waypoint changes nothing: a reader of it (`HoldAtWaypoint` 0x00A62BC0) leaves the path and index.
     #[test]
     fn reading_the_next_waypoint_changes_nothing() {
-        let mut walker = MovementController::<()>::default();
-        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
-        walker.next = 1;
+        let walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            next: 1,
+            ..Default::default()
+        };
         assert_eq!(walker.hold_at_waypoint(), Some(Vec3::new(1.0, 0.0, 0.0)));
         assert_eq!(walker.next, 1);
         assert_eq!(walker.path.len(), 3);
@@ -1064,8 +1068,10 @@ mod tests {
     /// `MovementPath::ClearWaypoints` (0x00A62610, through `MovementPath::Clear`): every waypoint is dropped.
     #[test]
     fn clearing_waypoints_drops_them_all() {
-        let mut walker = MovementController::<()>::default();
-        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        let mut walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            ..Default::default()
+        };
         walker.clear_path();
         assert!(walker.path.is_empty());
     }
@@ -1073,9 +1079,11 @@ mod tests {
     /// The follower reset with the waypoints: a walk on the cleared path starts from its beginning.
     #[test]
     fn clearing_waypoints_resets_the_follower() {
-        let mut walker = MovementController::<()>::default();
-        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
-        walker.next = 2;
+        let mut walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            next: 2,
+            ..Default::default()
+        };
         walker.clear_path();
         assert_eq!(walker.next, 0);
         assert_eq!(walker.hold_at_waypoint(), None, "nothing is left to hold");
