@@ -3690,6 +3690,94 @@ mod abilities_tests {
         assert_eq!(o.creature.ability_status(ITEM), 1);
     }
 
+    /// Abilities 100 + t, each of `AbilityType` t, for t in 1..=5 (5 is past the item type, 4).
+    struct ByType;
+
+    impl Data for ByType {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == crate::tables::TABLE_ABILITIES && column == "AbilityType" && (101..=105).contains(&row))
+                .then_some(row - 100)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The ability of `AbilityType` `kind` in [`ByType`].
+    fn of_type(kind: i32) -> i32 {
+        100 + kind
+    }
+
+    /// Gives `c` an item instance of `ability`, as the party's item abilities hold it.
+    fn give_item_instance(w: &mut World, c: u32, ability: i32) {
+        w.party_state.item_abilities.entry(c).or_default().push(ItemInstance {
+            ability,
+            tag: "ring".into(),
+            item: 5,
+        });
+    }
+
+    /// `CreatureAbilities::GetInstanceList` (0x00629F90, case 4 at 0x00629FAF): an item's ability is looked up in the creature's
+    /// item-ability instances (+0x94), not in its own abilities.
+    #[test]
+    fn get_instance_list_looks_up_an_item_ability_in_the_item_instances() {
+        use crate::combat::abilities::ITEM;
+        use crate::find_instance;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area);
+        let data: Option<&dyn Data> = Some(&ByType);
+        w.get_mut(c).unwrap().abilities.add_ability(of_type(ITEM));
+        assert!(
+            !find_instance(&w, data, c, of_type(ITEM)),
+            "held as the creature's own ability, not as an item's instance"
+        );
+        give_item_instance(&mut w, c, of_type(ITEM));
+        assert!(find_instance(&w, data, c, of_type(ITEM)));
+    }
+
+    /// `CreatureAbilities::GetInstanceList` (0x00629F90, cases 2 and 3 at 0x00629FA9 and 0x00629FA3): a spell or a skill is
+    /// looked up in the creature's own abilities: found where the creature has it, never from an item's instance of it.
+    #[test]
+    fn get_instance_list_looks_up_a_spell_or_skill_in_the_creatures_abilities() {
+        use crate::combat::abilities::{SKILL, SPELL};
+        use crate::find_instance;
+        for kind in [SPELL, SKILL] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area);
+            let data: Option<&dyn Data> = Some(&ByType);
+            give_item_instance(&mut w, c, of_type(kind));
+            assert!(
+                !find_instance(&w, data, c, of_type(kind)),
+                "type {kind}: an item's instance is not in this list"
+            );
+            w.get_mut(c).unwrap().abilities.add_ability(of_type(kind));
+            assert!(find_instance(&w, data, c, of_type(kind)), "type {kind}");
+        }
+    }
+
+    /// `CreatureAbilities::GetInstanceList` (0x00629F90, the default at 0x00629FB8, reached by the `JA` at 0x00629F9A for any type
+    /// past 4): a talent, or a type past the item's, is looked up in the default list, the creature's own abilities.
+    #[test]
+    fn get_instance_list_looks_up_any_other_type_in_the_default_list() {
+        use crate::combat::abilities::{ITEM, TALENT};
+        use crate::find_instance;
+        for kind in [TALENT, ITEM + 1] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area);
+            let data: Option<&dyn Data> = Some(&ByType);
+            give_item_instance(&mut w, c, of_type(kind));
+            assert!(
+                !find_instance(&w, data, c, of_type(kind)),
+                "type {kind}: an item's instance is not in the default list"
+            );
+            w.get_mut(c).unwrap().abilities.add_ability(of_type(kind));
+            assert!(find_instance(&w, data, c, of_type(kind)), "type {kind}");
+        }
+    }
+
     /// `CCCreatureStats::RemoveAbility` 0x0071EF00 (script command 254, 0x00669BA2): the party's tracking is worked out again
     /// only for a held ability, and only for a creature in the party (`IsInParty`, tested at 0x0071EFF6): one outside it, or one
     /// that does not hold the ability, leaves the stored tracking as it is.
