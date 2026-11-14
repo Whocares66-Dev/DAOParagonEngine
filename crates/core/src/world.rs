@@ -29,6 +29,7 @@ use std::hash::Hash;
 use crate::commands::{CommandData, Location};
 use crate::effects::EffectData;
 use crate::interface::GameMode;
+use crate::interface::worldmap::NO_STRING;
 use crate::random::Randoms;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::value::OBJECT_INVALID;
@@ -423,12 +424,15 @@ pub struct JournalEntry {
     pub offer_id: String,
 }
 
-/// A group of the journal's PlotGroups (`PlotGroup`, 0xE4 bytes, made by `Journal::AddPlotGroup` 0x006F1DF0): its resref and the
-/// values a save's GROU list sets on it at the load (`Journal::ReadFromSave` 0x006F73B0 on): its Priority (+0xD4) and whether it is
-/// open in the current list (+0xB4) and the completed one (+0xC4).
+/// A group of the journal's PlotGroups (`PlotGroup`, 0xE4 bytes, made by `Journal::AddPlotGroup` 0x006F1DF0): its resref, its
+/// name, and the values a save's GROU list sets on it at the load (`Journal::ReadFromSave` 0x006F73B0 on): its Priority (+0xD4) and
+/// whether it is open in the current list (+0xB4) and the completed one (+0xC4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlotGroup {
     pub resref: String,
+    /// Its `Name` (the TlkString attribute at +0x80, bound by name in `PlotGroup::PlotGroup` 0x006EC420): the string id
+    /// `AddPlotGroup` was last given for it, [`NO_STRING`] for none (the empty LocString a save's GROU list passes).
+    pub name: u32,
     /// Its Priority (+0xD4): [`PLOT_GROUP_UNSET`] until a quest is first filed under it, which gives it the next id
     /// (`PlotGroup::AssignIdIfUnset` 0x006EB5C0, [`Journal::assign_id_if_unset`]), or until a save's GROU list sets it.
     pub priority: u16,
@@ -441,11 +445,16 @@ pub struct PlotGroup {
 /// resets it to (0x006F7326).
 pub const PLOT_GROUP_UNSET: u16 = 0xFFFF;
 
-/// `PlotGroup::PlotGroup` (0x006EC420): the group of that resref, open in both lists (+0xB4 and +0xC4 made with 1, 0x006EC4A8 and
-/// 0x006EC4BD), the Priority unset (0x006EC4D2).
-pub fn plot_group(resref: &str) -> PlotGroup {
+/// The name of the group with no resref, the quests filed under no group: the string `PlotManager::LoadPlotResources` (0x0075DB80)
+/// gives `AddPlotGroup("", ...)` after the last plot (`PUSH 0x557f7` at 0x0075E255, "Unsorted Quests" in the core's talk table).
+pub const UNSORTED_QUESTS_NAME: u32 = 0x557F7;
+
+/// `PlotGroup::PlotGroup` (0x006EC420): the group of that resref and name (+0x58 and +0x80, from its two arguments), open in both
+/// lists (+0xB4 and +0xC4 made with 1, 0x006EC4A8 and 0x006EC4BD), the Priority unset (0x006EC4D2).
+pub fn plot_group(resref: &str, name: u32) -> PlotGroup {
     PlotGroup {
         resref: resref.to_owned(),
+        name,
         priority: PLOT_GROUP_UNSET,
         open_in_current: true,
         open_in_completed: true,
@@ -462,8 +471,9 @@ pub struct Journal {
     pub bare: Vec<JournalEntry>,
     /// The journal's `PlotGroups` (Journal+0xA0, bound by name at 0x006F668F; `Journal::IsInPlotGroups` 0x006EBAC0 compares a
     /// name case-insensitively with each group's ResRef; `Journal::AddPlotGroup` 0x006F1DF0 is the only writer). The save's GROU
-    /// list (0x408D) adds to it on load (0x006F7290): not read from the save yet; the plot manager's load (0x0075DB80) fills the
-    /// rest from the plots of entry type 14 (the host's, at the plots' load), which `journal_flag` also consults directly.
+    /// list (0x408D) adds to it on load (0x006F7290, [`Journal::read_plot_group_from_save`]), with no name; the plot manager's load
+    /// (0x0075DB80), which a game load runs after (`CCParty::Load` at 0x006C817E, after `CCModule::Load` at 0x006C7B83), names
+    /// those of its plots and adds the rest of the plots of entry type 14, then the group "" (the host's `fill_journal`).
     pub groups: Vec<PlotGroup>,
     /// The resref of the quest `SetActiveQuest` marked.
     pub marked: String,
@@ -504,17 +514,20 @@ impl Journal {
         self.groups.iter().any(|g| g.resref.eq_ignore_ascii_case(name))
     }
 
-    /// `Journal::AddPlotGroup` (0x006F1DF0): the group of that name (`FindGroup`, ignoring case) or a new one, pushed once.
-    pub fn add_plot_group(&mut self, resref: &str) -> &mut PlotGroup {
-        let at = self
-            .groups
-            .iter()
-            .position(|g| g.resref.eq_ignore_ascii_case(resref))
-            .unwrap_or_else(|| {
-                // The constructor's call at 0x006F1E4A.
-                self.groups.push(plot_group(resref));
+    /// `Journal::AddPlotGroup` (0x006F1DF0): the group of that resref (`FindGroup` 0x006F13B0, ignoring case) given the name (its
+    /// Name attribute's set, the call through slot 0x54 of +0x80 at 0x006F1EC1), or a new one of that resref and name, pushed once
+    /// (the constructor's call at 0x006F1E4A).
+    pub fn add_plot_group(&mut self, resref: &str, name: u32) -> &mut PlotGroup {
+        let at = match self.groups.iter().position(|g| g.resref.eq_ignore_ascii_case(resref)) {
+            Some(at) => {
+                self.groups[at].name = name;
+                at
+            }
+            None => {
+                self.groups.push(plot_group(resref, name));
                 self.groups.len() - 1
-            });
+            }
+        };
         &mut self.groups[at]
     }
 
@@ -532,7 +545,8 @@ impl Journal {
     }
 
     /// One group of a save's GROU list (0x408D) as `Journal::ReadFromSave` (0x006F7290) reads it: added (`AddPlotGroup`
-    /// 0x006F1DF0), its Priority (0x4091) and open flags (0x408F, 0x4090) set, and `g_plotGroupLastId` raised to the Priority when
+    /// 0x006F1DF0) with an empty name (a LocString made by its default constructor, 0x004D1BD0 at 0x006F7398: the save keeps no
+    /// name), its Priority (0x4091) and open flags (0x408F, 0x4090) set, and `g_plotGroupLastId` raised to the Priority when
     /// the id is unset or below it (0x006F7461-0x006F748F: an unset id takes any value, an unset Priority never raises a set id,
     /// and `JBE` at 0x006F7486 keeps a set id not below the Priority).
     /// The caller resets the id first ([`Journal::default`], the load's `MOV word ptr [0x00c04410],0xffff` at 0x006F7326).
@@ -543,7 +557,7 @@ impl Journal {
         open_in_current: bool,
         open_in_completed: bool,
     ) {
-        let group = self.add_plot_group(resref);
+        let group = self.add_plot_group(resref, NO_STRING);
         group.priority = priority;
         group.open_in_current = open_in_current;
         group.open_in_completed = open_in_completed;
@@ -6124,6 +6138,11 @@ mod tests {
 
     const OTHER_GROUP: &str = "arl_plot_group";
 
+    /// Fixture: the string ids of the two groups' names.
+    const GROUP_NAME: u32 = 101;
+
+    const OTHER_GROUP_NAME: u32 = 102;
+
     fn grouped(resref: &str, group: &str) -> crate::JournalEntry {
         crate::JournalEntry {
             resref: resref.into(),
@@ -6137,8 +6156,8 @@ mod tests {
     #[test]
     fn assign_id_if_unset_0x006eb5c0_numbers_groups_in_the_order_first_filed() {
         let mut w = crate::World::default();
-        w.journal.add_plot_group(GROUP);
-        w.journal.add_plot_group(OTHER_GROUP);
+        w.journal.add_plot_group(GROUP, GROUP_NAME);
+        w.journal.add_plot_group(OTHER_GROUP, OTHER_GROUP_NAME);
         assert_eq!(w.journal.groups[0].priority, crate::PLOT_GROUP_UNSET);
         let mut f = crate::Functions::new(&mut w);
         f.file_entry(grouped("second_quest", OTHER_GROUP));
@@ -6152,7 +6171,7 @@ mod tests {
     #[test]
     fn plot_group_0x006ec420_starts_open_in_both_lists_and_unset() {
         let mut journal = crate::Journal::default();
-        let g = journal.add_plot_group(GROUP);
+        let g = journal.add_plot_group(GROUP, GROUP_NAME);
         assert!(g.open_in_current && g.open_in_completed);
         assert_eq!(g.priority, crate::PLOT_GROUP_UNSET);
     }
@@ -6171,11 +6190,56 @@ mod tests {
         w.journal
             .read_plot_group_from_save("unset_group", crate::PLOT_GROUP_UNSET, true, true);
         assert_eq!(w.journal.plot_group_last_id, SAVED_HIGH);
-        w.journal.add_plot_group("new_group");
+        w.journal.add_plot_group("new_group", GROUP_NAME);
         let mut f = crate::Functions::new(&mut w);
         f.file_entry(grouped("new_quest", "new_group"));
         let new = w.journal.groups.iter().find(|g| g.resref == "new_group").unwrap();
         assert_eq!(new.priority, SAVED_HIGH + 1);
+    }
+
+    /// `Journal::AddPlotGroup` (0x006F1DF0): a new group takes the name it is given (`PlotGroup::PlotGroup` 0x006EC420, +0x80), and
+    /// one already there, found ignoring case (`FindGroup` 0x006F13B0), has its name set to the new one (slot 0x54 of +0x80 at
+    /// 0x006F1EC1) and stays the one group.
+    #[test]
+    fn add_plot_group_0x006f1df0_names_a_new_group_and_renames_an_existing_one() {
+        let mut journal = crate::Journal::default();
+        assert_eq!(journal.add_plot_group(GROUP, GROUP_NAME).name, GROUP_NAME);
+        assert_eq!(
+            journal.add_plot_group(&GROUP.to_uppercase(), OTHER_GROUP_NAME).name,
+            OTHER_GROUP_NAME
+        );
+        assert_eq!(journal.groups.len(), 1);
+        assert_eq!(journal.groups[0].resref, GROUP);
+        assert_eq!(journal.groups[0].name, OTHER_GROUP_NAME);
+    }
+
+    /// A game load (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the module's load reads the GROU list first (`CCModule::Load` at
+    /// 0x006C7B83, `Journal::ReadFromSave` 0x006F7290), each group added with an empty name (0x006F7398) and its saved values; the
+    /// plot manager's load after it (`CCParty::Load` at 0x006C817E, `LoadPlotResources` 0x0075DB80) names the groups of its plots
+    /// and keeps their saved values, and a saved group no plot has keeps no name.
+    #[test]
+    fn a_saved_group_is_named_by_the_plot_managers_load_after_it() {
+        /// Fixture: the priority the save gave the group.
+        const SAVED: u16 = 4;
+        /// Fixture: a group the save has and no plot of the install (an add-in's not loaded).
+        const ADDIN_GROUP: &str = "addin_group";
+        let mut journal = crate::Journal::default();
+        journal.read_plot_group_from_save(GROUP, SAVED, false, true);
+        journal.read_plot_group_from_save(ADDIN_GROUP, SAVED, true, true);
+        assert_eq!(journal.groups[0].name, NO_STRING);
+        journal.add_plot_group(GROUP, GROUP_NAME);
+        journal.add_plot_group("", UNSORTED_QUESTS_NAME);
+        let names: Vec<(&str, u32)> = journal.groups.iter().map(|g| (g.resref.as_str(), g.name)).collect();
+        assert_eq!(
+            names,
+            [
+                (GROUP, GROUP_NAME),
+                (ADDIN_GROUP, NO_STRING),
+                ("", UNSORTED_QUESTS_NAME)
+            ]
+        );
+        assert_eq!(journal.groups[0].priority, SAVED);
+        assert!(!journal.groups[0].open_in_current);
     }
 
     /// `Journal::ReadFromSave` (0x006F7290) replays the conversation records from the oldest, skipping one with no lines (0x006F803D),

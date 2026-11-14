@@ -27,7 +27,7 @@ use paragon_core::gui_tree::{CodexGroupView, CodexView, GroupView, QuestView, Sc
 /// its show runs on it (0x00708280, the journal being the world's).
 pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, install: &daolib_sys::Index, talks: &Talks) {
     let types = codex_types(install, talks);
-    let view = view_of(&world.0, install, talks, &types);
+    let view = view_of(&world.0, talks, &types);
     let mut t = tree.0.lock().unwrap();
     t.journal_scene.on_show(&world.0.journal, &view.codex);
     t.journal = view;
@@ -86,7 +86,7 @@ pub fn journal_view(
     }
     *next = time.elapsed_secs() + 0.5;
     let types = types.get_or_insert_with(|| codex_types(&install.0, &talks));
-    let view = view_of(&world.0, &install.0, &talks, types);
+    let view = view_of(&world.0, &talks, types);
     let mut t = tree.0.lock().unwrap();
     if t.journal != view {
         t.journal = view;
@@ -94,36 +94,26 @@ pub fn journal_view(
 }
 
 /// What the screen reads of the journal, as the world has it now.
-fn view_of(
-    w: &paragon_core::World,
-    install: &daolib_sys::Index,
-    talks: &Talks,
-    types: &[(i32, String)],
-) -> paragon_core::gui_tree::JournalView {
+fn view_of(w: &paragon_core::World, talks: &Talks, types: &[(i32, String)]) -> paragon_core::gui_tree::JournalView {
     let j = &w.journal;
     let plots_view: Vec<QuestView> = j.active.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
+    // The journal's group of a resref (`FindGroup` 0x006F13B0, ignoring case), and its Name (+0x80, the string id
+    // `AddPlotGroup` 0x006F1DF0 last gave it) as the talk table has it, empty for none.
+    let group_of = |resref: &str| j.groups.iter().find(|g| g.resref.eq_ignore_ascii_case(resref));
+    let name_of = |resref: &str| group_of(resref).and_then(|g| talks.string(g.name)).unwrap_or_default();
     // The groups the quests are filed under, by priority.
     let mut groups: Vec<GroupView> = Vec::new();
     for q in plots_view.iter().chain(&completed).filter(|q| !q.group.is_empty()) {
         if groups.iter().any(|g| g.resref == q.group) {
             continue;
         }
-        let plot = crate::scripting::plots::plot(install, &q.group);
         groups.push(GroupView {
             resref: q.group.clone(),
-            name: plot
-                .as_ref()
-                .and_then(|p| talks.string(p.name))
-                .unwrap_or_else(|| q.group.clone()),
+            name: name_of(&q.group),
             // The group's Priority (+0xD4): the id it was given when a quest was first filed under it
             // (`PlotGroup::AssignIdIfUnset` 0x006EB5C0) or the one a save set (0x006F73B0); unset (0xFFFF) for none.
-            priority: i32::from(
-                j.groups
-                    .iter()
-                    .find(|g| g.resref.eq_ignore_ascii_case(&q.group))
-                    .map_or(paragon_core::PLOT_GROUP_UNSET, |g| g.priority),
-            ),
+            priority: i32::from(group_of(&q.group).map_or(paragon_core::PLOT_GROUP_UNSET, |g| g.priority)),
         });
     }
     // (The screen's own list sorts them, the highest priority first.)
@@ -132,9 +122,10 @@ fn view_of(
         .chain(&completed)
         .any(|q| q.group.is_empty() && q.parent.is_empty())
     {
+        // The group "" the plot manager's load adds last, named `UNSORTED_QUESTS_NAME` (0x0075E281).
         groups.push(GroupView {
             resref: String::new(),
-            name: "Unsorted Quests".into(),
+            name: name_of(""),
             priority: -1,
         });
     }

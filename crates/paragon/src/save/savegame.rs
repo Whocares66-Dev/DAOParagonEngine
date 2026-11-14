@@ -870,13 +870,15 @@ pub fn world_from_save(
     let filed = |q: &&daolib_sys::save::SavedQuest| {
         crate::scripting::plots::plot(install, &q.resref).is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
     };
+    // The plot manager's groups, made with the world (`world_of_campaign`, scripting/plots.rs `fill_journal`): the groups its
+    // load adds, in the order it adds them, each with its name.
+    let plot_manager_groups = std::mem::take(&mut world.journal.groups);
     world.journal = paragon_core::Journal {
-        // The plot manager's codex and groups, made with the world (`world_of_campaign`).
-        groups: std::mem::take(&mut world.journal.groups),
+        // The plot manager's codex, made with the world.
         codex: std::mem::take(&mut world.journal.codex),
         ..Default::default()
     };
-    // The GROU list (0x408D) first: each group added (`AddPlotGroup` 0x006F1DF0, a name already there kept) and given its Priority,
+    // The GROU list (0x408D) first: each group added with no name (`AddPlotGroup` 0x006F1DF0) and given its Priority,
     // open-in-current and open-in-completed values, `g_plotGroupLastId` raised as it goes (`Journal::ReadFromSave` 0x006F73B0 on; the
     // new journal above starts it unset, as the load's reset at 0x006F7326 does; `CCModule::ReadFromSave` calls it at 0x005FFAD4).
     for g in &save.campaign.journal_groups {
@@ -905,11 +907,14 @@ pub fn world_from_save(
             &save.campaign.journal_marked,
         );
     }
+    // Then the plot manager's load (`CCParty::Load` at 0x006C817E, a later step of `GameModeLoading::UpdateGameLoad` 0x006C76F0
+    // than `CCModule::Load` at 0x006C7B83, whose journal read is all of the above; `PlotManager::LoadPlotResources` 0x0075DB80):
+    // its groups added again in its order, a saved one named and its saved values kept, the others new after the saved ones.
+    for g in &plot_manager_groups {
+        world.journal.add_plot_group(&g.resref, g.name);
+    }
     // The plot manager's unread codex list (PLMR 0x4089): the codex plots' stored flags replayed, the entries it names Updated.
     crate::scripting::plots::load_codex(&mut world, install, &save.party.unread_codex);
-    // The journal's PlotGroups (Journal+0xA0) also take each group of the save's GROU list (field 0x408D, name 0x408E;
-    // Journal::ReadFromSave 0x006F7290), which covers groups of add-ins not loaded: not read from the save yet (daolib-sys has
-    // no such list); `Journal::groups` stays empty and the type-14 plots stand in (paragon-core `journal_flag`).
     let routes: Vec<_> = save
         .campaign
         .world_map_maps

@@ -376,9 +376,9 @@ impl Functions<'_> {
         // `top` (0x0075FEB1 to 0x0075FED8): no parent, or the parent in the journal's PlotGroups (Journal::IsInPlotGroups
         // 0x006EBAC0, a case-insensitive name test). PlotGroups is filled by the plot manager's load (0x0075DB80, from
         // CCParty::EnsurePlotManager 0x0062EBC0) with every plot of entry type 14 (Plots::IsPlotGroupType 0x0075BCA0) through
-        // Journal::AddPlotGroup (0x006F1DF0), with the plot struct's field 3, the plot's own resref, as the name, and an
-        // empty group besides; the save's GROU list (0x006F7290) restores only each group's three per-group values, so the
-        // type-14 test below is the whole of `groups` and the list's own stays empty.
+        // Journal::AddPlotGroup (0x006F1DF0), keyed by the plot struct's field 3, the plot's own resref, and named by its
+        // PlotName, and the group "" besides; the save's GROU list (0x006F7290) adds its groups too, unnamed, so `in_plot_groups`
+        // tests both the list and the type-14 plots.
         let top = data.parent.is_empty() || self.in_plot_groups(&data.parent);
         let mut banner = false;
         if !listed(&self.world.journal, &resref)

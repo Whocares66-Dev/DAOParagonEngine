@@ -144,12 +144,13 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
         if types.contains(&p.entry_type) {
             codex.add_codex_entry(p.entry_type, &p.resref, p.name);
         } else if p.entry_type == paragon_core::PLOT_GROUP_TYPE {
-            journal.add_plot_group(&p.resref);
+            // The plot struct's field 3, its resref, and its name (`Plots::GetPlotName` 0x0075C430), the call at 0x0075E1C4.
+            journal.add_plot_group(&p.resref, p.name);
         }
     }
-    // After the last resource, `AddPlotGroup("", LocString 0x557F7)` (0x0075E281): the group with no name, so that a
-    // CompletePlotGroup of "" is a group too. (Its name text, not kept by the journal, is not stored.)
-    journal.add_plot_group("");
+    // After the last resource, `AddPlotGroup("", LocString 0x557F7)` (0x0075E281): the group with no resref, the quests filed
+    // under none, so that a CompletePlotGroup of "" is a group too.
+    journal.add_plot_group("", paragon_core::UNSORTED_QUESTS_NAME);
     codex.sort_codex_entries();
     journal.codex = codex;
 }
