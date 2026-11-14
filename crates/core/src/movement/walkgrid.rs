@@ -4591,6 +4591,100 @@ pub(crate) mod tests {
         assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, false, true));
     }
 
+    /// `Pathfinding::World::CanWalkStraightInArea` (0x00A46760): with the area's grid, the answer is `CanWalkStraight`'s
+    /// (0x00A4BB80) on it with the caller's flags as given (0x00A46773-0x00A46790), for each flag pair and each line.
+    #[test]
+    fn can_walk_straight_in_area_0x00a46760_answers_the_grids_straight_walk_with_the_flags_given() {
+        let class1 = Mover { class: 1, ..NARROW };
+        let flags = [(false, false), (false, true), (true, false), (true, true)];
+        for (kind, counter) in [(0, false), (6, false), (5, false), (0, true), (7, false), (8, false)] {
+            let mut g = make(vec![0u8; 100], 10);
+            let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+            g.set_kind(4, 4, kind);
+            if counter {
+                g.add_counter(4, 4);
+            }
+            for m in [NARROW, class1] {
+                for (flag_a, flag_b) in flags {
+                    assert_eq!(
+                        WalkGrid::can_walk_straight(Some(&g), a, b, m, flag_a, flag_b),
+                        g.direct_flagged(a, b, m, flag_a, flag_b),
+                        "kind {kind}, counter {counter}, class {}, flags {flag_a} {flag_b}",
+                        m.class
+                    );
+                }
+            }
+        }
+    }
+
+    /// 0x00A46760 with flag A (LookAheadApproach's 1): a creature's stamp, kind 6 for class 0 and 5 for any other, does not
+    /// block the line it blocks with the flag clear.
+    #[test]
+    fn can_walk_straight_in_area_0x00a46760_flag_a_lets_a_creature_stamp_pass() {
+        let class1 = Mover { class: 1, ..NARROW };
+        for (kind, m) in [(6, NARROW), (5, class1)] {
+            let mut g = make(vec![0u8; 100], 10);
+            let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+            g.set_kind(4, 4, kind);
+            assert!(
+                !WalkGrid::can_walk_straight(Some(&g), a, b, m, false, true),
+                "kind {kind}"
+            );
+            assert!(
+                WalkGrid::can_walk_straight(Some(&g), a, b, m, true, true),
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// 0x00A46760 with flag B (LookAheadApproach's 1): a cell's placeable counter is not asked, so it does not block the line
+    /// it blocks with the flag clear.
+    #[test]
+    fn can_walk_straight_in_area_0x00a46760_flag_b_leaves_the_counter_unasked() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+        g.add_counter(4, 4);
+        assert!(!WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, false));
+        assert!(WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true));
+    }
+
+    /// 0x00A46760 with both flags set: kind 7 and kinds 8 and up still block the line.
+    #[test]
+    fn can_walk_straight_in_area_0x00a46760_both_flags_still_mind_walls() {
+        for kind in [7u8, 8, 9, 15] {
+            let mut g = make(vec![0u8; 100], 10);
+            let (a, b) = (g.centre(4, 1).xy(), g.centre(4, 8).xy());
+            g.set_kind(4, 4, kind);
+            assert!(
+                !WalkGrid::can_walk_straight(Some(&g), a, b, NARROW, true, true),
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// 0x00A46771 to 0x00A46799: an area with no grid answers false, whatever the flags; LookAheadApproach (0x00A62C90)
+    /// given that answer finds no clear waypoint and leaves the path as it was.
+    #[test]
+    fn can_walk_straight_in_area_0x00a46760_with_no_grid_is_false_and_cuts_nothing() {
+        let (a, b) = (Vec2::new(1.0, 1.0), Vec2::new(4.0, 1.0));
+        for (flag_a, flag_b) in [(false, false), (true, true), (true, false), (false, true)] {
+            assert!(!WalkGrid::can_walk_straight(None, a, b, NARROW, flag_a, flag_b));
+        }
+        let original = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        let mut path = original.clone();
+        let cut = crate::approach::look_ahead_approach(
+            &mut path,
+            1,
+            Vec3::ZERO,
+            Vec3::new(3.0, 0.0, 0.0),
+            crate::approach::LOOK_AHEAD_BUDGET,
+            |p, q| WalkGrid::can_walk_straight(None, p.xy(), q.xy(), NARROW, true, true),
+            || 0.0,
+        );
+        assert!(!cut);
+        assert_eq!(path, original);
+    }
+
     /// Fixture: a narrow mover of class 0 (its size one cell, not over it).
     fn narrow0() -> Mover {
         Mover {
