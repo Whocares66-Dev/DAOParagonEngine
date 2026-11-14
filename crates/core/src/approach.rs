@@ -736,7 +736,10 @@ mod tests {
         // Float 2 is the difference of the floats, and 0 where float 1 is the greater (raised, so 0).
         assert!((Band::ranged(Vec2::ZERO, 5.0, 2.0).float2 - 3.0).abs() < 1e-6);
         assert_eq!(Band::ranged(Vec2::ZERO, 1.0, 3.0).float2, 0.0);
-        assert!(Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.05, 0.0)));
+        // A band of most 0 holds within the double slack (0x00AF70B0); 0.05 as a float is a hair above it, so out
+        // (WithinBand 0x007A3090, [`crate::within_band`]).
+        assert!(Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.04, 0.0)));
+        assert!(!Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.05, 0.0)));
     }
 
     fn run(here: f32, target: f32, sight: bool) -> Ranged {
