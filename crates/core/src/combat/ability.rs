@@ -630,7 +630,7 @@ pub fn can_use_ability(
         .creature
         .cooldowns
         .get(&(ability, tag.to_ascii_lowercase()))
-        .map_or(0.0, |&end| (end - world.now).max(0.0));
+        .map_or(0.0, |c| c.remaining(world.now));
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
@@ -1545,12 +1545,13 @@ mod tests {
         );
         // The conditions come before the cooldown, which has no text.
         world.now = 1.0;
-        world
-            .get_mut(caster)
-            .unwrap()
-            .creature
-            .cooldowns
-            .insert((PINNING_SHOT, String::new()), 5.0);
+        world.get_mut(caster).unwrap().creature.cooldowns.insert(
+            (PINNING_SHOT, String::new()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 5.0,
+            },
+        );
         assert_eq!(
             reason(&mut world, PINNING_SHOT, None),
             Err(Some(crate::combat::REASON_RANGED))
@@ -1635,12 +1636,13 @@ mod tests {
         // An ability with no row is of type 0 and costs nothing: CanUseAbility passes it; the command's builder does not.
         assert!(usable_with(&mut world, &Rows, caster, 1).is_ok());
         assert!(check_with(&mut world, &Rows, caster, 1).is_err());
-        world
-            .get_mut(caster)
-            .unwrap()
-            .creature
-            .cooldowns
-            .insert((ARCANE_BOLT, String::new()), 6.0);
+        world.get_mut(caster).unwrap().creature.cooldowns.insert(
+            (ARCANE_BOLT, String::new()),
+            crate::combat::Cooldown {
+                end: 6.0,
+                duration: 6.0,
+            },
+        );
         assert_eq!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT), Err(FAILED));
         world.now = 7.0;
         assert!(usable_with(&mut world, &Rows, caster, ARCANE_BOLT).is_ok());
@@ -2373,12 +2375,22 @@ mod item_tests {
         world.now = 10.0;
         let o = world.get_mut(hero).unwrap();
         // Cooling under another tag: this poultice is free. Under its own: not.
-        o.creature.cooldowns.insert((POULTICE, "other_potion".into()), 40.0);
+        o.creature.cooldowns.insert(
+            (POULTICE, "other_potion".into()),
+            crate::combat::Cooldown {
+                end: 40.0,
+                duration: 30.0,
+            },
+        );
         assert!(check_with(&mut world, &ItemRows, hero, POULTICE).is_ok());
         let o = world.get_mut(hero).unwrap();
-        o.creature
-            .cooldowns
-            .insert((POULTICE, "gen_im_cns_pot_hlt_01".into()), 40.0);
+        o.creature.cooldowns.insert(
+            (POULTICE, "gen_im_cns_pot_hlt_01".into()),
+            crate::combat::Cooldown {
+                end: 40.0,
+                duration: 30.0,
+            },
+        );
         let why = check_with(&mut world, &ItemRows, hero, POULTICE).unwrap_err();
         assert!(why.1.contains("cooldown"), "{}", why.1);
         world.now = 41.0;
@@ -2860,11 +2872,13 @@ mod abilities_tests {
             Ok(Some(crate::REASON_MELEE))
         );
         w.now = 1.0;
-        w.get_mut(c)
-            .unwrap()
-            .creature
-            .cooldowns
-            .insert((MELEE_SHIELD, String::new()), 5.0);
+        w.get_mut(c).unwrap().creature.cooldowns.insert(
+            (MELEE_SHIELD, String::new()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 4.0,
+            },
+        );
         assert_eq!(
             reason(can_use(&mut w, c, MELEE_SHIELD, "")),
             Err(Some(crate::REASON_MELEE))
@@ -3563,11 +3577,13 @@ mod abilities_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area);
         w.now = 1.0;
-        w.get_mut(c)
-            .unwrap()
-            .creature
-            .cooldowns
-            .insert((MELEE_SHIELD, "other".into()), 5.0);
+        w.get_mut(c).unwrap().creature.cooldowns.insert(
+            (MELEE_SHIELD, "other".into()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 4.0,
+            },
+        );
         item(&mut w, c, 3, -1, "shield", Some(1));
         item(&mut w, c, 5, -1, "staff", Some(0));
         let under_other_tag = reason(can_use(&mut w, c, MELEE_SHIELD, ""));
@@ -3575,11 +3591,13 @@ mod abilities_tests {
             !matches!(under_other_tag, Err(None)),
             "no cooldown under the empty tag: the refusal, if any, is the conditions' ({under_other_tag:?})"
         );
-        w.get_mut(c)
-            .unwrap()
-            .creature
-            .cooldowns
-            .insert((MELEE_SHIELD, String::new()), 5.0);
+        w.get_mut(c).unwrap().creature.cooldowns.insert(
+            (MELEE_SHIELD, String::new()),
+            crate::combat::Cooldown {
+                end: 5.0,
+                duration: 4.0,
+            },
+        );
         assert!(can_use(&mut w, c, MELEE_SHIELD, "").is_err(), "the exact entry refuses");
     }
 

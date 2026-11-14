@@ -84,6 +84,61 @@ impl Default for CastRecord {
     }
 }
 
+/// A cooldown under way, the cooldown manager's entry for an ability and its item's tag (`CooldownEntry`, written by
+/// `CooldownManager::SetCooldown` 0x0071D630 and taken down by `CooldownManager::Tick` 0x0071C840).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cooldown {
+    /// When it ends on the world's clock: the entry's remaining time (+0x24), which the tick takes the time off, kept as
+    /// its end so a creature's clock moves it on ([`crate::world::properties::tick_cooldowns`]).
+    pub end: f64,
+    /// The time it was set to (+0x20, 0x0071D67F), which the fraction left is measured against.
+    pub duration: f32,
+}
+
+impl Cooldown {
+    /// Its remaining seconds at `now`, none below 0 (the tick's floor, 0x0071C88A).
+    pub fn remaining(&self, now: f64) -> f64 {
+        (self.end - now).max(0.0)
+    }
+
+    /// The fraction of it left at `now` (+0x34): 1.0 as it is set (0x0071D691), then each tick's remaining time over the
+    /// duration where that is above 0, else 0 (`CooldownManager::Tick` 0x0071C8B0-0x0071C8DA).
+    pub fn fraction(&self, now: f64) -> f32 {
+        if 0.0 < self.duration {
+            self.remaining(now) as f32 / self.duration
+        } else {
+            0.0
+        }
+    }
+}
+
+/// `CooldownManager::SetCooldown` (0x0071D630, reached from `CCCreatureStats::SetCooldown` 0x0071DCE0): the entry for the
+/// ability and `tag` (`CooldownManager::Find` 0x0071C250, the tag without case) that is still on the creature's abilities'
+/// list (`Contains` at 0x0071D656) is set cooling for `duration` seconds, a time under 0 taken as 0 (0x0071D66E: a NaN is
+/// kept), its fraction left starting at 1.0; nothing without one. The list holds the ability's own entry, under an empty tag,
+/// for a creature that has the ability, and the item ability's instance for its item's tag (`AddOrUpdateInstance` 0x0062D760,
+/// [`crate::party::item_abilities`]); an ability taken away leaves its entry cooling but off that list (`Remove` 0x0071C7E0),
+/// so it is not set again. An entry already cooling is set anew, not added twice (0x0071D6A9).
+pub fn set_cooldown(world: &mut World, creature: u32, ability: i32, tag: &str, duration: f32) {
+    let tag = tag.to_ascii_lowercase();
+    let entry = match world.get(creature).filter(|c| c.kind == ObjectType::Creature) {
+        Some(c) if tag.is_empty() => c.abilities.contains(&ability),
+        Some(_) => world.party_state.item_abilities.get(&creature).is_some_and(|list| {
+            list.iter()
+                .any(|i| i.ability == ability && i.tag.eq_ignore_ascii_case(&tag))
+        }),
+        None => false,
+    };
+    if !entry {
+        return;
+    }
+    let duration = if duration < 0.0 { 0.0 } else { duration };
+    let end = world.now + f64::from(duration);
+    if let Some(c) = world.get_mut(creature) {
+        c.creature.cooldowns.insert((ability, tag), Cooldown { end, duration });
+    }
+}
+
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default)]
 pub struct CreatureData {
@@ -109,8 +164,8 @@ pub struct CreatureData {
     /// engine's, `decay_threat`), the most hated (stored plus proximity) first (the AI's
     /// `GetThreatEnemy(oCreature, 0)`: "0 is the most hated"). The one home of both; readers add them.
     pub threat: Vec<(u32, f32, f32)>,
-    /// When each ability's cooldown ends (the world's time), by ability and its item's tag.
-    pub cooldowns: HashMap<(i32, String), f64>,
+    /// Each ability's cooldown under way, by ability and its item's tag (lowercase).
+    pub cooldowns: HashMap<(i32, String), Cooldown>,
     /// Its perception set (+0xC18, a `std::set<uint>`): ascending object ids, no duplicate (perception.rs, `TriggerPerception`).
     pub perceived: Vec<u32>,
     /// Where its model's crust nodes are, by `MMHNodeCrustHookID`, in the order the model has them (the first of an

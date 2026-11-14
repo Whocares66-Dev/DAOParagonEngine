@@ -1840,8 +1840,8 @@ fn object_json(world: &World, id: u32) -> Value {
             .creature
             .cooldowns
             .iter()
-            .filter(|(_, end)| **end > script.now)
-            .map(|((a, tag), end)| json!([a, tag, end - script.now]))
+            .filter(|(_, c)| c.end > script.now)
+            .map(|((a, tag), c)| json!([a, tag, c.end - script.now]))
             .collect::<Vec<_>>(),
         // The properties as GetCreatureProperty answers them: id -> [total, current] (current -1 where it has none).
         "totals": (1..=60)

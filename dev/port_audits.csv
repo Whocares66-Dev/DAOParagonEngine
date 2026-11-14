@@ -550,6 +550,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064A100,ClientAIMaster::UpdateObjectsPaused,changed,True,False,b4-1112-222301-10424,8.24,17.4
 0x0064A230,ClientAIMaster::AddEventDeltaTime,changed,False,,b6-1114-122057-26884,0.44,1.4
 0x0064A2D0,ClientAIMaster::Update,changed,True,False,b4-1114-091713-38240,6.33,15.6
+0x0064A510,Commands::End,changed,True,,b5-1114-141621-32464,3.7,2.9
 0x0064A630,AIMaster::AddEventNow,changed,False,,b6-1114-122057-26884,0.27,0.8
 0x0064A740,AIMaster::AddEventLater,changed,False,,b6-1114-122057-26884,0.23,0.7
 0x0064A850,AIMaster::EventPending,changed,False,,b3-1114-142254-32464,0.5,1.2
@@ -668,6 +669,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A0220,CCCreature::PlayImpactSound,changed,True,True,b4-1114-103536-26000,2.28,3.7
 0x006A0910,CCCreature::SetSoundMaterials,changed,True,True,b4-1114-103536-26000,2.1,3.9
 0x006A0DF0,CCCreature::DisableControllerCollision,changed,True,,b9-1114-130401-29620,1.81,3.4
+0x006A0E10,CCCreature::EnableControllerCollision,changed,False,,b5-1114-141621-32464,3.67,2.2
 0x006A0E30,CCCreature::AdjustControllerInteractionCount,failed,False,False,b4-1114-115741-26000,1.89,4.6
 0x006A1090,FindEquipmentPartNode,changed,False,True,b6-1114-091713-38240,1.05,6.4
 0x006A1350,AttachWeaponPart,changed,False,,b5-1114-122057-26884,2.51,4.5
@@ -822,8 +824,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0071A2F0,CCCreatureStats::CountAbilities,changed,True,,b5-1114-135013-29620,2.33,4.6
 0x0071BA40,CCCreatureStats::SaveToStruct,changed,True,False,b4-1112-233757-10424,5.69,22.9
 0x0071D580,ECBase::ECDynArray<?>::SwapRemoveAt,changed,True,True,b4-1112-190824-48028,1.81,3.3
+0x0071D630,CooldownManager::SetCooldown,same,False,,b5-1114-141621-32464,4.13,8.0
 0x0071D6D0,CooldownManager::FindOrCreate,changed,False,,b5-1114-135013-29620,0.78,1.7
 0x0071DCE0,CCCreatureStats::SetCooldown,changed,False,,b5-1114-135013-29620,0.45,0.9
+0x0071E0D0,CCCreatureStats::RemoveQueuedAbilityCommands,changed,False,,b5-1114-141621-32464,1.14,1.9
 0x0071F8B0,GUI::GUICredits::CountNewlines,changed,True,False,b3-1113-112450-18144,1.46,7.4
 0x00720460,GUI::GUIItemExamine::GUIItemExamine,changed,True,True,b3-1113-112450-18144,1.93,9.1
 0x00722AE0,Stub::ReturnTrue_4,changed,False,True,b3-1113-025814-28440,0.84,3.0
@@ -873,6 +877,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0073B340,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::CustomStorage,SmartData::ObserverNotification>::GetTextInto",changed,False,True,b6-1112-221915-10424,0.65,2.1
 0x0073B370,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::CustomStorage,SmartData::ObserverNotification>::GetText",changed,False,True,b6-1112-221915-10424,0.57,2.0
 0x0073BF60,GUI::GUICharacterRecord::UpdatePaperdoll,cannot,False,False,b3-1113-120723-18144,1.22,3.0
+0x0073C730,CCObject::ClearCurrentCommand,changed,False,,b5-1114-141621-32464,0.94,1.9
 0x0073C810,SubActionPool::Release,changed,False,True,b6-1114-110320-26000,1.26,2.4
 0x0073CB60,CCObject::RunCurrentCommand,changed,True,True,b6-1114-110320-26000,2.04,4.1
 0x0073CF20,CCObject::LinkSubAction,changed,False,True,b6-1114-110320-26000,0.88,1.8

@@ -1516,28 +1516,25 @@ fn refresh_tree(
             slots[n as usize] = slot;
         }
     }
-    // How much of its cooldown each ability has left (0 ready, (0,1] cooling), against the row's Cooldown seconds.
+    // How much of its cooldown each ability has left (0 ready, (0,1] cooling): the entry's fraction against the time it was
+    // set to (`paragon_core::Cooldown::fraction`, the entry's +0x34).
     let now = w.now;
-    let cooling = |ability: i32, total: f32| -> f32 {
+    let cooling = |ability: i32| -> f32 {
         let left = w.get(selected_id).map_or(0.0, |o| {
             o.creature
                 .cooldowns
                 .iter()
-                .filter(|((a, _), _)| *a == ability)
-                .map(|(_, end)| (end - now).max(0.0))
-                .fold(0.0, f64::max)
+                .filter(|((a, _), c)| *a == ability && c.remaining(now) > 0.0)
+                .map(|(_, c)| c.fraction(now))
+                .fold(0.0, f32::max)
         });
-        if left <= 0.0 {
-            0.0
-        } else {
-            (left as f32 / total.max(left as f32).max(0.001)).clamp(0.001, 1.0)
-        }
+        if left <= 0.0 { 0.0 } else { left.clamp(0.001, 1.0) }
     };
     tree.slots = slots
         .into_iter()
         .enumerate()
         .map(|(n, mut slot)| {
-            slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
+            slot.cooling = cooling(slot.ability);
             // The slot's ability instance's IsError and Error, as the quickbar's step last published them
             // (`PublishQuickslotReasons` 0x0071D2B0 through `SetInstanceError` 0x0062AFD0: IsError is Error other than -1).
             let error = w
@@ -1582,7 +1579,7 @@ fn refresh_tree(
                 slot.ref_template = w.get(source).map(|o| o.resref.clone()).unwrap_or_default();
                 slot.source = Some(view);
             }
-            slot.cooling = cooling(ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
+            slot.cooling = cooling(ability);
             let error = w
                 .interface
                 .quickbars

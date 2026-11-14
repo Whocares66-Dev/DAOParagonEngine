@@ -108,7 +108,6 @@ pub mod world_update;
 
 pub use ai_slice::{MS_PER_SECOND, get_microseconds, secs_of_ms};
 pub use chanters::{ChanterBoard, ChanterEntry};
-pub use combat::CastRecord;
 pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};
 pub use combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, CURRENT_CLASS,
@@ -162,6 +161,7 @@ pub use combat::perception::{
 pub use combat::projectile_manager;
 pub use combat::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
 pub use combat::threat::threat_update;
+pub use combat::{CastRecord, Cooldown, set_cooldown};
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };

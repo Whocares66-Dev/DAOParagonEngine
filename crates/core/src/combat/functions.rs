@@ -350,7 +350,7 @@ impl Functions<'_> {
                 let left = self
                     .creature_data(o)
                     .and_then(|c| c.cooldowns.get(&(ability, tag)))
-                    .map_or(0.0, |&end| (end - now).max(0.0));
+                    .map_or(0.0, |c| c.remaining(now));
                 m.push(Value::Float(left as f32));
             }
             // SetCooldown 0x0066A150: handler (DAOLib dev/script_commands)
@@ -358,26 +358,9 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let seconds = m.pop_float()?;
-                let tag = m.pop_string()?.to_ascii_lowercase();
-                // `CCCreatureStats::SetCooldown` (0x0071DCE0) goes to `CooldownManager::SetCooldown` (0x0071D630), which
-                // finds the entry `AddAbility` made for the ability (`FindOrCreate` 0x0071D6D0, the item's tag for an item
-                // ability, else empty) and does nothing without one: a creature without the ability keeps no cooldown for it.
-                // A time under 0 is stored as 0. The entry is the ability's own (an empty tag) or the item ability's
-                // instance for that tag (`AddOrUpdateInstance` 0x0062D760, party/item_abilities.rs): a tag no instance
-                // holds finds none (0x0066A247 CALL to `CCCreatureStats::SetCooldown`).
-                // `0071D66E JP` keeps a NaN: only a time under 0 is 0.
-                let end = self.world.now + f64::from(if seconds < 0.0 { 0.0 } else { seconds });
-                let entry = match self.world.get(o).filter(|c| c.kind == ObjectType::Creature) {
-                    Some(c) if tag.is_empty() => c.abilities.contains(&ability),
-                    Some(_) => self.world.party_state.item_abilities.get(&o).is_some_and(|list| {
-                        list.iter()
-                            .any(|i| i.ability == ability && i.tag.eq_ignore_ascii_case(&tag))
-                    }),
-                    None => false,
-                };
-                if entry && let Some(c) = self.world.get_mut(o) {
-                    c.creature.cooldowns.insert((ability, tag), end);
-                }
+                let tag = m.pop_string()?;
+                // `CCCreatureStats::SetCooldown` (0x0071DCE0, CALL at 0x0066A247) goes to `CooldownManager::SetCooldown`.
+                super::set_cooldown(self.world, o, ability, &tag, seconds);
             }
 
             // Abilities.
@@ -411,7 +394,7 @@ impl Functions<'_> {
                                 c.creature
                                     .cooldowns
                                     .get(&(a, String::new()))
-                                    .map_or(0.0, |&end| end - now)
+                                    .map_or(0.0, |c| c.end - now)
                             };
                             for i in (0..found.len()).rev() {
                                 if left(found[i]) <= 0.0 {

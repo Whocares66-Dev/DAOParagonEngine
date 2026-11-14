@@ -1361,6 +1361,133 @@ fn set_cooldown_replaces_what_was_left() {
     assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(8.0)]);
 }
 
+/// The cooldown under (ability, tag) of `c`.
+fn cooldown(w: &World, c: u32, ability: i32, tag: &str) -> Option<Cooldown> {
+    w.get(c)
+        .unwrap()
+        .creature
+        .cooldowns
+        .get(&(ability, tag.to_string()))
+        .copied()
+}
+
+/// `CooldownManager::SetCooldown` 0x0071D630: a creature's own ability it holds, under an empty tag, is set cooling for the
+/// time given (+0x24 slot 0x54 at 0x0071D68C), from now.
+#[test]
+fn set_cooldown_0x0071d630_sets_a_held_ability_cooling() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.add_ability(10);
+    w.now = 3.0;
+    set_cooldown(&mut w, c, 10, "", 6.0);
+    let cd = cooldown(&w, c, 10, "").unwrap();
+    assert_eq!(cd.end, 9.0);
+    assert_eq!(cd.remaining(w.now), 6.0);
+}
+
+/// `CooldownManager::SetCooldown` 0x0071D64D: `Find` (0x0071C250) finding no entry sets nothing: an ability the creature does
+/// not have, or an item tag no instance holds.
+#[test]
+fn set_cooldown_0x0071d630_sets_nothing_without_an_entry() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.party_state.item_abilities.insert(
+        c,
+        vec![crate::ItemInstance {
+            ability: 20,
+            tag: "ring".into(),
+            item: 5,
+        }],
+    );
+    set_cooldown(&mut w, c, 11, "", 6.0);
+    set_cooldown(&mut w, c, 20, "belt", 6.0);
+    set_cooldown(&mut w, c, 20, "", 6.0);
+    assert!(w.get(c).unwrap().creature.cooldowns.is_empty());
+}
+
+/// `CooldownManager::SetCooldown` 0x0071D656: an ability taken away while it cools keeps its entry on the cooling list but
+/// off the abilities' list (`Remove` 0x0071C7E0), so `Find` finds it and `Contains` refuses it: it is not set again and its
+/// cooldown runs on as it was.
+#[test]
+fn set_cooldown_0x0071d630_does_not_set_an_ability_taken_away() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.add_ability(12);
+    set_cooldown(&mut w, c, 12, "", 5.0);
+    call(&mut w, c, REMOVE_ABILITY, &[O(c), I(12)]);
+    set_cooldown(&mut w, c, 12, "", 20.0);
+    let cd = cooldown(&w, c, 12, "").unwrap();
+    assert_eq!((cd.end, cd.duration), (5.0, 5.0));
+}
+
+/// `CooldownManager::SetCooldown` 0x0071D640: `Find` matches an item ability's instance by its tag without case
+/// (`EqualsNoCase`), and the cooldown is kept under that tag.
+#[test]
+fn set_cooldown_0x0071d630_finds_an_item_instance_by_its_tag_without_case() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.party_state.item_abilities.insert(
+        c,
+        vec![crate::ItemInstance {
+            ability: 20,
+            tag: "ring".into(),
+            item: 5,
+        }],
+    );
+    set_cooldown(&mut w, c, 20, "RING", 4.0);
+    assert_eq!(cooldown(&w, c, 20, "ring").map(|cd| cd.end), Some(4.0));
+}
+
+/// `CooldownManager::SetCooldown` 0x0071D663-0x0071D674: a time under 0 is stored as 0; one of 0 or more is kept, and a NaN
+/// too (`TEST AH, 0x5` / `JP` at 0x0071D66E jumps past the zeroing for an unordered compare).
+#[test]
+fn set_cooldown_0x0071d630_stores_a_time_under_0_as_0_and_keeps_a_nan() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.add_ability(10);
+    w.now = 2.0;
+    set_cooldown(&mut w, c, 10, "", -3.0);
+    let cd = cooldown(&w, c, 10, "").unwrap();
+    assert_eq!((cd.end, cd.duration), (2.0, 0.0));
+    set_cooldown(&mut w, c, 10, "", 0.0);
+    assert_eq!(cooldown(&w, c, 10, "").unwrap().duration, 0.0);
+    set_cooldown(&mut w, c, 10, "", f32::NAN);
+    assert!(cooldown(&w, c, 10, "").unwrap().duration.is_nan());
+}
+
+/// `CooldownManager::SetCooldown` 0x0071D67F, 0x0071D691: the duration is kept (+0x20) and the fraction left (+0x34) starts
+/// at 1.0; `CooldownManager::Tick` (0x0071C840) then makes it the remaining time over that duration, 0 for a duration not
+/// above 0. The fraction is measured against the time set, whatever the ability's table says.
+#[test]
+fn set_cooldown_0x0071d630_starts_the_fraction_left_at_1_against_the_time_set() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.add_ability(10);
+    set_cooldown(&mut w, c, 10, "", 4.0);
+    let cd = cooldown(&w, c, 10, "").unwrap();
+    assert_eq!(cd.duration, 4.0);
+    assert_eq!(cd.fraction(w.now), 1.0);
+    assert_eq!(cd.fraction(w.now + 1.0), 0.75);
+    assert_eq!(cd.fraction(w.now + 5.0), 0.0);
+    set_cooldown(&mut w, c, 10, "", 0.0);
+    assert_eq!(cooldown(&w, c, 10, "").unwrap().fraction(w.now), 0.0);
+}
+
+/// `CooldownManager::SetCooldown` 0x0071D6A9-0x0071D6B9: an entry already cooling is set anew, its time and duration
+/// replaced, and is not put on the cooling list twice.
+#[test]
+fn set_cooldown_0x0071d630_sets_a_cooling_entry_anew_once() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.add_ability(10);
+    set_cooldown(&mut w, c, 10, "", 10.0);
+    w.now = 1.0;
+    set_cooldown(&mut w, c, 10, "", 2.0);
+    let cd = cooldown(&w, c, 10, "").unwrap();
+    assert_eq!((cd.end, cd.duration), (3.0, 2.0));
+    assert_eq!(w.get(c).unwrap().creature.cooldowns.len(), 1);
+}
+
 #[test]
 fn cooldowns_expire() {
     let mut w = World::default();

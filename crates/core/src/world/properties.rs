@@ -950,8 +950,8 @@ pub fn tick_cooldowns(world: &mut World, seconds: f32) {
             continue;
         }
         if let Some(o) = world.get_mut(id) {
-            for end in o.creature.cooldowns.values_mut() {
-                *end += f64::from(shift);
+            for cooldown in o.creature.cooldowns.values_mut() {
+                cooldown.end += f64::from(shift);
             }
         }
     }
@@ -1388,7 +1388,13 @@ mod tests {
                 ends: Some(5.0),
                 ..Default::default()
             });
-            o.creature.cooldowns.insert((1, String::new()), 20.0);
+            o.creature.cooldowns.insert(
+                (1, String::new()),
+                crate::combat::Cooldown {
+                    end: 20.0,
+                    duration: 20.0,
+                },
+            );
         }
         let frame = |w: &mut World| {
             crate::ai_slice::run_pass(w, 1000.0, false, &mut |_, _| {});
@@ -1408,7 +1414,7 @@ mod tests {
             "its effects' ends do not move: they age at its next update"
         );
         assert_eq!(
-            o.creature.cooldowns[&(1, String::new())],
+            o.creature.cooldowns[&(1, String::new())].end,
             20.0,
             "its cooldowns ran with the world"
         );
@@ -1977,8 +1983,14 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         let key = (1, String::new());
-        w.get_mut(c).unwrap().creature.cooldowns.insert(key.clone(), 20.0);
-        let end = |w: &World| w.get(c).unwrap().creature.cooldowns[&key];
+        w.get_mut(c).unwrap().creature.cooldowns.insert(
+            key.clone(),
+            crate::combat::Cooldown {
+                end: 20.0,
+                duration: 20.0,
+            },
+        );
+        let end = |w: &World| w.get(c).unwrap().creature.cooldowns[&key].end;
         // Throttled two frames, then given the three seconds at once: the remaining time is as if ticked each frame.
         for _ in 0..2 {
             w.slice.set_client_pass([(c, None)]);
