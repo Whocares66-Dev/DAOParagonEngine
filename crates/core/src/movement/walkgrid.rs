@@ -551,6 +551,14 @@ impl WalkGrid {
         Vec2::new(at(column, self.base.x), at(row, self.base.y))
     }
 
+    /// `Pathfinding::Grid::CellPosition` (0x00A49B70) with no trace (`useTrace` 0): the cell's middle as
+    /// [`WalkGrid::centre_of`] takes it, at the cell's height (`CellHeight` 0x00A492D0, 0x00A49BC9). Off the grid the exe
+    /// answers the grid's base corner with the grid's own z (+0x8); the layout's base is kept in x and y only, so z is
+    /// [`WalkGrid::height`]'s 0 there.
+    pub fn cell_position(&self, row: i32, column: i32) -> Vec3 {
+        self.centre_of(row, column).extend(self.height(row, column))
+    }
+
     /// The ground's height at a point: its cell's.
     pub fn ground(&self, p: Vec2) -> f32 {
         let (row, column) = self.cell_of(p);
@@ -2546,15 +2554,9 @@ impl Driver {
         if reached && self.index + 1 < n && !far {
             cut = grid.corner_cut(&path, grid.node_cell(self.nodes[self.index + 1]));
         }
-        let committed = path.len().saturating_sub(1 + cut);
-        // The first leg's start is the path's first point already (the exact start position); a later leg's is the
-        // cell the last commit stopped at, not yet in it.
-        let skip = usize::from(self.first_leg);
-        let mut appended: Vec<(i32, i32)> = if committed > skip {
-            path[skip..committed].to_vec()
-        } else {
-            Vec::new()
-        };
+        let mut appended: Vec<(i32, i32)> = append_cell_path(&path, cut, self.first_leg).to_vec();
+        // The cells AppendCellPath appends, each at `CellPosition` (0x00A49B70); what follows them is RunLeg's.
+        let cell_path = appended.len();
         let was_first = self.first_leg;
         self.first_leg = false;
         // With no route nodes the next leg starts from the walk's own start again (0x00A4D2E0 reads P+0x50), not from
@@ -2588,11 +2590,29 @@ impl Driver {
         let goal_point = self.ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
         // The last leg's goal cell is never appended (cut 0, V[0]); the exact goal follows its smoothing instead.
         let kept = appended.len() - usize::from(goal_point.is_some() && (last || !routed));
-        new_points.extend(appended[..kept].iter().map(|&(r, c)| grid.centre(r, c)));
+        new_points.extend(appended[..kept].iter().enumerate().map(|(i, &(r, c))| {
+            if i < cell_path {
+                grid.cell_position(r, c)
+            } else {
+                grid.centre(r, c)
+            }
+        }));
         self.smoother.leg(grid, new_points, goal_point);
         self.done = ending;
         Slice::Partial
     }
+}
+
+/// The cells `Pathfinding::Pathfinder::AppendCellPath` (0x00A4C630) appends of a leg's fine path, here start first (the
+/// exe's vector is goal first and read from its end, 0x00A4C69E): from the start on, stopping `cut` cells short of the
+/// leg's end, so the cell the commit stops at (the next leg's start) and those after it are not appended (the
+/// unsigned `i < size - 1 - cut`, 0x00A4C693). `first_leg` (RunLeg's 1 at 0x00A4D789, after it has added the exact start;
+/// 0 at 0x00A4D7DB) skips the start cell; a later leg's start is the cell the last commit stopped at, not yet appended.
+/// Each cell goes in at [`WalkGrid::cell_position`].
+pub fn append_cell_path(path: &[(i32, i32)], cut: usize, first_leg: bool) -> &[(i32, i32)] {
+    let committed = path.len().saturating_sub(1 + cut);
+    let skip = usize::from(first_leg);
+    if committed > skip { &path[skip..committed] } else { &[] }
 }
 
 /// A creature's path search between RequestPath's calls (`CCObject::RequestPath` 0x0073EA80, once an update from the move
@@ -3410,6 +3430,58 @@ pub(crate) mod tests {
         let p = Vec2::new(2.25, 0.25); // 1.0 from it
         assert!(!g.is_free_with(p, 1.0, false, false));
         assert!(g.is_free_with(p, 0.99, false, false));
+    }
+
+    /// Fixture: a leg's fine path, start first: V[4] to V[0] of the exe's goal-first vector.
+    const LEG: [(i32, i32); 5] = [(0, 0), (0, 1), (1, 2), (2, 2), (2, 3)];
+
+    /// AppendCellPath (0x00A4C630) reads the goal-first vector from its end: the cells go in start first, in walking order.
+    #[test]
+    fn append_cell_path_0x00a4c630_appends_the_cells_start_first() {
+        assert_eq!(append_cell_path(&LEG, 0, false), &LEG[..4]);
+    }
+
+    /// Each cell goes in at CellPosition (0x00A49B70, no trace): index times cell plus the grid's padding plus the base,
+    /// at the cell's height; not the half-cell middle.
+    #[test]
+    fn append_cell_path_0x00a4c630_puts_each_cell_at_its_cell_position() {
+        let mut g = make(vec![0u8; 100], 10);
+        g.padding = WIDE_PADDING;
+        g.base = Vec2::new(1.0, 1.0);
+        let mut heights = vec![0i16; 100];
+        heights[2 * 10 + 3] = 7;
+        g.heights = Arc::new(heights);
+        g.height_unit = 0.25;
+        assert_eq!(g.cell_position(2, 3), Vec3::new(3.0, 2.5, 1.75));
+        assert_ne!(g.cell_position(2, 3).xy(), g.centre(2, 3).xy());
+        // Off the grid: the base corner.
+        assert_eq!(g.cell_position(-1, 3), Vec3::new(1.0, 1.0, 0.0));
+    }
+
+    /// RunLeg passes 1 for the first leg (0x00A4D789), after adding the exact start: its start cell is skipped. A later
+    /// leg (0 at 0x00A4D7DB) appends its start cell.
+    #[test]
+    fn append_cell_path_0x00a4c630_skips_the_start_cell_only_on_the_first_leg() {
+        assert_eq!(append_cell_path(&LEG, 0, true), &LEG[1..4]);
+        assert_eq!(append_cell_path(&LEG, 0, false)[0], LEG[0]);
+    }
+
+    /// `i < size - 1 - cut` (0x00A4C693): V[0] to V[cut], the leg's end back to where the commit stops, are not appended.
+    #[test]
+    fn append_cell_path_0x00a4c630_stops_cut_cells_short_of_the_legs_end() {
+        assert_eq!(append_cell_path(&LEG, 2, false), &LEG[..2]);
+        assert_eq!(append_cell_path(&LEG, 2, true), &LEG[1..2]);
+        assert_eq!(append_cell_path(&LEG, 1, false), &LEG[..3]);
+    }
+
+    /// 0x00A4C695: nothing when size - 1 - cut is no more than the flag.
+    #[test]
+    fn append_cell_path_0x00a4c630_appends_nothing_when_the_cut_leaves_no_more_than_the_skipped_start() {
+        assert!(append_cell_path(&LEG, 3, true).is_empty());
+        assert!(append_cell_path(&LEG, 4, false).is_empty());
+        assert!(append_cell_path(&LEG[..1], 0, false).is_empty());
+        assert!(append_cell_path(&[], 0, true).is_empty());
+        assert_eq!(append_cell_path(&LEG, 3, false), &LEG[..1]);
     }
 
     /// `Pathfinding::Grid::CellPosition` (0x00A49B70), as `CircleClear` (0x00A46FC0) takes a wall's middle: the index times
