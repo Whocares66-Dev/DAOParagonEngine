@@ -1176,6 +1176,92 @@ mod tests {
         assert!(done.ran.is_empty(), "a switched-off type runs nothing");
     }
 
+    /// What [`dispatch`] ran, as (object, kind) pairs.
+    fn ran(done: &Dispatched) -> Vec<(u32, i32)> {
+        done.ran.iter().map(|r| (r.1, r.2)).collect()
+    }
+
+    /// `AIMaster::ProcessEvent` (0x0064A8C0): an event whose id no object answers (`GetGameObjectById` 0x005D5840 gives 0,
+    /// `JZ` 0x0064A9B5) runs nothing and is freed; it is off the queue all the same, the drain having taken it first.
+    #[test]
+    fn process_event_0x0064a8c0_drops_an_event_for_no_object() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().script = "rec".into();
+        world.queue(delayed(c, 0.0));
+        world.destroy(c);
+        assert!(dispatch(&mut world, &mut table(), None).ran.is_empty());
+        assert_eq!(world.queue_len(), 0);
+    }
+
+    /// An object neither a `CCObject` (slot 0x18 answers 0, 0x0064A926) nor an area (type 4, 0x0064A95F) nor the module (type
+    /// 3, 0x0064A98A), a world map or a pin, runs nothing for its event, which is freed (0x0064A9B5).
+    #[test]
+    fn process_event_0x0064a8c0_drops_an_event_for_an_object_with_no_handler() {
+        let mut world = World::default();
+        for kind in [ObjectType::Map, ObjectType::MapPatch] {
+            let o = world.add(kind, "m", "m", 0, Vec3::ZERO);
+            world.get_mut(o).unwrap().script = "rec".into();
+            world.queue(delayed(o, 0.0));
+        }
+        assert!(dispatch(&mut world, &mut table(), None).ran.is_empty());
+        assert_eq!(world.queue_len(), 0);
+    }
+
+    /// A `CCObject` (slot 0x18 answers itself, 0x0064A92F) has the event through its own handler (slot 0xC8, CALL at
+    /// 0x0064A950), which runs its script with it.
+    #[test]
+    fn process_event_0x0064a8c0_runs_a_ccobjects_handler() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p] {
+            world.get_mut(o).unwrap().script = "rec".into();
+            world.queue(delayed(o, 0.0));
+        }
+        assert_eq!(ran(&dispatch(&mut world, &mut table(), None)), [(c, 100), (p, 100)]);
+    }
+
+    /// An area (type 4) has the event through `CCArea::EventHandler` (0x0067F180, CALL at 0x0064A97B): its script runs.
+    #[test]
+    fn process_event_0x0064a8c0_runs_an_areas_handler() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        world.get_mut(area).unwrap().script = "rec".into();
+        world.queue(delayed(area, 0.0));
+        assert_eq!(ran(&dispatch(&mut world, &mut table(), None)), [(area, 100)]);
+    }
+
+    /// The module (type 3) has the event through `CCModule::EventHandler` (0x005FF850, CALL at 0x0064A9A6): its script runs.
+    #[test]
+    fn process_event_0x0064a8c0_runs_the_modules_handler() {
+        let mut world = World::default();
+        let module = world.module();
+        world.get_mut(module).unwrap().script = "rec".into();
+        world.queue(delayed(module, 0.0));
+        assert_eq!(ran(&dispatch(&mut world, &mut table(), None)), [(module, 100)]);
+    }
+
+    /// The event goes to the object its addressee (+0x10, read at 0x0064A8E4, looked up at 0x0064A90C) names, not to its
+    /// creator (+0xC) nor whatever its target field holds; the handler has the event's kind and creator as queued.
+    #[test]
+    fn process_event_0x0064a8c0_delivers_to_the_addressee() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let creator = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let to = world.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+        let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        for o in [creator, to, other] {
+            world.get_mut(o).unwrap().script = "rec".into();
+        }
+        let mut e = EventData::new(101);
+        e.creator = creator;
+        e.target = other;
+        assert!(world.add_event_delta_time(to, 0, 0, e, None));
+        assert_eq!(ran(&dispatch(&mut world, &mut table(), None)), [(to, 101)]);
+    }
+
     /// `World_Update` (0x0064B010) returns at its first test when the app's hold byte is set (0x0064B027): the frame's drain
     /// of the AI events is not reached, so the queued events wait for the hold's end.
     #[test]
