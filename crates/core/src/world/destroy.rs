@@ -79,3 +79,35 @@ pub fn deliver(world: &mut World) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::test_support::world;
+
+    /// `CCObject::EventHandler` (0x00698A50): the destroy event (0xB, `CMP EAX, 0xb` at 0x00698B41) on a destroyable object
+    /// (+0x2BC set, 0x00698B46) takes it from its area (slot +0xFC at 0x00698B5B) and destroys it (slot 0 at 0x00698B65).
+    #[test]
+    fn event_handler_0x00698a50_destroys_a_destroyable_object() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        queue(&mut w, p, 0.0);
+        deliver(&mut w);
+        assert!(w.get(p).is_none());
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): a target not destroyable (+0x2BC clear) is left (the `JZ` at 0x00698B4D), its
+    /// event spent and its pending flag still set.
+    #[test]
+    fn event_handler_0x00698a50_leaves_an_object_not_destroyable() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("destroyable", 0);
+        queue(&mut w, p, 0.0);
+        deliver(&mut w);
+        assert!(w.get(p).is_some());
+        assert!(w.get(p).unwrap().destroy_pending);
+        assert_eq!(due_at(&w, p), None);
+    }
+}

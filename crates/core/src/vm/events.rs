@@ -1382,6 +1382,71 @@ mod events_tests {
         }
     }
 
+    /// `CCObject::EventHandler` (0x00698A50): the script event (10, `CMP EAX, 0xa` at 0x00698AFD) runs the target's event
+    /// script with the event (`RunEventScript` 0x00698960 at 0x00698B11).
+    #[test]
+    fn event_handler_0x00698a50_runs_the_objects_script_for_a_script_event() {
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(target).unwrap().script = "own".into();
+        let mut scripts = Table::default().with("own", set_int(target, "ran", 1));
+        let mut e = EventData::new(1001);
+        e.target = target;
+        let at = w.now;
+        w.queue_to(
+            target,
+            crate::Queued {
+                at,
+                event: e,
+                script: None,
+            },
+        );
+        dispatch(&mut w, &mut scripts, None);
+        assert_eq!(local(&w, target, "ran"), 1);
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): the AI event 0x1D keeps the event (+0x2A8, 0x00698B36) and runs the script its
+    /// string 0 names (`CDataArrays::GetString(0)` at 0x00698BDD into `RunScript` 0x00A31E70 at 0x00698BE9), not the object's.
+    #[test]
+    fn event_handler_0x00698a50_runs_the_script_an_ai_event_names() {
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(target).unwrap().script = "own".into();
+        let mut scripts = Table::default()
+            .with("own", set_int(target, "own_ran", 1))
+            .with("named", set_int(target, "named_ran", 1));
+        let mut e = EventData::new(1066);
+        e.target = target;
+        let at = w.now;
+        w.queue_to(
+            target,
+            crate::Queued {
+                at,
+                event: e,
+                script: Some("named".into()),
+            },
+        );
+        dispatch(&mut w, &mut scripts, None);
+        assert_eq!(local(&w, target, "named_ran"), 1);
+        assert_eq!(local(&w, target, "own_ran"), 0);
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): a plain event of a type it has no case for (16 on a creature, past `!= 2` at
+    /// 0x00698BA4) does nothing: no script runs and the object stays.
+    #[test]
+    fn event_handler_0x00698a50_does_nothing_for_a_type_without_a_case() {
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(target).unwrap().script = "own".into();
+        let mut scripts = Table::default().with("own", set_int(target, "ran", 1));
+        let now = w.now;
+        assert!(w.restore_plain_event(0x10, target, target, now));
+        w.stack_uses_due();
+        dispatch(&mut w, &mut scripts, None);
+        assert_eq!(local(&w, target, "ran"), 0);
+        assert!(w.get(target).is_some());
+    }
+
     /// `DeliverEventScript` asks the object's LISTENER gate before each listener (0x00698724) and reads the list again at each
     /// pass (0x0069880E): a listener whose script switches EVENT_TYPE_LISTENER off on the object stops the listeners after it.
     /// A listener that is no object is passed over (0x00698712). The listeners are told only once the object's own script has
