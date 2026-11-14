@@ -1078,4 +1078,90 @@ mod search_tests {
             assert!(walker.next >= 1, "the index not set back to 0");
         }
     }
+
+    /// One move update of a begun walk with `path` and index `next`, given a new goal over the detour: the fresh call's 4.
+    fn fresh_four(path: Vec<Vec3>, next: usize, begun: bool) -> MovementController<()> {
+        let mut g = walled(Some((8, 20)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let mut world = World::default();
+        let mut walker = MovementController::<()>::default();
+        walker.path = path;
+        walker.next = next;
+        let mut approach = Approach::new(0.0, None);
+        approach.begun = begun;
+        approach.goal = Some(b);
+        approach.regoaled = true;
+        let step = held_step(&mut approach, &mut walker, &mut g, &mut world, a, b);
+        assert_eq!(step, Walk::Going(None), "the fresh call answers 4");
+        walker
+    }
+
+    /// `FinishDirectPath` (0x00A62C30), a waypoint held (+0x18 = 1): every waypoint of the old path is removed
+    /// (`RemoveWaypoints(0, count)` at 0x00A62C5C) and the held point (+0x20) is added twice (0x00A62C67, 0x00A62C6F): the
+    /// path is exactly the pair, the old path's other waypoints gone.
+    #[test]
+    fn finish_direct_path_0x00a62c30_makes_the_held_point_the_whole_path_twice() {
+        let (_, walker, g, _, a, _, held) = held_walk();
+        assert_eq!(walker.path, vec![held, held]);
+        assert!(!walker.path.contains(&a.extend(0.0)));
+        assert!(!walker.path.contains(&g.centre(5, 5)));
+    }
+
+    /// `FinishDirectPath` sets the follower's next waypoint to 1 (`SetNextWaypoint(1)` 0x00A625F0, at 0x00A62C78): the walker
+    /// heads for the held point, the pair's second, whatever index it had (here 2 on a path of three).
+    #[test]
+    fn finish_direct_path_0x00a62c30_sets_the_next_waypoint_to_1() {
+        let g = walled(Some((8, 20)));
+        let held = g.centre(5, 5);
+        let walker = fresh_four(vec![g.centre(2, 1), g.centre(5, 2), held], 2, true);
+        assert_eq!(walker.path, vec![held, held]);
+        assert_eq!(walker.next, 1);
+    }
+
+    /// The hold is used once (+0x18 = 2 at 0x00A62C7D): a later call that answers 4 again leaves the walker's path and
+    /// index as they are, the held pair not made again.
+    #[test]
+    fn finish_direct_path_0x00a62c30_acts_once_per_hold() {
+        let (mut approach, mut walker, mut g, mut world, a, b, _) = held_walk();
+        let other = vec![g.centre(6, 6), g.centre(7, 7), g.centre(8, 6)];
+        walker.path = other.clone();
+        walker.next = 2;
+        // A search set up afresh, so this later call answers 4 too.
+        walker.search = None;
+        let step = held_step(&mut approach, &mut walker, &mut g, &mut world, a, b);
+        assert_eq!(step, Walk::Going(None), "the later call answers 4");
+        assert_eq!(walker.path, other);
+        assert_eq!(walker.next, 2);
+    }
+
+    /// Nothing held (+0x18 != 1, the JNZ at 0x00A62C37): a walk not yet begun holds no waypoint (`HoldAtWaypoint` is not
+    /// called), so its 4 makes no pair: the walker keeps the empty path the search block's stop left it.
+    #[test]
+    fn finish_direct_path_0x00a62c30_holds_nothing_for_a_walk_not_begun() {
+        let g = walled(Some((8, 20)));
+        let walker = fresh_four(vec![g.centre(2, 1), g.centre(5, 2), g.centre(5, 5)], 1, false);
+        assert!(walker.path.is_empty(), "{:?}", walker.path);
+        assert_eq!(walker.next, 0);
+    }
+
+    /// A begun walker with no path holds nothing (`HoldAtWaypoint` 0x00A62BC0 sets +0x18 to 0 on an empty path), so
+    /// `FinishDirectPath` leaves it with no path: it stands.
+    #[test]
+    fn finish_direct_path_0x00a62c30_leaves_an_empty_path_with_nothing_held() {
+        let walker = fresh_four(Vec::new(), 0, true);
+        assert!(walker.path.is_empty(), "{:?}", walker.path);
+        assert_eq!(walker.next, 0);
+    }
+
+    /// The pair is made whatever is left of the old path: the search block's stop cleared it (0x006A9430) before the call,
+    /// and the count is 0 on an empty waypoint array (0x00A62C41), the two still added. A walked path (its index past the
+    /// end) holds its last waypoint (`HoldAtWaypoint` 0x00A62BC0), which becomes the pair.
+    #[test]
+    fn finish_direct_path_0x00a62c30_makes_the_pair_from_a_walked_path() {
+        let g = walled(Some((8, 20)));
+        let last = g.centre(5, 5);
+        let walker = fresh_four(vec![g.centre(2, 1), g.centre(5, 2), last], 3, true);
+        assert_eq!(walker.path, vec![last, last]);
+        assert_eq!(walker.next, 1);
+    }
 }
