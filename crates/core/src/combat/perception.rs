@@ -553,7 +553,8 @@ fn send_perception_appear(world: &mut World, perceiver: u32, other: u32, a3: boo
             .and_then(|x| x.state.get("combatant").copied())
             .unwrap_or(0)
     };
-    let suppressed = !crate::party::in_party(world, other) && (combatant(perceiver) == 1 || combatant(other) == 1);
+    let suppressed =
+        !crate::party::is_active_party_member(world, other) && (combatant(perceiver) == 1 || combatant(other) == 1);
     if suppressed || crate::vm::events::gated(world, perceiver, APPEAR) {
         return;
     }
@@ -719,7 +720,7 @@ fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: boo
     }
     send_perception_appear(world, perceiver, other, false, false);
     // 0x006B328F: nothing for a missing `other`.
-    if crate::party::in_party(world, perceiver)
+    if crate::party::is_active_party_member(world, perceiver)
         && let Some(o) = world.get_mut(other)
     {
         o.creature.seen_by_party = true;
@@ -991,8 +992,9 @@ fn update(
     for (o, stealth) in gone {
         let exists = world.get(o).is_some();
         let combatant = |id: u32| world.get(id).map(|x| x.state.get("combatant").copied().unwrap_or(0));
-        let suppressed =
-            exists && !crate::party::in_party(world, o) && (combatant(perceiver) == Some(1) || combatant(o) == Some(1));
+        let suppressed = exists
+            && !crate::party::is_active_party_member(world, o)
+            && (combatant(perceiver) == Some(1) || combatant(o) == Some(1));
         if !suppressed && !crate::vm::events::gated(world, perceiver, DISAPPEAR) {
             let hostile = exists && hostile_to(world, perceiver, o);
             send(world, DISAPPEAR, perceiver, o, vec![hostile.into()]);

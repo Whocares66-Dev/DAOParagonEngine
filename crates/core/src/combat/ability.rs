@@ -1014,9 +1014,10 @@ pub fn cast_impact(
     // Object 1 of the event is the item only for an item ability (0x007A757B's test, `AbilityType` 4), else invalid.
     let item_object = if item_ability { item } else { OBJECT_INVALID };
     let e = impact_event(f.world, caster, ability, target, item_object, point, more, result);
-    if !(item_ability && crate::party::in_party(f.world, caster)) || f.scripts.is_none() {
+    let active_member = crate::party::is_active_party_member(f.world, caster);
+    if !(item_ability && active_member) || f.scripts.is_none() {
         queue_impact(f.world, caster, e);
-        if item_ability && crate::party::in_party(f.world, caster) {
+        if item_ability && active_member {
             crate::items::can_use::release_for_use(f.world, caster, item);
         }
         return;

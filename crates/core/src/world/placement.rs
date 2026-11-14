@@ -285,7 +285,7 @@ impl Functions<'_> {
         let height = get_controller_height(crate::get_height(self.world, self.data, object, true));
         let space = crate::combat::attack::per_space_of(self.data, appearance);
         // The "big kind": a member of the active party has floors on both (0x006A2CE0).
-        if crate::party::in_party(self.world, object) {
+        if crate::party::is_active_party_member(self.world, object) {
             return Controller::new(height.max(PARTY_HEIGHT), space.max(PARTY_SPACE));
         }
         Controller::new(height, space)
@@ -656,6 +656,41 @@ mod tests {
             Controller::new(crate::floaty_stats::APPEARANCE_HEIGHT, 0.5)
         );
         assert_eq!(controller_under(&none, None), Controller::new(HEIGHT_CAP, 0.5));
+    }
+
+    /// `CreatePhysicsController` (0x006B1ED0) floors an active party member's height and personal space (0x00B0F280,
+    /// 0x00B0F284) where `IsActivePartyMember` (0x006A2CE0) is true; with the party gone it is false and no floor applies.
+    #[test]
+    fn an_active_party_members_controller_has_the_floors_and_none_without_a_party() {
+        struct Small;
+        impl crate::world::game::Data for Small {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+                match column {
+                    "Height" => Some(1.0),
+                    "PerSpace" => Some(0.2),
+                    _ => None,
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut w = crate::World::default();
+        let hero = w.hero();
+        let f = {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Small);
+            f.controller_of(hero)
+        };
+        assert_eq!(f, Controller::new(PARTY_HEIGHT, PARTY_SPACE));
+        let party = w.party();
+        w.destroy(party);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Small);
+        assert_eq!(f.controller_of(hero), Controller::new(1.0, 0.2));
     }
 
     #[test]

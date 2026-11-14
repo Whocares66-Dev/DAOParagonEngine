@@ -243,6 +243,13 @@ pub(crate) fn in_party(world: &World, o: u32) -> bool {
     matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) && !is_non_party_follower(world, o)
 }
 
+/// `CCCreature::IsActivePartyMember` (0x006A2CE0): false with no party (`GetParty` 0x006A2CC0 answering 0, the JZ at
+/// 0x006A2CEA: a world whose party object is gone), else whether the party's `IsInParty` (0x00631830) answers 1 for the
+/// creature's id ([`in_party`]).
+pub fn is_active_party_member(world: &World, o: u32) -> bool {
+    world.get(world.party()).is_some() && in_party(world, o)
+}
+
 /// `CCCreature::IsPickable` (0x006BA810, the creature's slot 0x190): its interactive byte (+0x42C) with no stealth (+0x7F0), or
 /// else the cached in-party byte (+0x4F8, [`in_party`]): a stealthed or non-interactive party member is still pickable
 /// (the second test, 0x006BA822 to 0x006BA82F).
@@ -2958,6 +2965,51 @@ mod tests {
         assert!(!in_party(&w, hero));
         set_follower_state(&mut w, hero, ACTIVE);
         assert!(in_party(&w, hero));
+    }
+
+    /// `CCCreature::IsActivePartyMember` (0x006A2CE0): with no party (`GetParty` 0x006A2CC0 answering 0, the JZ at 0x006A2CEA)
+    /// false, though the creature is ACTIVE.
+    #[test]
+    fn is_active_party_member_0x006a2ce0_is_false_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        let party = w.party();
+        w.destroy(party);
+        assert!(!is_active_party_member(&w, hero));
+        assert!(!is_active_party_member(&w, f));
+    }
+
+    /// 0x006A2CE0 with a party: true where `IsInParty` (0x00631830) answers 1, an ACTIVE or LOCKED_ACTIVE follower and the hero.
+    #[test]
+    fn is_active_party_member_0x006a2ce0_is_true_for_one_in_the_active_list() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert!(is_active_party_member(&w, hero));
+        assert!(is_active_party_member(&w, f));
+        set_follower_state(&mut w, f, LOCKED_ACTIVE);
+        assert!(is_active_party_member(&w, f));
+    }
+
+    /// 0x006A2CE0 with a party: false where `IsInParty` answers 0 (`CMP EAX, 0x1` at 0x006A2D03): a creature never a follower,
+    /// a pool member out of the active list.
+    #[test]
+    fn is_active_party_member_0x006a2ce0_is_false_for_one_out_of_the_active_list() {
+        let (mut w, _, f) = hero_and_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        assert!(!is_active_party_member(&w, g));
+        for state in [AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            set_follower_state(&mut w, f, state);
+            assert!(!is_active_party_member(&w, f), "state {state}");
+        }
+    }
+
+    /// 0x006A2CE0 on a non-party follower given ACTIVE: in the pool only, not in the active list, so false.
+    #[test]
+    fn is_active_party_member_0x006a2ce0_is_false_for_a_non_party_follower_given_active() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
+        set_follower_state(&mut w, dog, ACTIVE);
+        assert!(!is_active_party_member(&w, dog));
     }
 
     /// 0x00631830 on an id the active list does not hold (a creature never a follower, the invalid id, an id with no
