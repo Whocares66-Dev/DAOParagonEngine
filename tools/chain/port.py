@@ -38,6 +38,7 @@ USAGE_LIMIT = re.compile(r"hit your (?:5-hour |weekly |usage |daily )?limit|rate
 STOP = []  # why no more functions start: a usage limit, or the budget spent
 NOT_READ = re.compile(r"(did not|didn.t|could not|couldn.t|have not|haven.t) (read|check|trace|resolve|verify|confirm)|unverified|not (checked|verified|traced|resolved)", re.I)
 GATE_QUEUE = os.environ.get("GATE_QUEUE", r"C:\project\scratch-tools\gate_queue.txt")  # gate.sh's default too
+RUNNER_LOG = os.environ.get("PORT_RUNNER_LOG") or os.path.join(os.path.dirname(GATE_QUEUE), "gate_runner.log")
 CODE = "python %s" % os.path.join(HERE, "packet.py").replace("\\", "/")  # any exe function's code, by address
 # What agents were refused in the first runs and had a use for: reading a callee's code out of the facts store (they
 # wrote Python against its JSON), and piping a command's output through tail, head or grep. Editing stays with Edit.
@@ -674,8 +675,8 @@ def onto_master(wt, env, groups, model, log):
     owner = {c: r for g in groups for r in g.values() for c in r.get("commits") or []}
     end = head(wt)
     new_base = fetch(wt)
-    # Every commit of the batch's line not on master: its own, and a predecessor's in its file that has not landed yet
-    # (one master has in another form is dropped by its empty pick; one with no owner here that conflicts is dropped).
+    # The batch's own commits: it began on master with its file's last batch landed or dropped, and carries no
+    # predecessor's (one master has in another form is dropped by its empty pick).
     olds = sh("git", "rev-list", "--reverse", new_base + ".." + end, cwd=wt)[1].split()
     sh("git", "checkout", "-q", "--detach", "-f", new_base, cwd=wt)
     new = {}
@@ -895,6 +896,7 @@ def pair_path(k):
 # written there when the file is missing. A pair above the count finishes its batch and takes no other.
 PAIRS_FILE = os.path.join(os.path.dirname(GATE_QUEUE), "port-pairs.txt")
 MAX_PAIRS = 16  # the pool's threads: the most pairs the file may ask for
+WAIT_LANDING = 60  # seconds the run waits, when every batch left is held, for a file's last batch to land or drop
 
 
 def pairs_now(start):
@@ -929,8 +931,8 @@ def write_record(st, addr, wa, ra, rb, final):
 def run_batch(addrs, k, model, judge, start):
     """A pair's batch, begun at the commit `start`, each step saved as it finishes (pair-<k>.json), so that a run stopped
     by a limit, a crash or a reboot goes on from the last finished function, comparison or judgement (a saved batch
-    keeps the commit it began at). Where it ended, for the batch that follows it in its files; None when it is stopped
-    or held."""
+    keeps the commit it began at). Its name, which the batch that follows it in its files waits on until a train has
+    landed or dropped it; None when it is stopped or held."""
     path = pair_path(k)
     st = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {
         # The process id too: two runs begun in the same second took each other's branch.
@@ -1014,7 +1016,7 @@ def run_batch(addrs, k, model, judge, start):
         json.dump({"batch": st["batch"], "functions": addrs, "commits": commits, "held": held, "minutes": minutes}, f, indent=1)
     os.remove(path)
     print("batch %s: %d functions, %d commits, %.1f min%s" % (st["batch"], len(addrs), len(commits), minutes, ", HELD: " + held if held else ""), flush=True)
-    return None if held else head(wa)
+    return None if held else st["batch"]
 
 
 def record(addr):
@@ -1036,17 +1038,96 @@ def cmd_list(a):
     print("%d functions to port or audit" % len(rows))
 
 
-def take(batches, working, after, files):
-    """The next batch to begin, taken off `batches`, and the commit it begins at: (None, None) when every batch left has
-    a Rust file a running batch is working in (`working`). Two batches at work in one file change it from the same
-    commit: each adds tests at the end of its test module, which the gate must then merge, and neither sees the other's
-    port. So a file's next batch waits for the one before, and begins where that one ended (`after`: the end of a
-    file's last finished batch), on its code and its tests."""
+TRAIN = re.compile(r"^train \[([^\]]*)\]: (NOT PUSHED|PUSHED)(.*)$", re.M)
+
+
+def train_outcome(runner, name):
+    """What the trains made of the queue line `name`, read from the gate runner's log: ("dropped", []) where a train took
+    it off the queue as its failing batch; ("landed", skipped) where a train that pushed carried it, with the commits
+    that train SKIPPED; (None, []) while neither (still queued, or in a train being bisected). drive.py reads the same."""
+    for line in runner.splitlines():
+        if "failing batch:" in line and name in line.split("failing batch:", 1)[1].split():
+            return "dropped", []
+    for m in TRAIN.finditer(runner):
+        if m.group(2) == "PUSHED" and name in m.group(1).split():
+            return "landed", re.findall(r"SKIPPED ([0-9a-f]{7,40})", m.group(3))
+    return None, []
+
+
+def held_commits(rec):
+    """Every commit a function's record holds: its own and each agent's."""
+    return set(rec.get("commits") or []) | {c for g in rec.get("agents") or [] for c in g.get("commits") or []}
+
+
+def set_aside(addr, why):
+    """A function's record moved out of the way (record.<why>.json), so `port.py list` lists it again and a run audits it
+    afresh: what a train dropped or skipped did not land, and counted as done it would be lost."""
+    p = os.path.join(RECORDS, addr, "record.json")
+    if os.path.exists(p):
+        os.replace(p, os.path.join(RECORDS, addr, "record.%s.json" % why))
+
+
+def landings(runner=None):
+    """Each queued batch the trains have settled, settled in its record: a batch taken off the queue as a train's failing
+    batch has each of its functions whose record names it set aside; one a train pushed has the function set aside whose
+    record holds a commit that train SKIPPED (a skipped hash in no record of the batch is a carried copy, ignored).
+    Batches queued before this check (no `queued_at`) are left as they are. Done by hand all of 2026-11-14, where a
+    dropped batch counted as audited (the overseer)."""
+    if runner is None:
+        runner = open(RUNNER_LOG, encoding="utf-8", errors="replace").read() if os.path.exists(RUNNER_LOG) else ""
+    for name in os.listdir(RECORDS) if os.path.isdir(RECORDS) else []:
+        if not name.endswith(".batch.json"):
+            continue
+        p = os.path.join(RECORDS, name)
+        b = json.load(open(p, encoding="utf-8"))
+        if not b.get("queued_at") or b.get("result"):
+            continue
+        state, skipped = train_outcome(runner, b["batch"])
+        if not state:
+            continue
+        aside = []
+        for x in b["functions"]:
+            r = record(x)
+            if not r:
+                continue
+            if state == "dropped" and r.get("batch") == b["batch"]:
+                aside.append(x)
+            elif state == "landed" and any(c.startswith(s) or s.startswith(c) for c in held_commits(r) for s in skipped):
+                aside.append(x)
+        for x in aside:
+            set_aside(x, "train-" + state)
+        b.update(result=state, set_aside=aside)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(b, f, indent=1)
+        os.replace(p + ".tmp", p)
+
+
+def settled(name):
+    """Whether the batch `name` is done with: its train landed or dropped it, or it holds nothing to land (no commits, or
+    held). A file's next batch waits for this, so it begins on master with its predecessor's work there or gone."""
+    p = os.path.join(RECORDS, name + ".batch.json")
+    if not os.path.exists(p):
+        return False
+    b = json.load(open(p, encoding="utf-8"))
+    return bool(b.get("result") or b.get("held") or not b.get("commits"))
+
+
+def master_now():
+    """origin/master as it is now, fetched: where a new batch begins."""
+    sh("git", "-C", REPO, "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "fetch", "-q", "origin", "master")
+    return sh("git", "-C", REPO, "rev-parse", "origin/master")[1].strip()
+
+
+def take(batches, held, files):
+    """The next batch to begin, taken off `batches`; None when every batch left has a Rust file `held`: one a running
+    batch works in, or one whose last batch has not landed or been dropped yet. A file's next batch so waits for the one
+    before to be done with, and begins on master as it then is, not on its predecessor's end with its unlanded commits
+    carried (one failing app test, carried by two followers, cost three batches on 2026-11-14; the overseer)."""
     for b in batches:
-        if not files(b) & working:
+        if not files(b) & held:
             batches.remove(b)
-            return b, next((after[f] for f in sorted(files(b)) if f in after), base())
-    return None, None
+            return b
+    return None
 
 
 def cmd_run(a):
@@ -1086,8 +1167,10 @@ def cmd_run(a):
                 batches.append(piece)
     with concurrent.futures.ThreadPoolExecutor(MAX_PAIRS) as pool:
         free = []
-        running, broke, after = {}, [], {}
+        running, broke, last = {}, [], {}  # last: a file's last finished batch, until it has landed or been dropped
         while batches or begun or running:
+            landings()
+            last = {f: name for f, name in last.items() if not settled(name)}
             spent = sum((record(x) or {}).get("cost", 0) for x in a.addr)
             if a.budget and spent >= a.budget and not STOP:
                 STOP.append("the budget of $%.0f is spent ($%.2f)" % (a.budget, spent))
@@ -1105,14 +1188,18 @@ def cmd_run(a):
                 elif k > n:
                     continue
                 elif not any(j in begun for j in free):
-                    addrs, start = take(batches, set().union(*(fs for _, fs in running.values())), after, files)
+                    addrs = take(batches, set(last).union(*(fs for _, fs in running.values())), files)
                     if not addrs:
                         break
+                    start = master_now()
                 else:
                     continue
                 free.remove(k)
                 running[pool.submit(run_batch, addrs, k, a.model, a.judge, start)] = (k, files(addrs))
             if not running:
+                if batches and last and not STOP:  # every batch left waits for a file's last batch to land or drop
+                    time.sleep(WAIT_LANDING)
+                    continue
                 break
             # A minute at most, so a raised count starts its new pairs while every batch is still at work.
             done, _ = concurrent.futures.wait(running, timeout=60, return_when=concurrent.futures.FIRST_COMPLETED)
@@ -1124,7 +1211,7 @@ def cmd_run(a):
                     print("FAILED: " + "".join(traceback.format_exception(f.exception()))[-1500:], flush=True)
                     broke.append(f.exception())
                 elif f.result():
-                    after.update((x, f.result()) for x in fs)
+                    last.update((x, f.result()) for x in fs)
     if STOP:
         print("STOPPED: %s; run the same command again to go on" % STOP[0])
     if broke:
@@ -1134,6 +1221,7 @@ def cmd_run(a):
 def cmd_train(a):
     """Each finished batch not yet queued becomes one line of the gate's queue: its name and its commits. In the order
     they began (the name after the pair's number): a batch that follows another in its file is picked after it."""
+    landings()
     n = 0
     for name in sorted(os.listdir(RECORDS), key=lambda f: f.split("-", 1)[-1]) if os.path.isdir(RECORDS) else []:
         p = os.path.join(RECORDS, name)
@@ -1145,6 +1233,7 @@ def cmd_train(a):
         with open(GATE_QUEUE, "a", encoding="utf-8", newline="\n") as f:  # the queue is read by sh: no CR
             f.write("%s %s\n" % (b["batch"], " ".join(b["commits"])))
         b["queued"] = True
+        b["queued_at"] = time.time()
         with open(p, "w", encoding="utf-8") as f:
             json.dump(b, f, indent=1)
         n += 1

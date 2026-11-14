@@ -2,6 +2,7 @@
 answers are sent back."""
 import argparse
 import concurrent.futures
+import json
 import os
 import tempfile
 import threading
@@ -346,15 +347,72 @@ class Rules(unittest.TestCase):
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])
 
-    def test_a_files_next_batch_waits_for_the_one_before_and_begins_where_it_ended(self):
+    def landed_with(self, runner, batch, records, queued=True):
+        """The landing check over a batch record and its functions' records, in a temporary folder: which records stand."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "RECORDS", d):
+            b = {"batch": batch, "functions": list(records), "commits": ["c"], "queued": True}
+            if queued:
+                b["queued_at"] = 1.0
+            with open(os.path.join(d, batch + ".batch.json"), "w", encoding="utf-8") as f:
+                json.dump(b, f)
+            for addr, rec in records.items():
+                os.makedirs(os.path.join(d, addr))
+                with open(os.path.join(d, addr, "record.json"), "w", encoding="utf-8") as f:
+                    json.dump(rec, f)
+            port.landings(runner)
+            standing = {a for a in records if os.path.exists(os.path.join(d, a, "record.json"))}
+            return standing, json.load(open(os.path.join(d, batch + ".batch.json"), encoding="utf-8")).get("result")
+
+    def test_a_dropped_batch_sets_its_functions_aside(self):
+        runner = "train [b6-1 b7-1 ]: NOT PUSHED (x.log)\n  failing batch: b6-1 (its files are in the errors)\n"
+        recs = {"0x00000001": {"batch": "b6-1"}, "0x00000002": {"batch": "b6-1"}, "0x00000003": {"batch": "b5-0"}}
+        self.assertEqual(self.landed_with(runner, "b6-1", recs), ({"0x00000003"}, "dropped"))
+
+    def test_a_skipped_commit_sets_aside_only_the_function_whose_record_holds_it(self):
+        runner = "train [b2-1 b3-1 ]: PUSHED SKIPPED aaaaaaaa11 SKIPPED cccccccc33 (x.log)\n"
+        recs = {"0x00000001": {"batch": "b2-1", "agents": [{"commits": ["aaaaaaaa11112222"]}]},
+                "0x00000002": {"batch": "b2-1", "agents": [{"commits": ["bbbbbbbb"]}]}}
+        # cccccccc33 is in no record: a carried copy, ignored.
+        self.assertEqual(self.landed_with(runner, "b2-1", recs), ({"0x00000002"}, "landed"))
+
+    def test_a_batch_no_train_has_settled_waits_and_one_queued_before_the_check_is_left(self):
+        recs = {"0x00000001": {"batch": "b1-1"}}
+        self.assertEqual(self.landed_with("train [b1-1 ]: NOT PUSHED (x.log)\n", "b1-1", recs), ({"0x00000001"}, None))
+        dropped = "  failing batch: b1-1 (taken off the queue)\n"
+        self.assertEqual(self.landed_with(dropped, "b1-1", recs, queued=False), ({"0x00000001"}, None))
+
+    def test_a_files_next_batch_waits_while_its_file_is_held(self):
         files = lambda addrs: {a[0] for a in addrs}  # here an address's first letter is its Rust file
-        port.BASE[:] = ["the run's base"]
-        self.addCleanup(port.BASE.clear)
         batches = [["x3"], ["y1", "z1"], ["x4"]]
-        self.assertEqual(port.take(batches, {"x"}, {}, files), (["y1", "z1"], "the run's base"))  # x is being worked in
-        self.assertEqual(port.take(batches, {"x", "y", "z"}, {}, files), (None, None))
-        self.assertEqual(port.take(batches, {"y", "z"}, {"x": "where x2's batch ended"}, files), (["x3"], "where x2's batch ended"))
+        self.assertEqual(port.take(batches, {"x"}, files), ["y1", "z1"])  # x is at work, or its last batch not landed
+        self.assertIsNone(port.take(batches, {"x", "y", "z"}, files))
+        self.assertEqual(port.take(batches, {"y", "z"}, files), ["x3"])
         self.assertEqual(batches, [["x4"]])
+
+    def test_a_follower_waits_for_its_predecessors_landing_then_begins_on_master(self):
+        """No carry: x.rs's second batch begins only once the first is landed or dropped, and on master as it then is."""
+        home = {"0x00000011": "x.rs", "0x00000012": "x.rs"}
+        began, asked, landed = [], [], set()
+
+        def run_batch(addrs, k, model, judge, start):
+            began.append((addrs, start, set(landed)))
+            return "batch of " + addrs[0]
+
+        def settled(name):  # the train lands the batch the second time the run looks
+            asked.append(name)
+            if asked.count(name) >= 2:
+                landed.add(name)
+            return name in landed
+
+        masters = iter(["master at the first", "master after the first landed"])
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, RECORDS=d, PAIRS_FILE=os.path.join(d, "pairs.txt"), BASE=["base"], run_batch=run_batch,
+                settled=settled, master_now=lambda: next(masters), WAIT_LANDING=0, landings=lambda runner=None: None,
+                home_file=lambda addr, repo: home[addr], sh=lambda *cmd, **kw: (0, "")):
+            port.cmd_run(argparse.Namespace(addr=sorted(home), pairs=2, batch=1, model="m", judge="j", budget=None))
+        self.assertEqual([(a, s) for a, s, _ in began], [(["0x00000011"], "master at the first"),
+                                                       (["0x00000012"], "master after the first landed")])
+        self.assertIn("batch of 0x00000011", began[1][2], "the follower began after its predecessor was settled")
 
     def test_a_run_keeps_one_file_in_one_batch_at_a_time(self):
         """Five functions of x.rs, two of y.rs and one of z.rs, in batches of two over three pairs, the batch faked."""
@@ -374,14 +432,14 @@ class Rules(unittest.TestCase):
             return "end of " + addrs[-1]
 
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, RECORDS=d, PAIRS_FILE=os.path.join(d, "pairs.txt"), BASE=["base"], run_batch=run_batch,
+                port, RECORDS=d, PAIRS_FILE=os.path.join(d, "pairs.txt"), BASE=["base"], run_batch=run_batch, settled=lambda n: True, master_now=lambda: "base",
                 home_file=lambda addr, repo: home[addr],
                 sh=lambda *cmd, **kw: (0, "")):
             port.cmd_run(argparse.Namespace(addr=sorted(home, reverse=True), pairs=3, batch=2, model="m", judge="j", budget=None))
         self.assertEqual(shared, [])
         self.assertEqual(sorted(began), [
-            (["0x00000011", "0x00000012"], "base"), (["0x00000013", "0x00000014"], "end of 0x00000012"),
-            (["0x00000015"], "end of 0x00000014"), (["0x00000021", "0x00000022"], "base"), (["0x00000031"], "base")])
+            (["0x00000011", "0x00000012"], "base"), (["0x00000013", "0x00000014"], "base"),
+            (["0x00000015"], "base"), (["0x00000021", "0x00000022"], "base"), (["0x00000031"], "base")])
 
 
     def test_files_go_in_the_order_the_run_was_given_not_by_path(self):
@@ -396,7 +454,7 @@ class Rules(unittest.TestCase):
             return "end of " + addrs[-1]
 
         with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
-                port, RECORDS=d, PAIRS_FILE=os.path.join(d, "pairs.txt"), BASE=["base"], run_batch=run_batch,
+                port, RECORDS=d, PAIRS_FILE=os.path.join(d, "pairs.txt"), BASE=["base"], run_batch=run_batch, settled=lambda n: True, master_now=lambda: "base",
                 home_file=lambda addr, repo: home[addr],
                 sh=lambda *cmd, **kw: (0, "")):
             port.cmd_run(argparse.Namespace(addr=["0x00000001", "0x00000002", "0x00000003"], pairs=1, batch=2,
@@ -435,7 +493,7 @@ class Rules(unittest.TestCase):
                         f.write("3\n")
                 return real_wait(fs, timeout=timeout, return_when=return_when)
 
-            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch,
+            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch, settled=lambda n: True, master_now=lambda: "base",
                                      home_file=lambda addr, repo: home[addr], sh=lambda *cmd, **kw: (0, "")), \
                     mock.patch.object(port.concurrent.futures, "wait", wait):
                 port.cmd_run(argparse.Namespace(addr=sorted(home), pairs=1, batch=1, model="m", judge="j", budget=None))
@@ -467,7 +525,7 @@ class Rules(unittest.TestCase):
                         f.write("1\n")
                 return real_wait(fs, timeout=timeout, return_when=return_when)
 
-            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch,
+            with mock.patch.multiple(port, RECORDS=d, PAIRS_FILE=pairs, BASE=["base"], run_batch=run_batch, settled=lambda n: True, master_now=lambda: "base",
                                      home_file=lambda addr, repo: home[addr], sh=lambda *cmd, **kw: (0, "")), \
                     mock.patch.object(port.concurrent.futures, "wait", wait):
                 port.cmd_run(argparse.Namespace(addr=sorted(home), pairs=3, batch=1, model="m", judge="j", budget=None))

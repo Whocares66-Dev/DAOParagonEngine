@@ -594,13 +594,10 @@ def record(i, rec, k):
 
 
 def failed_at_train(rec, runner):
-    """Whether a train took the item's batch off the queue (its failing batch) or skipped one of its commits."""
-    for line in runner.splitlines():
-        if "failing batch:" in line and re.search(r"(^|\s)%s(\s|\(|$)" % re.escape(rec["batch"]), line.split("failing batch:", 1)[1]):
-            return True
-        if any("SKIPPED " + c[:7] in line for c in rec.get("commits", [])):
-            return True
-    return False
+    """Whether a train took the item's batch off the queue (its failing batch) or skipped one of its commits: the runner's
+    log read by port.train_outcome, the one reading for both drivers."""
+    state, skipped = port.train_outcome(runner, rec["batch"])
+    return state == "dropped" or any(c.startswith(s) or s.startswith(c) for c in rec.get("commits", []) for s in skipped)
 
 
 def landings():
