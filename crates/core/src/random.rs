@@ -288,7 +288,7 @@ mod tests {
     #[test]
     fn a_positive_n_answers_the_draw_modulo_two_n_less_n() {
         let mut r = Randoms::default();
-        assert_eq!(r.symmetric(360), 38 % 720 - 360);
+        assert_eq!(r.symmetric(360), 38 - 360);
         assert_eq!(r.symmetric(10), 7719 % 20 - 10);
         assert_eq!(r.symmetric(360), 21238 % 720 - 360);
         let mut r = Randoms::default();
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn a_negative_n_answers_the_draw_modulo_minus_two_n_less_n() {
         let mut r = Randoms::default();
-        assert_eq!(r.symmetric(-360), 38 % 720 + 360);
+        assert_eq!(r.symmetric(-360), 38 + 360);
         assert_eq!(r.symmetric(-10), 7719 % 20 + 10);
         let mut r = Randoms::default();
         assert!((0..1000).all(|_| (5..15).contains(&r.symmetric(-5))));
@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(r.symmetric(0x4000_0000), 38 - 0x4000_0000);
         let mut r = Randoms::default();
         assert_eq!(r.symmetric(i32::MAX), 38 % 2 - i32::MAX);
-        assert_eq!(r.symmetric(-0x4000_0001), (7719 % 0x7FFF_FFFE) + 0x4000_0001);
+        assert_eq!(r.symmetric(-0x4000_0001), 7719 + 0x4000_0001);
     }
 
     /// A divisor of 0 (n of 0, or i32::MIN, whose doubling wraps to 0) is the exe's divide fault at 0x0073D566; here it
@@ -665,7 +665,7 @@ mod tests {
             7719 % 100,
             "the wait left the shared stream where the roll put it"
         );
-        assert_eq!(r.random_wait_ms(), (7719 % 200 + 200) as i32);
+        assert_eq!(r.random_wait_ms(), 7719 % 200 + 200);
         let mut fresh = Randoms::default();
         fresh.random_wait_ms();
         fresh.random_wait_ms();
