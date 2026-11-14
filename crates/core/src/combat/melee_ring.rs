@@ -2077,6 +2077,167 @@ mod tests {
         assert_eq!(melee_ring_spot(&mut f, b, lone, true, &|_| Some(0.0)), None);
     }
 
+    /// Fixture: the apr_base row whose ring 0 has an offset ([`CENTRE_OFFSET`]) and no meleering row.
+    const OFFSET_ROW: i32 = 7;
+    /// Fixture: the apr_base row whose ring 0 is disabled whole and whose ring 1 (`meleering1`) is on crust node [`HAND`].
+    const HAND_ROW: i32 = 8;
+    /// Fixture: ring 0's `MeleeRingOffset`, under [`MOST_OFFSET`].
+    const CENTRE_OFFSET: f32 = 0.4;
+    /// Fixture: ring 1's `CrustID`.
+    const HAND: i32 = 40;
+
+    /// apr_base rows [`OFFSET_ROW`] and [`HAND_ROW`], and `meleering1` (table 125) for [`HAND_ROW`].
+    struct CentreTables;
+
+    impl crate::world::game::Data for CentreTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == TABLE_MELEERING + 1 && column == "CrustID" && row == HAND_ROW).then_some(HAND)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_APPEARANCE, "MeleeRingOffset", OFFSET_ROW) => Some(CENTRE_OFFSET),
+                (TABLE_APPEARANCE, "MeleeRingDisabledEnd", HAND_ROW) => Some(FULL_TURN),
+                (TABLE_APPEARANCE, "PerSpace", _) => Some(0.35),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == TABLE_MELEERING + 1).then_some(1)
+        }
+    }
+
+    /// A creature of `appearance` at `at` with orientation vector `orientation` and crust nodes `nodes`, its ring centres made.
+    fn centred(world: &mut World, appearance: i32, at: Vec3, orientation: Vec3, nodes: Vec<(i32, Vec3)>) -> u32 {
+        let c = creature(world, at);
+        let o = world.get_mut(c).unwrap();
+        o.appearance = appearance;
+        o.orientation = orientation;
+        o.creature.crust_nodes = nodes;
+        update_melee_ring_centre(world, c);
+        c
+    }
+
+    /// The centre of the nearest usable ring of `target` from `from`.
+    fn centre_of(world: &mut World, target: u32, from: Vec3) -> Vec3 {
+        let mut f = Functions::new(world);
+        f.data = Some(&CentreTables);
+        nearest_usable_ring(&f, target, from).unwrap().0
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-5
+    }
+
+    /// 0x006A3060: a ring of crust id 0 (0x006A3092 JZ to 0x006A30FE) is centred on the creature's position (+0x120) plus the
+    /// ring's offset (+0x24) times its orientation vector (+0x130), x, y and z (0x006A3103..0x006A313E).
+    #[test]
+    fn update_melee_ring_centre_0x006a3060_ring_0_is_the_position_plus_the_offset_along_the_orientation() {
+        let mut world = World::default();
+        let c = centred(
+            &mut world,
+            OFFSET_ROW,
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            vec![],
+        );
+        let got = centre_of(&mut world, c, Vec3::new(1.0, 10.0, 3.0));
+        assert!(near(got, Vec3::new(1.0, 2.0 + CENTRE_OFFSET, 3.0)), "{got:?}");
+    }
+
+    /// 0x006A3060: a ring of a nonzero crust id is centred on the world position of the creature's first node of that id
+    /// (0x006A30A4..0x006A30F9, the node's transform of (0, 0, 0, 1)), not the creature's position; a ring 1 to 9 has no offset.
+    #[test]
+    fn update_melee_ring_centre_0x006a3060_a_crust_ring_is_centred_on_its_first_node() {
+        let mut world = World::default();
+        let nodes = vec![
+            (41, Vec3::new(-5.0, 0.0, 1.0)),
+            (HAND, Vec3::new(5.0, 0.0, 1.0)),
+            (HAND, Vec3::new(9.0, 9.0, 9.0)),
+        ];
+        let c = centred(
+            &mut world,
+            HAND_ROW,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            nodes,
+        );
+        let got = centre_of(&mut world, c, Vec3::new(8.0, 8.0, 8.0));
+        assert!(near(got, Vec3::new(5.0, 0.0, 1.0)), "{got:?}");
+    }
+
+    /// 0x006A3060: a ring of a nonzero crust id whose node the creature lacks (0x006A30C7 JZ to 0x006A30FE), or that has no
+    /// nodes at all (0x006A30B1, 0x006A30BB), is centred on the creature's position.
+    #[test]
+    fn update_melee_ring_centre_0x006a3060_a_crust_ring_without_its_node_is_on_the_position() {
+        let mut world = World::default();
+        let at = Vec3::new(3.0, 4.0, 0.5);
+        let other = centred(
+            &mut world,
+            HAND_ROW,
+            at,
+            Vec3::new(0.0, 1.0, 0.0),
+            vec![(41, Vec3::new(9.0, 0.0, 0.0))],
+        );
+        assert!(near(centre_of(&mut world, other, Vec3::new(9.0, 0.0, 0.0)), at));
+        let none = centred(&mut world, HAND_ROW, at, Vec3::new(0.0, 1.0, 0.0), vec![]);
+        assert!(near(centre_of(&mut world, none, Vec3::new(9.0, 0.0, 0.0)), at));
+    }
+
+    /// 0x006A310B..0x006A312B: each of the orientation vector's three components is multiplied by the offset as stored, so a
+    /// tilted, longer than unit orientation moves the centre up and further than the offset.
+    #[test]
+    fn update_melee_ring_centre_0x006a3060_takes_the_orientation_as_stored() {
+        let mut world = World::default();
+        let c = centred(
+            &mut world,
+            OFFSET_ROW,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 2.0, 1.0),
+            vec![],
+        );
+        let got = centre_of(&mut world, c, Vec3::new(0.0, 10.0, 0.0));
+        assert!(near(got, Vec3::new(0.0, 2.0 * CENTRE_OFFSET, CENTRE_OFFSET)), "{got:?}");
+    }
+
+    /// 0x006A313E stores the centre in the ring: a creature that moves, turns or whose nodes move after it keeps its centres
+    /// until the function runs again (its callers 0x006AC4F9, 0x006AC54C, 0x006BD5F4), which makes them from where it stands then.
+    #[test]
+    fn update_melee_ring_centre_0x006a3060_the_centres_stay_until_made_again() {
+        let mut world = World::default();
+        let c = centred(
+            &mut world,
+            OFFSET_ROW,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            vec![],
+        );
+        let o = world.get_mut(c).unwrap();
+        o.position = Vec3::new(10.0, 0.0, 0.0);
+        o.orientation = Vec3::new(1.0, 0.0, 0.0);
+        let from = Vec3::new(0.0, 10.0, 0.0);
+        assert!(near(centre_of(&mut world, c, from), Vec3::new(0.0, CENTRE_OFFSET, 0.0)));
+        update_melee_ring_centre(&mut world, c);
+        assert!(near(
+            centre_of(&mut world, c, from),
+            Vec3::new(10.0 + CENTRE_OFFSET, 0.0, 0.0)
+        ));
+
+        let hand = centred(
+            &mut world,
+            HAND_ROW,
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            vec![(HAND, Vec3::new(5.0, 0.0, 0.0))],
+        );
+        world.get_mut(hand).unwrap().creature.crust_nodes = vec![(HAND, Vec3::new(7.0, 0.0, 0.0))];
+        assert!(near(centre_of(&mut world, hand, from), Vec3::new(5.0, 0.0, 0.0)));
+        update_melee_ring_centre(&mut world, hand);
+        assert!(near(centre_of(&mut world, hand, from), Vec3::new(7.0, 0.0, 0.0)));
+    }
+
     /// The disabled arc is clockwise from the facing, as the places are: the broodmother's (75 to -67) closes
     /// the bearings from 75 degrees right of her nose round her back to 67 left, at any facing.
     #[test]
