@@ -18,6 +18,7 @@ A run that stops (a usage limit, the budget, a dead process) goes on from its sa
 ## What a keeper does
 
 - Starts runs, by subsystem, in the order a player meets things, and keeps `tools/chain/keeper.sh` running beside them: it queues finished batches, starts the gate, and restarts a run that stopped on a fault (its caches cleared), and nothing else restarts a run.
+- When a train fails with no batch's file in its errors, suspects the train's incremental cache first: clears the gate worktree's `target/debug/incremental` and gates once more.
 - Reads the records of functions that ended `cannot` or `failed`, and of functions that matter to play, against the function's code. Agreement between agents is not proof: two can agree and be wrong, and the stronger agent can rule wrongly.
 - When an agent cheats, stalls, errors or is refused a tool it needed (`permission_denials` in a call's log), fixes the script at that point, from the record that shows it. The brief stays short, and a change to the tools says what it buys, measured, and what it removes.
 - Faults seen in play against vanilla are still root-caused from the functions' code and fixed whole by a keeper or its fork. They are not split into list work.

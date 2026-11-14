@@ -26,9 +26,15 @@ pin_pushed() {  # the pin is on DAOLib's pushed master, so nobody pins a commit 
 }
 fetch() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch -q origin; }
 # Every cargo call goes through tools/build.ps1: the one place that sets a build's environment, priority and job limit.
-# The gate's builds are not incremental (a helper's are, #503): each is one build of a batch, all of it through sccache,
-# and no incremental cache, which a killed build leaves corrupt, can decide what is checked and pushed.
-build() { CARGO_INCREMENTAL=0 pwsh -NoProfile -File tools/build.ps1 "$@"; }
+# The train builds incrementally in its kept worktree and build folder (GATE_TRAIN, set by gate_one): it compiled every
+# workspace crate from nothing each train, 12 minutes at the median, where an incremental build after a change takes
+# seconds to a minute (#503). A corrupt incremental cache (a killed build) fails loudly, a link error or a compiler panic:
+# when a train fails with no batch's file in its errors, the cache is the suspect: clear the gate worktree's
+# target/debug/incremental and gate once more. A porter's `gate.sh check` stays non-incremental, through sccache.
+build() {
+    if [ -n "$GATE_TRAIN" ]; then pwsh -NoProfile -File tools/build.ps1 "$@"
+    else CARGO_INCREMENTAL=0 pwsh -NoProfile -File tools/build.ps1 "$@"; fi
+}
 fail=0
 say() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 # What failed, from a build's or a test run's log on stdin: each error with where it is, each failed test and where it
@@ -70,6 +76,9 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # A failure above does not stop the build below: whoever fixes the patch sees clippy's and the tests' findings in the
     # same report, and fixes everything in one round instead of one round per kind of check.
     if [ -z "$(builds_needed "$base")" ]; then echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"; return; fi
+    # The train's workspace step clippies and tests core with the rest (the script commands' types too: the workspace's
+    # tests run ldf_types), so the core steps below are a porter's check only: in the train they built and tested core twice.
+    [ -n "$GATE_TRAIN" ] && return
     build clippy -p paragon-core --all-targets -- -D warnings > "$log/clippy.log" 2>&1
     local rc=$?; say "core clippy" $rc
     # Every finding, not the first few: whoever fixes them fixes them all in one pass, not one rerun per screenful.
@@ -164,7 +173,7 @@ gate_one() {  # <commit>...: one gate over these commits
     changed_checks=$(git diff --name-only "$B" -- tools/chain | tr '\n' ' ')
     [ -n "$changed_checks" ] && echo "NOTICE: this train changes the checks: $changed_checks"
     fail=0
-    export PARAGON_NO_SCCACHE=1
+    export GATE_TRAIN=1  # incremental in the kept worktree (see build); sccache keeps the dependencies' compiles
     checks "$B" scratch/gate
     git reset -q
     # A failing check stops the push, not the rest of the gate: the workspace's clippy and tests still run, so the report
