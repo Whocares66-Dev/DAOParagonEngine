@@ -762,7 +762,8 @@ pub enum TurnRun {
 /// is |Wrap(ToAngle(normalize(way.x, way.y, 0)) - `facing`, -180, 180)| (0x004EE570, 0x004EDD70), `facing` the object's in the
 /// game's degrees. Within [`TURN_TOWARD_DONE`] it is done, on the first run (0x007A52D3) as on a later one (0x007A53F8, where
 /// the controller's move target is cleared and its turn stopped); over it, a creature whose effects' flags have bit 2 fails
-/// (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run, else it turns on. The run's turn step itself (0x007A534E,
+/// (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run, else it turns on, as does an angle that is not a number
+/// (the jump at 0x007A52F5 taken on unordered, the effects not asked). The run's turn step itself (0x007A534E,
 /// a creature not drawn) is the host's.
 pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f32) -> TurnRun {
     // 0x007A521F `FCOMP float [0x00b21168]`: the squared length below it.
@@ -780,7 +781,9 @@ pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f3
     if angle <= TURN_TOWARD_DONE {
         return TurnRun::Done;
     }
-    if turn_disabled(f, object) {
+    // 0x007A52F5 (`TEST AH, 0x5; JP 0x007a5311`): the effects are asked only for an angle over the degree. An angle that is
+    // not a number (unordered) is neither within it nor over it: it skips the effects and turns on (0x007A53F8 to 0x007A543F).
+    if angle > TURN_TOWARD_DONE && turn_disabled(f, object) {
         return TurnRun::Disabled;
     }
     TurnRun::Turning

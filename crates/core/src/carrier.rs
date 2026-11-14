@@ -397,6 +397,8 @@ mod tests {
             TurnRun::Turning
         );
         assert_eq!(host.asked, ["turn_toward"]);
+        // `CCObject::SetOrientation` at 0x007A53E2: the creature faces as the step left its body.
+        assert_eq!(f.world.get(c).unwrap().orientation, -Vec3::Y);
     }
 
     /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and answers 1.
@@ -426,5 +428,50 @@ mod tests {
         let mut turning = true;
         assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
         assert_eq!(host.asked, ["turn_toward", "turn_done"]);
+        // The first run is done at 0x007A52D3, before the effects' test is reached at all: nothing more is asked.
+        let mut turning = false;
+        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
+        assert!(!turning);
+        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
+    }
+
+    /// `JNP 0x007a5408` at 0x007A522A comes before the effects are read (0x007A52FA): a way of no length is done for a
+    /// creature whose movement is disabled too, with nothing asked of the controller and flag 0 left clear.
+    #[test]
+    fn turn_toward_0x007a51f0_a_way_of_no_length_is_done_before_the_effects() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        disabled(&mut world, c);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded::default();
+        let mut turning = false;
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, Vec3::ZERO, &mut turning),
+            TurnRun::Done
+        );
+        assert!(!turning && host.asked.is_empty());
+    }
+
+    /// 0x007A52EE..0x007A52F5 (`FCOMPP; TEST AH, 0x5; JP 0x007a5311`): an angle that is not a number compares unordered, so
+    /// the jump past the effects' test is taken and a creature whose movement is disabled does not fail. The first run's
+    /// `JZ` at 0x007A52D3 is not taken either, so flag 0 is set (0x007A52DF), the controller is stepped, and the `JNZ` at
+    /// 0x007A53F8 answers 0.
+    #[test]
+    fn turn_toward_0x007a51f0_an_angle_not_a_number_turns_on_without_asking_the_effects() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        disabled(&mut world, c);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded {
+            orientation: Some(Vec3::new(f32::NAN, f32::NAN, 0.0)),
+            ..Recorded::default()
+        };
+        let mut turning = false;
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning),
+            TurnRun::Turning
+        );
+        assert!(turning);
+        assert_eq!(host.asked, ["turn_toward"]);
     }
 }
