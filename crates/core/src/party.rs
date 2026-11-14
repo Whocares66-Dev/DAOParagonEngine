@@ -3792,6 +3792,93 @@ mod tests {
         assert_eq!(follower_state(&w, f), 0);
     }
 
+    /// Tactics unlike a new object's: three rows of their own, off, a preset chosen and dirty, AI off.
+    fn used_tactics() -> crate::combat::tactics::TacticsData {
+        use crate::combat::tactics::{Tactic, TacticsData};
+        let row = |command| Tactic {
+            enabled: false,
+            command,
+            param: command * 10,
+            ..Tactic::default()
+        };
+        let rows = vec![row(5), row(6), row(7)];
+        TacticsData {
+            enabled: false,
+            dirty: true,
+            preset_type: 2,
+            preset_index: 1,
+            entries: rows.clone(),
+            presets: vec![10, 20],
+            custom: vec![rows; 3],
+        }
+    }
+
+    /// `CCCreature::DestroyTactics` (0x006A3710, from `RemoveFromPartyPool` 0x0063B8B0): the creature's tactics object is
+    /// deleted and its attribute (+0xC00) set to null (0x006A3741): a creature out of the pool has no tactics, and
+    /// GetNumTactics answers 0.
+    #[test]
+    fn destroy_tactics_0x006a3710_a_creature_out_of_the_pool_has_no_tactics() {
+        use crate::combat::tactics::{restore_tactics, tactics_of};
+        let (mut w, _, f) = hero_and_follower();
+        assert!(restore_tactics(&mut w, f, used_tactics()));
+        set_follower_state(&mut w, f, 0);
+        assert_eq!(tactics_of(&w, f), None);
+        assert_eq!(call(&mut w, f, GET_NUM_TACTICS, &[O(f)]), [I(0)]);
+    }
+
+    /// 0x006A3736: the object is deleted, not kept: a creature that rejoins the pool gets a new object, as built at
+    /// 0x007B1120, the same as a creature that never had one, and none of the rows or settings it had before.
+    #[test]
+    fn destroy_tactics_0x006a3710_a_rejoining_creature_gets_new_tactics() {
+        use crate::combat::tactics::{TACTICS_AT_FIRST, Tactic, restore_tactics, tactics_of};
+        let (mut w, _, f) = hero_and_follower();
+        assert!(restore_tactics(&mut w, f, used_tactics()));
+        set_follower_state(&mut w, f, 0);
+        set_follower_state(&mut w, f, ACTIVE);
+        let newcomer = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, newcomer, ACTIVE);
+        let t = tactics_of(&w, f).unwrap();
+        assert_eq!(Some(&t), tactics_of(&w, newcomer).as_ref());
+        assert_eq!(t.entries, vec![Tactic::default(); TACTICS_AT_FIRST as usize]);
+        assert!(t.enabled && !t.dirty);
+        assert_eq!((t.preset_type, t.preset_index), (1, 0));
+        assert!(t.presets.is_empty());
+    }
+
+    /// The JZ at 0x006A3720: a creature with no tactics object is left as it was. One outside the pool has none, and a
+    /// removal from it changes nothing: still no tactics, and a later join gives it new ones.
+    #[test]
+    fn destroy_tactics_0x006a3710_a_creature_without_tactics_is_left_alone() {
+        use crate::combat::tactics::{TACTICS_AT_FIRST, Tactic, tactics_of};
+        let (mut w, _, _) = hero_and_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, g, 0);
+        assert_eq!(tactics_of(&w, g), None);
+        set_follower_state(&mut w, g, ACTIVE);
+        assert_eq!(
+            tactics_of(&w, g).unwrap().entries,
+            vec![Tactic::default(); TACTICS_AT_FIRST as usize]
+        );
+    }
+
+    /// DestroyTactics is reached only through `RemoveFromPartyPool` (0x0063B8B0): the sole member, whose `Remove` is refused
+    /// (JZ at 0x0063B9C2), keeps its tactics as they were; so does a member parked (AVAILABLE) in the pool.
+    #[test]
+    fn destroy_tactics_0x006a3710_a_creature_kept_in_the_pool_keeps_its_tactics() {
+        use crate::combat::tactics::{restore_tactics, tactics_of};
+        let (mut w, _, f) = sole_follower();
+        assert!(restore_tactics(&mut w, f, used_tactics()));
+        let before = tactics_of(&w, f);
+        set_follower_state(&mut w, f, 0);
+        assert_eq!(tactics_of(&w, f), before);
+
+        let (mut w, _, f) = hero_and_follower();
+        assert!(restore_tactics(&mut w, f, used_tactics()));
+        let before = tactics_of(&w, f);
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert_eq!(tactics_of(&w, f), before);
+    }
+
     /// 0x0063B9A0 state 0 on the active party's sole member: `Remove` refuses it (0x00637814), the JZ at 0x0063B9C2 skips
     /// `RemoveFromPartyPool`, and it stays in the party and the pool, ACTIVE.
     #[test]
