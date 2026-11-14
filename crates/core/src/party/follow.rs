@@ -156,6 +156,12 @@ pub fn slot_offset(slot: usize, arrival: bool, swapped: bool) -> (f32, f32) {
 /// `PartyFollow::SlotOffsetLocation` (0x00A38A40): `at` plus a slot's `offset` (x to the right, y ahead) turned by the
 /// bearing of `dir` alone (`Vector3::ToAngle` 0x004EE570 at 0x00A38A9B, then `Quaternion::FromYawPitchRoll(yaw, 0, 0)`):
 /// the direction's length and its z count for nothing, and the offset has no z, so the spot keeps `at`'s height.
+///
+/// The exe turns the offset as a unit vector (`Vector3::Normalized` 0x00451A30 at 0x00A38A85, `Quaternion::RotateVector`
+/// 0x004CB6D0 at 0x00A38AB6) and scales it back by its length (`_CIsqrt` at 0x00A38AF6): the turn about z written out
+/// here. Left: the offset's third float (0x00A38A7E), which a turn about z would add to the height as it stands, as the
+/// formation tables are held as (x, y) pairs ([`WALKING`], [`ARRIVAL`]); and the `ADDPS` at 0x00A38B35 adding the
+/// quaternion's w to the out vector's fourth float, a lane `Vec3` has not and no caller reads.
 pub fn slot_offset_location(offset: (f32, f32), at: Vec3, dir: Vec3) -> Vec3 {
     let (x, y) = offset;
     let way = forward(dir.to_angle());
