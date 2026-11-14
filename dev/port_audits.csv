@@ -506,6 +506,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0062F9B0,CCParty::GetPartyPoolCount,changed,False,,b11-1114-135639-32464,0.38,1.1
 0x0062F9F0,CCParty::IsPerceivingHostiles,changed,False,,b5-1114-133302-29620,0.72,1.8
 0x0062FD60,CCParty::UpdateMemberGuiStats,changed,True,,b4-1114-122057-26884,4.26,7.0
+0x0062FFC0,CCParty::GetCommonEffectFlags,same,False,,b6-1114-153311-32464,0.3,1.2
 0x00630120,CCParty::FindMemberWithinRange2D,changed,True,,b2-1114-142049-32464,1.14,2.6
 0x00630F60,CCParty::Update,changed,True,,b8-1114-130401-29620,2.16,4.7
 0x006311A0,CCParty::ModifyFollowerApproval,changed,True,,b4-1114-122057-26884,1.59,3.4
@@ -595,6 +596,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00650F70,General::Token::GetValue,changed,False,True,b5-1112-163542-48472,1.79,70.1
 0x00651A90,CCObject::SetEventScript,changed,True,True,b6-1114-113346-26000,1.13,2.9
 0x006596A0,ScriptCommand::GETTAG,changed,True,True,b3-1112-225827-10424,5.99,5.5
+0x0065C760,CGameEffect::Prepare,changed,True,,b6-1114-153311-32464,2.03,5.3
 0x00665030,ScriptCommand::REVEALCURRENTMAP,changed,True,True,b5-1112-204331-10424,3.34,5.1
 0x00665060,ScriptCommand::WORLDMAPSTARTTRAVELLING,changed,True,False,b2-1112-214109-10424,5.43,9.1
 0x006657B0,ScriptCommand::ISPACKAGELOADED,changed,True,True,b3-1112-225827-10424,4.68,4.5
@@ -638,6 +640,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006957A0,CCCreature::AnimationStepLength,changed,True,True,b5-1114-091713-38240,1.54,7.4
 0x006958D0,CCObject::GetModelObject,same,False,True,b2-1114-112250-26000,0.81,2.1
 0x00695A60,CCObject::GetFadeTargetAlpha,changed,False,,b4-1114-152100-32464,0.26,0.9
+0x00695D10,CCObject::SetRoom,changed,False,,b3-1114-153924-32464,0.85,2.1
 0x00695FE0,CCObject::ApplyCameraShake,cannot,False,,b5-1114-120839-2456,0.0,0.0
 0x00696060,CCCreature::SkipToStateLoop,changed,True,True,b5-1114-091713-38240,0.94,2.7
 0x00696690,CastRecord::CastRecord,failed,False,True,b1-1114-115750-26000,0.94,2.4
@@ -662,6 +665,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069A140,CCObject::~CCObject,changed,False,,b7-1114-150831-32464,0.96,2.4
 0x0069A6E0,CCObject::QueueAnimationRequest,changed,True,True,b2-1114-101422-26000,0.71,2.1
 0x0069A740,CCObject::QueueAnimationRequest,changed,False,True,b2-1114-101422-26000,0.69,1.8
+0x0069A7A0,CCObject::ApplyShownInRoomFlag,same,False,,b3-1114-153924-32464,0.35,1.3
 0x0069B270,CCObject::RegisterEventListener,changed,False,,b7-1114-150831-32464,0.26,0.8
 0x0069B3D0,CCObject::Play,changed,True,True,b2-1114-101422-26000,2.35,5.8
 0x0069B640,CCObject::SetShownInRoom,changed,False,,b7-1114-150831-32464,0.3,0.7
@@ -695,6 +699,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069F150,CCCreature::UpdateApproachTimeout,changed,True,True,b5-1114-102643-26000,0.49,1.5
 0x0069F200,CCCreature::RefreshInputEffectGroups,changed,True,,b2-1114-142049-32464,2.21,4.4
 0x0069F330,ClampReach60,failed,False,True,b5-1114-115842-26000,1.13,2.9
+0x0069F460,CCCreature::ForScript_EndHeartbeat,same,False,,b3-1114-153924-32464,0.37,1.4
+0x0069F4A0,CCCreature::SetIsStatue,changed,True,,b3-1114-153924-32464,1.54,3.5
 0x0069F530,Combat::MergeAttackResults,failed,False,True,b3-1114-120109-26000,0.92,2.2
 0x0069F870,CreaturePool::CreaturePool(const std::wstring&),changed,True,True,b6-1112-232439-10424,0.68,5.0
 0x0069FCC0,CreaturePoolRef::Ensure,changed,False,True,b2-1112-231527-10424,0.53,2.2
@@ -709,6 +715,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A0DF0,CCCreature::DisableControllerCollision,changed,True,,b9-1114-130401-29620,1.81,3.4
 0x006A0E10,CCCreature::EnableControllerCollision,changed,False,,b5-1114-141621-32464,3.67,2.2
 0x006A0E30,CCCreature::AdjustControllerInteractionCount,failed,False,False,b4-1114-115741-26000,1.89,4.6
+0x006A0E70,CCCreature::GetShownInRoom,changed,False,,b3-1114-153924-32464,0.33,1.1
 0x006A1090,FindEquipmentPartNode,changed,False,True,b6-1114-091713-38240,1.05,6.4
 0x006A1350,AttachWeaponPart,changed,False,,b5-1114-122057-26884,2.51,4.5
 0x006A1A30,CCCreature::GetHeight,changed,True,,b8-1114-150209-32464,1.42,2.8
@@ -731,6 +738,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A3690,CCCreature::ResetStealthCheckCountdown,changed,True,,b5-1114-125401-26884,2.41,4.6
 0x006A3710,CCCreature::DestroyTactics,changed,False,,b11-1114-145940-32464,0.46,1.4
 0x006A3780,CCCreature::FindDeathblowSyncPlacement,changed,False,,b8-1114-152041-32464,1.68,3.4
+0x006A3A30,CCCreature::CanBleed,changed,False,,b6-1114-153311-32464,0.27,1.2
 0x006A3B90,CCCreature::FillCastRecordFromEffect,changed,False,,b10-1114-145524-32464,0.59,1.5
 0x006A3BC0,CCCreature::PlaceObstacle,changed,True,,b2-1114-122057-26884,2.52,4.2
 0x006A3C50,CCCreature::StartRootMotionLunge,changed,False,,b8-1114-152041-32464,0.96,2.1
@@ -744,6 +752,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A53D0,CCCreature::ClearByte_0x250,changed,False,True,b5-1114-091713-38240,0.84,3.0
 0x006A5510,CCCreature::UpdateVegetationSound,changed,True,,b2-1114-142049-32464,1.99,4.8
 0x006A56B0,CCCreature::UpdateWeaponTrees,changed,False,True,b1-1114-102520-26000,2.07,4.2
+0x006A5C10,CCCreature::OnAnimEventDecapitateVFX,changed,False,,b6-1114-153311-32464,1.35,2.6
+0x006A62F0,CCCreature::OnAnimEventDeathblowDamage,changed,False,,b6-1114-153311-32464,0.98,3.5
 0x006A6400,CCCreature::FindAbilityItem,changed,False,,b10-1114-145524-32464,0.37,1.2
 0x006A6640,CCCreature::RefreshWieldedWeapons,changed,False,True,b1-1114-102520-26000,0.93,2.1
 0x006A6D90,CCCreature::SetBodyOverlayWeightSlot0,changed,False,True,b5-1114-101342-26000,1.35,3.0
@@ -1314,6 +1324,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A49410,Pathfinding::Grid::RowOfPoint,changed,False,,b1-1114-150546-32464,1.93,1.8
 0x00A49440,Pathfinding::Grid::ColumnOfPoint,changed,False,,b1-1114-150546-32464,1.67,1.4
 0x00A49B70,Pathfinding::Grid::CellPosition,changed,True,,b1-1114-150546-32464,1.83,4.3
+0x00A49C70,Pathfinding::MapAbstraction::BlockOfCell,changed,True,,b1-1114-153847-32464,2.08,2.2
+0x00A49CB0,Pathfinding::MapAbstraction::SuperBlockCells,changed,False,,b1-1114-153847-32464,0.12,0.5
+0x00A49CC0,Pathfinding::MapAbstraction::EntranceCount,changed,False,,b1-1114-153847-32464,0.28,1.2
+0x00A49D10,Pathfinding::MapAbstraction::ParentBlock,changed,True,,b1-1114-153847-32464,1.01,3.0
+0x00A49E30,Pathfinding::MapAbstraction::EntranceCell,changed,False,,b1-1114-153847-32464,0.6,2.1
 0x00A4BA70,Pathfinding::Pathfinder::ShouldCollapseTail,changed,True,,b7-1114-130401-29620,0.88,2.2
 0x00A4BB00,Pathfinding::IsObtuseTurn,changed,True,,b7-1114-130401-29620,1.12,2.8
 0x00A4BF00,Pathfinding::Distance2D,changed,True,,b7-1114-130401-29620,1.27,3.3

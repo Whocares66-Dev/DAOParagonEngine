@@ -1243,8 +1243,9 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 }
 
 /// `CCCreature::SetIsStatue` (0x0069F4A0, from SetCreatureIsStatue 0x0066BE50): the statue byte (+0xC94, the state "statue") is
-/// written first, whichever way (0x0069F4A9). A creature made a statue has everything it was doing ended, `ClearAllCommands(1, 1)` (the hard clear: what is not static dropped, the command under way ended as cleared).
-/// Then its animation is paused (slot 0x4C at 0x0069F4C9), its next animation (`GetNextAnimation` 0x00695700, AnimBase +0x140)
+/// written first, whichever way (0x0069F4A9), with no test of the value it held. A creature made a statue has everything it was
+/// doing ended, `ClearAllCommands(1, 1)` (0x0069F4B7, the hard clear: what is not static dropped, the command under way ended
+/// as cleared, a static one too). Then its animation is paused (slot 0x4C at 0x0069F4C9), its next animation (`GetNextAnimation` 0x00695700, AnimBase +0x140)
 /// played again from its start (slot 0xB0 `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its speed set to 0 (slot 0x58 at
 /// 0x0069F500); made a creature again, it is unpaused (0x0069F515) and its speed set back to 1 (0x0069F524). The clips are the
 /// host's: the change is queued for it ([`crate::world::World::statues`]). The update's statue block, which a statue skips, is the turn's
