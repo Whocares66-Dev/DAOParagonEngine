@@ -471,6 +471,9 @@ pub(in crate::scripting) fn effect_poses(
                     // as the note here had it. `RootMotion::Update` (0x00A65ED0) eases the creature's yaw to it over
                     // the clip's end time. That is `start_motion`'s `placed` below (the lerp's yaw), which runs for a clip
                     // holding a gob track, as the update does; a clip without one never turns the creature.
+                    // The apply's clear of the root motion's flags (0x006B9229..0x006B9237) came before this play
+                    // (0x006B9251): one not yet carried out is not to reach the new placement.
+                    world.0.root_motion_replaced(object.0);
                     start_motion(
                         &mut commands,
                         entity,

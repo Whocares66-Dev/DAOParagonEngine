@@ -339,6 +339,15 @@ impl crate::World {
         self.sync_align_mut(owner).bound = Some(partner);
     }
 
+    /// A creature's root motion was begun anew by a clip's play: a [`SyncRequest::ClearRootMotionFlags`] still waiting for
+    /// the host was asked of the root motion before it (`SEffectsHolder_OnSyncEffectApplied` clears the flags at
+    /// 0x006B9229..0x006B9237 and plays the effect's clip after, placed at 0x006B9251), so it is dropped and the new clip's
+    /// placement stands.
+    pub fn root_motion_replaced(&mut self, owner: u32) {
+        self.sync_requests
+            .retain(|r| *r != SyncRequest::ClearRootMotionFlags(owner));
+    }
+
     /// What a `SetRate`'s answer asks of the world: the partner's link let go (+0x748 to -1), and the host told what to do with the
     /// owner's root motion.
     fn apply_rate_effects(&mut self, owner: u32, effects: RateEffects) {

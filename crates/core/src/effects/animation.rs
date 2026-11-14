@@ -73,6 +73,12 @@ const UNCOLLIDE: i32 = 1;
 /// - marks the effect's flag 1 where its creator, a creature other than the holder, names a sync tree (`GetSyncTreeName`
 ///   0x006A51C0: apr_base's OverrideTree, not empty), which `ApplyAnimationTree` kind 1 adds to the holder (the host lends it as
 ///   the pose begins: performer/effects.rs);
+/// - clears the root motion's ease and no-clip bytes (the animation base's +0xE8..+0xEA, slot 0x60 at 0x006B9223, stores at
+///   0x006B9229..0x006B9237): the lunge's ([`crate::combat::CreatureData::lunging`]) here, the host's root motion through
+///   [`crate::animation::sync_align::SyncRequest::ClearRootMotionFlags`]. The clear comes before the effect's own clip is
+///   played (0x006B9251, 0x006B92BE), so a host that begins the clip before it has carried the request out drops it
+///   ([`World::root_motion_replaced`]). The null test of slot 0x60's answer (0x006B9227) needs no code: the host ignores the
+///   request for a creature with no root motion;
 /// - with the effect's int 3 (`EFFECT_INTEGER_DONT_INTERPOLATE`) set and the holder its creator, the creator's dwarf offset
 ///   ([`crate::sync::creator_dwarf_offset`], 0x006B9267..0x006B9291); with int 3 clear the clip is played placed
 ///   (`PlayEffectOneShotPlaced` 0x007A7290), whose record does the same ([`crate::sync::sync_effect_record`]);
@@ -101,6 +107,14 @@ pub(crate) fn s_effects_holder_on_sync_effect_applied(
     if lends {
         super::put(&mut e.marks, SYNC_FLAG_TREE_ADDED, 0, 1);
     }
+    // The holder's slot 0x60 (`CCObject::GetAnimation` 0x0069A000) at 0x006B9223, its +0xE8..+0xEA cleared
+    // (0x006B9229..0x006B9237): the root motion's ease and no-clip bytes, a lunge's among them, off before the clip plays.
+    if let Some(o) = world.get_mut(holder) {
+        o.creature.lunging = false;
+    }
+    world
+        .sync_requests
+        .push(crate::animation::sync_align::SyncRequest::ClearRootMotionFlags(holder));
     // `GetInteger(3)` at 0x006B9242, `JNZ` at 0x006B924A; `IsHolderCreator` (0x0079F4F0) at 0x006B925D, `JZ` at 0x006B9267.
     if crate::sync::dont_interpolate(e) && e.creator == holder {
         crate::sync::creator_dwarf_offset(world, data, holder, e);
@@ -990,6 +1004,49 @@ mod tests {
             assert!(!mark(&e, SYNC_FLAG_UNCOLLIDED), "int 0 {int0}");
             assert_eq!(w.get(holder).unwrap().state, before, "int 0 {int0}");
         }
+    }
+
+    /// 0x006B9223..0x006B9237: the animation base's +0xE8..+0xEA are cleared whatever the effect, before int 3 is read: the
+    /// holder is no longer lunging and the host is asked to clear its root motion's flags.
+    #[test]
+    fn on_sync_effect_applied_0x006b9229_clears_the_root_motion_flags_on_every_branch() {
+        use crate::animation::sync_align::SyncRequest;
+        for (int0, int3) in [(0, 0), (UNCOLLIDE, 1)] {
+            let mut w = World::default();
+            let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+            let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
+            w.get_mut(holder).unwrap().creature.lunging = true;
+            w.get_mut(other).unwrap().creature.lunging = true;
+            let mut e = sync_effect(other, other, int0, int3);
+            s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+            assert!(!w.get(holder).unwrap().creature.lunging, "int 0 {int0}, int 3 {int3}");
+            assert!(w.get(other).unwrap().creature.lunging, "only the holder's");
+            assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(holder)]);
+        }
+    }
+
+    /// The clear (0x006B9229) comes before the effect's own clip is played (0x006B9251): one still waiting when the host
+    /// begins that clip is dropped, so it never reaches the clip's placement; another creature's clear and the holder's other
+    /// requests stand.
+    #[test]
+    fn on_sync_effect_applied_0x006b9251_plays_the_clip_after_the_clear() {
+        use crate::animation::sync_align::SyncRequest;
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
+        let mut e = sync_effect(other, other, 0, 0);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
+        let mut e = sync_effect(holder, holder, 0, 0);
+        s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, other, &mut e);
+        w.sync_requests.push(SyncRequest::RebaseRootMotion(holder));
+        w.root_motion_replaced(holder);
+        assert_eq!(
+            w.sync_requests,
+            [
+                SyncRequest::ClearRootMotionFlags(other),
+                SyncRequest::RebaseRootMotion(holder)
+            ]
+        );
     }
 
     /// A save keeps a 32's sub-action 51 made of the effect it shows (type, ability, creator), and none for a creature with

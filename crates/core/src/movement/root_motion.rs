@@ -571,8 +571,9 @@ mod tests {
         assert!(place.x.abs() < 1e-4 && (place.y - walked).abs() < 1e-4, "{place:?}");
     }
 
-    /// `SEffectsHolder_OnSyncEffectApplied` (0x006B9229..0x006B9237) clears the animation's +0xE8..+0xEA before the effect's
-    /// clip: a clip's placement so cleared no longer eases, so the clip plays as an unplaced start of it does.
+    /// `SEffectsHolder_OnSyncEffectApplied` (0x006B9229..0x006B9237) clears the animation's +0xE8..+0xEA of the root motion
+    /// under way, before the effect's own clip is played: a placement so cleared no longer eases, and the clip held goes on
+    /// as an unplaced start of it does.
     #[test]
     fn cleared_flags_0x006b9237_leave_no_placement_for_the_effects_clip() {
         let mut placed = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(
