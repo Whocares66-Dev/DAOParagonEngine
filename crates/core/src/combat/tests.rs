@@ -2185,6 +2185,58 @@ fn party_tactics_list_items_skips_an_item_with_no_ability_in_the_validity_test()
     assert_eq!(set(&mut w), 7);
 }
 
+/// [`TacticRows`] with the Use Ability command type (141 row 4) valid for an Enemy target only (Type 4).
+struct TacticRowsUseAbilityOnEnemies;
+
+impl crate::world::game::Data for TacticRowsUseAbilityOnEnemies {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        if (table, column, row) == (141, "ValidForTarget", crate::combat::tactics::TACTIC_USE_ABILITY) {
+            return Some(4);
+        }
+        crate::world::game::Data::m2da_int(&TacticRows, table, column, row, file)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `PartyTactics::IsCommandValid` (0x007B0040) from SetTacticEntry: Use Ability not offered for the target type (Self
+/// here) is taken when its param is among the creature's listed abilities (0x007B00B0), refused otherwise; offered (Enemy)
+/// it is taken whatever the param.
+#[test]
+fn party_tactics_is_command_valid_takes_a_listed_ability_param_where_use_ability_is_not_offered() {
+    let use_ability = crate::combat::tactics::TACTIC_USE_ABILITY;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(1), I(0)]);
+    let set = |w: &mut World, target: i32, param: i32| {
+        w.get_mut(c).unwrap().creature.tactics.remove(&1);
+        let args = [O(c), I(1), I(1), I(target), I(10), I(use_ability), I(param)];
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_TACTIC_ENTRY,
+            args: 7,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&TacticRowsUseAbilityOnEnemies);
+        machine.run(&script, &mut f).unwrap();
+        w.get(c).unwrap().creature.tactics.get(&1).map_or(0, |t| t.command)
+    };
+    w.get_mut(c).unwrap().abilities.add_ability(50);
+    w.get_mut(c).unwrap().abilities.add_ability(52);
+    assert_eq!(set(&mut w, 1, 50), use_ability, "a listed ability");
+    assert_eq!(set(&mut w, 1, 52), 0, "an ability not shown in tactics");
+    assert_eq!(set(&mut w, 1, 999), 0, "not the creature's");
+    assert_eq!(set(&mut w, 3, 999), use_ability, "offered: the param is not compared");
+}
+
 fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let area = world.get(holder).unwrap().area;
     let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);

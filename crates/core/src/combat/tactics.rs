@@ -50,6 +50,8 @@ impl Default for Tactic {
 
 /// Table 141's Use Item command.
 pub const TACTIC_USE_ITEM: i32 = 7;
+/// Table 141's Use Ability command, whose param `IsCommandValid` tests against the creature's abilities (0x007B00B0).
+pub const TACTIC_USE_ABILITY: i32 = 4;
 
 impl Tactic {
     /// An entry's reset (0x007ABEC0, from `SetTacticPresetID` and `LoadPreset` "Off"): `Enabled` 1, `Target`,
@@ -257,8 +259,9 @@ impl Functions<'_> {
     /// lib-agent-2): the FollowerAI column non-zero at the condition's row of TacticsConditions (137), at its
     /// ConditionBase's row of the base conditions (139), at the target type's row of 140 and at the command type's of
     /// 141; then the validity test 0x007B0040 (`tactic_command_valid`), handed the exe's quirks: the base condition's
-    /// FollowerAI flag (1 on a write) where the list builders pass its row, the item -1 (0x0066179D), so the item test
-    /// never runs, and the ability parameter not compared. With no tables at hand every tactic is taken.
+    /// FollowerAI flag (1 on a write) where the list builders pass its row, and the item -1 (0x0066179D), so the item test
+    /// never runs; the ability parameter is compared only where Use Ability is not offered. With no tables at hand every
+    /// tactic is taken.
     pub(super) fn tactic_allowed(&self, o: u32, t: &Tactic) -> bool {
         let Some(d) = self.data else { return true };
         let ai = |table: i32, row: i32| d.m2da_int(table, "FollowerAI", row, "").unwrap_or(0);
@@ -268,14 +271,17 @@ impl Functions<'_> {
             && base_ai != 0
             && ai(140, t.target_type) != 0
             && ai(141, t.command) != 0
-            && self.tactic_command_valid(d, o, t.target_type, base_ai, t.command)
+            && self.tactic_command_valid(d, o, t.target_type, base_ai, t.command, t.param)
     }
 
-    /// The tactics' validity test (0x007B0040 through `CommandsValid` 0x007AFE80, Party.md "The validity test"): the
-    /// command type's row (141) needs FollowerAI, and its ValidForTarget AND the target type's (140) Type non-zero; then
-    /// by its UseType: 0 valid; 4 valid when the creature's ability list is not empty, or with UseItem the party's
-    /// item list; 2 when its modal list is not empty; any other never. `base` is the base condition's row the abilities'
-    /// AOE filter reads (139 FilterAOE).
+    /// `PartyTactics::IsCommandValid` (0x007B0040, Party.md "The validity test"): valid when the command is among those
+    /// `ListCommands` (0x007AFE80) offers: the command type's row (141) needs FollowerAI, and its ValidForTarget AND the
+    /// target type's (140) Type non-zero; then by its UseType: 0 valid; 4 valid when the creature's ability list is not
+    /// empty, or with UseItem the party's item list; 2 when its modal list is not empty; any other never. Not offered,
+    /// Use Ability ([`TACTIC_USE_ABILITY`], 0x007B00B0) is still valid when `param` is among the creature's abilities
+    /// `ListAbilities` (0x007AED50) lists. Use Item's own test (0x007B00F4) needs an item other than -1 (0x007B00F9),
+    /// and SetTacticEntry, this test's one caller here, hands it -1 (0x0066179D), so it never runs. `base` is the base
+    /// condition's row the abilities' AOE filter reads (139 FilterAOE).
     fn tactic_command_valid(
         &self,
         d: &dyn crate::world::game::Data,
@@ -283,28 +289,45 @@ impl Functions<'_> {
         target: i32,
         base: i32,
         command: i32,
+        param: i32,
     ) -> bool {
         let int = |table: i32, column: &str, row: i32| d.m2da_int(table, column, row, "").unwrap_or(0);
-        if int(141, "FollowerAI", command) == 0 || int(141, "ValidForTarget", command) & int(140, "Type", target) == 0 {
-            return false;
-        }
         let ability = |a: i32, column: &str| int(1, column, a);
         // The creature's talents, spells and skills (stats +0x150, +0x160, +0x170; not +0x180's item abilities),
         // by UseType and ShowIntactics: 0x007AED50 for 4, whose TargetType test (0x007AC000's 1, 2 or 4 against 7)
         // every target passes, and AOE_Type when the base condition filters; 0x007AEF50 for 2, the mode's state not
-        // tested.
-        let abilities = |use_type: i32, filter: bool| {
+        // tested. With `only`, whether that one is among them.
+        let abilities = |use_type: i32, filter: bool, only: Option<i32>| {
             self.world.get(o).is_some_and(|c| {
                 c.abilities
                     .talents_spells_skills(|a| d.m2da_int(1, "AbilityType", a, ""))
                     .into_iter()
                     .any(|a| {
-                        ability(a, "UseType") == use_type
+                        only.is_none_or(|p| p == a)
+                            && ability(a, "UseType") == use_type
                             && ability(a, "ShowIntactics") != 0
                             && (!filter || ability(a, "AOE_Type") != 0)
                     })
             })
         };
+        let filter = int(139, "FilterAOE", base) != 0;
+        let offered = int(141, "FollowerAI", command) != 0
+            && int(141, "ValidForTarget", command) & int(140, "Type", target) != 0
+            && self.tactic_command_offered(d, target, command, &abilities, filter);
+        offered || (command == TACTIC_USE_ABILITY && abilities(4, filter, Some(param)))
+    }
+
+    /// The UseType test `ListCommands` (0x007AFE80) makes of a command type that passed its FollowerAI and target tests.
+    fn tactic_command_offered(
+        &self,
+        d: &dyn crate::world::game::Data,
+        target: i32,
+        command: i32,
+        abilities: &dyn Fn(i32, bool, Option<i32>) -> bool,
+        filter: bool,
+    ) -> bool {
+        let int = |table: i32, column: &str, row: i32| d.m2da_int(table, column, row, "").unwrap_or(0);
+        let ability = |a: i32, column: &str| int(1, column, a);
         match int(141, "UseType", command) {
             0 => true,
             // UseItem set: the item list decides (the jump at 0x007AFFC4).
@@ -326,8 +349,8 @@ impl Functions<'_> {
                     })
                 })
             }
-            4 => abilities(4, int(139, "FilterAOE", base) != 0),
-            2 => abilities(2, false),
+            4 => abilities(4, filter, None),
+            2 => abilities(2, false, None),
             _ => false,
         }
     }

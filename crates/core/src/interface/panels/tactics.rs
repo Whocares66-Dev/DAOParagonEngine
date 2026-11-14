@@ -1274,6 +1274,161 @@ mod tests {
         assert!(targets(&[member(&[6])]).is_empty(), "no command has anything to use");
     }
 
+    /// `PartyTactics::IsCommandValid` (0x007B0040) of [`CREATURE`]'s row over these tables, members and party items, abi_base
+    /// per [`ability_columns`], given `item`.
+    fn is_command_valid(
+        tables: &Tables,
+        members: &[Member],
+        party_items: &[(u32, i32)],
+        row: &Tactic,
+        item: i32,
+    ) -> bool {
+        let ability = |a| ability_columns(a);
+        Lists {
+            ability: &ability,
+            tables,
+            members,
+            pool: &[],
+            hero: 0,
+            party_items,
+        }
+        .valid(CREATURE, row, item)
+    }
+
+    fn tactic(target_type: i32, condition: i32, command: i32, param: i32) -> Tactic {
+        Tactic {
+            target_type,
+            condition,
+            command,
+            param,
+            ..Tactic::default()
+        }
+    }
+
+    use crate::combat::tactics::{TACTIC_USE_ABILITY, TACTIC_USE_ITEM};
+
+    /// 0x007B00A5: a command `ListCommands` offers is valid, its param and item not looked at.
+    #[test]
+    fn party_tactics_is_command_valid_takes_an_offered_command_whatever_its_param_and_item() {
+        let tables = action_tables();
+        for item in [-1, 0, 55] {
+            assert!(is_command_valid(
+                &tables,
+                &[],
+                &[],
+                &tactic(1, 0, ALWAYS_COMMAND, 999),
+                item
+            ));
+        }
+        let mut tables = action_tables();
+        tables.commands.push(Row {
+            id: TACTIC_USE_ABILITY,
+            follower_ai: 1,
+            mask: 7,
+            use_type: 4,
+            ..Row::default()
+        });
+        // Offered (the creature has ability 1): a param it does not have is not compared.
+        assert!(is_command_valid(
+            &tables,
+            &[member(&[1])],
+            &[],
+            &tactic(1, 0, TACTIC_USE_ABILITY, 999),
+            -1
+        ));
+    }
+
+    /// 0x007B00B0 to 0x007B00E7: Use Ability not offered is valid when its param is among the abilities `ListAbilities`
+    /// lists; a mode, one not shown in tactics or one the creature lacks is not.
+    #[test]
+    fn party_tactics_is_command_valid_falls_back_to_the_ability_list_for_use_ability() {
+        let tables = action_tables();
+        let members = [member(&[1, 5, 6])];
+        let valid = |param| is_command_valid(&tables, &members, &[], &tactic(1, 0, TACTIC_USE_ABILITY, param), -1);
+        assert!(valid(1));
+        assert!(!valid(5), "a mode");
+        assert!(!valid(6), "not shown in tactics");
+        assert!(!valid(2), "not the creature's");
+    }
+
+    /// 0x007B00CD passes the base on to `ListAbilities`: under a base whose FilterAOE is set, a param with no AOE_Type
+    /// is refused and one with an AOE_Type taken.
+    #[test]
+    fn party_tactics_is_command_valid_applies_the_bases_aoe_filter_to_the_ability_param() {
+        /// Fixture: a condition (137) under the filtering base.
+        const FILTERED_CONDITION: i32 = 100;
+        let mut tables = action_tables();
+        tables.conditions.push(Row {
+            id: FILTERED_CONDITION,
+            base: FILTERING_BASE,
+            ..Row::default()
+        });
+        let members = [member(&[1, 2])];
+        let valid = |condition, param| {
+            is_command_valid(
+                &tables,
+                &members,
+                &[],
+                &tactic(1, condition, TACTIC_USE_ABILITY, param),
+                -1,
+            )
+        };
+        assert!(valid(0, 1));
+        assert!(!valid(FILTERED_CONDITION, 1), "no AOE_Type");
+        assert!(valid(FILTERED_CONDITION, 2));
+    }
+
+    /// 0x007B00F4 to 0x007B0138: Use Item not offered, with an item given, is valid when its param, not the item, is among
+    /// `ListItems`' ids for the target type.
+    #[test]
+    fn party_tactics_is_command_valid_falls_back_to_the_item_list_for_use_item() {
+        let tables = action_tables();
+        let party_items = [(100, 4), (101, 6)];
+        let valid =
+            |param, item| is_command_valid(&tables, &[], &party_items, &tactic(1, 0, TACTIC_USE_ITEM, param), item);
+        assert!(valid(100, 55));
+        assert!(!valid(101, 55), "an item whose ability does not show");
+        assert!(!valid(55, 100), "the item is not what is tested");
+    }
+
+    /// 0x007B00FE: Use Item not offered with the item -1 is refused, even with a listed param.
+    #[test]
+    fn party_tactics_is_command_valid_refuses_use_item_without_an_item() {
+        let tables = action_tables();
+        assert!(!is_command_valid(
+            &tables,
+            &[],
+            &[(100, 4)],
+            &tactic(1, 0, TACTIC_USE_ITEM, 100),
+            -1
+        ));
+    }
+
+    /// 0x007B00F7: only Use Ability and Use Item have a fallback; any other command not offered is refused, whatever its
+    /// param and item.
+    #[test]
+    fn party_tactics_is_command_valid_refuses_any_other_command_not_offered() {
+        let tables = action_tables();
+        let members = [member(&[1])];
+        let items = [(100, 4)];
+        for command in [NEVER_COMMAND, NOT_AI_COMMAND, 99] {
+            for param in [1, 100] {
+                assert!(
+                    !is_command_valid(&tables, &members, &items, &tactic(1, 0, command, param), 100),
+                    "command {command} param {param}"
+                );
+            }
+        }
+        // Valid only for target bit 2: refused on target 1.
+        assert!(!is_command_valid(
+            &tables,
+            &members,
+            &items,
+            &tactic(1, 0, OTHER_ONLY_COMMAND, 1),
+            100
+        ));
+    }
+
     /// 0x007AED6E: no creature for the id, nothing listed (the false of 0x007AED62).
     #[test]
     fn list_abilities_without_the_creature_lists_none() {
