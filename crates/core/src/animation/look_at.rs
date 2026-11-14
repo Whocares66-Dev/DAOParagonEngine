@@ -1684,6 +1684,45 @@ mod tests {
         assert!(!aim.is_updating());
     }
 
+    /// `CCCreature::CCCreature` (0x006B9ED0) sets the updating byte +0x76C to 1 (0x006BA383): a new creature's look-at updates,
+    /// and the first `SetLookAtEnabled(false)` (0x0069EA50) finds it on and resets it to neutral.
+    #[test]
+    fn cc_creature_0x006b9ed0_starts_the_look_at_updating() {
+        assert!(Aim::default().is_updating());
+        let mut p = parts([true; 3]);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        run(&mut p, (0.6, 0.0), 1.0);
+        assert!(angle_of(p.head.current()) > 0.1);
+        aim.set_look_at_enabled(false, &mut p);
+        assert!(angle_of(p.head.current()) < 1e-6, "the first off resets");
+    }
+
+    /// `CCCreature::CCCreature` (0x006B9ED0) leaves the look-at null (+0x768, 0x006BA377), so the first `GetLookAt` makes it as
+    /// `LookAt::LookAt` (0x006CA690) and `InitState` (0x006C9F80) do: mode off, no target, an identity neutral, the aim dirty,
+    /// enabled, the eye offset not kept (the model's offset is taken at a placement).
+    #[test]
+    fn cc_creature_0x006b9ed0_makes_the_look_at_in_its_initial_state() {
+        let mut aim = Aim::default();
+        assert_eq!(aim.mode, Mode::Off);
+        assert!(aim.enabled);
+        assert!(aim.is_dirty());
+        assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY);
+        // With no target, an automatic look-at aims at the neutral, the identity.
+        let mut automatic = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        assert_eq!(automatic.recompute_target_rotation(), Quat::IDENTITY);
+        // The offset is not kept: a placement takes the model's.
+        let turn = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+        let forward = Aim::default().place(Vec3::ZERO, Quat::IDENTITY, turn);
+        let expected = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+        assert!((forward - expected).length() < 1e-6, "{forward:?}");
+    }
+
     /// `SetLookAtEnabled` (0x0069EA50): the byte ends as given on every path (0x0069EA7C, 0x0069EA8B), whatever it was.
     #[test]
     fn set_look_at_enabled_0x0069ea50_stores_the_value_given() {
