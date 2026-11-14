@@ -1181,9 +1181,10 @@ mod tests {
         assert_eq!(walker.path.len(), 3);
     }
 
-    /// `MovementPath::ClearWaypoints` (0x00A62610, through `MovementPath::Clear`): every waypoint is dropped.
+    /// `MovementPath::ClearWaypoints` (0x00A62610, through `MovementPath::Clear` 0x00A62F30): every waypoint is dropped
+    /// (`Pathfinding::Path::ClearWaypoints` 0x00A48440 resizes the waypoints to 0).
     #[test]
-    fn clearing_waypoints_drops_them_all() {
+    fn clear_waypoints_0x00a62610_drops_them_all() {
         let mut walker = MovementController::<()> {
             path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
             ..Default::default()
@@ -1192,9 +1193,10 @@ mod tests {
         assert!(walker.path.is_empty());
     }
 
-    /// The follower reset with the waypoints: a walk on the cleared path starts from its beginning.
+    /// `MovementPath::ClearWaypoints` (0x00A62610) resets the path's follower with the waypoints (`PathFollower::Reset`
+    /// 0x00A474A0): nothing of the old follow is left, no waypoint to hold and a walk on the cleared path from its beginning.
     #[test]
-    fn clearing_waypoints_resets_the_follower() {
+    fn clear_waypoints_0x00a62610_resets_the_follower() {
         let mut walker = MovementController::<()> {
             path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
             next: 2,
@@ -1205,9 +1207,10 @@ mod tests {
         assert_eq!(walker.hold_at_waypoint(), None, "nothing is left to hold");
     }
 
-    /// Only the path goes: a moving walker is still moving, no stop asked (`Clear` 0x00A62F30 calls no `RequestStop`).
+    /// `MovementPath::ClearWaypoints` (0x00A62610) touches only the path: a moving walker is still moving, no stop asked
+    /// (`Clear` 0x00A62F30 calls no `RequestStop` and sets no state).
     #[test]
-    fn clearing_waypoints_leaves_the_movement_state() {
+    fn clear_waypoints_0x00a62610_leaves_the_movement_state() {
         let mut walker = MovementController::<()>::default();
         walker.set_state(crate::movement::Motion::Moving);
         walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
@@ -1217,13 +1220,18 @@ mod tests {
         assert!(!walker.stop_pending);
     }
 
-    /// With no path, clearing does nothing: the walker stays pathless, its index 0.
+    /// `MovementPath::ClearWaypoints` (0x00A62610) with no path object (+0x14 null) does nothing (0x00A62615): the walker
+    /// stays pathless, its index 0, and clearing again changes nothing.
     #[test]
-    fn clearing_no_waypoints_changes_nothing() {
+    fn clear_waypoints_0x00a62610_of_no_path_changes_nothing() {
         let mut walker = MovementController::<()>::default();
         walker.clear_path();
         assert!(walker.path.is_empty());
         assert_eq!(walker.next, 0);
+        walker.clear_path();
+        assert!(walker.path.is_empty());
+        assert_eq!(walker.next, 0);
+        assert_eq!(walker.hold_at_waypoint(), None);
     }
 
     /// `MovementPath::GetWaypoint` (0x00A62620): an index inside the path gives that waypoint's x, y and z exactly
