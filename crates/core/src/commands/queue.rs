@@ -2316,3 +2316,204 @@ mod end_shared_tests {
         }
     }
 }
+
+/// `Commands::EndShared` (0x00746900): what every command's end does, its COMMAND_COMPLETE gated by the record's +8
+/// (`CommandData::silent`), and the creature's part.
+#[cfg(test)]
+mod end_shared_tests {
+    use crate::commands::{COMMAND_COMPLETE, PLAY_ANIMATION, SHEATHING, SUCCESSFUL, WAIT};
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::vm::events::{Dispatched, Scripts, end_finished_command};
+    use crate::vm::machine::{Op, Script};
+    use crate::world::{ObjectType, World};
+    use crate::{CommandData, Queued};
+    use std::sync::Arc;
+
+    /// A status no end gives but a failure: the command ends at once with it.
+    const FAILURE: i32 = -3;
+
+    /// The scripts: `s`, which returns at once.
+    struct Table;
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == "s").then(|| Arc::new(Script::assemble("s", vec![Op::Retn])))
+        }
+    }
+
+    fn wait(silent: bool) -> CommandData {
+        CommandData {
+            kind: WAIT,
+            silent,
+            ..CommandData::default()
+        }
+    }
+
+    /// The COMMAND_COMPLETEs waiting on the queue, each as its type and status.
+    fn completes(w: &mut World) -> Vec<(i32, i32)> {
+        std::iter::from_fn(|| w.next_due())
+            .filter(|q: &Queued| q.event.kind == COMMAND_COMPLETE)
+            .map(|q| (q.event.ints[0], q.event.ints[1]))
+            .collect()
+    }
+
+    /// `object` running `command`, which then ends at once with `status`.
+    fn end(w: &mut World, object: u32, command: CommandData, status: i32) {
+        w.add_command(object, command);
+        assert!(w.start_next(object).is_some());
+        w.complete(object, status);
+    }
+
+    /// 0x007469E5 (`SetCurrentCommand` 0x0073CB20): the ended command is kept as the previous one, for a creature and for an
+    /// object that is none, however it ended.
+    #[test]
+    fn end_shared_0x00746900_keeps_the_command_as_the_previous_one() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p] {
+            end(
+                &mut w,
+                o,
+                CommandData {
+                    ints: vec![5],
+                    ..wait(false)
+                },
+                FAILURE,
+            );
+            assert_eq!(
+                w.get(o).unwrap().previous.as_ref().map(|q| (q.kind, q.ints.clone())),
+                Some((WAIT, vec![5]))
+            );
+        }
+        w.add_command(c, wait(true));
+        assert!(w.start_next(c).is_some());
+        w.clear_all_commands(c);
+        assert!(w.get(c).unwrap().previous.as_ref().is_some_and(|q| q.silent));
+    }
+
+    /// 0x007469EA (`CMP dword ptr [EBX + 0x8], 0x0`): a command with +8 set (the constructor's 1, 0x00741F1D: a script's)
+    /// sends COMMAND_COMPLETE at its end; one with it clear sends none, a failure's or a clear's alike.
+    #[test]
+    fn end_shared_0x00746900_sends_command_complete_only_with_the_records_8_set() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let _ = completes(&mut w);
+        end(&mut w, c, wait(false), FAILURE);
+        assert_eq!(completes(&mut w), [(WAIT, FAILURE)]);
+        end(&mut w, c, wait(true), FAILURE);
+        assert!(completes(&mut w).is_empty());
+        w.add_command(c, wait(true));
+        assert!(w.start_next(c).is_some());
+        w.clear_all_commands(c);
+        assert!(completes(&mut w).is_empty());
+        assert!(!CommandData::default().silent, "the constructor sets +8");
+    }
+
+    /// QueueNewCommand's last argument 0 (stored at +8, 0x0073D03A) for the engine's idle commands: the twitch's two
+    /// PlayAnimations (0x006AB838, 0x006AB8C5), RecheckWeaponsDrawn's Sheathing (0x006A865E) and EnterCombat's and
+    /// LeaveCombat's (0x006ABB0F, 0x006ABD15): none of them sends COMMAND_COMPLETE.
+    #[test]
+    fn end_shared_0x00746900_the_engines_idle_commands_send_no_command_complete() {
+        let twitch = crate::idle_twitch::queued_commands(true, crate::idle_twitch::TWITCH_FIRST);
+        assert_eq!(
+            twitch.iter().map(|c| (c.kind, c.silent)).collect::<Vec<_>>(),
+            [(PLAY_ANIMATION, true), (PLAY_ANIMATION, true)]
+        );
+        for fighting in [true, false] {
+            let c = crate::carry_out::sheathing_command(fighting, || 0);
+            assert_eq!((c.kind, c.silent), (SHEATHING, true));
+        }
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+        assert_eq!(
+            crate::world::creature::recheck_weapons_drawn(&mut w, c, false),
+            crate::world::creature::Recheck::Queued
+        );
+        let queued = w.get(c).unwrap().commands.back().cloned().unwrap();
+        assert_eq!((queued.kind, queued.silent), (SHEATHING, true));
+        let _ = completes(&mut w);
+        assert!(w.start_next(c).is_some());
+        w.clear_all_commands(c);
+        assert!(completes(&mut w).is_empty());
+    }
+
+    /// 0x007469EE then 0x007469F9: with no COMMAND_COMPLETE sent, the creature's part follows at once; a failed silent
+    /// command's cast record is reset before anything else is started, where a sending one's waits for its event.
+    #[test]
+    fn end_shared_0x00746900_a_silent_end_resets_the_creature_at_once() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(c, wait(true));
+        assert!(w.start_next(c).is_some());
+        w.get_mut(c).unwrap().creature.cast.ability = 9;
+        w.complete(c, FAILURE);
+        assert_eq!(w.get(c).unwrap().creature.cast, crate::combat::CastRecord::RESET);
+    }
+
+    /// 0x007469EA at the step's head: a finished silent command ends with no event of its own, so an earlier end's
+    /// COMMAND_COMPLETE still waiting on the queue is not run as if it were this one's (`end_finished_command`).
+    #[test]
+    fn end_shared_0x00746900_a_silent_end_at_the_step_runs_no_earlier_event() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().script = "s".into();
+        end(&mut w, c, wait(false), FAILURE);
+        w.add_command(c, wait(true));
+        assert!(w.start_next(c).is_some());
+        w.complete(c, SUCCESSFUL);
+        w.step += 1;
+        let mut done = Dispatched::default();
+        end_finished_command(&mut w, Some(&mut Table), None, c, &mut done);
+        assert!(done.ran.is_empty());
+        assert!(w.get(c).unwrap().previous.as_ref().is_some_and(|q| q.silent));
+        assert_eq!(completes(&mut w), [(WAIT, FAILURE)]);
+    }
+
+    /// 0x00746A04 (slot +0x10 null): an object that is no creature has none of the creature's part; a creature's end asks
+    /// the host for it (`World::command_ends`).
+    #[test]
+    fn end_shared_0x00746900_only_a_creature_has_the_creature_part() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.command_ends.clear();
+        end(&mut w, p, wait(false), FAILURE);
+        // The next start lets the held end finish (its event not delivered, `World::finish_ends`).
+        w.add_command(p, wait(false));
+        let _ = w.start_next(p);
+        assert!(w.command_ends.iter().all(|e| e.object != p));
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        end(&mut w, c, wait(true), FAILURE);
+        assert!(w.command_ends.iter().any(|e| e.object == c));
+    }
+
+    /// 0x00746A88 (`ResumeLookAt` 0x006A0040) and 0x00746A90 (`ResetTwitchCountdown(0)` 0x006A59D0): every end of a
+    /// creature's command, a silent one's too, resumes its look-at and rolls its twitch countdown again.
+    #[test]
+    fn end_shared_0x00746900_resumes_the_look_at_and_resets_the_twitch() {
+        for silent in [false, true] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.commands_ended.clear();
+            w.twitch_resets.clear();
+            end(&mut w, c, wait(silent), FAILURE);
+            assert!(w.commands_ended.contains(&c), "silent {silent}");
+            assert!(w.twitch_resets.contains(&c), "silent {silent}");
+        }
+    }
+
+    /// 0x00746AD3-0x00746AE1: the root motion's ease and lunge bytes cleared at any command's end.
+    #[test]
+    fn end_shared_0x00746900_clears_the_root_motion_flags() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.lunging = true;
+        end(&mut w, c, wait(true), FAILURE);
+        assert!(!w.get(c).unwrap().creature.lunging);
+    }
+}
