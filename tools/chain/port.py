@@ -490,8 +490,9 @@ def own_warnings(out):
 
 
 def batch_check(wt, env, log, tests, since):
-    """The batch's one check, on the worktree as committed, cheapest first: clippy's own fixes committed, then the lint
-    over everything the batch adds (no build: it always runs, and after the fixes, so its lines are HEAD's), then clippy
+    """The batch's one check, on the worktree as committed, cheapest first: the lint over everything the batch adds (no
+    build: it always runs), then clippy (its --fix pass went: a whole second clippy pass each check, the overseer measured,
+    now that every warning goes back to its writer as a finding)
     over the core crate and any other of CHECKED the batch changes (the type-check and its lints, no code generated;
     the agents only type-check, and the first train failed on two lints in their tests), then the tests (run_tests),
     built only when clippy compiled: a test build is the dear part, and over code that does not compile it reports
@@ -499,10 +500,6 @@ def batch_check(wt, env, log, tests, since):
     batch began. None, or what fails: all of it answered together, so one round shows the agents everything."""
     touched = files_of(sh("git", "diff", since, "HEAD", cwd=wt)[1])
     packages = [p for folder, (p, _, _) in CHECKED.items() if p == "paragon-core" or any(f.startswith(folder) for f in touched)]
-    # What clippy can fix itself it fixes, as a commit of the batch; an agent sees only what needs judgement.
-    for p in packages:
-        cargo("clippy", "-p", p, "--all-targets", "--fix", "--allow-dirty", "--allow-staged", cwd=wt, env=env)
-    commit(wt, env, "the batch's clippy fixes")
     diff = sh("git", "diff", since, "HEAD", cwd=wt)[1]
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)

@@ -241,20 +241,20 @@ class Rules(unittest.TestCase):
 
     def test_the_batch_check_runs_the_cheapest_first_and_builds_no_test_over_code_that_does_not_compile(self):
         calls, why = self.batch_check_with(101, "error[E0425]: cannot find value `x`\n  --> crates/core/src/x.rs:1:1\n")
-        self.assertEqual(calls, ["clippy --fix", "lint", "clippy"])
+        self.assertEqual(calls, ["lint", "clippy"])
         self.assertIn("does not compile", why)
         self.assertIn("crates/core/src/x.rs:1:1", why)
 
     def test_a_warning_is_a_finding_but_the_tests_still_run(self):
         calls, why = self.batch_check_with(0, "warning: unused variable: `y`\n  --> crates/core/src/x.rs:2:9\n"
                                               "warning: `paragon-core` (lib) generated 1 warning\n")
-        self.assertEqual(calls, ["clippy --fix", "lint", "clippy", "tests"])
+        self.assertEqual(calls, ["lint", "clippy", "tests"])
         self.assertIn("unused variable", why)
         self.assertNotIn("generated 1 warning", why)
 
     def test_a_lint_flag_stops_neither_clippy_nor_the_tests(self):
         calls, why = self.batch_check_with(0, "", lint_rc=1)
-        self.assertEqual(calls, ["clippy --fix", "lint", "clippy", "tests"])
+        self.assertEqual(calls, ["lint", "clippy", "tests"])
         self.assertIn("a lint flag", why)
 
     def test_the_files_of_a_diff(self):
