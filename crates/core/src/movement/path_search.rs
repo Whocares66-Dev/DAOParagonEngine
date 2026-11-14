@@ -364,12 +364,20 @@ mod tests {
         assert!(!EngineHeap::worse(&item(1.0, 3.0, 0), &item(1.0, 2.0, 1)));
     }
 
-    /// `IsWorse` (0x00A52350): every compare's `JP` is taken on unordered, so an f that is not a number, either side, is not
-    /// worse even with a g that would be (0x00A52383, 0x00A52390), and a g that is not a number is not worse (0x00A523A1).
+    /// `IsWorse` (0x00A52350): every compare of f is unordered where an f is not a number, so the first falls through
+    /// (0x00A5236B) and both `JP`s go to the not-worse exit (0x00A52383, 0x00A52390): not worse on either side, even with
+    /// a g that would be worse in a tie.
     #[test]
-    fn is_worse_0x00a52350_answers_not_worse_on_a_value_that_is_not_a_number() {
+    fn is_worse_0x00a52350_answers_not_worse_on_an_f_that_is_not_a_number() {
         assert!(!EngineHeap::worse(&item(f32::NAN, 0.0, 0), &item(1.0, 100.0, 1)));
         assert!(!EngineHeap::worse(&item(1.0, 0.0, 0), &item(f32::NAN, 100.0, 1)));
+        assert!(!EngineHeap::worse(&item(f32::NAN, 0.0, 0), &item(f32::NAN, 100.0, 1)));
+    }
+
+    /// `IsWorse` (0x00A52350): among f's within the tolerance, a g that is not a number, either side, is not worse: the
+    /// `JP` at 0x00A523A1 is taken on the unordered compare.
+    #[test]
+    fn is_worse_0x00a52350_answers_not_worse_on_a_g_that_is_not_a_number() {
         assert!(!EngineHeap::worse(&item(1.0, f32::NAN, 0), &item(1.0, 100.0, 1)));
         assert!(!EngineHeap::worse(&item(1.0, 0.0, 0), &item(1.0, f32::NAN, 1)));
     }
