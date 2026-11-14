@@ -447,9 +447,14 @@ impl WalkGrid {
         self.bytes == other.bytes
     }
 
-    /// A cell's kind: its byte's low four bits, 9 off the grid (0x00A49070).
+    /// `Pathfinding::Grid::CellKind` (0x00A49070): a cell's kind, its byte's low four bits (`AND AL, 0xf` at 0x00A4909F),
+    /// row-major with the columns the stride (`IMUL` at 0x00A49097). [`OFF_GRID`], 9, for a cell off the grid (a row or
+    /// column below 0 or at the count or past it, 0x00A4907F-0x00A49095) and on a grid that holds no cells (its array null,
+    /// 0x00A49074).
     pub fn kind(&self, row: i32, column: i32) -> u8 {
-        self.index(row, column).map_or(OFF_GRID, |i| self.bytes[i] & 0x0F)
+        self.index(row, column)
+            .and_then(|i| self.bytes.get(i))
+            .map_or(OFF_GRID, |b| b & 0x0F)
     }
 
     /// `Pathfinding::MapSearchEnvironment::IsDoorCell` (0x00A45570): whether a cell's kind ([`Self::kind`], `CellKind`
@@ -2879,6 +2884,70 @@ pub(crate) mod tests {
             creatures: stamps::Creatures::default(),
             clock: Clock::default(),
         }
+    }
+
+    /// A grid of `rows` by `columns` whose cell i holds byte i, for `CellKind`'s (0x00A49070) tests.
+    fn counted(rows: i32, columns: i32) -> WalkGrid {
+        let mut g = make((0..(rows * columns) as u8).collect(), rows);
+        g.rows = rows;
+        g.columns = columns;
+        g
+    }
+
+    /// `CellKind` (0x00A49070): the kind is the byte's low four bits; the counters and the ring above never show.
+    #[test]
+    fn cell_kind_0x00a49070_answers_the_low_four_bits() {
+        let g = make(vec![0xF3, 0x10, 0x27, 0xC8], 2);
+        assert_eq!([g.kind(0, 0), g.kind(0, 1), g.kind(1, 0), g.kind(1, 1)], [3, 0, 7, 8]);
+    }
+
+    /// `CellKind` (0x00A49070): cell (row, column) is byte row * columns + column, the columns the stride.
+    #[test]
+    fn cell_kind_0x00a49070_reads_row_major_by_the_columns() {
+        let g = counted(2, 3);
+        assert_eq!([g.kind(0, 2), g.kind(1, 0), g.kind(1, 2)], [2, 3, 5]);
+        let g = counted(3, 2);
+        assert_eq!([g.kind(0, 1), g.kind(1, 0), g.kind(2, 1)], [1, 2, 5]);
+    }
+
+    /// `CellKind` (0x00A49070): a row below 0 is off the grid.
+    #[test]
+    fn cell_kind_0x00a49070_row_below_zero_is_off_grid() {
+        let g = counted(3, 4);
+        assert_eq!(g.kind(-1, 1), OFF_GRID);
+        assert_eq!(g.kind(0, 1), 1);
+    }
+
+    /// `CellKind` (0x00A49070): a column below 0 is off the grid, not the last cell of the row before.
+    #[test]
+    fn cell_kind_0x00a49070_column_below_zero_is_off_grid() {
+        let g = counted(3, 4);
+        assert_eq!(g.kind(1, -1), OFF_GRID);
+        assert_eq!(g.kind(1, 0), 4);
+    }
+
+    /// `CellKind` (0x00A49070): a row at the row count or past it is off the grid; the last row reads its byte.
+    #[test]
+    fn cell_kind_0x00a49070_row_at_count_is_off_grid() {
+        let g = counted(3, 4);
+        assert_eq!(g.kind(2, 2), 10);
+        assert_eq!([g.kind(3, 0), g.kind(4, 0)], [OFF_GRID, OFF_GRID]);
+    }
+
+    /// `CellKind` (0x00A49070): a column at the column count or past it is off the grid, not the next row's first cell;
+    /// the last column reads its byte.
+    #[test]
+    fn cell_kind_0x00a49070_column_at_count_is_off_grid() {
+        let g = counted(3, 4);
+        assert_eq!(g.kind(0, 3), 3);
+        assert_eq!([g.kind(0, 4), g.kind(0, 5)], [OFF_GRID, OFF_GRID]);
+    }
+
+    /// `CellKind` (0x00A49070): a grid holding no cells answers off the grid for a cell inside its rows and columns.
+    #[test]
+    fn cell_kind_0x00a49070_no_cells_is_off_grid() {
+        let g = make(Vec::new(), 3);
+        assert_eq!([g.kind(0, 0), g.kind(1, 2)], [OFF_GRID, OFF_GRID]);
     }
 
     /// `GetLightSubset` (0x00A49010): 255 is none in the 16-bit list as in the 8-bit one; any other entry, 0xFFFF
