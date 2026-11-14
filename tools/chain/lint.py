@@ -6,8 +6,11 @@ Flags, on added lines of .rs files:
 - GUESS: a guess word (INFERRED, TODO, FIXME, assume, approximate, for now, placeholder, stand-in, fitted, tuned,
   guess, fudge, hack, workaround, not read). The porter has the function's decompile: it says what the exe does, or
   it does not port. The flag names the word. ("temporary" is not one: a C++ temporary is what the exe has.)
-- NUMBER: a literal number other than 0, 1, -1 (0.0, 1.0, -1.0) in code, with no exe address (0x00XXXXXX) on the
-  line or in the comment lines just above it (for a multi-line const or static, above its first line; it counts once).
+- NUMBER: a magic number in code: a literal with no exe address (0x00XXXXXX) on the line or in the comment lines just
+  above it (for a multi-line const or static, above its first line; it counts once). A number whose value is plain
+  where it stands is no magic number and passes with either sign, as an integer or a float: 0, 1, 2 (doubling), 0.5 (a
+  half, a midpoint) and 90, 180 and 360 (degrees). A threshold, an epsilon, a flag, a table's row, a tuning value and
+  anything else whose meaning is not plain is named with its source.
 - NUMBER-NOT-IN-FUNCTION: a number with an address above it that the exe does not hold there: none of the cited
   functions' instructions has it as an immediate or reads it as a constant (int, float, double), and no cited data
   address stores it. Read from Ghidra (ghidra-dao, read only) and cached by address; --no-ghidra skips the check, and
@@ -30,7 +33,13 @@ GUESS = re.compile(r"\b(INFERRED|TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\
 GUESS_HINT = "say what the exe does, from the decompile in your packet; nothing is ported from a guess"
 ADDR = re.compile(r"0x00[0-9A-Fa-f]{6}\b")
 NUM = re.compile(r"(?<![\w.])(-?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE]-?\d+)?)(_?[fiu](8|16|32|64|size))?(?![\w.])")
-OK_NUMS = {"0", "1", "-1", "0.0", "1.0", "-1.0"}
+# The values that are plain where they stand (the module's doc says why each): compared by value, so 2, 2.0 and -2.0 alike.
+PLAIN = {0.0, 1.0, 2.0, 0.5, 90.0, 180.0, 360.0}
+
+
+def plain(lit):
+    """Whether a decimal literal is one of the plain values, either sign."""
+    return abs(float(lit.replace("_", ""))) in PLAIN
 # A number written in hex is a number like any other (two porters wrote command ids as 0x52 to get past NUMBER): checked
 # the same way, unless it is an exe address (0x00XXXXXX, eight digits), which ADDR treats as a citation.
 HEX = re.compile(r"(?<![\w.])(0x[0-9A-Fa-f][0-9A-Fa-f_]*)(_?[iu](8|16|32|64|size))?(?![\w.])")
@@ -285,7 +294,7 @@ def lint(patch, all_lines=False, tree=None, ghidra=True):
             if not code or code.startswith(("#[", "use ")):
                 continue
             code = re.sub(r";\s*\d+\s*\]", "]", re.sub(r'"[^"]*"', '""', code))  # an array type's length is not a value
-            bad += [(n, m.group(1)) for m in NUM.finditer(code) if m.group(1) not in OK_NUMS]
+            bad += [(n, m.group(1)) for m in NUM.finditer(code) if not plain(m.group(1))]
             bad += [(n, m.group(1)) for m in HEX.finditer(code)
                     if not ADDR.fullmatch(m.group(1)) and int(m.group(1).replace("_", ""), 16) > 1]
         if not bad:

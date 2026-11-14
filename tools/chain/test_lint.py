@@ -12,7 +12,7 @@ PATCH = """diff --git a/crates/x/src/lib.rs b/crates/x/src/lib.rs
 --- a/crates/x/src/lib.rs
 +++ b/crates/x/src/lib.rs
 @@ -0,0 +1,3 @@
-+pub fn f(c: u16) -> bool {
++pub fn f(c: f32) -> bool {
 +    c == %s
 +}
 """
@@ -29,6 +29,15 @@ def kinds(literal):
 class Numbers(unittest.TestCase):
     def test_a_bare_decimal_is_flagged(self):
         self.assertEqual(kinds("82"), ["NUMBER"])
+
+    def test_a_number_plain_where_it_stands_passes(self):
+        # doubling, a half, degrees: no magic numbers, with either sign, as an integer or a float
+        for literal in ("2", "2.0", "-2.0", "0.5", "-0.5", "90", "90.0", "-180.0", "180", "360.0", "0", "1", "-1", "1.0"):
+            self.assertEqual(kinds(literal), [], literal)
+
+    def test_a_number_whose_meaning_is_not_plain_is_still_flagged(self):
+        for literal in ("3", "4", "0.25", "1e-6", "0.01", "45.0", "270", "8", "65505.0", "20", "1.5", "0.05"):
+            self.assertEqual(kinds(literal), ["NUMBER"], literal)
 
     def test_a_build_script_and_tools_are_not_judged(self):
         with tempfile.TemporaryDirectory() as d:
