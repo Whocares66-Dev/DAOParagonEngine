@@ -1490,6 +1490,126 @@ mod tests {
         assert!(world.melee.holders(target, 0).is_empty());
     }
 
+    /// `attacker`'s command under way: an attack on `target`.
+    fn attacking(world: &mut World, attacker: u32, target: u32) {
+        world.get_mut(attacker).unwrap().current = Some(CommandData {
+            kind: ATTACK,
+            objects: vec![target],
+            ..Default::default()
+        });
+    }
+
+    /// `CCCreature::ReleaseMeleeRingClaim` (0x006A3610), run by `Commands::EndShared` (0x00746A65) at a command's end however
+    /// it ends (here a clear): `MeleeRings::ReleaseClaim` (0x007CC060) lets the creature's places go on every ring of the
+    /// command's target, and a later attacker is given the place it held.
+    #[test]
+    fn release_melee_ring_claim_0x006a3610_a_commands_end_frees_its_places_on_the_target() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        let a = creature(&mut world, Vec3::new(5.0, 0.0, 0.0));
+        let held = spot(&mut world, a, target, &|_| true).unwrap();
+        attacking(&mut world, a, target);
+        world.clear_all_commands(a);
+        assert!(world.melee.holders(target, 0).is_empty());
+        let next = creature(&mut world, Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(spot(&mut world, next, target, &|_| true).unwrap(), held);
+    }
+
+    /// 0x006A3610 releases on every ring of the target (0x007CC060 loops the container, 0x007CC074..0x007CC0A7): a place held
+    /// on a dragon's hand ring (ring 1) goes with the command's end too.
+    #[test]
+    fn release_melee_ring_claim_0x006a3610_frees_every_ring_of_the_target() {
+        let mut world = World::default();
+        let dragon = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        world.get_mut(dragon).unwrap().appearance = 1;
+        world.get_mut(dragon).unwrap().creature.crust_nodes =
+            vec![(40, Vec3::new(3.0, 0.0, 0.0)), (41, Vec3::new(-3.0, 0.0, 0.0))];
+        let a = creature(&mut world, Vec3::new(8.0, 0.0, 0.0));
+        let tables = Tables;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        melee_ring_spot(&mut f, a, dragon, true, &|_| Some(0.0)).unwrap();
+        assert_eq!(world.melee.holders(dragon, 1).len(), 1);
+        attacking(&mut world, a, dragon);
+        world.clear_all_commands(a);
+        for ring in 0..3 {
+            assert!(world.melee.holders(dragon, ring).is_empty(), "ring {ring}");
+        }
+    }
+
+    /// 0x006A3633 passes the command's target's rings (+0xB44) alone: the creature's places on another target's ring stay
+    /// held.
+    #[test]
+    fn release_melee_ring_claim_0x006a3610_leaves_other_targets_rings() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        let other = creature(&mut world, Vec3::new(0.0, 20.0, 0.0));
+        let a = creature(&mut world, Vec3::new(5.0, 10.0, 0.0));
+        spot(&mut world, a, other, &|_| true).unwrap();
+        spot(&mut world, a, target, &|_| true).unwrap();
+        attacking(&mut world, a, target);
+        world.clear_all_commands(a);
+        assert!(world.melee.holders(target, 0).is_empty());
+        assert_eq!(
+            world
+                .melee
+                .holders(other, 0)
+                .iter()
+                .map(|(h, _)| *h)
+                .collect::<Vec<_>>(),
+            [a]
+        );
+    }
+
+    /// 0x006A362D releases the ending creature's own id (this+4): another attacker's place on the same target stays held.
+    #[test]
+    fn release_melee_ring_claim_0x006a3610_leaves_other_attackers_places() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        let a = creature(&mut world, Vec3::new(5.0, 0.0, 0.0));
+        let b = creature(&mut world, Vec3::new(-5.0, 0.0, 0.0));
+        spot(&mut world, a, target, &|_| true).unwrap();
+        spot(&mut world, b, target, &|_| true).unwrap();
+        attacking(&mut world, a, target);
+        world.clear_all_commands(a);
+        assert_eq!(
+            world
+                .melee
+                .holders(target, 0)
+                .iter()
+                .map(|(h, _)| *h)
+                .collect::<Vec<_>>(),
+            [b]
+        );
+    }
+
+    /// 0x006A3628: a command whose target finds no creature (a placeable, or an id no object has) releases nothing, and the
+    /// end goes on: the creature's place on a creature's ring stays held.
+    #[test]
+    fn release_melee_ring_claim_0x006a3610_a_target_that_is_no_creature_releases_nothing() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        let area = world.get(target).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 10.0, 0.0));
+        let a = creature(&mut world, Vec3::new(5.0, 0.0, 0.0));
+        spot(&mut world, a, target, &|_| true).unwrap();
+        let missing = (1..u32::MAX).find(|id| world.get(*id).is_none()).unwrap();
+        for nobody in [chest, missing] {
+            attacking(&mut world, a, nobody);
+            world.clear_all_commands(a);
+            assert!(world.get(a).unwrap().current.is_none());
+            assert_eq!(
+                world
+                    .melee
+                    .holders(target, 0)
+                    .iter()
+                    .map(|(h, _)| *h)
+                    .collect::<Vec<_>>(),
+                [a]
+            );
+        }
+    }
+
     /// No room: a ring where no point fits, or every run is held, gives none.
     #[test]
     fn no_room_gives_none() {
