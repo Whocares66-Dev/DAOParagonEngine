@@ -4682,12 +4682,12 @@ fn screen_message(
                 "GUILevelUp.AutoLevelUp" => {
                     paragon_core::chargen::handle_message_auto_level_up_message(module, creature)
                 }
+                // The base's handler, as creation's (0x007FCE60): with no module nothing is raised.
                 "GUILevelUp.CharGenAssignAbility" => {
-                    let mut e = paragon_core::EventData::new(paragon_core::CHARGEN_ASSIGN_ABILITIES);
-                    e.creator = module;
-                    e.target = module;
-                    e.objects = vec![creature];
-                    e.ints = vec![int(1), int(2)];
+                    let tokens: Vec<&str> = args.split_whitespace().collect();
+                    let Some(e) = AssignAbility::parse(&tokens).handle_message(&world.0) else {
+                        return true;
+                    };
                     e
                 }
                 // 0x00733DD0.
@@ -4697,7 +4697,7 @@ fn screen_message(
                     int(1),
                 ),
             };
-            run_chargen(world, install, cache, talks, event);
+            run_event(world, install, cache, talks, event);
         }
         "GUICharGen.CharGenAssignAttribute" | "GUICharGen.CharGenAssignAbility"
             if tree.0.lock().unwrap().screen == Screen::LevelUp =>
@@ -4716,7 +4716,7 @@ fn screen_message(
             event.target = module;
             event.objects = vec![creature as u32];
             event.ints = vec![a, b];
-            run_chargen(world, install, cache, talks, event);
+            run_event(world, install, cache, talks, event);
         }
         // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
         // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
@@ -5092,8 +5092,33 @@ fn levelup_chains(
     }
 }
 
-/// One of the level-up screen's events, run at once on the module, its errors logged.
+/// One of the level-up screen's events on the module, its errors logged.
 fn run_chargen(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    creature: u32,
+    kind: i32,
+    ints: Vec<i32>,
+) {
+    match crate::scripting::chargen::chargen_event_on(
+        world,
+        install,
+        cache,
+        Some(talks),
+        creature,
+        kind,
+        ints.clone(),
+        Vec::new(),
+    ) {
+        Ok(_) => info!("level-up: event {kind} {ints:?} for {creature}"),
+        Err(e) => warn!("level-up: event {kind}: {e}"),
+    }
+}
+
+/// A screen's event a core rule made, run at once on its module, its errors logged.
+fn run_event(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
@@ -5490,7 +5515,9 @@ fn front_end(
     if let Some((creature, 1)) = request
         && world.0.interface.auto_level_up.get(&creature).is_some_and(|a| *a != 0)
     {
-        run_chargen(&mut world, &install.0, &mut cache, &talks, creature, 56, vec![]);
+        let module = world.0.module();
+        let event = paragon_core::chargen::handle_message_auto_level_up_message(module, creature);
+        run_event(&mut world, &install.0, &mut cache, &talks, event);
     }
     // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
     // 0x006D0720).
