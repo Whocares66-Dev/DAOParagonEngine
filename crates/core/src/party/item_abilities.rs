@@ -307,7 +307,10 @@ pub(crate) fn on_join_pool(world: &mut World, who: u32) {
 /// creature that joins again is given a new party data (`AddToPool` 0x0063A020, which makes it when the creature has none).
 /// With the party data, `UnregisterAttributes` empties the creature's heroic stat list (`DeleteHeroicStatList` 0x00796FF0,
 /// the CALL at 0x00719E83). The exe does all this only for a creature with party data (0x00719BA0), which every pool member
-/// has (`EnsurePartyData` 0x0071CCD0 as it joins).
+/// has (`EnsurePartyData` 0x0071CCD0 as it joins). Its twelve `RemoveMember` calls (0x00719BA6 to 0x00719E54: QuickSlots,
+/// QuickbarExpandValue, QuickbarLocked, AutoLevelUp, PromptAutoLevelUp, Spells, Talents, Skills, ItemAbilities and the
+/// three chains) take the party data's members out of the stats' attribute map; there is no such map here, the interface
+/// tree reading each from the state this removes.
 pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
     world.party_state.item_abilities.remove(&who);
     world.interface.quickbars.remove(&who);
@@ -535,5 +538,71 @@ mod tests {
         assert_eq!(instance_of(&world, late, POULTICE, "pot").map(|i| i.item), Some(it));
         on_leave_pool(&mut world, late);
         assert!(instance_of(&world, late, POULTICE, "pot").is_none());
+    }
+
+    /// `UnregisterAttributes` (0x00719B70) deletes the leaver's party data (the `CreatureAbilities` destructor and delete at
+    /// 0x00719E65 to 0x00719E6B, +0x1B4 set to 0 at 0x00719E79): its item-ability instances, its quick bars and its auto
+    /// level-up go with it. Another pool member's stay.
+    #[test]
+    fn unregister_attributes_0x00719b70_deletes_the_leavers_party_data() {
+        let (mut world, _, active, idle) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, it);
+        for who in [active, idle] {
+            world.interface.quickbars.entry(who).or_default();
+            world.interface.auto_level_up.insert(who, 1);
+        }
+        assert!(instance_of(&world, active, POULTICE, "pot").is_some());
+        crate::party::set_follower_state(&mut world, active, 0);
+        assert!(!world.party_state.item_abilities.contains_key(&active));
+        assert!(!world.interface.quickbars.contains_key(&active));
+        assert!(!world.interface.auto_level_up.contains_key(&active));
+        assert!(!crate::interface::quickbar::has_party_data(&world, active));
+        assert_eq!(instance_of(&world, idle, POULTICE, "pot").map(|i| i.item), Some(it));
+        assert!(world.interface.quickbars.contains_key(&idle));
+        assert!(world.interface.auto_level_up.contains_key(&idle));
+    }
+
+    /// `UnregisterAttributes` (0x00719B70) writes nothing of the stats' own ability vectors (+0x150 on): an ability the
+    /// creature had, an item's among them, it still has after leaving the pool.
+    #[test]
+    fn unregister_attributes_0x00719b70_leaves_the_creatures_own_abilities() {
+        let (mut world, _, active, _) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, it);
+        assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
+        crate::party::set_follower_state(&mut world, active, 0);
+        assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
+    }
+
+    /// `UnregisterAttributes` (0x00719B70) empties the leaver's heroic stat list (`DeleteHeroicStatList` 0x00796FF0, the CALL
+    /// at 0x00719E83, on the creature's vector at properties +0x10): no heroic property (ids 1000 up) is the creature's
+    /// after it. Its own properties (below 1000, the first vector) are not touched, nor another member's heroic ones.
+    #[test]
+    fn unregister_attributes_0x00719b70_empties_the_leavers_heroic_stats() {
+        use crate::world::properties::{
+            heroic_properties_saved, restore_heroic_property, restore_property, saved_own_properties,
+        };
+        let (mut world, _, active, idle) = party();
+        restore_heroic_property(&mut world, active, 1, 7.0, 2.0, None);
+        restore_heroic_property(&mut world, idle, 1, 4.0, 0.0, None);
+        restore_property(&mut world, active, 1, 12.0, 0.0, None);
+        assert_eq!(heroic_properties_saved(world.get(active).unwrap()), [(1, 7.0, 2.0)]);
+        crate::party::set_follower_state(&mut world, active, 0);
+        assert!(heroic_properties_saved(world.get(active).unwrap()).is_empty());
+        assert!(saved_own_properties(world.get(active).unwrap()).contains(&1));
+        assert_eq!(heroic_properties_saved(world.get(idle).unwrap()), [(1, 4.0, 0.0)]);
+    }
+
+    /// `DeleteHeroicStatList` (0x00796FF0) empties only the creature's own heroic vector (properties +0x10): the party-wide
+    /// set (ids 2000 up, the static `s_partyProperties` 0x00C3896C) is the party's and keeps its values when a member
+    /// leaves the pool.
+    #[test]
+    fn unregister_attributes_0x00719b70_keeps_the_party_wide_heroic_stats() {
+        use crate::world::properties::{party_properties_saved, restore_party_property};
+        let (mut world, _, active, _) = party();
+        restore_party_property(&mut world, 3, 5.0);
+        crate::party::set_follower_state(&mut world, active, 0);
+        assert_eq!(party_properties_saved(&world), [(3, 5.0)]);
     }
 }
