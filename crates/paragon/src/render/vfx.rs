@@ -60,7 +60,7 @@ pub(crate) use playing::object_delta;
 pub use projectile::{Landed, hold_point};
 #[cfg_attr(not(feature = "gui"), allow(unused_imports))]
 pub use start::PaperEffects;
-pub use start::{ModelEffect, RoomEffect};
+pub use start::{ModelEffect, PlacedEffect, RoomEffect};
 
 pub struct VfxPlugin;
 

@@ -250,6 +250,15 @@ impl Flying {
         self.heading
     }
 
+    /// The model's turn (`GetModelRotation` 0x007E6D80, the orientation the flight gives it): `Quaternion::FromYawPitchRoll`
+    /// of the heading's `ToAngle` and `Elevation`, no roll, as each update that flies on sets it (0x007E95E0 to 0x007E95FA) and
+    /// the launch sets it from the way to the aim (`GetLaunchRotation` 0x007E7F20), so its Y axis is [`Self::heading`]. None
+    /// before the launch, when the model keeps the turn it was made with.
+    pub fn rotation(&self) -> Option<Quat> {
+        (self.heading != Vec3::ZERO)
+            .then(|| Quat::from_yaw_pitch_roll(self.heading.to_angle(), self.heading.elevation(), 0.0))
+    }
+
     /// The running speed (the velocity's length).
     pub fn speed(&self) -> f32 {
         Vec3::ZERO.distance(self.velocity)
@@ -1946,6 +1955,19 @@ mod tests {
             got.distance(wanted) <= LAUNCH_SLACK * scale,
             "{got:?}, wanted {wanted:?}"
         );
+    }
+
+    /// The model is turned along its flight (0x007E95E0 to 0x007E95FA, `GetLaunchRotation` 0x007E7F20 at the launch): the
+    /// rotation's Y axis is the heading, climbing as the way to the aim does; before the launch there is none.
+    #[test]
+    fn the_models_turn_points_its_y_axis_along_the_flight() {
+        assert_eq!(Flying::new(Vec3::ZERO).rotation(), None);
+        let aim = Vec3::new(-3.0, 4.0, 2.0);
+        let arrow = launched(Vec3::ZERO, &ARROW, aim);
+        let turn = arrow.rotation().expect("launched");
+        assert_near(turn.y_axis(), arrow.heading(), 1.0);
+        // Through degrees twice, at the launch and here.
+        assert_near(turn.y_axis(), aim.normalized(), 2.0);
     }
 
     #[test]

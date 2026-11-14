@@ -39,6 +39,13 @@ pub(crate) struct BoundShape {
 #[derive(Component, Clone, Debug)]
 pub struct ModelEffect(pub String);
 
+/// A visual effects row the engine itself places on an object, no script's effect behind it: a projectile's crust effect
+/// (+0x4AC), which its start places on it (`CProjectile::AttachToHoldNode` 0x007E6F70: `VfxManager::Get` and `Place` from
+/// 0x007E7062, the params the row, the projectile's id as owner and a scale of 1, `FLD1` at 0x007E706E; the effect kept at
+/// +0x480). It plays from its first phase as any placed effect (`FinishPlacement` 0x0079D9F0) and is stopped with its owner.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct PlacedEffect(pub i64);
+
 /// A model placed by a room (its `.rml`'s model list), any whose hierarchy has emitters, as the engine's loop has no
 /// filter on the model's kind: the flames of a candle or a statue's bowl (`fxe_fire_cnd_p`, `fxe_fire_small_p`).
 /// `scale` is the record's.
@@ -342,8 +349,11 @@ pub(crate) fn start_effects(
     physics: OwnerParts,
     roots: Query<Entity, With<LevelRoot>>,
     mut playing: Query<(Entity, &mut VisualEffect)>,
-    models: Query<(Entity, &ModelEffect), Added<ModelEffect>>,
-    room_models: Query<(Entity, &RoomEffect), Added<RoomEffect>>,
+    (models, room_models, placed_rows): (
+        Query<(Entity, &ModelEffect), Added<ModelEffect>>,
+        Query<(Entity, &RoomEffect), Added<RoomEffect>>,
+        Query<(Entity, &PlacedEffect), Added<PlacedEffect>>,
+    ),
     mut seen: PictureEvents,
 ) {
     let Ok(level_root) = roots.single() else { return };
@@ -420,6 +430,56 @@ pub(crate) fn start_effects(
             effect.phase = DURATION;
         }
         spawn_visual(&mut commands, Name::new(format!("vfx {} on {owner}", model.0)), effect);
+    }
+    // The rows the engine places on an object itself (a projectile's crust effect): made as an engine placement of the row on
+    // that owner, its size 0 as it is no creature (slot 39), at the scale of 1 times the size's ratio (`LoadFromRow`
+    // 0x007EA550); a crust row on an owner with no crust hooks draws nothing (0x00579EB0), as below.
+    for (owner, placed) in &placed_rows {
+        let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, &look, placed.0, 0.0) else {
+            continue;
+        };
+        let owner_hooks: Vec<(u8, Entity)> = children
+            .iter_descendants(owner)
+            .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
+            .collect();
+        let crust = asset.row.crust;
+        if crust && owner_hooks.is_empty() {
+            continue;
+        }
+        let crust_attached = crate::render::vfx::remote::crust_attached(&asset);
+        let mut effect = spawn_effect(
+            &mut commands,
+            &mut assets.meshes,
+            asset,
+            owner,
+            &owner_hooks,
+            level_root,
+            None,
+            ratio,
+        );
+        if crust_attached {
+            attach_effect_object(&mut commands, &effect, &children, &physics.names, level_root);
+        }
+        if effect
+            .asset
+            .effect
+            .items
+            .iter()
+            .any(|i| i.emitter.as_ref().is_some_and(|e| e.attachment.is_some()))
+        {
+            effect.shapes = bind_shapes(&install.0, owner, false, &children, &physics);
+            effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
+            effect.followed = bind_emitters_to_followed_actor_shapes(
+                crust,
+                &effect.asset.effect.items,
+                owner,
+                |e| physics.parents.get(e).ok().map(ChildOf::parent),
+                |e| objects.contains(e),
+                |e| physics.names.get(e).ok().map(|n| n.as_str().to_owned()),
+                |followed| bind_shapes(&install.0, followed, false, &children, &physics),
+            );
+        }
+        spawn_visual(&mut commands, Name::new(format!("vfx {} on {owner}", placed.0)), effect);
     }
     // The world's events since the last frame. The engine makes an effect's picture at its apply and stops it at its removal
     // (0x007A00A0, 0x0079FC10; 0x007A0150), takes an object's off at its deactivation and makes them again at its activation

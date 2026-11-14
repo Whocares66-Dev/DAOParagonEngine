@@ -5,11 +5,16 @@
 //! where scripting/attack.rs's `Shot` flies it. At the arrival (0x007E90B0) it is made a child of the object it ends on at that
 //! object's aim hook (0x007E79D0), or left where it stopped; it stays prj_base's ImpactTimeout and fades with AlphaFade
 //! (render/vfx/projectile.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are creature_sound.rs's (`ProjectileSound`).
+//!
+//! The projectiles of the script world (FireProjectile and FireHomingProjectile, 0x00661C70; a placeable's shot, 0x00751410),
+//! which core flies (`paragon_core::fly_projectiles`), are drawn the same way by [`draw_fired`]: the model at the object's
+//! place, turned along its flight, and its crust effect (+0x4AC) placed on it (0x007E6F70).
 
-use crate::scripting::ScriptObject;
-use crate::world::level::{DrawModel, Install, LevelRoot};
+use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::vector::ToGlam;
+use crate::world::level::{DrawModel, Install, LevelRoot, ShownArea};
 use bevy::math::Affine3A;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 /// m2da_base's Projectiles, prj_base.
@@ -71,9 +76,10 @@ impl Plugin for ArrowsPlugin {
             Update,
             (
                 draw_arrows.after(crate::scripting::world_pass::update_creatures),
+                draw_fired.after(crate::scripting::world_pass::update_creatures),
                 unstick_arrows.after(draw_arrows),
                 remove_projectiles.after(draw_arrows),
-                crate::world::level::draw_models.after(draw_arrows),
+                crate::world::level::draw_models.after(draw_arrows).after(draw_fired),
                 fade_arrows,
                 arrow_trails.after(crate::world::level::draw_models),
             ),
@@ -314,6 +320,133 @@ fn draw_arrows(
     }
 }
 
+/// A projectile of the script world drawn: its object, its prj_base row (+0x4A4) and its crust effect (+0x4AC); whether
+/// the crust has been placed, and whether it has landed (`Landed` then runs it).
+#[derive(Component, Debug)]
+struct Fired {
+    id: u32,
+    row: i32,
+    crust: i32,
+    crust_placed: bool,
+    landed: bool,
+}
+
+/// prj_base's ModelName of a row, none where it names none.
+fn model_of(install: &daolib_sys::Index, row: i32) -> Option<String> {
+    install
+        .worksheet_cell(PROJECTILES, row, "ModelName")
+        .ok()
+        .and_then(|c| c.text().map(|t| t.trim().to_owned()))
+        .filter(|t| !t.is_empty())
+}
+
+/// The projectiles of the script world drawn each frame, after core has flown them ([`fired_frame`]).
+fn draw_fired(
+    mut commands: Commands,
+    world: Res<ScriptWorld>,
+    install: Res<Install>,
+    shown: Res<ShownArea>,
+    mut drawn: Query<(Entity, &mut Fired, &mut Transform)>,
+    roots: Query<Entity, With<LevelRoot>>,
+) {
+    let Ok(root) = roots.single() else { return };
+    fired_frame(
+        &mut commands,
+        &world.0,
+        shown.0,
+        root,
+        &mut drawn,
+        |row| model_of(&install.0, row),
+        |row| crate::render::vfx::Landed::of_row(&install.0, row),
+    );
+}
+
+/// One frame of the script world's projectiles drawn, `model` and `landed` reading prj_base. Each `CProjectile` that is
+/// flying (+0x448 2: launched, not landed, not marked for removal) gets its model, as `LoadModel` (0x007E7390) loads row
+/// +0x4A4's ModelName (the string at +0xC of its cache entry) and the launch (0x007E80E0) plays its anim 501 (the
+/// ModelEffect), under the level's root at its object's place (+0x4D0, the source, for a script's: `AttachToHoldNode`
+/// 0x007E6F70 sets the position there at 0x007E705D, as it has no owner +0x4BC to hold it). A script's is in no area and a
+/// placeable's in its own; one of another area than the one shown is not drawn. Each frame the drawn model follows its object,
+/// turned as the flight turns it ([`paragon_core::Flying::rotation`]). Its crust effect (+0x4AC, not 0) is placed on it,
+/// a visual effect row owned by the projectile at scale 1 (`VfxManager::Place` from 0x007E7062, `FLD1` at 0x007E706E): asked
+/// the frame after the model is made, once its nodes (and crust hooks) are drawn. Its object landed or gone (the impact
+/// destroys it, `land_projectiles`), it stays where it was last seen and `Landed` runs it, as for an arrow.
+fn fired_frame(
+    commands: &mut Commands,
+    world: &paragon_core::World,
+    shown: Option<u32>,
+    root: Entity,
+    drawn: &mut Query<(Entity, &mut Fired, &mut Transform)>,
+    model: impl Fn(i32) -> Option<String>,
+    landed: impl Fn(i32) -> crate::render::vfx::Landed,
+) {
+    let mut seen: HashSet<u32> = HashSet::default();
+    for (entity, mut d, mut place) in drawn.iter_mut() {
+        seen.insert(d.id);
+        if d.landed {
+            continue;
+        }
+        let object = world.get(d.id);
+        if let Some(o) = object {
+            place.translation = o.position.glam();
+        }
+        match object.and_then(|o| o.projectile.as_ref()).filter(|p| !p.landed) {
+            Some(p) => {
+                if let Some(turn) = p.flying.rotation() {
+                    place.rotation = turn.glam();
+                }
+                if !d.crust_placed {
+                    d.crust_placed = true;
+                    if d.crust != 0 {
+                        commands
+                            .entity(entity)
+                            .insert(crate::render::vfx::PlacedEffect(i64::from(d.crust)));
+                    }
+                }
+            }
+            None => {
+                d.landed = true;
+                commands.entity(entity).insert(landed(d.row));
+            }
+        }
+    }
+    let area = shown.unwrap_or(paragon_core::OBJECT_INVALID);
+    for id in world.ids() {
+        if seen.contains(&id) {
+            continue;
+        }
+        let Some(o) = world.get(id) else { continue };
+        let Some(p) = o.projectile.as_ref() else { continue };
+        if !p.launched || p.landed || p.marked_for_removal {
+            continue;
+        }
+        if o.area != paragon_core::OBJECT_INVALID && o.area != area {
+            continue;
+        }
+        let Some(model) = model(p.kind) else { continue };
+        let at = o.position.glam();
+        let turn = p.flying.rotation().map_or(Quat::IDENTITY, ToGlam::glam);
+        commands.spawn((
+            Name::new(format!("projectile {model}")),
+            Fired {
+                id,
+                row: p.kind,
+                crust: p.crust,
+                crust_placed: false,
+                landed: false,
+            },
+            Transform::from_translation(at).with_rotation(turn),
+            Visibility::default(),
+            DrawModel {
+                model: model.clone(),
+                at,
+            },
+            crate::render::vfx::ModelEffect(model),
+            ChildOf(root),
+        ));
+    }
+}
+
 /// The arrows a command's end lets go: `Commands::ReleaseLookAtAndProjectiles` (0x00745D70, from `EndShared`) pops the shooter's
 /// loaded and unlaunched projectiles and hands each to the manager's slot 0 (0x00745DB0), `RemoveProjectile` (0x00679B90), which
 /// destroys it with no impact and no fade. Core files them in `World::removed_projectiles` (shooter, the shot's key); this takes
@@ -368,10 +501,10 @@ fn arrow_trails(
     }
 }
 
-/// An arrow's removal fading it (AlphaFade, `Landed::alpha`): over its model's meshes.
+/// An arrow's or a script projectile's removal fading it (AlphaFade, `Landed::alpha`): over its model's meshes.
 fn fade_arrows(
     mut commands: Commands,
-    arrows: Query<(Entity, &crate::render::vfx::Landed), With<Drawn>>,
+    arrows: Query<(Entity, &crate::render::vfx::Landed), Or<(With<Drawn>, With<Fired>)>>,
     children: Query<&Children>,
     mut meshes: Query<(
         &mut crate::render::render_path::PathMaterials,
@@ -451,6 +584,133 @@ mod tests {
                 .0
                 .removed_projectiles
                 .is_empty()
+        );
+    }
+
+    /// Fixture: a prj_base row and the model it names.
+    const ROW: i32 = 3;
+    const MODEL: &str = "prj_fixture";
+    /// Fixture: the crust effect the script asks for.
+    const CRUST: i32 = 1043;
+
+    /// `FireProjectile` (193, 0x00661C70) run as a script runs it: from `source` to `point`, with the crust `CRUST`, no wide
+    /// angle and no event target; the projectile's id.
+    fn fire(world: &mut paragon_core::World, source: Vec3, point: Vec3) -> u32 {
+        use paragon_core::{Machine, Op, Script, Value};
+        // The compiler pushes the last argument first, a vector as its three floats, x first.
+        let mut ops = vec![
+            Op::Const(Value::Object(paragon_core::OBJECT_INVALID)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(CRUST)),
+        ];
+        for v in [point, source] {
+            ops.extend(v.to_array().map(|f| Op::Const(Value::Float(f))));
+        }
+        ops.push(Op::Const(Value::Int(ROW)));
+        ops.extend([
+            Op::Action {
+                command: paragon_core::script_commands::FIRE_PROJECTILE,
+                args: 6,
+            },
+            Op::Retn,
+        ]);
+        let script = std::sync::Arc::new(Script::assemble("fire", ops));
+        let mut machine = Machine::default();
+        machine
+            .run(&script, &mut paragon_core::Functions::new(world))
+            .expect("FireProjectile runs");
+        match machine.stack().last() {
+            Some(Value::Object(id)) => *id,
+            other => panic!("FireProjectile answered {other:?}"),
+        }
+    }
+
+    fn fired_test_frame(
+        mut commands: Commands,
+        world: Res<ScriptWorld>,
+        mut drawn: Query<(Entity, &mut Fired, &mut Transform)>,
+        roots: Query<Entity, With<LevelRoot>>,
+    ) {
+        let root = roots.single().expect("the level's root");
+        fired_frame(
+            &mut commands,
+            &world.0,
+            None,
+            root,
+            &mut drawn,
+            |row| (row == ROW).then(|| MODEL.to_owned()),
+            |_| crate::render::vfx::Landed {
+                timeout: 0.0,
+                alpha_fade: false,
+                t: 0.0,
+                ceasing: None,
+            },
+        );
+    }
+
+    /// A script's projectile is drawn (issue #50: FireProjectile and FireHomingProjectile made it and landed it, and nothing
+    /// drew it): its prj_base model under the level's root at its source (`AttachToHoldNode` 0x007E6F70 with no owner), its
+    /// crust effect placed on it once its model is drawn (0x007E7062), and at its landing it is left to `Landed` where it
+    /// stopped, drawn once.
+    #[test]
+    fn a_projectile_a_script_fires_is_drawn_from_its_source_to_its_landing() {
+        let mut world = paragon_core::World::default();
+        let source = Vec3::new(1.0, 2.0, 0.5);
+        let point = Vec3::new(6.0, 2.0, 0.5);
+        let id = fire(&mut world, source, point);
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(world))
+            .add_systems(Update, fired_test_frame);
+        let root = app.world_mut().spawn((LevelRoot, Transform::IDENTITY)).id();
+        let drawn = |app: &mut App| -> Vec<Entity> {
+            let mut q = app.world_mut().query_filtered::<Entity, With<Fired>>();
+            q.iter(app.world()).collect()
+        };
+        app.update();
+        let fired = drawn(&mut app);
+        assert_eq!(fired.len(), 1, "one model drawn for the projectile");
+        let e = app.world().entity(fired[0]);
+        assert_eq!(e.get::<Fired>().map(|f| (f.id, f.row)), Some((id, ROW)));
+        assert_eq!(e.get::<Transform>().map(|t| t.translation), Some(source));
+        assert_eq!(e.get::<DrawModel>().map(|m| m.model.as_str()), Some(MODEL));
+        assert_eq!(
+            e.get::<crate::render::vfx::ModelEffect>().map(|m| m.0.as_str()),
+            Some(MODEL)
+        );
+        assert_eq!(e.get::<ChildOf>().map(ChildOf::parent), Some(root));
+        assert!(
+            e.get::<crate::render::vfx::PlacedEffect>().is_none(),
+            "the crust waits for the model"
+        );
+        app.update();
+        let e = app.world().entity(fired[0]);
+        assert_eq!(
+            e.get::<crate::render::vfx::PlacedEffect>().map(|p| p.0),
+            Some(i64::from(CRUST))
+        );
+        assert!(e.get::<crate::render::vfx::Landed>().is_none());
+        // Core flies it: with no tables at hand it lands on its first update, at its point.
+        {
+            let mut w = app.world_mut().resource_mut::<ScriptWorld>();
+            paragon_core::fly_projectiles(&mut w.0, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+            let o = w.0.get(id).expect("landed, not yet destroyed");
+            assert!(o.projectile.as_ref().is_some_and(|p| p.landed));
+        }
+        app.update();
+        let e = app.world().entity(fired[0]);
+        assert_eq!(e.get::<Transform>().map(|t| t.translation), Some(point));
+        assert!(e.get::<crate::render::vfx::Landed>().is_some(), "left to Landed");
+        // The impact destroys the object; the drawing stays, and no other is made.
+        {
+            let mut w = app.world_mut().resource_mut::<ScriptWorld>();
+            let _ = w.0.next_due();
+            assert!(w.0.get(id).is_none(), "destroyed at its landing");
+        }
+        app.update();
+        assert_eq!(drawn(&mut app), fired);
+        assert_eq!(
+            app.world().entity(fired[0]).get::<Transform>().map(|t| t.translation),
+            Some(point)
         );
     }
 
