@@ -1844,6 +1844,41 @@ mod tests {
     use crate::vm::machine::{Op, Script};
     use crate::world::ObjectType;
 
+    /// `GetOffHandAttackRecord` (0x006A0170) is `AttackRecordList::Get(1)`, `GetMainHandAttackRecord` (0x006A0160)
+    /// `Get(0)`: two records apart, so writing one hand's leaves the other's as it was.
+    #[test]
+    fn off_hand_record_is_hand_one_apart_from_the_main_hand() {
+        let mut record = AttackRecord::default();
+        record.hands[1] = Hand {
+            result: 1,
+            target: 7,
+            effect: 3,
+        };
+        assert_eq!(record.hands[0], Hand::default(), "the main hand's record is untouched");
+        record.hands[0] = Hand {
+            result: 2,
+            target: 9,
+            effect: 4,
+        };
+        assert_eq!(
+            record.hands[1],
+            Hand {
+                result: 1,
+                target: 7,
+                effect: 3
+            },
+            "the off hand's record is untouched"
+        );
+    }
+
+    /// `AttackRecordList::Get` (0x00697220) makes a hand's record on first read with result 0 and target -1
+    /// (0x0069725B-0x00697261): an unwritten off hand holds no attack.
+    #[test]
+    fn unwritten_off_hand_record_holds_no_attack() {
+        let record = AttackRecord::default();
+        assert_eq!((record.hands[1].result, record.hands[1].target), (0, OBJECT_INVALID));
+    }
+
     struct Table(HashMap<String, Arc<Script>>);
 
     impl Scripts for Table {
