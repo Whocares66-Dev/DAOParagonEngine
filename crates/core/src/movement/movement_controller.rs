@@ -231,12 +231,21 @@ impl<N> MovementController<N> {
         self.move_target = None;
     }
 
-    /// `MovementController::SetMoveTarget` (0x007A3400): the creature `target` is the move target (+0xD0, +0xF8 = 1), in place
-    /// of any it had; nothing else of the controller changes. An id of -1 changes nothing (0x007A3407), which an id that is a
-    /// creature never is. The point it zeroes (+0xC0..+0xC8) is zero whatever sets the target, and the aim byte (+0xF7, aim at
-    /// the target's strike point, not its position) is 1 from every caller Paragon has (`Drive` 0x007A8EF4, `MoveUpdate`
-    /// 0x007A9427 push 1): [`crate::strafe::aim_point`] aims at the strike point.
+    /// `MovementController::SetMoveTarget` (0x007A3400): the object `target` is the move target (+0xD0, +0xF8 = 1), in place
+    /// of any it had; nothing else of the controller changes. The id -1 ([`crate::OBJECT_INVALID`]) changes nothing: the
+    /// target it had, or none, stays (CMP and JZ at 0x007A3404).
+    ///
+    /// Not carried: the point it zeroes (+0xC0..+0xC8), which is zero whatever sets the target (`ClearMoveTarget` zeroes it
+    /// too) and has no field here; and the aim byte (+0xF7: aim at the target's strike point, not its position), which is 1
+    /// from both callers that set a target here (`Drive` pushes 1 at 0x007A8EF4, `MoveUpdate` at 0x007A9427), so
+    /// [`crate::strafe::aim_point`] aims at the strike point. Its third caller, `CSSubActionHandler::TurnToward` (0x007A5345,
+    /// the one that passes -1 for a turn to a point and 0 for an owner with a ranged weapon), sets no move target in Paragon:
+    /// [`crate::carrier::turn_to_face`] gives the controller the way to that same point each run ([`crate::turn_goal`]
+    /// chooses the strike point or the position by the same ranged test), and its call is that function's to port.
     pub fn set_move_target(&mut self, target: u32) {
+        if target == crate::OBJECT_INVALID {
+            return;
+        }
         self.move_target = Some(target);
     }
 
@@ -791,6 +800,18 @@ mod set_state_tests {
         let mut w = walker_in(Motion::Moving);
         w.set_move_target(9);
         assert_eq!(w.move_target, Some(9));
+    }
+
+    /// The id -1 changes nothing (CMP EAX,-1 / JZ to the RET at 0x007A3404..0x007A3407): a controller with a move target
+    /// keeps it, one with none still has none.
+    #[test]
+    fn set_move_target_0x007a3400_minus_one_changes_nothing() {
+        let mut w = walker_in(Motion::Moving);
+        w.set_move_target(crate::OBJECT_INVALID);
+        assert_eq!(w.move_target, Some(TARGET));
+        let mut none = MovementController::<()>::default();
+        none.set_move_target(crate::OBJECT_INVALID);
+        assert_eq!(none.move_target, None);
     }
 
     /// Only -1 is turned away (CMP EAX,-1 at 0x007A3404): every other id, 0 among them, is taken.
