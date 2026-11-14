@@ -528,16 +528,20 @@ fn gait_and_vegetation(
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
     let dt = time.delta_secs();
+    // `UpdateMovementSoundState` (0x006AD8F0), every creature's every update, a listener placed or not: by the mover's state
+    // byte (+0xB20), the controller's, 0 for a creature with none.
+    for (entity, _, _, walker) in &creatures {
+        let state = walker.map_or(0, |w| w.sound_state());
+        let v = voices.0.entry(entity).or_default();
+        v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
+    }
     if !listener.placed {
         return;
     }
     let data = InstallData::new(&install.0, None);
-    for (entity, g, so, walker) in &creatures {
+    for (entity, g, so, _) in &creatures {
         let at = game_at(g);
         let v = voices.0.entry(entity).or_default();
-        // `UpdateMovementSoundState` (0x006AD8F0) by the mover's state byte (+0xB20): the controller's, 0 for a creature with none.
-        let state = walker.map_or(0, |w| w.sound_state());
-        v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
         let veg = sound_tables::vegetation_of(surface_byte(grid.as_deref(), at)); // 0x006A5510
         let rustle = v.rustle.get_or_insert_with(paragon_core::Rustle::default);
         if !rustle.due(at.core(), veg) {

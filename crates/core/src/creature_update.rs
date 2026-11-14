@@ -440,11 +440,20 @@ pub fn build_foot_down_sound_key(controlled: bool, appearance: i32, gait: f32) -
 /// 0x006AAAA0) plays none for the controlled creature of appearance 12 while it is above 0. The states are `MovementController::SetState`'s
 /// (0x00A63800): 0 idle, 1 walk, 2 run, 3 stopping, 4 turning in place; `SetMoving` 0x00A639C0 takes its argument as the run
 /// flag, nonzero to state 2 and zero to state 1 (its callers 0x007A8C20 and 0x007A9130 pass the command's flag).
+/// The bounds are the exe's compares, not a clamp: the run-down takes 0 only for `sum < 0` and keeps the sum otherwise, a NaN
+/// too (`TEST AH, 0x41` / `JNZ` at 0x006AD93B, taken for C0 or C3, which an unordered compare sets); the build-up takes 1
+/// only for `1 < sum` and keeps the sum otherwise, a NaN too (`TEST AH, 0x5` / `JNP` at 0x006AD976, taken for C0 alone).
 pub fn movement_sound_gait(state: u8, gait: f32, dt: f32) -> f32 {
     match state {
         0 | 3 => 0.0,
-        1 | 4 => (gait - dt).max(0.0),
-        2 => (gait + dt).min(1.0),
+        1 | 4 => {
+            let gait = gait - dt;
+            if gait < 0.0 { 0.0 } else { gait }
+        }
+        2 => {
+            let gait = gait + dt;
+            if 1.0 < gait { 1.0 } else { gait }
+        }
         _ => gait,
     }
 }
@@ -724,16 +733,118 @@ mod tests {
         assert!(build_foot_down_sound_key(true, 12, f32::NAN));
     }
 
+    /// `UpdateMovementSoundState` (0x006AD8F0): states 0 and 3 store 0 (0x006AD94A), whatever the gait and the frame.
     #[test]
-    fn the_movement_sound_gait_builds_and_runs_down_within_zero_to_one() {
-        // 0x006AD8F0.
-        assert_eq!(movement_sound_gait(0, 0.7, 0.1), 0.0);
-        assert_eq!(movement_sound_gait(3, 0.7, 0.1), 0.0);
-        assert!((movement_sound_gait(1, 0.7, 0.1) - 0.6).abs() < 1e-6);
-        assert_eq!(movement_sound_gait(4, 0.05, 0.1), 0.0, "it never goes below 0");
-        assert!((movement_sound_gait(2, 0.5, 0.25) - 0.75).abs() < 1e-6);
-        assert_eq!(movement_sound_gait(2, 0.95, 0.25), 1.0, "nor above 1");
-        assert_eq!(movement_sound_gait(7, 0.4, 0.25), 0.4, "an unknown state leaves it");
+    fn update_movement_sound_state_0x006ad8f0_zeroes_the_gait_standing_or_stopping() {
+        for state in [0, 3] {
+            for gait in [0.0, 0.5, 1.0, -0.25, f32::NAN] {
+                assert_eq!(
+                    movement_sound_gait(state, gait, 0.25),
+                    0.0,
+                    "state {state}, gait {gait}"
+                );
+            }
+        }
+    }
+
+    /// 0x006AD91B: states 1 and 4 take the frame's seconds off the gait and keep a result of 0 or more, 0 itself included.
+    #[test]
+    fn update_movement_sound_state_0x006ad8f0_walking_or_turning_runs_the_gait_down() {
+        for state in [1, 4] {
+            assert_eq!(movement_sound_gait(state, 0.75, 0.25), 0.5, "state {state}");
+            assert_eq!(movement_sound_gait(state, 0.25, 0.25), 0.0, "state {state}: 0 is kept");
+            assert_eq!(
+                movement_sound_gait(state, 0.5, 0.0),
+                0.5,
+                "state {state}: no time, no change"
+            );
+        }
+    }
+
+    /// 0x006AD93B: in states 1 and 4 a result below 0 (C0 and C3 clear, the `JNZ` not taken) is stored as 0 at 0x006AD940;
+    /// a NaN result sets C0, C2 and C3, the `JNZ` is taken and the NaN stored at 0x006AD92D is kept.
+    #[test]
+    fn update_movement_sound_state_0x006ad8f0_walking_or_turning_floors_the_gait_at_0_but_keeps_a_nan() {
+        for state in [1, 4] {
+            assert_eq!(movement_sound_gait(state, 0.25, 0.75), 0.0, "state {state}");
+            assert_eq!(
+                movement_sound_gait(state, -1.0, 0.0),
+                0.0,
+                "state {state}: a negative gait too"
+            );
+            assert!(movement_sound_gait(state, f32::NAN, 0.25).is_nan(), "state {state}");
+            assert!(movement_sound_gait(state, 0.5, f32::NAN).is_nan(), "state {state}");
+        }
+    }
+
+    /// 0x006AD956: state 2 adds the frame's seconds to the gait and keeps a sum of at most 1, 1 itself included.
+    #[test]
+    fn update_movement_sound_state_0x006ad8f0_running_builds_the_gait_up() {
+        assert_eq!(movement_sound_gait(2, 0.25, 0.25), 0.5);
+        assert_eq!(movement_sound_gait(2, 0.75, 0.25), 1.0, "1 is kept");
+        assert_eq!(movement_sound_gait(2, 0.0, 0.5), 0.5);
+    }
+
+    /// 0x006AD976: state 2 stores 1 for a sum strictly above 1 (C0 alone set, `JNP` taken); a NaN sum (C0, C2 and C3 set, the
+    /// parity even) is kept.
+    #[test]
+    fn update_movement_sound_state_0x006ad8f0_running_caps_the_gait_at_1_but_keeps_a_nan() {
+        assert_eq!(movement_sound_gait(2, 0.75, 0.5), 1.0);
+        assert_eq!(movement_sound_gait(2, 2.0, 0.0), 1.0, "a gait above 1 too");
+        assert!(movement_sound_gait(2, f32::NAN, 0.25).is_nan());
+        assert!(movement_sound_gait(2, 0.5, f32::NAN).is_nan());
+    }
+
+    /// 0x006AD912: a state byte above 4 skips the switch and leaves the gait, a NaN or one out of 0 to 1 included.
+    #[test]
+    fn update_movement_sound_state_0x006ad8f0_leaves_the_gait_for_a_state_above_4() {
+        for state in [5, 7, 255] {
+            assert_eq!(movement_sound_gait(state, 0.5, 0.25), 0.5, "state {state}");
+            assert_eq!(movement_sound_gait(state, 1.5, 0.25), 1.5, "state {state}");
+        }
+    }
+
+    /// 0x006AD90C: the case is the state's low byte, the controller's states 0 to 4 as `MovementController::sound_state` gives
+    /// them: an idle creature with no way to go 0, a walk 1, a run 2, a stop 3, a standing turn 4.
+    #[test]
+    fn update_movement_sound_state_0x006ad8f0_reads_the_controllers_state_byte() {
+        use crate::math::Vec3;
+        use crate::movement::Motion;
+        use crate::movement::movement_controller::MovementController;
+        let gait_of = |motion: Motion, running: bool| {
+            let w = MovementController::<()> {
+                motion,
+                running,
+                path: vec![Vec3::ZERO, Vec3::X],
+                next: if motion == Motion::Idle { 2 } else { 1 },
+                ..Default::default()
+            };
+            movement_sound_gait(w.sound_state(), 0.5, 0.25)
+        };
+        assert_eq!(gait_of(Motion::Idle, false), 0.0);
+        assert_eq!(gait_of(Motion::Moving, false), 0.25);
+        assert_eq!(gait_of(Motion::Moving, true), 0.75);
+        assert_eq!(gait_of(Motion::Stopping, true), 0.0);
+        assert_eq!(gait_of(Motion::Turning, false), 0.25);
+    }
+
+    /// The gait is carried from one update to the next (+0x954 is the creature's): a run builds it to 1 over updates, a walk
+    /// runs it back down to 0, a stop drops it at once.
+    #[test]
+    fn update_movement_sound_state_0x006ad8f0_carries_the_gait_across_updates() {
+        let mut gait = 0.0;
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            gait = movement_sound_gait(2, gait, 0.25);
+            seen.push(gait);
+        }
+        assert_eq!(seen, [0.25, 0.5, 0.75, 1.0, 1.0]);
+        gait = movement_sound_gait(1, gait, 0.5);
+        assert_eq!(gait, 0.5);
+        gait = movement_sound_gait(4, gait, 0.75);
+        assert_eq!(gait, 0.0);
+        gait = movement_sound_gait(2, gait, 0.5);
+        assert_eq!(movement_sound_gait(3, gait, 0.0), 0.0);
     }
 
     /// `ChooseAmbientIdle` (0x006A26D0): only a creature with the system enabled and a spawn start takes the pattern's first pose,
