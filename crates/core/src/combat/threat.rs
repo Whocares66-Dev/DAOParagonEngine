@@ -15,7 +15,10 @@ pub(crate) fn threat_total(e: &(u32, f32, f32)) -> f32 {
 /// (`PROPERTY_SIMPLE_THREAT_DECREASE_RATE`, -0.5 by the scripts' `AS_SetCommonStats`); inside 60 m (flat) an enemy
 /// adds up to 100 to its entry.
 const THREAT_DECREASE_RATE: i32 = 40;
+/// `ThreatTable::s_proximityRange` (the float at 0x00C0CA70, read at 0x00741C1E): the flat distance inside which an enemy
+/// adds to its entry.
 const PROXIMITY_RANGE: f32 = 60.0;
+/// `ThreatTable::s_proximityMax` (the float at 0x00C0CA6C, `FMUL` at 0x00741C33): what an enemy at no distance adds.
 const PROXIMITY_BONUS: f32 = 100.0;
 
 /// The engine's per-frame threat update, 0x00741AC0 (called from 0x006AB620, from `CCCreature::Update` at
@@ -49,15 +52,7 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
             world
                 .get(e.0)
                 .filter(|x| x.kind == ObjectType::Creature)
-                .map_or(0.0, |x| {
-                    let (dx, dy) = (x.position.x - at.x, x.position.y - at.y);
-                    let d = (dx * dx + dy * dy).sqrt();
-                    if d < PROXIMITY_RANGE {
-                        PROXIMITY_BONUS * (PROXIMITY_RANGE - d) / PROXIMITY_RANGE
-                    } else {
-                        0.0
-                    }
-                })
+                .map_or(0.0, |x| proximity(at, x.position))
         })
         .collect();
     // `UpdateThreatTable` (0x006AB620) hands 0x00741AC0 the update's seconds (`secs_of_ms`, 0x006AB6A3) times the rate,
@@ -65,10 +60,29 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
     let by = crate::ai_slice::secs_of_ms(ms) * rate;
     let Some(o) = world.get_mut(id) else { return };
     for (e, near) in o.creature.threat.iter_mut().zip(near) {
-        e.1 = (e.1 + by).max(0.0);
+        // 0x00741B12-0x00741B39: the sum rounded to a float, replaced by 0 only where it is below 0 (`FCOM`, `TEST AH, 5`).
+        let stored = e.1 + by;
+        e.1 = if stored < 0.0 { 0.0 } else { stored };
         e.2 = near;
     }
     sort_threat(&mut o.creature.threat);
+}
+
+/// The proximity term `ThreatTable::UpdateAndSort` (0x00741AC0) gives an enemy creature at `enemy` for the creature at
+/// `at`. The distance is flat: the z term is `FLDZ` squared (0x00741BA7). The squares are summed on the x87 stack and
+/// rounded to a float (0x00741BBD), and the square root (`_CIsqrt` 0x008E6240) is rounded to a float again (0x00741BCA).
+/// The term is ((range - d) / range) * max, worked on the x87 stack and rounded once to a float (0x00741C2D-0x00741C39),
+/// for d strictly under the range (`TEST AH, 0x41` at 0x00741C28); otherwise 0. A term below 0 is stored as 0
+/// (0x00741C73-0x00741C82).
+fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
+    let (dx, dy) = (f64::from(at.x - enemy.x), f64::from(at.y - enemy.y));
+    let d = ((dx * dx + dy * dy) as f32).sqrt();
+    if d >= PROXIMITY_RANGE || d.is_nan() {
+        return 0.0;
+    }
+    let range = f64::from(PROXIMITY_RANGE);
+    let near = ((range - f64::from(d)) / range * f64::from(PROXIMITY_BONUS)) as f32;
+    if near < 0.0 { 0.0 } else { near }
 }
 
 /// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of the
@@ -110,7 +124,7 @@ pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change
 
 #[cfg(test)]
 mod tests {
-    use super::{THREAT_DECREASE_RATE, threat_update, update_threat};
+    use super::{PROXIMITY_BONUS, PROXIMITY_RANGE, THREAT_DECREASE_RATE, threat_update, update_threat};
     use crate::ai_slice::SECONDS_PER_MS;
     use crate::math::Vec3;
     use crate::vm::functions::Functions;
@@ -235,6 +249,136 @@ mod tests {
         crate::ai_slice::run_pass(&mut w, 500.0, false, &mut |_, _| {});
         update(&mut w, c, 1000.0);
         assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
+    }
+
+    /// A creature at `at` in `c`'s area: an enemy for the tests of UpdateAndSort.
+    fn enemy(w: &mut World, c: u32, at: Vec3) -> u32 {
+        let area = w.get(c).unwrap().area;
+        w.add(ObjectType::Creature, "n", "n", area, at)
+    }
+
+    /// The term 0x00741C2D-0x00741C39 makes for a flat distance `d` under the range: ((range - d) / range) * max on the x87
+    /// stack, rounded once to a float.
+    fn term(d: f32) -> f32 {
+        let range = f64::from(PROXIMITY_RANGE);
+        ((range - f64::from(d)) / range * f64::from(PROXIMITY_BONUS)) as f32
+    }
+
+    /// 0x00741B12-0x00741B18: the stored threat plus the amount, rounded to a float.
+    #[test]
+    fn update_and_sort_0x00741ac0_adds_the_amount_to_the_stored_threat() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, 0.1);
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 20.0_f32 + 0.1_f32, 0.0)]);
+    }
+
+    /// 0x00741B20-0x00741B2F: a sum below 0 becomes 0, one at 0 stays 0, an entry already at 0 stays there.
+    #[test]
+    fn update_and_sort_0x00741ac0_floors_the_stored_threat_at_zero() {
+        let mut w = World::default();
+        let (c, a) = in_combat(&mut w, -0.5);
+        let far = Vec3::new(90.0, 0.0, 0.0);
+        let (b, z) = (enemy(&mut w, c, far), enemy(&mut w, c, far));
+        w.get_mut(c).unwrap().creature.threat = vec![(a, 0.25, 0.0), (b, 0.5, 0.0), (z, 0.0, 0.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(
+            w.get(c).unwrap().creature.threat,
+            [(a, 0.0, 0.0), (b, 0.0, 0.0), (z, 0.0, 0.0)]
+        );
+    }
+
+    /// 0x00741B41-0x00741B43 and 0x00741C92: the proximity term is written anew each update; a far enemy's stale term is 0.
+    #[test]
+    fn update_and_sort_0x00741ac0_rewrites_every_proximity_term() {
+        let mut w = World::default();
+        let (c, e) = in_combat(&mut w, 0.0);
+        w.get_mut(c).unwrap().creature.threat = vec![(e, 20.0, 7.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 20.0, 0.0)]);
+    }
+
+    /// 0x00741B7E: an id GetCreatureById (0x005D58C0) finds no creature for, a placeable beside the creature or no object
+    /// at all, gets no proximity.
+    #[test]
+    fn update_and_sort_0x00741ac0_gives_no_proximity_to_an_entry_that_is_no_creature() {
+        let mut w = World::default();
+        let (c, _) = in_combat(&mut w, 0.0);
+        let area = w.get(c).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        /// Fixture: an id no object has.
+        const NONE: u32 = 0x7FFF_0000;
+        w.get_mut(c).unwrap().creature.threat = vec![(p, 5.0, 9.0), (NONE, 4.0, 9.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(p, 5.0, 0.0), (NONE, 4.0, 0.0)]);
+    }
+
+    /// 0x00741BA7: z is no part of the distance (FLDZ squared); the squares' sum is rounded to a float and so is its root.
+    #[test]
+    fn update_and_sort_0x00741ac0_measures_a_flat_distance() {
+        let mut w = World::default();
+        let (c, _) = in_combat(&mut w, 0.0);
+        let at = Vec3::new(13.7, 21.3, 50.0);
+        let e = enemy(&mut w, c, at);
+        w.get_mut(c).unwrap().creature.threat = vec![(e, 1.0, 0.0)];
+        update(&mut w, c, 1000.0);
+        let (dx, dy) = (f64::from(at.x), f64::from(at.y));
+        let d = ((dx * dx + dy * dy) as f32).sqrt();
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 1.0, term(d))]);
+        // And a whole case: 30 m flat, 50 up, is half the range: half the maximum.
+        let mut w = World::default();
+        let (c, _) = in_combat(&mut w, 0.0);
+        let e = enemy(&mut w, c, Vec3::new(30.0, 0.0, 50.0));
+        w.get_mut(c).unwrap().creature.threat = vec![(e, 1.0, 0.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(e, 1.0, PROXIMITY_BONUS / 2.0)]);
+    }
+
+    /// 0x00741C24-0x00741C39: under the range the term falls off in a line to 0; at the range (TEST AH, 0x41) it is 0.
+    #[test]
+    fn update_and_sort_0x00741ac0_gives_proximity_only_strictly_under_the_range() {
+        let mut w = World::default();
+        let (c, _) = in_combat(&mut w, 0.0);
+        let at_range = enemy(&mut w, c, Vec3::new(PROXIMITY_RANGE, 0.0, 0.0));
+        let inside = enemy(&mut w, c, Vec3::new(0.0, PROXIMITY_RANGE - 1.0, 0.0));
+        let touching = enemy(&mut w, c, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.threat =
+            vec![(at_range, 300.0, 0.0), (inside, 200.0, 0.0), (touching, 100.0, 0.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(
+            w.get(c).unwrap().creature.threat,
+            [
+                (at_range, 300.0, 0.0),
+                (inside, 200.0, term(PROXIMITY_RANGE - 1.0)),
+                (touching, 100.0, PROXIMITY_BONUS)
+            ]
+        );
+    }
+
+    /// 0x00741CDF: the table is sorted after every entry is updated, by stored plus proximity; equal totals keep their order.
+    #[test]
+    fn update_and_sort_0x00741ac0_sorts_by_stored_plus_new_proximity_stably() {
+        let mut w = World::default();
+        let (c, far) = in_combat(&mut w, 0.0);
+        let near = enemy(&mut w, c, Vec3::new(30.0, 0.0, 0.0));
+        let tie = enemy(&mut w, c, Vec3::new(90.0, 0.0, 0.0));
+        // Totals after: far 20, near 10 + 50, tie 20 (after far, as it started).
+        w.get_mut(c).unwrap().creature.threat = vec![(far, 20.0, 0.0), (tie, 20.0, 0.0), (near, 10.0, 0.0)];
+        update(&mut w, c, 1000.0);
+        assert_eq!(
+            w.get(c).unwrap().creature.threat,
+            [(near, 10.0, 50.0), (far, 20.0, 0.0), (tie, 20.0, 0.0)]
+        );
+    }
+
+    /// 0x00741ADE: an empty table is left empty.
+    #[test]
+    fn update_and_sort_0x00741ac0_leaves_an_empty_table_empty() {
+        let mut w = World::default();
+        let (c, _) = in_combat(&mut w, -0.5);
+        w.get_mut(c).unwrap().creature.threat.clear();
+        update(&mut w, c, 1000.0);
+        assert!(w.get(c).unwrap().creature.threat.is_empty());
     }
 
     /// 0x006AB694-0x006AB69A: UpdateAndSort is given the creature's own position (+0x120), from which each enemy's
