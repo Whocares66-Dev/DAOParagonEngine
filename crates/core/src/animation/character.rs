@@ -568,6 +568,123 @@ mod tests {
         assert_eq!(seen, [1, 1, 1, 1, 2, 1, 1]);
     }
 
+    /// Every slot written from an item, as each drawn inventory slot's equip writes it.
+    fn worn_looks() -> SlotLooks {
+        let mut looks = SlotLooks::default();
+        for inventory in 0..=8 {
+            looks.set_slot_from_item(inventory, 40 + inventory as u16, 2, 3, 4);
+        }
+        looks
+    }
+
+    /// 0x007489E0: the mapped slot's base item becomes none, 0xFFFF.
+    #[test]
+    fn clear_inventory_slot_sets_the_base_item_to_none() {
+        let mut looks = worn_looks();
+        looks.clear_inventory_slot(4); // the chest: appearance slot 0
+        assert_eq!(looks.get_slot_base_item(0), NO_BASE_ITEM);
+        assert_eq!(looks.get_slot_base_item(0), 0xFFFF);
+    }
+
+    /// 0x007489EB: the mapped slot's variation becomes 0xFF.
+    #[test]
+    fn clear_inventory_slot_sets_the_variation_to_none() {
+        let mut looks = worn_looks();
+        looks.clear_inventory_slot(5); // the head: appearance slot 5
+        assert_eq!(looks.get_slot_variation(5), NO_VARIATION);
+        assert_eq!(looks.get_slot_variation(5), 0xFF);
+    }
+
+    /// 0x007489F6: the mapped slot's heraldry is written as 0xFF, a written byte and not the unwritten state, so a save keeps
+    /// 0xFF for it.
+    #[test]
+    fn clear_inventory_slot_writes_heraldry_ff() {
+        let mut looks = worn_looks();
+        looks.clear_inventory_slot(6); // the boots: appearance slot 2
+        assert_eq!(looks.heraldry[2], Some(CLEARED_HERALDRY));
+        assert_eq!(CLEARED_HERALDRY, 0xFF);
+        assert_eq!(looks.saved_heraldry()[2], 0xFF);
+        // A slot nothing had written is written by the clear too.
+        let mut fresh = SlotLooks::default();
+        fresh.clear_inventory_slot(6);
+        assert_eq!(fresh.heraldry[2], Some(CLEARED_HERALDRY));
+    }
+
+    /// 0x007489FE: the mapped slot's material becomes -1.
+    #[test]
+    fn clear_inventory_slot_sets_the_material_to_minus_one() {
+        let mut looks = worn_looks();
+        looks.clear_inventory_slot(7); // the gloves: appearance slot 1
+        assert_eq!(looks.get_slot_material_type(1), CLEARED_MATERIAL);
+        assert_eq!(CLEARED_MATERIAL, -1);
+    }
+
+    /// Only the slot the inventory slot maps to is cleared: every other slot's values stay.
+    #[test]
+    fn clear_inventory_slot_clears_only_the_mapped_slot() {
+        for inventory in [0, 4, 5, 6, 7, 8] {
+            let slot = usize::from(slot_of_inventory_slot(inventory));
+            let mut looks = worn_looks();
+            let before = looks;
+            looks.clear_inventory_slot(inventory);
+            let mut want = before;
+            want.base_item[slot] = NO_BASE_ITEM;
+            want.variation[slot] = NO_VARIATION;
+            want.heraldry[slot] = Some(CLEARED_HERALDRY);
+            want.material[slot] = CLEARED_MATERIAL;
+            assert_eq!(looks, want, "inventory slot {inventory}");
+        }
+    }
+
+    /// An inventory slot with no appearance slot (3, past 8, negative: the JZ at 0x007489D3) changes nothing.
+    #[test]
+    fn clear_inventory_slot_without_an_appearance_slot_changes_nothing() {
+        for inventory in [3, 9, 19, 255, i32::MAX, -1, i32::MIN] {
+            let mut looks = worn_looks();
+            let before = looks;
+            looks.clear_inventory_slot(inventory);
+            assert_eq!(looks, before, "inventory slot {inventory}");
+        }
+        let mut fresh = SlotLooks::default();
+        fresh.clear_inventory_slot(3);
+        assert_eq!(fresh, SlotLooks::default());
+    }
+
+    /// The off hand (1) and the ranged ammunition (2) share appearance slot 4: clearing either clears it, whichever wrote it.
+    #[test]
+    fn clear_inventory_slot_offhand_and_ammo_share_slot_four() {
+        for (written, cleared) in [(1, 2), (2, 1), (1, 1), (2, 2)] {
+            let mut looks = SlotLooks::default();
+            looks.set_slot_from_item(written, 40, 2, 3, 4);
+            looks.clear_inventory_slot(cleared);
+            assert_eq!(looks.get_slot_base_item(4), NO_BASE_ITEM, "{written} then {cleared}");
+            assert_eq!(looks.get_slot_variation(4), NO_VARIATION, "{written} then {cleared}");
+            assert_eq!(looks.heraldry[4], Some(CLEARED_HERALDRY), "{written} then {cleared}");
+            assert_eq!(
+                looks.get_slot_material_type(4),
+                CLEARED_MATERIAL,
+                "{written} then {cleared}"
+            );
+        }
+    }
+
+    /// 0x00748A14..0x00748A2A: taking off an item with a body tint mask gives back the creature's own tint and mask; one without
+    /// a mask, or no item, leaves what is drawn (the drawn tint being the worn items' over the creature's own).
+    #[test]
+    fn clear_inventory_slot_restores_own_body_tint_for_a_masked_item() {
+        let own = (3, 2);
+        let paint = (52, 7);
+        let armour = (9, 0);
+        // Worn: armour and paint; the paint is drawn.
+        assert_eq!(body_tint_with_items(own, [armour, paint]), paint);
+        // The paint taken off: the creature's own again.
+        assert_eq!(body_tint_with_items(own, [armour]), own);
+        // The armour taken off instead (no mask): the paint stays drawn.
+        assert_eq!(body_tint_with_items(own, [paint]), paint);
+        // Nothing worn: the creature's own.
+        assert_eq!(body_tint_with_items(own, []), own);
+    }
+
     #[test]
     fn a_model_scale_is_all_three_columns_or_none() {
         let row = |missing: &'static str| {
