@@ -504,7 +504,7 @@ mod tests {
 }
 
 /// Contracts of a creature's animation play, through core's public API (the exe's address in each name): `CCObject::Play`
-/// 0x0069B3D0 and what it asks of `AnimationStepLength` 0x006957A0 and the look-at's resume 0x006A53D0, and `EyesLocal` 0x006A1BF0.
+/// 0x0069B3D0 and what it asks of `AnimationStepLength` 0x006957A0 and the look-at's resume 0x006A53D0.
 #[cfg(test)]
 mod animation_tests {
     use crate::animation::play::{Animation, Played, RequestStep, Requests, play};
@@ -512,7 +512,6 @@ mod animation_tests {
         StepRows, animation_step_length, event_time_ms, get_deathblow_attack_animation_id, get_killer_death_animation,
     };
     use crate::math::Vec3;
-    use crate::staging::eyes_local;
     use crate::test_support::{creature, world};
     use crate::{Data, EffectData, ObjectType, World};
 
@@ -906,37 +905,6 @@ mod animation_tests {
         assert!(r.update(true, 0.1).is_empty());
         assert_eq!(r.update(true, 0.1), [RequestStep::Stop { row: 23 }]);
         assert!(r.held.is_empty());
-    }
-
-    /// 0x006A1DAB, 0x006A1DDF, 0x006A1E90 (`EyesLocal`): the eyes are the midpoint of the bind places of `eye_Left` and `eye_Right`
-    /// (0x006A1CE5, 0x006A1CE9), where either is missing `LeftEye` and `RightEye` (0x006A1D86, 0x006A1D8E), where either is missing
-    /// `Head` (0x006A1E77), and (0, 0, 1.75) with none (0x006A1C2F, 0x006A1C3D, 0x006A1C4E: no animation host, model or nodes).
-    #[test]
-    fn ccreature_eyes_local_reads_the_bind_places() {
-        fn nodes(names: Vec<(&'static str, Vec3)>) -> impl Fn(&str) -> Option<Vec3> {
-            move |n| names.iter().find(|x| x.0 == n).map(|x| x.1)
-        }
-        let all = nodes(vec![
-            ("eye_left", Vec3::new(-0.03, 0.1, 1.6)),
-            ("eye_right", Vec3::new(0.03, 0.1, 1.7)),
-            ("lefteye", Vec3::new(9.0, 9.0, 9.0)),
-            ("righteye", Vec3::new(9.0, 9.0, 9.0)),
-            ("head", Vec3::new(0.0, 0.0, 1.5)),
-        ]);
-        let eyes = eyes_local(all);
-        assert!(eyes.x.abs() < 1e-6 && (eyes.y - 0.1).abs() < 1e-6 && (eyes.z - 1.65).abs() < 1e-6);
-        let one_eye = nodes(vec![
-            ("eye_left", Vec3::new(1.0, 1.0, 1.0)),
-            ("lefteye", Vec3::new(-1.0, 0.0, 2.0)),
-            ("righteye", Vec3::new(1.0, 0.0, 2.0)),
-        ]);
-        assert_eq!(eyes_local(one_eye), Vec3::new(0.0, 0.0, 2.0));
-        let head = nodes(vec![
-            ("lefteye", Vec3::new(1.0, 1.0, 1.0)),
-            ("head", Vec3::new(0.0, 0.2, 1.5)),
-        ]);
-        assert_eq!(eyes_local(head), Vec3::new(0.0, 0.2, 1.5));
-        assert_eq!(eyes_local(nodes(vec![])), Vec3::new(0.0, 0.0, 1.75));
     }
 
     /// `CCCreature::SkipToStateLoop` (0x00696060): a row with no State is -1 (`GetAnimState`), so two such rows share a

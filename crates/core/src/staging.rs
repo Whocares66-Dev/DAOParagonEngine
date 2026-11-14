@@ -395,6 +395,118 @@ mod tests {
         d.x.abs() < 1e-5 && d.y.abs() < 1e-5 && d.z.abs() < 1e-5
     }
 
+    /// A model's nodes by name in lower case, each at its bind place: what `EyesLocal` reads through the node's slot 0x24.
+    fn nodes(names: Vec<(&'static str, Vec3)>) -> impl Fn(&str) -> Option<Vec3> {
+        move |n| names.iter().find(|x| x.0 == n).map(|x| x.1)
+    }
+
+    /// 0x006A1D94 to 0x006A1E28: with `eye_Left` and `eye_Right` both found, the eyes are their midpoint, each axis's sum halved.
+    #[test]
+    fn eyes_local_is_the_midpoint_of_eye_left_and_eye_right() {
+        let bind = nodes(vec![
+            ("eye_left", Vec3::new(-0.5, 0.25, 1.5)),
+            ("eye_right", Vec3::new(0.5, 0.75, 1.75)),
+        ]);
+        assert_eq!(eyes_local(bind), Vec3::new(0.0, 0.5, 1.625));
+    }
+
+    /// 0x006A1CE9: with `eye_Left` and `eye_Right` both found, the other pair and `Head` are not asked.
+    #[test]
+    fn eyes_local_ignores_the_other_nodes_when_eye_left_and_eye_right_are_found() {
+        let bind = nodes(vec![
+            ("eye_left", Vec3::new(-1.0, 0.0, 2.0)),
+            ("eye_right", Vec3::new(1.0, 0.0, 2.0)),
+            ("lefteye", Vec3::new(9.0, 9.0, 9.0)),
+            ("righteye", Vec3::new(7.0, 7.0, 7.0)),
+            ("head", Vec3::new(5.0, 5.0, 5.0)),
+        ]);
+        assert_eq!(eyes_local(bind), Vec3::new(0.0, 0.0, 2.0));
+    }
+
+    /// 0x006A1CE5, 0x006A1CEF to 0x006A1D84: with either of `eye_Left` and `eye_Right` missing, the eyes are the midpoint of
+    /// `LeftEye` and `RightEye`, over `Head`.
+    #[test]
+    fn eyes_local_falls_back_to_lefteye_and_righteye() {
+        for missing in ["eye_left", "eye_right"] {
+            let mut all = vec![
+                ("eye_left", Vec3::new(9.0, 9.0, 9.0)),
+                ("eye_right", Vec3::new(9.0, 9.0, 9.0)),
+                ("lefteye", Vec3::new(-1.0, 1.0, 1.5)),
+                ("righteye", Vec3::new(2.0, 0.0, 2.5)),
+                ("head", Vec3::new(5.0, 5.0, 5.0)),
+            ];
+            all.retain(|x| x.0 != missing);
+            assert_eq!(eyes_local(nodes(all)), Vec3::new(0.5, 0.5, 2.0), "{missing} missing");
+        }
+    }
+
+    /// 0x006A1CEF, 0x006A1D3E: the second pair's lookups replace both of the first's, so one eye of each pair is no pair and
+    /// the eyes fall to `Head`.
+    #[test]
+    fn eyes_local_never_pairs_one_eye_of_each_name() {
+        let bind = nodes(vec![
+            ("eye_left", Vec3::new(-1.0, 0.0, 2.0)),
+            ("righteye", Vec3::new(1.0, 0.0, 2.0)),
+            ("head", Vec3::new(0.0, 0.25, 1.5)),
+        ]);
+        assert_eq!(eyes_local(bind), Vec3::new(0.0, 0.25, 1.5));
+        let bind = nodes(vec![
+            ("eye_right", Vec3::new(1.0, 0.0, 2.0)),
+            ("lefteye", Vec3::new(-1.0, 0.0, 2.0)),
+        ]);
+        assert_eq!(eyes_local(bind), Vec3::new(0.0, 0.0, 1.75));
+    }
+
+    /// 0x006A1E79 to 0x006A1EC1: with neither pair whole, the eyes are `Head`'s bind place, all three axes of it.
+    #[test]
+    fn eyes_local_falls_back_to_the_head() {
+        let bind = nodes(vec![
+            ("lefteye", Vec3::new(1.0, 1.0, 1.0)),
+            ("head", Vec3::new(0.125, 0.25, 1.5)),
+        ]);
+        assert_eq!(eyes_local(bind), Vec3::new(0.125, 0.25, 1.5));
+    }
+
+    /// 0x006A1EC3 to 0x006A1ED3: with neither pair nor `Head`, the eyes are (0, 0, 1.75), the float at 0x00B0F44C.
+    #[test]
+    fn eyes_local_with_no_nodes_is_the_default_height() {
+        let bind = nodes(vec![
+            ("eye_left", Vec3::new(1.0, 1.0, 1.0)),
+            ("righteye", Vec3::new(2.0, 2.0, 2.0)),
+        ]);
+        assert_eq!(eyes_local(bind), Vec3::new(0.0, 0.0, 1.75));
+    }
+
+    /// 0x006A1C2F, 0x006A1C3D, 0x006A1C4E: a creature with no model or no nodes answers no node, so its eyes are the default.
+    #[test]
+    fn eyes_local_with_no_model_is_the_default_height() {
+        assert_eq!(eyes_local(|_| None), Vec3::new(0.0, 0.0, 1.75));
+    }
+
+    /// 0x00461FD0, 0x004D3730: a node's place is its bind matrix times unit w, its translation, whatever its rotation; and
+    /// `EyesLocal` asks for nothing but the nodes of [`EYE_NODES`].
+    #[test]
+    fn eyes_local_reads_each_bind_matrix_times_unit_w() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        eyes_local(|n| {
+            asked.borrow_mut().push(n.to_owned());
+            None
+        });
+        assert!(asked.borrow().iter().all(|n| EYE_NODES.contains(&n.as_str())));
+        let turned = crate::math::Quat {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+            w: 0.0,
+        };
+        let bind = crate::math::Mat4::from_quaternion_translation(turned, Vec3::new(0.25, -0.5, 1.5));
+        let [x, y, z, _] = bind.multiply_vector4([0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(
+            eyes_local(|n| (n == "head").then_some(Vec3::new(x, y, z))),
+            Vec3::new(0.25, -0.5, 1.5)
+        );
+    }
+
     /// 0x0068D4B0: from the eyes, 0.9 m toward the partner's feet, swung 15 degrees; looking back at the eyes, 6 cm low, 2
     /// degrees off.
     #[test]
