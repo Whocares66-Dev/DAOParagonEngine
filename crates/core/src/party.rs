@@ -3043,6 +3043,60 @@ mod tests {
         assert_eq!(ai_level(&w, a), 1);
     }
 
+    /// `CCParty::Load` 0x00637D50's creature loop: each creature loaded joins under its saved follower state (its
+    /// `LoadFromStruct` calls SetFollowerState): ACTIVE puts it in the active party, filed as a member; AVAILABLE in the pool
+    /// alone.
+    #[test]
+    fn ccparty_load_0x00637d50_a_loaded_creature_joins_under_its_saved_state() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let active = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let idle = w.add(ObjectType::Creature, "i", "", w.module(), Vec3::ZERO);
+        restore_follower_state(&mut w, active, ACTIVE);
+        restore_follower_state(&mut w, idle, AVAILABLE);
+        assert!(in_party(&w, active));
+        assert_eq!(w.get(active).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert!(in_pool(&w, idle));
+        assert!(!in_party(&w, idle));
+        assert_eq!(members(&w), [hero, active]);
+    }
+
+    /// 0x00637EB8-0x00637EDD: the saved leader goes through `SetPartyLeader`: it is the leader and heads the active list, the
+    /// others after it in their order; the selection is not touched by it.
+    #[test]
+    fn ccparty_load_0x00637d50_the_saved_leader_heads_the_active_list() {
+        let (mut w, hero, a, b) = hero_a_b();
+        restore_selected(&mut w, OBJECT_INVALID, b);
+        assert_eq!(leader(&w), b);
+        assert_eq!(members(&w), [b, hero, a]);
+        assert_eq!(selection(&w), [hero]);
+    }
+
+    /// 0x00637EE2-0x00637F0D: the saved selected creature (+0x208, default -1) becomes the selection once the party is
+    /// placed (0x00638560); -1 leaves the selection the joins made.
+    #[test]
+    fn ccparty_load_0x00637d50_the_saved_selection_is_taken_and_none_leaves_the_joins() {
+        let (mut w, hero, a, _) = hero_a_b();
+        restore_selected(&mut w, OBJECT_INVALID, hero);
+        assert_eq!(selection(&w), [hero]);
+        restore_selected(&mut w, a, hero);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(controlled(&w), a);
+        assert_eq!(leader(&w), hero);
+    }
+
+    /// 0x00638353-0x00638375: a record enables the follower's approval (a new record at 0), adds the saved value to it and
+    /// sets its description; a record with no description leaves the follower with none, though it had one.
+    #[test]
+    fn ccparty_load_0x00637d50_an_approval_record_enables_adds_and_describes() {
+        let mut w = World::default();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        restore_approval(&mut w, &[(f as i32, 30, Some(7))]);
+        assert_eq!(approval_records(&w), [(f as i32, 30, Some(7))]);
+        restore_approval(&mut w, &[(f as i32, -10, None)]);
+        assert_eq!(approval_records(&w), [(f as i32, 20, None)]);
+    }
+
     /// `CCParty::IsInParty` (0x00631830) is "the active list +0x234 holds the id": a creature given ACTIVE through
     /// SetFollowerState joins it (`CCParty::Add` 0x00637560), so it is in the party.
     #[test]
