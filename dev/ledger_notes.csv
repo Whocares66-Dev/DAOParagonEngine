@@ -1527,7 +1527,6 @@ gog,decision,note
 0x004bff10,not-needed,"EngineServices::InitPerformanceFrequency: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004bff40,not-needed,EngineServices::GetMicroseconds: QueryPerformanceCounter as microseconds: std::time::Instant and Bevy's Time.
 0x004bff90,not-needed,EngineServices::GetByte_0xE4: Logging plumbing; Paragon logs through tracing.
-0x004bffa0,not-needed,"EngineServices::GetBuildVersion: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004bffc0,not-needed,"EngineServices::Get: The services locator (build number 13263, performance frequency, log): Rust statics and Bevy resources stand in."
 0x004bffd0,not-needed,EngineServices::GetLog: Logging plumbing; Paragon logs through tracing.
 0x004bfff0,replaced,"Clock::Microseconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
@@ -1967,7 +1966,6 @@ gog,decision,note
 0x004df390,replaced,"Gff4::RootedFile::Reset: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004df3e0,replaced,"Gff4::RootedFile::Load: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004df490,replaced,"Gff4::RootedFile::~RootedFile: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
-0x004df4e0,not-needed,BuildVersion::BuildVersion: Logging plumbing; Paragon logs through tracing.
 0x004df4f0,replaced,"GdaStore::GetRowId: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004df530,replaced,"GdaStore::GetRowWorksheet: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004df570,not-needed,"Stub::ZeroDwords_4_8: Entry point, folded stub or thunk."

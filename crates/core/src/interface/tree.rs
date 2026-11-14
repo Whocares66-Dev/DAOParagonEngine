@@ -58,6 +58,17 @@ pub enum Screen {
 /// (+0x138) from -1 (0x00613B99).
 const NO_BOOK_PAGE: i32 = -1;
 
+/// The exe's build number: `BuildVersion::BuildVersion` (0x004DF4E0) writes 0x33CF into the object
+/// `EngineServices::GetBuildVersion` (0x004BFFA0) hands out.
+const BUILD_VERSION: u32 = 0x33CF;
+
+/// `Client.VersionString`, which the start menu shows as it is (StartMenu.as, `Version_init`):
+/// `CClientExoApp::Initialize` (0x005DB7F0) formats the build number into the attribute at client +0x74 with the wide
+/// format "v%d" at 0x00B00968 (0x005DC0E7..0x005DC0FC).
+fn version_string() -> String {
+    format!("v{BUILD_VERSION}")
+}
+
 /// The menus Tab and Shift+Tab step through, in order, wrapping (the ring DragonAgeGUISystem's constructor fills at +0x1D4:
 /// scenes 0, 8, 9, 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
 pub const CYCLE: [Screen; 6] = [
@@ -1002,7 +1013,7 @@ impl Tree {
                 ["CreditsNewlines"] => self.credits_text.as_ref().map(|c| c.1.to_string()),
                 _ => None,
             },
-            "Client" if rest == ["VersionString"] => Some(String::new()),
+            "Client" if rest == ["VersionString"] => Some(version_string()),
             "CharGenCreature" => match rest {
                 ["ID"] => Some("1".into()),
                 ["Stats", "Race"] => Some(self.chargen_race.to_string()),
@@ -1643,6 +1654,13 @@ impl Tree {
 mod tests {
     /// Fixture: the title of a credits entry.
     const FIXTURE_CREDIT_TITLE: &str = "An add-in";
+
+    /// The start menu shows `Client.VersionString` as it is: the exe's build number 13263 (0x33CF, 0x004DF4E0) formatted
+    /// with "v%d" (0x00B00968) by `CClientExoApp::Initialize` (0x005DB7F0).
+    #[test]
+    fn the_version_string_is_the_build_number_after_a_v() {
+        assert_eq!(Tree::default().get("Client.VersionString").as_deref(), Some("v13263"));
+    }
 
     /// The start menu counts `GameModePregame.CreditEntryNames` (GetNumMembers) and reads each entry's title (the list at
     /// +0x9C, 0x0064D6ED); an index past the list reads nothing.
