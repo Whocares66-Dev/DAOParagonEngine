@@ -18,7 +18,8 @@
 //! Read in the GOG exe (Ghidra, 2026-10-20) by paragon-agent-2's helper. The doubles are 360.0
 //! (0x00AF2658) and 1.26 (0x00B211A0).
 
-use crate::math::Vec2;
+use crate::math::angle::RADIANS_PER_DEGREE;
+use crate::math::{Vec2, Vec3};
 /// The step's bounds, in degrees.
 const STEP_MIN: i32 = 10;
 const STEP_MAX: i32 = 90;
@@ -63,11 +64,10 @@ pub fn flee_goal(
     let mut offset = random(20) - 10;
     let (mut plus, mut minus) = (offset + spin, spin - offset);
     let at = |degrees: i32| {
-        let (s, c) = (degrees as f32).to_radians().sin_cos();
-        Vec2::new(
-            target.x + away * (dir.x * c - dir.y * s),
-            target.y + away * (dir.x * s + dir.y * c),
-        )
+        // The whole degrees times the double at 0x00AF14C0 (`FILD`, `FMUL` at 0x007A56C8 and 0x007A5818), the direction
+        // turned about `Vector3::UnitZ` by `Vector3::RotateAboutAxis` (the calls at 0x007A56E0 and 0x007A5830).
+        let radians = (f64::from(degrees) * RADIANS_PER_DEGREE) as f32;
+        target + dir.extend(0.0).rotate_about_axis(Vec3::Z, radians).xy() * away
     };
     let mut fallback: Option<Vec2> = None;
     // Tries one point: Some(goal) when it wins at once; a first fallback is noted.

@@ -117,9 +117,8 @@ impl Location {
 
     /// The same place with the orientation vector `v`, kept as it is.
     pub fn with_vector(self, v: Vec3) -> Self {
-        let Vec3 { x, y, z: _ } = v.normalized();
         Self {
-            facing: (-x).atan2(y).to_degrees(),
+            facing: v.normalized().to_angle(),
             orientation: Some(v),
             ..self
         }
@@ -130,10 +129,7 @@ impl Location {
     /// `JumpToLocation` copy it to an object raw (`CCObject::SetOrientation` 0x00694CE0 at 0x0065B4A3, 0x00669734,
     /// 0x007A4359), so a default location's (0, 0, 0) is stored as (0, 0, 0).
     pub fn vector(&self) -> Vec3 {
-        self.orientation.unwrap_or_else(|| {
-            let (s, c) = self.facing.to_radians().sin_cos();
-            Vec3::new(-s, c, 0.0)
-        })
+        self.orientation.unwrap_or_else(|| Vec3::from_angle(self.facing))
     }
 
     /// The engine angle in radians sub-action 42 turns to (`Turn` 0x007A6BA0 toward the command's vector 1,

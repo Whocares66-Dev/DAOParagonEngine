@@ -12,7 +12,7 @@
 
 use crate::effects::EffectData;
 use crate::effects::animation::{animation_priority, top_animation_effect};
-use crate::math::Vec3;
+use crate::math::{Quat, Vec3};
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::game::Data;
@@ -120,12 +120,8 @@ const EPSILON: f32 = 1e-6;
 
 /// `a + k * unit(b - a)`'s step: a point at k along the unit vector from `from` to `to`, from `to`.
 fn along_from(to: Vec3, from: Vec3, k: f32) -> Vec3 {
-    let v = to - from;
-    let l = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
-    if l < 1e-6 {
-        return to;
-    }
-    Vec3::new(to.x + k * v.x / l, to.y + k * v.y / l, to.z + k * v.z / l)
+    // `Vector3::Normalized` (the calls past 0x007A5A30's two `< -1e-6` compares): (1, 0, 0) for no difference.
+    to + (to - from).normalized() * k
 }
 
 /// The end time of the root motion's lerp in milliseconds (`ApplyAnimationPlacement` 0x007A3370): `ftol(percentage x the
@@ -231,16 +227,12 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
         if let Some((pct, atk, targ, distance)) = row {
             percentage = pct;
             let (turn, then) = if req.initiator { (-targ, atk) } else { (atk, targ) };
-            let along = (p.facing() + turn).to_radians();
-            position = Vec3::new(
-                p.position.x - along.sin() * distance,
-                p.position.y + along.cos() * distance,
-                p.position.z,
-            );
+            // The partner's orientation vector (+0x130) as it is, turned by `Quaternion::FromYawPitchRoll` of the row's
+            // angle in degrees through `RotateVector`, times the distance, from the partner's place.
+            position = p.position + Quat::from_yaw_pitch_roll(turn, 0.0, 0.0).rotate(p.orientation) * distance;
             moved = true;
             // The partner's orientation reversed (`Vector::ToAngle` 0x004EE570 of its negated +0x130), turned by `then`.
-            let Vec3 { x, y, z: _ } = p.orientation;
-            facing = crate::commands::facing_from(x.atan2(-y).to_degrees() + then);
+            facing = crate::commands::facing_from((-p.orientation).to_angle() + then);
         } else {
             facing = (p.position - position).to_angle();
         }
@@ -264,8 +256,8 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
         turned = true;
     }
     if float2 > EPSILON {
-        let a = facing.to_radians();
-        position = Vec3::new(position.x + a.sin() * float2, position.y - a.cos() * float2, position.z);
+        // `Vector3::UnitY` turned by `FromYawPitchRoll` of the facing in degrees (`RotateVector`), times float 2, taken off.
+        position -= Quat::from_yaw_pitch_roll(facing, 0.0, 0.0).rotate(Vec3::Y) * float2;
         moved = true;
     }
     (turned || moved).then_some(Placement {
@@ -567,7 +559,7 @@ mod tests {
         let at = p.position.unwrap();
         assert!((at.x - 7.9).abs() < 1e-4 && (at.y - 10.0).abs() < 1e-4);
         assert_eq!(at.z, 1.0);
-        assert!((p.facing.unwrap() - -90.0).abs() < 1e-4);
+        assert!((p.facing.unwrap() - -90.0).abs() < 1e-3);
         assert!((p.percentage - 0.1).abs() < 1e-6);
         // The overwhelmer's own effect carries DONT_INTERPOLATE: it stays where it is.
         let mut own = effect(TYPE_OVERWHELMING, spider, 90133, hero);
@@ -594,6 +586,29 @@ mod tests {
         let at = p.position.unwrap();
         assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - (2.0 + a.cos() * 2.33)).abs() < 1e-4);
         assert!((p.facing.unwrap() - crate::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
+    }
+
+    /// 0x007A5A30 turns the partner's orientation vector (+0x130) as it is held, by `RotateVector`: one of length 2 puts the
+    /// victim at twice the row's distance, and its z carries.
+    #[test]
+    fn the_partners_orientation_vector_is_turned_as_it_is_held() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let held = Vec3::new(0.0, 2.0, 0.5);
+        w.get_mut(ogre).unwrap().orientation = held;
+        let p = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        let at = p.position.unwrap();
+        let turned = Quat::from_yaw_pitch_roll(1.75, 0.0, 0.0).rotate(held) * 2.33;
+        assert!((at - turned).length() < 1e-4, "{at:?}");
+        assert!((at.z - 0.5 * 2.33).abs() < 1e-4, "{at:?}");
+    }
+
+    /// `Vector3::Normalized` of no difference is (1, 0, 0): a pull to the partner's own spot goes along +x.
+    #[test]
+    fn a_step_along_no_difference_goes_along_plus_x() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(along_from(at, at, 0.5), Vec3::new(1.5, 2.0, 3.0));
     }
 
     #[test]

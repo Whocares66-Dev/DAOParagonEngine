@@ -803,9 +803,7 @@ pub fn faded_offset(incoming: Vec3, t: f32) -> Vec3 {
 
 /// A turn of a yaw about z, a pitch about x and a roll about y, in degrees, in that order (`FromYawPitchRoll` 0x004EE200).
 pub fn euler(yaw: f32, pitch: f32, roll: f32) -> Quat {
-    Quat::from_rotation_z(yaw.to_radians())
-        * Quat::from_rotation_x(pitch.to_radians())
-        * Quat::from_rotation_y(roll.to_radians())
+    Quat::from_yaw_pitch_roll(yaw, pitch, roll)
 }
 
 /// A clip's travel kept on an actor's extended list at its end (`AddExtendedGadAtEnd` 0x007D9450), applied each step after the
@@ -2472,5 +2470,22 @@ mod cutscene_tests {
         assert_eq!(super::release_rows(pause, Some(640), 7), [pause_row, 3]);
         assert_eq!(super::release_rows(ambient, Some(640), 7), [640]);
         assert_eq!(super::release_rows(ambient, None, 7), [7]);
+    }
+}
+
+#[cfg(test)]
+mod euler_tests {
+    use super::*;
+
+    /// `FromYawPitchRoll` (0x004EE200): the yaw about z, then the pitch about x, then the roll about y.
+    #[test]
+    fn euler_is_the_exes_yaw_pitch_roll() {
+        let (yaw, pitch, roll) = (30.0f32, 20.0f32, 10.0f32);
+        let by_axes = Quat::from_axis_angle(Vec3::Z, yaw.to_radians())
+            * Quat::from_axis_angle(Vec3::X, pitch.to_radians())
+            * Quat::from_axis_angle(Vec3::Y, roll.to_radians());
+        let v = Vec3::new(1.0, 2.0, 3.0);
+        let got = euler(yaw, pitch, roll).rotate(v);
+        assert!((got - by_axes.rotate(v)).length() < 1e-5, "{got:?}");
     }
 }

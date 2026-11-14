@@ -2152,9 +2152,10 @@ fn create_name_tag_and_resources() {
     };
     let o = world.get(dog).unwrap();
     assert_eq!(
-        (o.kind, o.tag.as_str(), o.position, o.facing()),
-        (ObjectType::Creature, "gen00fl_dog", Vec3::new(1.0, 2.0, 0.0), 90.0)
+        (o.kind, o.tag.as_str(), o.position),
+        (ObjectType::Creature, "gen00fl_dog", Vec3::new(1.0, 2.0, 0.0))
     );
+    assert!((o.facing() - 90.0).abs() < 1e-3, "{}", o.facing());
     run(
         &mut world,
         dog,
@@ -2481,7 +2482,8 @@ fn locations_kept_in_locals_and_changed() {
         ],
     );
     let l = location_of(&world, &got[0]);
-    assert_eq!((l.area, l.position, l.facing), (other, Vec3::new(1.0, 2.0, 0.0), -90.0));
+    assert_eq!((l.area, l.position), (other, Vec3::new(1.0, 2.0, 0.0)));
+    assert!((l.facing + 90.0).abs() < 1e-3, "{}", l.facing);
     assert_eq!(location_of(&world, &got[1]).area, OBJECT_INVALID);
     // The local itself is unchanged: a location is a value.
     assert_eq!(world.get(c).unwrap().locals.locations["L"].area, area);

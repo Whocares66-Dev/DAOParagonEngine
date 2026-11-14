@@ -523,10 +523,9 @@ pub fn use_object(
     }
     let front = match (world.get(target), world.get(user)) {
         (Some(p), Some(u)) => {
-            let facing = p.facing().to_radians();
-            let ahead = [-facing.sin(), facing.cos()];
-            let to_user = [u.position.x - p.position.x, u.position.y - p.position.y];
-            ahead[0] * to_user[0] + ahead[1] * to_user[1] >= 0.0
+            // The placeable's facing as a flat unit direction (`Vector3::FromAngle` 0x004EAE30) against the way to the user.
+            let ahead = Vec3::from_angle(p.facing()).xy();
+            ahead.dot((u.position - p.position).xy()) >= 0.0
         }
         _ => true,
     };

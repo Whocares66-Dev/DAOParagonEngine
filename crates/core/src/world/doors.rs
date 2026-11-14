@@ -51,8 +51,7 @@ pub fn patch_index(state: i32) -> Option<usize> {
 
 /// A placeable's facing as a direction on the ground: GetFacing's degrees, 0 along +y turned as the models are.
 pub fn facing_direction(degrees: f32) -> Vec2 {
-    let turn = degrees.to_radians();
-    Vec2::new(-turn.sin(), turn.cos())
+    Vec3::from_angle(degrees).xy() // `Vector3::FromAngle` 0x004EAE30
 }
 
 /// What a detected-trap check of a placeable does to the walk grid's count: made when the trap is detected and the grid has not

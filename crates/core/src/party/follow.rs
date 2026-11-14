@@ -156,8 +156,7 @@ pub fn slot_offset(slot: usize, arrival: bool, swapped: bool) -> (f32, f32) {
 /// A facing (the game's degrees, as `GetFacing`) as a way in x and y: a model looks along its +y at
 /// 0, turned anticlockwise (Paragon's walk.rs).
 pub fn forward(facing: f32) -> Vec2 {
-    let r = facing.to_radians();
-    Vec2::new(-r.sin(), r.cos())
+    Vec3::from_angle(facing).xy() // `Vector3::FromAngle` 0x004EAE30
 }
 
 /// A follower's slot behind `leader` as the exe counts it (0x00631D90, checked by lib-agent-2):

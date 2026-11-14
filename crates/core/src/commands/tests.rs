@@ -553,7 +553,8 @@ fn locations_as_the_exe_reads_them() {
     );
     call(&mut w, c, SET_LOCATION, &[O(other), moved]);
     let o = w.get(other).unwrap();
-    assert_eq!((o.area, o.position, o.facing()), (area, Vec3::new(1.0, 2.0, 0.0), 90.0));
+    assert_eq!((o.area, o.position), (area, Vec3::new(1.0, 2.0, 0.0)));
+    assert!((o.facing() - 90.0).abs() < 1e-3, "{}", o.facing());
 }
 
 /// `CCObject::SetLocation` (0x00696F90) for a creature moved to another area: `CCCreature::RemoveFromArea` (0x006B6E60) takes the

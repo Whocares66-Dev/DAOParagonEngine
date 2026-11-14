@@ -659,8 +659,9 @@ pub fn object_eye_placement(
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
     let o = world.get(object)?;
     let pose = ModelPose::of(&o.creature);
-    let (sin, cos) = o.facing().to_radians().sin_cos();
-    Some(object_eye_placement(Some(&pose), o.position, Vec3::new(-sin, cos, 0.0), None, aim).position)
+    // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
+    let facing = Vec3::from_angle(o.facing());
+    Some(object_eye_placement(Some(&pose), o.position, facing, None, aim).position)
 }
 
 /// What `LookAt::FillAttackTargetSlot` (0x006CACD0) makes of a creature's attack-target slot (slot 0): `slot` the object it holds

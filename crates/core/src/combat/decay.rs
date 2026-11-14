@@ -662,7 +662,8 @@ mod tests {
             init_body_bag_from_creature(&mut f, bag, c);
         }
         let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
-        assert_eq!((live.position, live.facing()), (Vec3::new(4.0, 0.0, 0.0), 1.25));
+        assert_eq!(live.position, Vec3::new(4.0, 0.0, 0.0));
+        assert!((live.facing() - 1.25).abs() < 1e-3, "{}", live.facing());
         assert!(live.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
         assert_eq!(dying.position, Vec3::new(4.0, 0.0, 9.0));
         assert!(!dying.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));

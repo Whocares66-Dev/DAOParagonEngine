@@ -316,7 +316,8 @@ mod tests {
         put_hero(&mut world, Vec3::new(1.0, 2.0, 3.0), 90.0);
         assert!(world.placed.is_empty());
         let o = world.get(hero).unwrap();
-        assert_eq!((o.position, o.facing()), (Vec3::new(1.0, 2.0, 3.0), 90.0));
+        assert_eq!(o.position, Vec3::new(1.0, 2.0, 3.0));
+        assert!((o.facing() - 90.0).abs() < 1e-3, "{}", o.facing());
     }
 
     #[test]

@@ -15,8 +15,7 @@
 //! The host passes the partner's +0x130 as it holds it (`Object::orientation`).
 
 use super::CommandData;
-use crate::math::Vec2;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec2, Vec3};
 use crate::world::game::Data;
 
 /// syncplaceableanimations (0x7B): a placeable partner's rows (Enter, Pose1..3, Exit, and the placement columns).
@@ -52,11 +51,9 @@ pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
 }
 
 /// A vector turned about +Z by `degrees` (positive counter-clockwise: `Quaternion::RotateVector` 0x004CB6D0 of a yaw,
-/// `FromYawPitchRoll` 0x004EE200 with pitch and roll 0): x and y by the usual cos and sin, z kept.
+/// `FromYawPitchRoll` 0x004EE200 with pitch and roll 0, the degrees made radians inside it by the exe's own factor).
 fn turned(v: Vec3, degrees: f32) -> Vec3 {
-    let (s, c) = degrees.to_radians().sin_cos();
-    let Vec3 { x, y, z } = v;
-    Vec3::new(x * c - y * s, x * s + y * c, z)
+    Quat::from_yaw_pitch_roll(degrees, 0.0, 0.0).rotate(v)
 }
 
 /// The half turn the facing is taken from (`180.0 - AngleATK`: the double at 0x00AF7ED8, `FSUBR` at 0x005CA925).
@@ -675,5 +672,19 @@ mod tests {
         // A partner that is no creature, or the actor itself, is owed none.
         w.get_mut(actor).unwrap().commands[0].objects = vec![actor];
         assert_eq!(partner_rows(&w, actor, &Rows), None);
+    }
+}
+
+#[cfg(test)]
+mod turned_tests {
+    use super::*;
+
+    /// `RotateVector` of `FromYawPitchRoll` (0x004EE200): +x a quarter turn about z is +y, z kept.
+    #[test]
+    fn a_vector_is_turned_counter_clockwise_by_degrees() {
+        let from = Vec3::new(1.0, 0.0, 0.5);
+        let v = turned(from, 90.0);
+        assert!((v - Vec3::new(0.0, 1.0, 0.5)).length() < 1e-5, "{v:?}");
+        assert_eq!(v, Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0).rotate(from));
     }
 }

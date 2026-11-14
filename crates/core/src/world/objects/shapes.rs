@@ -51,7 +51,7 @@ const CONE_HALF: f64 = 0.5;
 
 /// The engine angle along a direction on the ground, -180 to 180: `Vector::ToAngle` 0x004EE570, atan2(-x, y).
 pub(super) fn facing_along(x: f32, y: f32) -> f32 {
-    (-x).atan2(y).to_degrees()
+    Vec3::new(x, y, 0.0).to_angle()
 }
 
 /// The facing apply (`ScriptBackend::SetFacing` 0x00655170) of SetFacing, SetFacingPosition and SetFacingObject (0x006551D0,

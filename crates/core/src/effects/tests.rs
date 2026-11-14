@@ -640,7 +640,7 @@ fn at_a_location_on_its_area() {
     // Vector 1 is the location's orientation vector (0x0065C9AF), here a facing of 90's (-1, 0, 0).
     assert_eq!(on[0].vectors[0], Vec3::new(1.0, 2.0, 3.0));
     let v = on[0].vectors[1];
-    assert!((v.x + 1.0).abs() < 1e-6 && v.y.abs() < 1e-6 && v.z == 0.0, "{v:?}");
+    assert!((v.x + 1.0).abs() < 1e-5 && v.y.abs() < 1e-5 && v.z == 0.0, "{v:?}");
 }
 
 #[test]

@@ -26,6 +26,7 @@
 //! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
 
 use crate::SafeProbe;
+use crate::math::angle::RADIANS_PER_DEGREE;
 use crate::math::{Vec2, Vec3};
 use crate::random::Randoms;
 use std::collections::HashMap;
@@ -765,8 +766,9 @@ impl WalkGrid {
     /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
     /// min(step, `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
     /// increment is clamp(trunc(360 step / (8 d)), 5, 120) degrees (0x0073E05F to 0x0073E0A9); the jitter, drawn once per d,
-    /// is `rand % 60 - 45` whole degrees (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2 inc, ... below
-    /// 180, each `at + d rotate(dir, a + jitter)`, then, for a > 5 only, the mirror `rotate(dir, jitter - a)`: the +
+    /// is `rand % 60 - 45`, a whole number (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2 inc, ... below
+    /// 180 degrees, each `at + d rotate(dir, radians(a) + jitter)`, then, for a > 5 only, the mirror
+    /// `rotate(dir, jitter - radians(a))`, the jitter taken as radians though it is drawn like degrees: the +
     /// side first. A candidate wins when it is free ([`WalkGrid::is_free`]) and passes `safe`, IsLocationSafe's ray
     /// (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height, 0x0073E022), and then `line`, the segment ray from the start to it
     /// (`IsSegmentClearExceptMover` with its flag set, called at 0x0073E1DC and 0x0073E2C9, both ends at their grid heights, 0x0073E1C4 and 0x0073E2B1: a wall or a shut door between
@@ -795,16 +797,22 @@ impl WalkGrid {
             // between the two bounds (0x0073E086 to 0x0073E0A9).
             let inc = ((f64::from(step) * FAN_TURN / (f64::from(d) * FAN_DISTANCE_SCALE)) as i32)
                 .clamp(FAN_ANGLE_MIN, FAN_ANGLE_MAX);
-            // The next draw of the stream at 0x00C36C10 modulo the span, less the offset (0x0073E0AD to 0x0073E0EC).
-            let jitter = rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET;
+            // The next draw of the stream at 0x00C36C10 modulo the span, less the offset (0x0073E0AD to 0x0073E0EC), made a
+            // float as it is (`FILD`, `FSTP` at 0x0073E0F9).
+            let jitter = (rng.symmetric_stream_below(JITTER_SPAN) as i32 - JITTER_OFFSET) as f32;
             let mut a = 0;
             while a < 180 {
-                for (side, angle) in [(0, jitter + a), (1, jitter - a)] {
+                // The candidate's angle times the double at 0x00AF14C0 is radians (`FMUL` at 0x0073E13A); the jitter is
+                // added to it, and on the mirror side has it taken off, as the whole number it was drawn (`FADD` at
+                // 0x0073E147, `FSUB` at 0x0073E21D): the exe never makes the jitter radians, so it turns the fan by that
+                // many radians (a fault of the exe's, kept as it is: #505). The direction is turned about `Vector3::UnitZ` by `Vector3::RotateAboutAxis` (the calls at
+                // 0x0073E15D and past 0x0073E242).
+                let radians = f64::from(a) * RADIANS_PER_DEGREE;
+                for (side, angle) in [(0, radians + f64::from(jitter)), (1, f64::from(jitter) - radians)] {
                     if side == 1 && a <= FAN_MIRROR_OVER {
                         continue;
                     }
-                    let (s, c) = (angle as f32).to_radians().sin_cos();
-                    let p = start + Vec2::new(dir.x * c - dir.y * s, dir.x * s + dir.y * c) * d;
+                    let p = start + dir.extend(0.0).rotate_about_axis(Vec3::Z, angle as f32).xy() * d;
                     if self.is_free(p, m.stamp_radius()) && safe(p) && line(p) {
                         return Some(p);
                     }
@@ -2850,7 +2858,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fan_search_jitters_from_minus_45_to_14_and_takes_a_reach_under_the_step() {
+    fn fan_search_turns_by_its_jitter_as_radians_and_takes_a_reach_under_the_step() {
         let g = make(vec![0u8; 40 * 40], 40);
         let m = Mover::default();
         let centre = g.centre(20, 20).xy();
@@ -2862,11 +2870,17 @@ pub(crate) mod tests {
             let p = fan_search(&g, start, Vec2::X, 0.1, m, &mut rng).expect("free ground");
             // d = min(step, reach): the first candidate, a = 0, is at the jitter.
             assert!((p.distance(start) - 0.1).abs() < 1e-4);
-            let angle = (p - start).y.atan2((p - start).x).to_degrees().round();
+            // The jitter, a whole number from -45 to 14, is the turn in radians (0x0073E147 adds it to radians as it is).
+            let angle = (p - start).y.atan2((p - start).x);
+            let whole = (-45..=14)
+                .map(|j| (angle - j as f32).rem_euclid(std::f32::consts::TAU))
+                .map(|off| off.min(std::f32::consts::TAU - off))
+                .fold(f32::MAX, f32::min);
+            assert!(whole < 1e-3, "{angle} is no whole number of radians from -45 to 14");
             seen = (seen.0.min(angle), seen.1.max(angle));
         }
-        assert!(seen.0 >= -45.0 && seen.1 <= 14.0, "{seen:?}");
-        assert!(seen.0 < -30.0 && seen.1 > 0.0, "the range is used: {seen:?}");
+        // Whole radians land all round the start, where whole degrees stayed between -45 and 14 degrees.
+        assert!(seen.0 < -2.0 && seen.1 > 2.0, "{seen:?}");
     }
 
     /// Fixture: the side of an open grid, in cells.

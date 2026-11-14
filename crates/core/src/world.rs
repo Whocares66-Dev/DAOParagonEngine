@@ -743,16 +743,14 @@ impl Object {
     /// `Vector::ToAngle` (0x004EE570) atan2(-x, y), which ignores z and length, as the model's turn takes it (slot +0x80,
     /// 0x00A5CBE0) and `GetFacing` (0x00655090) reads it.
     pub fn facing(&self) -> f32 {
-        let Vec3 { x, y, z: _ } = self.orientation;
-        (-x).atan2(y).to_degrees()
+        self.orientation.to_angle()
     }
 
     /// Faced along the engine angle `facing` (degrees) on the ground: `CCObject::SetFacing(float)` (0x00699EB0) writes
     /// (-sin a, cos a, 0) (`Vector::FromAngle` 0x004EAE30), horizontal and unit, as the movement, the root motion and a
     /// placeable's turn do.
     pub fn set_facing(&mut self, facing: f32) {
-        let (s, c) = facing.to_radians().sin_cos();
-        self.orientation = Vec3::new(-s, c, 0.0);
+        self.orientation = Vec3::from_angle(facing);
     }
 
     /// Placed as a loader places it (`CCObject::LoadPlacementFromStruct` 0x00697B50, `ReadFields` 0x0069AC75, `LoadFromStruct`
@@ -6027,5 +6025,26 @@ mod object_rule_tests {
         assert_eq!(w.get(c).unwrap().gore, 1.0);
         w.get_mut(p).unwrap().set_gore(1.0);
         assert_eq!(w.get(p).unwrap().gore, 0.0, "a placeable has no appearance to take it");
+    }
+}
+
+#[cfg(test)]
+mod facing_tests {
+    use super::*;
+
+    /// `Vector3::ToAngle` (0x004EE570) makes degrees by the double at 0x00AF0E50 and `FromAngle` (0x004EAE30) radians by the
+    /// one at 0x00AF14C0, neither pi's own to the last place: an object along +x faces just past -90, and one faced 90 has
+    /// a y just above 0.
+    #[test]
+    fn a_facing_is_the_exes_to_angle_and_from_angle() {
+        let mut w = World::default();
+        let id = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, Vec3::ZERO);
+        let o = w.get_mut(id).unwrap();
+        o.orientation = Vec3::X;
+        assert_eq!(o.facing(), Vec3::X.to_angle());
+        assert!(o.facing() < -90.0, "{}", o.facing());
+        o.set_facing(90.0);
+        assert_eq!(o.orientation, Vec3::from_angle(90.0));
+        assert!(o.orientation.y > 0.0, "{}", o.orientation.y);
     }
 }
