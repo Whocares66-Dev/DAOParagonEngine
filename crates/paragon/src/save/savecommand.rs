@@ -375,7 +375,8 @@ mod tests {
         assert_eq!(row.item_resref, "gen_im_potion");
     }
 
-    /// 0x007ADE59: without 0x41C5 the strings are not read, and the row keeps the ctor's empty tag and resref.
+    /// 0x007ADE59: where HasField(0x41C5) answers false, the JZ jumps to 0x007ADED2 past both string assignments (+0x128,
+    /// +0x144), and the row keeps the ctor's empty tag and resref.
     #[test]
     fn read_from_save_0x007add20_no_item_tag_leaves_the_strings_empty() {
         let row = load_row(SavedTacticEntry::default());
@@ -407,7 +408,8 @@ mod tests {
         assert_eq!((none.target_object, none.condition_object), (None, None));
     }
 
-    /// CommandItem (+0xC8) is not read: a loaded Use Item row has the ctor's -1.
+    /// CommandItem (+0xC8): the function's setters write +0x58, +0x68, +0x88, +0xA8, +0xB8, +0x128, +0x144, +0x78 and +0x98,
+    /// none +0xC8, so a loaded Use Item row has the ctor's -1.
     #[test]
     fn read_from_save_0x007add20_command_item_stays_invalid() {
         let row = load_row(SavedTacticEntry {
