@@ -666,27 +666,39 @@ mod tests {
     /// (`GetStrikePoint` 0x006A4EA0), whatever its ring offset.
     #[test]
     fn a_target_with_no_usable_ring_is_aimed_at_its_position_0x006a4ea0() {
-        struct Closed;
-        impl crate::world::game::Data for Closed {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-            fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-                match column {
-                    "MeleeRingDisabledEnd" => Some(360.0),
-                    "MeleeRingOffset" => Some(0.4),
-                    _ => None,
-                }
-            }
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-        }
+        let data = Closed { space: 0.5 };
         let (mut w, _, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
         w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
         let mut f = Functions::new(&mut w);
-        f.data = Some(&Closed);
+        f.data = Some(&data);
         assert_eq!(aim_point(&f, foe, Vec3::ZERO), Vec3::new(4.0, 0.0, 0.0));
+    }
+
+    /// Slot 29 is the target's own class's (0x00A637B1..0x00A637BC): a placeable has no ring, so it is aimed at where it
+    /// stands (`CCPlaceable::GetStrikePoint` 0x0074D580, no crust hook node), whatever its appearance row's ring offset.
+    #[test]
+    fn a_placeable_target_is_aimed_at_by_its_own_slot_29_0x00a637bc() {
+        let data = Spaces { offset: Some(0.4) };
+        let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let chest = chest(&mut w, hero, Vec3::new(0.0, 4.0, 0.0));
+        w.get_mut(chest).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let aim = aim_point(&f, chest, Vec3::ZERO);
+        assert_eq!(aim, Vec3::new(0.0, 4.0, 0.0));
+        assert_eq!(direction_to_target(Vec3::ZERO, aim), Vec3::new(0.0, 1.0, 0.0));
+    }
+
+    /// A creature standing on its aim point has no direction to it: `Vector3::Normalized` (0x00A637E2) answers (1, 0, 0), so
+    /// it turns to +x, not to nothing.
+    #[test]
+    fn a_creature_on_its_aim_point_faces_plus_x_0x00a637e2() {
+        let at = Vec3::new(2.0, 3.0, 1.0);
+        let (mut w, _, foe) = fight(at);
+        let f = Functions::new(&mut w);
+        let aim = aim_point(&f, foe, at);
+        assert_eq!(aim, at);
+        assert_eq!(direction_to_target(at, aim), Vec3::new(1.0, 0.0, 0.0));
     }
 
     /// A move target whose object is gone (the input's +0x38 null, 0x00A637A6) is aimed at the controller's own point
