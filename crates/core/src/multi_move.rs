@@ -1011,6 +1011,56 @@ mod tests {
         assert_eq!(slots.current(), &mut vec![1, 2]);
     }
 
+    /// `MovementPath::NextWaypoint` (0x00A625E0): the index as last set, 1 for a path given, then as the walk advances it
+    /// (`AdvanceWaypoint` 0x00A63E10).
+    #[test]
+    fn the_next_waypoint_is_the_index_as_set() {
+        let mut walker = MovementController::<()>::default();
+        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        walker.next = 1;
+        assert_eq!(walker.next, 1);
+        walker.pass_waypoint();
+        assert_eq!(walker.next, 2);
+    }
+
+    /// With no path object, the next waypoint is 0: a new controller's, a cleared path's, a stopped walker's.
+    #[test]
+    fn no_path_has_next_waypoint_zero() {
+        let mut walker = MovementController::<()>::default();
+        assert_eq!(walker.next, 0);
+        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        walker.next = 2;
+        walker.clear_path();
+        assert_eq!(walker.next, 0);
+        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        walker.next = 1;
+        walker.stop_movement(false);
+        assert_eq!(walker.next, 0);
+        let mut slots = PathSlots::new(SlotPath {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)],
+            next: 1,
+            ..SlotPath::default()
+        });
+        slots.create_alternate_path();
+        slots.adopt_alternate_path();
+        assert_eq!(
+            slots.primary().next,
+            0,
+            "the adopted fresh alternate has no waypoint index"
+        );
+    }
+
+    /// Reading the next waypoint changes nothing: a reader of it (`HoldAtWaypoint` 0x00A62BC0) leaves the path and index.
+    #[test]
+    fn reading_the_next_waypoint_changes_nothing() {
+        let mut walker = MovementController::<()>::default();
+        walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        walker.next = 1;
+        assert_eq!(walker.hold_at_waypoint(), Some(Vec3::new(1.0, 0.0, 0.0)));
+        assert_eq!(walker.next, 1);
+        assert_eq!(walker.path.len(), 3);
+    }
+
     /// No alternate: a new controller's, or one freed, is not had.
     #[test]
     fn no_alternate_path_is_not_had() {
