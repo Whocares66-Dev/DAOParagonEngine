@@ -170,7 +170,22 @@ fn status_of(world: &World, loading: bool) -> Value {
         .is_some_and(|h| h.0);
     let cutscene = cutscene_status(world.resource::<crate::conversation::cutscene::Cutscenes>(), held);
     json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
-        "frozen": frozen, "cutscene": cutscene, "loading": loading })
+        "frozen": frozen, "cutscene": cutscene, "loading": loading, "interfaceHidden": interface_hidden(world) })
+}
+
+/// Whether the interface key has the main interface down (the tree's `interface_hidden`: `DragonAgeGUISystem::HandleMessage`
+/// 0x00606720 flips +0x1F8 on `ToggleMainInterfaceMessage`), so a driver that wants the frame alone (tools/paragon_mcp.py's
+/// paragon_compare, #84) knows whether to press it; None without the game's interface.
+#[cfg(feature = "gui")]
+fn interface_hidden(world: &World) -> Option<bool> {
+    world
+        .get_resource::<crate::ui::gui::SharedTree>()
+        .and_then(|tree| tree.0.lock().ok().map(|t| t.interface_hidden))
+}
+
+#[cfg(not(feature = "gui"))]
+fn interface_hidden(_: &World) -> Option<bool> {
+    None
 }
 
 /// The remote control answering while an area load holds the main thread (#207: a status took over 20 s, and a quit sent
@@ -2631,5 +2646,22 @@ mod tests {
         assert_eq!(script_facing(-90.0), -90.0);
         assert_eq!(script_facing(90.0), 90.0);
         assert!((script_facing(30.0) - 150.0).abs() < 1e-4);
+    }
+
+    /// The status says the main interface is up until the interface key takes it down, and down after (the constructor leaves
+    /// +0x1F8 at 1, shown; 0x00606720 flips it on each press), for paragon_compare's picture without it (#84).
+    #[cfg(feature = "gui")]
+    #[test]
+    fn the_status_says_whether_the_interface_key_has_the_interface_down() {
+        use super::interface_hidden;
+        let mut world = bevy::prelude::World::new();
+        assert_eq!(interface_hidden(&world), None);
+        let tree = crate::ui::gui::SharedTree::default();
+        world.insert_resource(tree.clone());
+        assert_eq!(interface_hidden(&world), Some(false));
+        tree.0.lock().unwrap().toggle_main_interface();
+        assert_eq!(interface_hidden(&world), Some(true));
+        tree.0.lock().unwrap().toggle_main_interface();
+        assert_eq!(interface_hidden(&world), Some(false));
     }
 }

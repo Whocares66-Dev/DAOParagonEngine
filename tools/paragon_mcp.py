@@ -10,6 +10,9 @@ it is built with `tools/build.ps1 build -p paragon --features remote`. A launch 
 "main" by default): several run at once, each tool takes `instance` (the one launched last when
 it is left out), and each is quit through its own remote (#85). Each keeps its saves and options
 under its root's scratch/instances/<name> unless PARAGON_SAVES or PARAGON_OPTIONS says otherwise.
+
+paragon_compare (#84) puts a Paragon and the game, Eluvian running in it with DAOPhotoCam, at one camera and answers
+the two pictures side by side and differenced; it alone needs Pillow (the game's pictures are JPEG).
 """
 
 import base64
@@ -18,6 +21,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -193,6 +197,162 @@ def screenshot(args):
     raise RuntimeError("the screenshot was not written in time")
 
 
+# Eluvian's REST port in the game (its README: POST /api/tool/<name>); an instance of its own answers on another.
+ELUVIAN_PORT = int(os.environ.get("ELUVIAN_PORT", "8930"))
+# How long a save's load may take: from the main menu one took 14 s in the game (DAOEluvianMCP's bridge, load_save), and
+# Paragon's load answers when its area is up.
+LOAD_SECONDS = 180.0
+# How long a picture or the interface key may take to show: a frame or a few, the movies stepping after the key.
+SETTLE_SECONDS = 10.0
+
+
+def eluvian(name, arguments=None, port=ELUVIAN_PORT, timeout=30.0):
+    """One of the game's tools through Eluvian's REST API: its answer, or its refusal raised."""
+    body = json.dumps(arguments or {}).encode()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/tool/{name}", data=body, headers={"Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            reply = json.loads(answer.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try:
+            message = json.loads(e.read()).get("error")
+        except (ValueError, AttributeError):
+            message = None
+        raise RuntimeError(f"the game's {name}: {message or f'HTTP {e.code}'}") from None
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"no Eluvian answers on {port}: {e.reason}") from None
+    # A picture's answer comes as {data, content}: the data is what was asked for.
+    if isinstance(reply, dict) and set(reply) == {"data", "content"}:
+        reply = reply["data"]
+    return reply
+
+
+def eluvian_load(save, port):
+    """The game loads a save as Eluvian's bridge asks it (`saves` load, then the `eluvian.game.loaded` event)."""
+    asked = eluvian("saves", {"action": "load", **save}, port=port)
+    if not (isinstance(asked, dict) and asked.get("asked")):
+        raise RuntimeError(f"the game did not take the load: {asked}")
+    deadline = time.time() + LOAD_SECONDS
+    while time.time() < deadline:
+        event = eluvian(
+            "wait_for",
+            {"topic": "eluvian.game.loaded", "since": asked.get("cursor", 0), "timeoutMs": 5000},
+            port=port,
+        )
+        if isinstance(event, dict) and event.get("found"):
+            return
+    raise RuntimeError("the game took the load but did not end it in time (a Force Load dialog?)")
+
+
+def wait_for(test, what):
+    deadline = time.time() + SETTLE_SECONDS
+    while time.time() < deadline:
+        if test():
+            return
+        time.sleep(0.2)
+    raise RuntimeError(f"{what} did not happen in time")
+
+
+def paragon_interface_hidden(g, hidden):
+    """Puts Paragon's main interface down or up with the interface key (HideMainInterface, V by default): what it was."""
+    was = rpc("paragon/status", port=g["port"]).get("interfaceHidden")
+    if was is None or was == hidden:
+        return was
+    rpc("paragon/input", {"key": "KeyV"}, port=g["port"])
+    wait_for(lambda: rpc("paragon/status", port=g["port"]).get("interfaceHidden") == hidden, "the interface key")
+    return was
+
+
+def compose(vanilla, paragon, size=None):
+    """The two pictures at one size, the game's on the left: (side by side, difference, mean difference per channel in
+    0..255). Both must be of one aspect, or the same vertical field of view shows different views."""
+    from PIL import Image, ImageChops, ImageStat
+
+    a, b = vanilla.convert("RGB"), paragon.convert("RGB")
+    # A pixel's rounding apart, either way, is one aspect.
+    if abs(a.width * b.height - b.width * a.height) > max(a.width, a.height, b.width, b.height):
+        raise RuntimeError(
+            f"the pictures differ in aspect, the game's {a.width}x{a.height} and Paragon's {b.width}x{b.height}: "
+            "size Paragon's window as the game's (PARAGON_SIZE)"
+        )
+    size = tuple(size) if size else a.size
+    a, b = a.resize(size, Image.LANCZOS), b.resize(size, Image.LANCZOS)
+    pair = Image.new("RGB", (size[0] * 2, size[1]))
+    pair.paste(a, (0, 0))
+    pair.paste(b, (size[0], 0))
+    difference = ImageChops.difference(a, b)
+    return pair, difference, ImageStat.Stat(difference).mean
+
+
+def compare(args):
+    """paragon_compare: the save loaded in both if given, both cameras posed (the game's coordinates, z up), both
+    pictures without the interface, and the pair and their difference."""
+    from PIL import Image
+
+    g = game(args)
+    port = int(args.get("eluvianPort") or ELUVIAN_PORT)
+    eye, target, fov = args.get("eye"), args.get("target"), args.get("fov")
+    if eye is None or target is None:
+        raise RuntimeError("paragon_compare wants eye and target, [x, y, z] in the game's coordinates")
+    save = args.get("save")
+    if save:
+        eluvian_load(save, port)
+        rpc("paragon/load", save, timeout=LOAD_SECONDS, port=g["port"])
+
+    folder = os.path.join(g["root"], "scratch", "compare", str(int(time.time() * 1000)))
+    os.makedirs(folder, exist_ok=True)
+
+    # The game: photo cam's free view, which pauses it and hides the interface from the game's own screenshot.
+    was_on = eluvian("photocam_state", port=port).get("on")
+    eluvian("photocam_toggle", {"on": True}, port=port)
+    try:
+        pose = {"eye": eye, "lookAt": target}
+        if fov is not None:
+            pose["fovDegrees"] = fov
+        eluvian("photocam_pose", pose, port=port)
+        shot = eluvian("screenshot", {"source": "game", "image": False}, port=port, timeout=60.0)
+        vanilla_path = shot["file"]
+    finally:
+        if not was_on:
+            eluvian("photocam_toggle", {"on": False}, port=port)
+
+    # Paragon: interface down, paused as the game is, the camera placed.
+    was_hidden = paragon_interface_hidden(g, True)
+    was_paused = rpc("paragon/status", port=g["port"]).get("paused")
+    rpc("paragon/pause", {"paused": True}, port=g["port"])
+    try:
+        camera = {"position": eye, "target": target}
+        if fov is not None:
+            camera["fov"] = fov
+        placed = rpc("paragon/camera", camera, port=g["port"])
+        paragon_path = screenshot({"instance": args.get("instance"), "path": os.path.join(folder, "paragon.png")})[
+            "path"
+        ]
+    finally:
+        rpc("paragon/pause", {"paused": bool(was_paused)}, port=g["port"])
+        if was_hidden is False:
+            paragon_interface_hidden(g, False)
+
+    size = (args["width"], args["height"]) if args.get("width") and args.get("height") else None
+    with Image.open(vanilla_path) as a, Image.open(paragon_path) as b:
+        pair, difference, mean = compose(a, b, size)
+    pair_path, difference_path = os.path.join(folder, "pair.png"), os.path.join(folder, "difference.png")
+    pair.save(pair_path)
+    difference.save(difference_path)
+    return {
+        "vanilla": vanilla_path,
+        "paragon": paragon_path,
+        "pair": pair_path,
+        "difference": difference_path,
+        "meanDifference": [round(m, 2) for m in mean],
+        "size": [pair.size[0] // 2, pair.size[1]],
+        "paragonCamera": placed,
+        "images": [pair_path, difference_path],
+    }
+
+
 def forward(method):
     def call(args):
         g = game(args)
@@ -237,8 +397,27 @@ TOOLS = {
     ),
     "paragon_camera": (
         forward("paragon/camera"),
-        "Read the camera; with position and target ([x, y, z], the game's coordinates, z up) place it.",
-        {"position": "array", "target": "array"},
+        "Read the camera; with position and target ([x, y, z], the game's coordinates, z up) place it; fov, the "
+        "vertical field of view in degrees.",
+        {"position": "array", "target": "array", "fov": "number"},
+    ),
+    "paragon_compare": (
+        compare,
+        "Paragon and the game (Eluvian with DAOPhotoCam in it) at one camera: save ({character, kind, number}) "
+        "loaded in both first if given; eye and target ([x, y, z], the game's coordinates, z up) and fov (vertical, "
+        "degrees) posed in both; both pictures without the interface, the game's paused by photo cam and Paragon's "
+        "paused; answered side by side (the game's left) and differenced, at width and height (default the game's "
+        "frame), with the mean difference per channel. The windows must be of one aspect (PARAGON_SIZE). eluvianPort: "
+        "the game's Eluvian (default ELUVIAN_PORT or 8930). Needs Pillow.",
+        {
+            "save": "object",
+            "eye": "array",
+            "target": "array",
+            "fov": "number",
+            "width": "number",
+            "height": "number",
+            "eluvianPort": "number",
+        },
     ),
     "paragon_input": (
         forward("paragon/input"),
@@ -389,8 +568,11 @@ def call(name, args):
     handler = TOOLS[name][0]
     result = handler(args or {})
     content = [{"type": "text", "text": json.dumps(result, indent=1)}]
-    if isinstance(result, dict) and result.get("image"):
-        with open(result["image"], "rb") as f:
+    images = []
+    if isinstance(result, dict):
+        images = result.get("images") or ([result["image"]] if result.get("image") else [])
+    for image in images:
+        with open(image, "rb") as f:
             content.append({"type": "image", "data": base64.b64encode(f.read()).decode(), "mimeType": "image/png"})
     return {"content": content}
 

@@ -44,7 +44,7 @@ tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a
 tools/chain/        the pipeline's tools (the pipeline skill says how they are run): drive.py the driver of any kind of
                     job, kinds/ each kind's gather and record, port.py the port kind's (port-pipeline), packet.py an
                     exe function's reference, lint.py a patch's guess words, gate.sh the checks and the train
-tools/paragon_mcp.py  the remote control as MCP tools (.mcp.json's "paragon"): launch, screenshot, camera, creatures,
+tools/paragon_mcp.py  the remote control as MCP tools (.mcp.json's "paragon"): launch, screenshot, camera, compare, creatures,
                     command, event, talk, dialogue, choose, pause, trace, cutscene
 dev/                the study (FEASIBILITY.md); plan.md, the behaviour and scripting engine's plan; BASELINE.md, the
                     engine read whole by subsystem and Paragon counted against it
