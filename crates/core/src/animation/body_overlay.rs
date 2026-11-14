@@ -573,12 +573,69 @@ mod tests {
         );
     }
 
-    /// Slot 1 (0x006A6F60): a human male gets the global 0x14, a human female 0.1, anyone else 0.
+    /// Slot 1: a human male (gender 1) with +0xB29 clear gets the global 0x14 as the table gives it (0x006A6F95-0x006A6FA8).
     #[test]
-    fn slot1_follows_race_and_gender() {
+    fn slot1_a_human_male_gets_the_global() {
         assert_eq!(slot1_weight(true, true, false, 0.2), 0.2);
-        assert_eq!(slot1_weight(true, false, false, 0.2), 0.1);
-        assert_eq!(slot1_weight(false, true, false, 0.2), 0.0);
+        assert_eq!(slot1_weight(true, true, false, 0.45), 0.45);
+        assert_eq!(weights(HUMAN, 1, None, false, 0.7, 0.45).1, 0.45);
+    }
+
+    /// Slot 1: a human of any gender but 1 (2, or 0) gets 0.1, whatever the global (0x006A6FB2).
+    #[test]
+    fn slot1_a_human_not_male_gets_a_tenth() {
+        assert_eq!(slot1_weight(true, false, false, 0.45), 0.1);
+        assert_eq!(weights(HUMAN, 2, None, false, 0.7, 0.45).1, 0.1);
+        assert_eq!(weights(HUMAN, 0, None, false, 0.7, 0.45).1, 0.1);
+    }
+
+    /// Slot 1: any other race gets 0, male or not (0x006A6F8C -> 0x006A6FBC).
+    #[test]
+    fn slot1_another_race_gets_nothing() {
+        assert_eq!(slot1_weight(false, true, false, 0.45), 0.0);
+        assert_eq!(slot1_weight(false, false, false, 0.45), 0.0);
+        assert_eq!(weights(1, 1, None, false, 0.7, 0.45).1, 0.0);
+        assert_eq!(weights(1, 2, None, false, 0.7, 0.45).1, 0.0);
+    }
+
+    /// Slot 1: +0xB29 gives everyone 0, a human male included (0x006A6F7A -> 0x006A6FBC).
+    #[test]
+    fn slot1_the_combat_flag_zeroes_it() {
+        assert_eq!(slot1_weight(true, true, true, 0.45), 0.0);
+        assert_eq!(slot1_weight(true, false, true, 0.45), 0.0);
+        assert_eq!(weights(HUMAN, 1, None, true, 0.7, 0.45).1, 0.0);
+        assert_eq!(weights(HUMAN, 2, None, true, 0.7, 0.45).1, 0.0);
+    }
+
+    /// Slot 1 is a mode-1 request beside slot 0's: the overlay settles at the larger, not their sum or product (0x006A6FDE).
+    #[test]
+    fn slot1_is_a_raise_beside_slot0() {
+        let mut o = OverlayAsks::default();
+        assert!(matches!(o.ask(0.3, 0.1, false, false), Step::Make { .. }));
+        o.clip_made(true, 0.3, BLEND);
+        o.tween.update(100.0);
+        assert!((o.tween.weight() - 0.3).abs() < 1e-6, "{}", o.tween.weight());
+    }
+
+    /// Slot 1's blend is always -1, whatever the caller's: a combat change asks it at -1, not at 3.0 (0x006A6FBC).
+    #[test]
+    fn slot1_is_asked_at_minus_one_whatever_the_caller() {
+        let mut o = OverlayAsks::default();
+        assert_eq!(
+            o.ask(0.0, 0.1, false, false),
+            Step::Make {
+                weight: 0.1,
+                blend: -1.0
+            }
+        );
+        let mut o = OverlayAsks::default();
+        assert_eq!(
+            o.ask(0.0, 0.1, true, false),
+            Step::Make {
+                weight: 0.1,
+                blend: -1.0
+            }
+        );
     }
 
     fn chest(class: u16) -> Option<ChestItem> {
