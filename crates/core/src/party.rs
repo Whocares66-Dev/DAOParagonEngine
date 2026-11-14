@@ -5021,15 +5021,18 @@ mod release_anim_controller_tests {
         assert!(w.get(other).is_some(), "another creature is untouched");
     }
 
-    /// The byte +0x74 is cleared either way (0x00A630D9): a creature drawn before its release is not drawn after it.
+    /// The byte +0x74 is cleared either way (0x00A630D9): a creature drawn before its release is not drawn after it, so its
+    /// clip events no longer reach its walker (`MovementController::OnAnimEvent` 0x00A631F0 reads the same byte).
     #[test]
     fn release_anim_controller_0x00a630c0_leaves_the_creature_not_drawn() {
         let (mut w, area) = world();
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(drawn(&w, c), "drawn before the release");
+        assert!(crate::movement::on_anim_event(&w, c));
         w.destroy(c);
         assert!(!drawn(&w, c));
+        assert!(!crate::movement::on_anim_event(&w, c), "its clip events are dropped");
     }
 }
 
