@@ -229,6 +229,35 @@ pub fn takes_model_scale(model_type: &str) -> bool {
     )
 }
 
+/// The model kinds `CAppearance::GetModelKind` (0x007490D0) answers by the first letter of apr_base's `ModelType`, lowered
+/// (its switch from 0x00749177: `s` 1 at 0x0074918D, `w` 2 at 0x00749194, `h` 4 at 0x0074919B, `p` 8 at 0x007491A2). `s` and
+/// `w` take the row's `ModelName` whole, `h` is a hybrid, `p` a humanoid built from parts (`BuildAppearanceModel` 0x006C0DE0).
+pub const MODEL_KIND_S: u32 = 1;
+pub const MODEL_KIND_W: u32 = 2;
+pub const MODEL_KIND_H: u32 = 4;
+pub const MODEL_KIND_P: u32 = 8;
+
+/// `CAppearance::GetModelKind(original)` (0x007490D0) for the apr_base row `row` (the appearance's +0x58, or its +0x5A with
+/// `original`; the caller picks the row): row 0 is [`MODEL_KIND_S`] (0x00749117) without the table being read; else the
+/// row's `ModelType` (0x5D092182) lowered (`String::ToLowerAscii` 0x004C3970), its first letter's kind, and 0 for another
+/// letter, an empty cell or none (0x00749148).
+pub fn get_model_kind(data: &dyn crate::world::game::Data, row: i32) -> u32 {
+    // The row is the appearance's word, tested as one at 0x00749113.
+    if row as u16 == 0 {
+        return MODEL_KIND_S;
+    }
+    let Some(model_type) = data.m2da_string(crate::tables::TABLE_APPEARANCE, "ModelType", row, "") else {
+        return 0;
+    };
+    match model_type.chars().next().map(|c| c.to_ascii_lowercase()) {
+        Some('s') => MODEL_KIND_S,
+        Some('w') => MODEL_KIND_W,
+        Some('h') => MODEL_KIND_H,
+        Some('p') => MODEL_KIND_P,
+        _ => 0,
+    }
+}
+
 /// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another.
 pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     let race = match race {
@@ -432,6 +461,44 @@ mod tests {
                 assert!(asked.borrow().iter().any(|a| a == found), "slot {slot}");
             }
         }
+    }
+
+    /// apr_base's ModelType by row (table 2).
+    struct ModelTypes(Vec<(i32, &'static str)>);
+
+    impl crate::world::game::Data for ModelTypes {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "ModelType")
+                .then(|| self.0.iter().find(|(r, _)| *r == row).map(|(_, v)| (*v).to_owned()))
+                .flatten()
+        }
+    }
+
+    /// `GetModelKind` (0x007490D0): the first letter of ModelType, lowered: s 1, w 2, h 4, p 8.
+    #[test]
+    fn get_model_kind_0x007490d0_maps_the_first_letter() {
+        let d = ModelTypes(vec![(1, "s"), (2, "W"), (3, "hybrid"), (4, "P"), (5, "Sx")]);
+        assert_eq!(get_model_kind(&d, 1), MODEL_KIND_S);
+        assert_eq!(get_model_kind(&d, 2), MODEL_KIND_W);
+        assert_eq!(get_model_kind(&d, 3), MODEL_KIND_H);
+        assert_eq!(get_model_kind(&d, 4), MODEL_KIND_P);
+        assert_eq!(get_model_kind(&d, 5), MODEL_KIND_S);
+    }
+
+    /// 0x00749117: row 0 is kind 1 whatever its cell; 0x00749148, 0x0074917D: no cell, an empty one or another letter is 0.
+    #[test]
+    fn get_model_kind_0x007490d0_row_0_is_kind_1_and_others_are_0() {
+        let d = ModelTypes(vec![(0, "p"), (6, ""), (7, "c")]);
+        assert_eq!(get_model_kind(&d, 0), MODEL_KIND_S);
+        assert_eq!(get_model_kind(&d, 6), 0);
+        assert_eq!(get_model_kind(&d, 7), 0);
+        assert_eq!(get_model_kind(&d, 8), 0);
     }
 
     /// The preset is the race's letter and the gender's, empty before a race is chosen.

@@ -274,6 +274,65 @@ mod tests {
         assert!(!w.get(creature).unwrap().effects[0].visual_stopped);
     }
 
+    /// apr_base rows by column (table 2), as `CRules::GetString` reads them.
+    struct Rows(Vec<(i32, &'static str, &'static str)>);
+
+    impl crate::world::game::Data for Rows {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::TABLE_APPEARANCE)
+                .then(|| self.0.iter().find(|(r, c, _)| *r == row && *c == column))
+                .flatten()
+                .map(|(_, _, v)| (*v).to_owned())
+        }
+    }
+
+    /// Whether `BuildModel` (unchanged appearance) applies the hand item's effect again for a creature of apr_base row `row`.
+    fn hand_item_reapplied(rows: &Rows, row: i32) -> bool {
+        let (mut w, creature, item) = setup();
+        w.get_mut(creature).unwrap().appearance = row;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(rows);
+        f.apply_ghost_vfx_to_item(item);
+        f.world.applied_visuals.clear();
+        crate::items::equipment::build_model(&mut f, creature, false);
+        !f.world.applied_visuals.is_empty()
+    }
+
+    /// 0x006BDD55, 0x006BDD61: `ReapplyGoreThreshold` runs for a combat humanoid whose model kind is not 1, whether or not
+    /// the appearance changed; a model kind of 0 (no ModelType) is not 1.
+    #[test]
+    fn build_model_0x006bdc70_reapplies_the_hand_items_of_a_combat_humanoid_not_of_kind_1() {
+        let rows = Rows(vec![
+            (5, "CombatModelTree", "combat_humanoid.anb"),
+            (5, "ModelType", "P"),
+            (6, "CombatModelTree", "combat_humanoid.anb"),
+            (7, "CombatModelTree", "c_wolf_combat.anb"),
+            (7, "ModelType", "p"),
+        ]);
+        assert!(hand_item_reapplied(&rows, 5));
+        assert!(hand_item_reapplied(&rows, 6));
+        assert!(!hand_item_reapplied(&rows, 7));
+    }
+
+    /// 0x006BDD57: a combat humanoid whose model kind is 1 (ModelType s, lowered, or row 0) has its hand items left alone.
+    #[test]
+    fn build_model_0x006bdc70_skips_the_hand_items_of_a_kind_1_model() {
+        let rows = Rows(vec![
+            (5, "CombatModelTree", "combat_humanoid.anb"),
+            (5, "ModelType", "S"),
+            (0, "CombatModelTree", "combat_humanoid.anb"),
+            (0, "ModelType", "p"),
+        ]);
+        assert!(!hand_item_reapplied(&rows, 5));
+        assert!(!hand_item_reapplied(&rows, 0));
+    }
+
     /// `BuildModel` (0x006BDC70 at 0x006BE09F): the creature's and its items' effects are applied again in any mode but the
     /// loading mode (9).
     #[test]

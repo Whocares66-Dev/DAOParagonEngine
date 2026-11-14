@@ -6,6 +6,7 @@ use super::{
     NO_NEW_MARK, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE,
     TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
+use crate::animation::character::{MODEL_KIND_S, get_model_kind};
 use crate::combat::attack::RANGED_CAP;
 use crate::math::Vec3;
 use crate::vm::commands::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
@@ -40,7 +41,9 @@ const TRAINING_UNEQUIP: i32 = 0x42E;
 const TRAINING_EQUIP: i32 = 0x42F;
 
 /// What `CCCreature::BuildModel` (0x006BDC70) does for effects, reached from `CCCreature::SetAppearance` (0x006C1400, CALL at
-/// 0x006C16B8): for a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDD61) `ReapplyGoreThreshold` (CALL at 0x006BDD7E, 0x006B19B0:
+/// 0x006C16B8): for an appearance whose model kind is not [`MODEL_KIND_S`] (`CAppearance::GetModelKind(0)` 0x007490D0,
+/// 0x006BDD55) and that is a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDD61), both read of the
+/// appearance being built, which its callers have already given the creature, `ReapplyGoreThreshold` (CALL at 0x006BDD7E, 0x006B19B0:
 /// the hand items' effects removed and applied again, `reapply_hand_item_effects`), and, only where its third argument is set
 /// (`changed`, tested at 0x006BE004), the creature's and its items' effects applied again in any mode but loading
 /// (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0). `SetAppearance` gives that argument 1 for a forced call or an appearance
@@ -55,6 +58,7 @@ const TRAINING_EQUIP: i32 = 0x42F;
 pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
     let humanoid = f.data.zip(f.world.get(creature)).is_some_and(|(data, o)| {
         o.kind == ObjectType::Creature
+            && get_model_kind(data, o.appearance) != MODEL_KIND_S
             && crate::animation::trees::AppearanceTrees::of(data, o.appearance).is_combat_humanoid()
     });
     if humanoid {
