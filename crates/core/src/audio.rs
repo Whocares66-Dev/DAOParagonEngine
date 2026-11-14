@@ -2105,21 +2105,32 @@ pub struct DuckOrder {
 }
 
 /// A `#duck:` order of an event's parameter name (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
-/// `Audio::DecibelsToGain` (0x005B6110, [`decibels_to_gain`]).
+/// `Audio::DecibelsToGain` (0x005B6110, [`decibels_to_gain`]). An order with a negative release, hold or attack, or a gain
+/// outside 0 to 1, is dropped, not kept on the instance (the tests at 0x005B9B24..0x005B9B50, the record deleted and the
+/// project's name logged instead of the `push_back` into +0x78).
+///
+/// The optional sixth field, the duck's pitch (+0x20, which `SoundDuck::Update` 0x005B6270 ramps and `SetCategory` 0x005C3A80
+/// keeps the largest of), is not kept: of the game's events only `audio_categories/CustomDucking/TestDuck` has one, and nothing
+/// in the exe plays it (DAOLib dev/AUDIO.md, "What each does"), so no duck the game makes moves a pitch.
 pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
     let order = name.strip_prefix("#duck:")?;
     let fields: Vec<&str> = order.split(',').map(str::trim).collect();
     let number = |i: usize| fields.get(i).and_then(|f| f.parse::<f32>().ok());
     let db = number(4)?;
     let gain = decibels_to_gain(db);
-    Some(DuckOrder {
+    let order = DuckOrder {
         category: fields.first()?.to_ascii_lowercase(), // empty: every category (0x005C3A90)
-        attack: number(1)? * 0.001,
-        hold: number(2)? * 0.001,
-        release: number(3)? * 0.001,
+        attack: number(1)? * MS_TO_SECONDS,
+        hold: number(2)? * MS_TO_SECONDS,
+        release: number(3)? * MS_TO_SECONDS,
         gain,
-    })
+    };
+    let refused = order.release < 0.0 || order.hold < 0.0 || order.attack < 0.0 || order.gain > 1.0 || order.gain < 0.0;
+    (!refused).then_some(order)
 }
+
+/// The float 0.001 (0x00AE7118) the parse multiplies a duck's attack, hold and release by: milliseconds to seconds.
+const MS_TO_SECONDS: f32 = 0.001;
 
 /// A duck's stage (+0x40; the exe's idle stage 0 is not kept: a duck is made and started at once).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2441,6 +2452,20 @@ mod ducking_tests {
         // A positive dB is capped at 1 by DecibelsToGain (0x005B6110): a duck never boosts.
         assert_eq!(parse_duck_order("#duck:ambient,500,0,1000,6").unwrap().gain, 1.0);
         assert!(parse_duck_order("#music:bhm_mage_end").is_none());
+    }
+
+    /// `ParseEventParameters` 0x005B9750: a negative release (0x005B9B26), hold (0x005B9B30) or attack (0x005B9B3A) drops the
+    /// order instead of keeping it on the instance; zero is kept. The optional sixth field (the pitch) changes nothing kept.
+    #[test]
+    fn an_order_with_a_negative_time_is_dropped() {
+        assert!(parse_duck_order("#duck:music,500,0,-1,-6").is_none(), "release");
+        assert!(parse_duck_order("#duck:music,500,-1,500,-6").is_none(), "hold");
+        assert!(parse_duck_order("#duck:music,-1,0,500,-6").is_none(), "attack");
+        assert!(parse_duck_order("#duck:music,0,0,0,-6").is_some());
+        assert_eq!(
+            parse_duck_order("#duck:footsteps,1,1,1,-20,-0.2"),
+            parse_duck_order("#duck:footsteps,1,1,1,-20")
+        );
     }
 
     /// An envelope of attack A, hold H, release R (seconds) down to gain G.

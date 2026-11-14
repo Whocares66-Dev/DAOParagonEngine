@@ -242,7 +242,7 @@ pub fn start_event(
         });
         started.push(mixer.play(spec));
     }
-    mixer.start_pauses(&started, &event);
+    mixer.on_start(&started, &event);
     started
 }
 
@@ -282,7 +282,8 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
         });
         started.push(mixer.play(spec));
     }
-    mixer.start_pauses(&started, &event);
+    // The line's own `#duck:` orders (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`) duck while it sounds.
+    mixer.on_start(&started, &event);
     (!started.is_empty()).then_some(started)
 }
 

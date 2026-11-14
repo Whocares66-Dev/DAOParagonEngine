@@ -334,10 +334,6 @@ pub struct CancelFadeOut(pub VoiceSlot);
 #[derive(Component)]
 pub struct Speaking(pub VoiceSlot);
 
-/// The clip a voice plays (`<bank>/<strref>_m.wav`), whose event's `#duck:` orders duck while it sounds (ducking.rs).
-#[derive(Component, Clone, Debug)]
-pub struct SpokenClip(pub String);
-
 /// A voice played by the mixer as its event (`<bank>/VO/<strref>_m`), 3-D at its speaker where the event is: its voices, and
 /// the script object whose emitter it follows.
 #[derive(Component, Clone, Debug)]
@@ -481,7 +477,6 @@ pub(crate) fn speak(
             if let Some(ids) = started {
                 let entity = commands.spawn((
                     Speaking(s.slot),
-                    SpokenClip(s.clip.name.clone()),
                     MixerVoice {
                         voices: ids.clone(),
                         speaker: s.speaker,
@@ -494,7 +489,6 @@ pub(crate) fn speak(
         }
         let mut entity = commands.spawn((
             Speaking(s.slot),
-            SpokenClip(s.clip.name.clone()),
             PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
         ));
         match &s.clip.sound {

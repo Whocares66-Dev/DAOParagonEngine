@@ -599,7 +599,7 @@ fn play_sounds(
                 relative: event.event().mode & MODE_HEAD_RELATIVE != 0,
             });
             let voice = mixer.play(spec);
-            mixer.start_pauses(&[voice], &event);
+            mixer.on_start(&[voice], &event);
             r.voice = Some(voice);
             r.next_at = None;
         }

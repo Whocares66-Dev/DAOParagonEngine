@@ -282,15 +282,22 @@ struct CutsceneVoices(Vec<(VoiceId, bool, usize)>);
 /// switch events, `music/cutscene/arl220_connor_intro_swt`, have no sound of their own), played out to its end; a loop
 /// is let go with its cut (what 0x005BAF30's pin does to a looping event is unread). The start's cutscene
 /// block is the event's (`start_event`: the `cutscene` parameter at 1 and `sound_settings` row 14's widening of the custom
-/// rolloff, 0x005BAC80); a late start begins where the cut is (`SetPlaybackPositionMs`, 0x007D32B7). Not done: the action's
-/// curves on the event's parameters, and pausing with the cut (0x007CD2F0).
+/// rolloff, 0x005BAC80); a late start begins where the cut is (`SetPlaybackPositionMs`, 0x007D32B7). Its `#duck:` and `#pause:`
+/// orders are its start's (`Mixer::on_start`, 0x005B9170).
+///
+/// A cut's pause does not reach its sounds: `ActionSound::SetPaused` (0x007CD2F0) pauses or resumes the instance, but nothing
+/// calls the actions' `SetPaused` (the player's slot 4; DAOLib dev/CUTSCENES.md finds no caller, and `GameModeCutscene` has no
+/// pause handler), and a cut's clock is the frame's, which plays on through the game's pause.
+///
+/// Not done: the action's curves on the event's parameters (`ActionSound::Update` 0x007D3100: each curve i with vertices sets
+/// the event's parameter i to (value + 100) / 100, clamped to the parameter's range): the mixer chooses an event's parts and
+/// their volumes once, at its start, and has no parameter that moves while it plays.
 fn cutscene_sounds(
     mut asked: MessageReader<crate::conversation::cutscene::CutsceneSound>,
     mut mixer: ResMut<Mixer>,
     listener: Res<crate::audio::mixer::Listener>,
     mut music: MessageWriter<MusicCommand>,
     mut kept: ResMut<CutsceneVoices>,
-    mut ducking: ResMut<crate::audio::ducking::DuckingVoices>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::cutscene_sounds");
@@ -337,9 +344,6 @@ fn cutscene_sounds(
                     &[],
                     "cutscene",
                 );
-                if let Some(event) = &event {
-                    ducking.push(&voices, event);
-                }
                 // Started late, the event is put where the cut is (0x007D32A5: only for an offset above 0).
                 if *offset > 0.0 {
                     let ms = std::time::Duration::from_secs_f32(*offset).as_millis() as u64;
@@ -351,7 +355,7 @@ fn cutscene_sounds(
             }
             // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener, not the cut's to stop.
             crate::conversation::cutscene::CutsceneSound::Engine { path } => {
-                let voices = crate::audio::creature_sound::start_event(
+                crate::audio::creature_sound::start_event(
                     &mut mixer,
                     &listener,
                     path,
@@ -362,9 +366,6 @@ fn cutscene_sounds(
                     &[],
                     "cutscene",
                 );
-                if let Some(event) = mixer.bank.event(path) {
-                    ducking.push(&voices, &event);
-                }
             }
             crate::conversation::cutscene::CutsceneSound::StopAll => {
                 for (v, _, _) in kept.0.drain(..) {
@@ -400,7 +401,6 @@ fn script_requests(
     #[cfg(feature = "gui")] stage: Query<(&crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
     barking: Query<&crate::audio::Speaking>,
     mut ambience: ResMut<crate::audio::ambience::Ambience>,
-    mut ducking: ResMut<crate::audio::ducking::DuckingVoices>,
     mut bags: Local<paragon_core::sound_set::SoundSetBags>,
     interface: Res<InterfaceSounds>,
 ) {
@@ -449,8 +449,7 @@ fn script_requests(
                     started.0.push((event.clone(), id));
                     ids.push(id);
                 }
-                ducking.push(&ids, &e);
-                mixer.start_pauses(&ids, &e);
+                mixer.on_start(&ids, &e);
             }
             SoundRequest::Stop { event } => stop_started(&mut mixer, &started, &event),
             SoundRequest::MusicIntensity(n) => {

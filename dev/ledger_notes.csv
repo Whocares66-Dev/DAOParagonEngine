@@ -12051,6 +12051,7 @@ gog,decision,note
 0x007cd250,replaced,delegates to the player's FindConversationParticipant
 0x007cd270,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cd2d0,replaced,"EC::Cutscene::Actor::ActionSound::Stop: A cut's sound action stops its sound instance: a cut's voices are the mixer's Cutscene slot, stopped at the action's end or a skip (conversation/cutscene.rs)."
+0x007cd2f0,not-needed,"EC::Cutscene::Actor::ActionSound::SetPaused: pauses or resumes the action's instance, but nothing calls the actions' SetPaused (the player's slot 4, no caller: DAOLib dev/CUTSCENES.md; GameModeCutscene has no pause handler) and a cut's clock plays on through the game's pause, so a cut's sounds are never paused by it (audio/gamesound.rs, cutscene_sounds)."
 0x007cd340,replaced,a field store (the look-at applies at once on the next update): the host's look-at
 0x007cd360,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cd400,replaced,"a facing's forward vector from a quaternion with a dirty flag: the entity's Transform, whose forward Bevy derives"

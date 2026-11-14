@@ -384,6 +384,15 @@ pub struct Mixer {
     game_paused: bool,
     /// The manager's game mode (+0x5C), as `SoundManager::Update` 0x005BD880 is given it each frame.
     pub mode: GameMode,
+    /// The events started as instances ([`Mixer::on_start`]) that have `#duck:` orders, each by its first voice, which stands
+    /// for the instance: their ducks run while it sounds (ducking.rs).
+    ducking: Vec<(VoiceId, EventRef)>,
+}
+
+/// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds them by the
+/// prefix).
+fn has_duck_orders(event: &EventRef) -> bool {
+    event.event().parameters.iter().any(|p| p.name.starts_with("#duck:"))
 }
 
 /// The categories an event's `#pause:<category>[,...]` parameters name, the first field of each, once each
@@ -428,7 +437,29 @@ impl Mixer {
             paused_categories: Default::default(),
             game_paused: false,
             mode: GameMode::default(),
+            ducking: Vec::new(),
         }
+    }
+
+    /// `SoundEventInstance::OnStart` (0x005B9170) for an event started on these voices, whatever started it (an effect, a
+    /// creature, a sound object, a script, a cut, a line): its ducks (`SoundDuck::OnStart` for each `#duck:` order the instance
+    /// holds, the walk 0x005B917A..0x005B91BF), which ducking.rs runs while the event's first voice sounds and lets hold and
+    /// release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses ([`Mixer::start_pauses`]).
+    pub fn on_start(&mut self, voices: &[VoiceId], event: &EventRef) {
+        if let Some(&first) = voices.first()
+            && has_duck_orders(event)
+        {
+            self.ducking.push((first, event.clone()));
+        }
+        self.start_pauses(voices, event);
+    }
+
+    /// The events whose ducks run ([`Mixer::on_start`]), each by its first voice, those whose voice has ended let go: their
+    /// ducks are ducking.rs's to hold and release.
+    pub fn ducking_events(&mut self) -> &[(VoiceId, EventRef)] {
+        let voices = &self.voices;
+        self.ducking.retain(|(v, _)| voices.contains_key(v));
+        &self.ducking
     }
 
     /// `SoundManager::SetCategoryPaused` (0x005B7540): with the backend up (+0x90, 0x005B7583) the category is held or let go.
@@ -1146,6 +1177,85 @@ mod tests {
         assert!(m.paused_categories.is_empty());
         m.end_voice(plain);
         assert!(m.paused_categories.is_empty());
+    }
+
+    /// An event of no layers whose parameters are named `names`, in a project of its own.
+    fn event_named(path: &str, names: &[&str]) -> EventRef {
+        let event = daolib_sys::FevEvent {
+            path: path.into(),
+            category: "cutscene".into(),
+            volume: 1.0,
+            pitch: 0.0,
+            pitch_randomization: 0.0,
+            volume_randomization: 0.0,
+            max_playbacks: 1,
+            mode: 0,
+            min_distance: 1.0,
+            max_distance: 10.0,
+            cone_inside: 360.0,
+            cone_outside: 360.0,
+            cone_outside_volume: 1.0,
+            fade_in_ms: 0,
+            fade_out_ms: 0,
+            simple: true,
+            parameters: names
+                .iter()
+                .map(|n| daolib_sys::FevParameter {
+                    name: (*n).into(),
+                    min: 0.0,
+                    max: 1.0,
+                })
+                .collect(),
+            layers: Vec::new(),
+        };
+        EventRef {
+            fev: Arc::new(daolib_sys::Fev {
+                name: "test".into(),
+                banks: Vec::new(),
+                events: vec![event],
+                definitions: Vec::new(),
+                reverbs: Vec::new(),
+                group_properties: Vec::new(),
+            }),
+            index: 0,
+        }
+    }
+
+    // SoundEventInstance::OnStart 0x005B9170: every instance's start walks its ducks (0x005B917A..0x005B91BF, SoundDuck::OnStart)
+    // and then its pauses, whoever started it; OnStop 0x005B9250 lets the ducks go on to hold and release. So an event's
+    // `#duck:` orders run while its first voice sounds, from any start, and an event with none has nothing to run.
+    #[test]
+    fn every_event_started_runs_its_ducks_while_its_voice_sounds() {
+        let mut m = test_mixer();
+        let ducks = event_named(
+            "arl100cs_sunset/score",
+            &["#duck:music,1000,0,1000,-60", "#pause:movement"],
+        );
+        let plain = event_named("glo_gui/gui/click", &["music_state"]);
+        let a = test_voice(&mut m, "cutscene");
+        let b = test_voice(&mut m, "cutscene");
+        m.on_start(&[a, b], &ducks);
+        let c = test_voice(&mut m, "gui");
+        m.on_start(&[c], &plain);
+        let running: Vec<VoiceId> = m.ducking_events().iter().map(|(v, _)| *v).collect();
+        assert_eq!(
+            running,
+            [a],
+            "the first voice stands for the instance; an event with no order adds none"
+        );
+        assert!(
+            m.paused_categories.contains("movement"),
+            "the pauses follow the ducks (0x005B91C9)"
+        );
+        m.end_voice(a);
+        assert!(
+            m.ducking_events().is_empty(),
+            "the voice ended: its ducks are let go to release"
+        );
+        assert!(m.paused_categories.is_empty());
+        // Nothing started: no instance, no ducks.
+        m.on_start(&[], &ducks);
+        assert!(m.ducking_events().is_empty());
     }
 
     // TestOcclusion 0x005B72E8: an event that is not there has no occlusion test; here only a voice that sounds is visited. And

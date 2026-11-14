@@ -473,12 +473,7 @@ impl Music {
 }
 
 /// Starts the track wanted and keeps the voice to the state: the piece laid at the state's value.
-fn follow_state(
-    mut music: ResMut<Music>,
-    mut mixer: ResMut<Mixer>,
-    mut ducking: ResMut<crate::audio::ducking::DuckingVoices>,
-    time: Res<Time>,
-) {
+fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Time>) {
     let _phase = daolib_sys::profile::phase("sys music::follow_state");
     let now = time.elapsed_secs();
     if music.theme.is_none() {
@@ -529,8 +524,7 @@ fn follow_state(
                             spec.category = ev.event().category.to_ascii_lowercase();
                             let v = mixer.play(spec);
                             music.stinger = Some(v);
-                            ducking.push(&[v], &ev);
-                            mixer.start_pauses(&[v], &ev);
+                            mixer.on_start(&[v], &ev);
                         }
                     }
                 }

@@ -16,15 +16,17 @@
 //!   `SoundBank::event`, which compares paths ignoring ASCII case),
 //!   and by the music's track as it changes (0x005BCCD0) `OnExploreMusic` from when `main` sounds, `OnCombatMusic`
 //!   from when `combat` does, while the music's volume is above silence;
-//! - a voice line's own event (`bhm100_jowan/VO/36451_m`'s `#duck:music,500,0,2000,-6`), while its voice plays;
-//! - the events played through [`DuckingVoices`] while their voice sounds: the music's stingers, the cutscenes' sound
-//!   actions (`arl100cs_sunset`'s own score ducks the music by 60 dB and the ambience by 45), the scripts' PlaySound.
+//! - every event started as an instance, while its first voice sounds (`Mixer::on_start`, `SoundEventInstance::OnStart`
+//!   0x005B9170, which every start runs whatever plays it): a voice line's own (`bhm100_jowan/VO/36451_m`'s
+//!   `#duck:music,500,0,2000,-6`), the music's stingers, the cutscenes' sound actions (`arl100cs_sunset`'s own score ducks
+//!   the music by 60 dB and the ambience by 45), the scripts' PlaySound, the effects', creatures' and sound objects'.
 //!
 //! A duck reaches its category's direct children too, and one with no category name every category
-//! (`paragon_core::audio::duck_gain`, 0x005C3A80).
+//! (`paragon_core::audio::duck_gain`, 0x005C3A80). The duck's pitch is not kept (`paragon_core::audio::parse_duck_order`
+//! says why: no event the game plays has one).
 //!
-//! Not done: the duck's pitch (the sixth field, `SetCategory`'s +0x24 and +0x28), the
-//! `CategoryDucking` events by their counts (0x005BD486: each of the map at +0xF4 started while its count is above 0, stopped otherwise), and the ducks of the other events (effects', creatures', ambience's).
+//! Not done: the `CategoryDucking` events by their counts (0x005BD486: each of the map at +0xF4 started while its count is
+//! above 0, stopped otherwise): what raises and lowers a count is unread (DAOLib dev/AUDIO.md, "Each mode change").
 
 use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
@@ -42,31 +44,14 @@ fn orders(event: &EventRef) -> Vec<DuckOrder> {
         .collect()
 }
 
-/// What ducks: an engine event by its path, or a voice of a line or the stinger by its own key.
+/// What ducks: an engine event by its path, or an event's instance by its first voice.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Source {
     Engine(&'static str),
     /// An instance of an event the manager played (the game modes' and the music's ducking events), by its number in
     /// [`paragon_core::audio::MusicDucks`], and its path.
     Music(u32, &'static str),
-    Voice(Entity),
     Event(VoiceId),
-}
-
-/// The voices whose events' `#duck:` orders duck while they sound, one voice for each event played: given by who plays
-/// them, dropped here as they end.
-#[derive(Resource, Default)]
-pub struct DuckingVoices(Vec<(VoiceId, EventRef)>);
-
-impl DuckingVoices {
-    /// The event played on these voices (its first stands for it), if it has a `#duck:` order.
-    pub fn push(&mut self, voices: &[VoiceId], event: &EventRef) {
-        if let Some(&v) = voices.first()
-            && event.event().parameters.iter().any(|p| p.name.starts_with("#duck:"))
-        {
-            self.0.push((v, event.clone()));
-        }
-    }
 }
 
 /// The ducks running, by their source, each with its envelopes ([`paragon_core::audio::Ducking`]).
@@ -78,7 +63,6 @@ pub struct DuckingPlugin;
 impl Plugin for DuckingPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Ducking>()
-            .init_resource::<DuckingVoices>()
             .add_systems(Update, duck.after(crate::audio::music::MusicSystems));
     }
 }
@@ -88,8 +72,6 @@ fn duck(
     virtual_time: Res<Time<Virtual>>,
     world: Res<crate::scripting::ScriptWorld>,
     music: Res<crate::audio::music::Music>,
-    voices: Query<(Entity, &crate::audio::SpokenClip)>,
-    mut played: ResMut<DuckingVoices>,
     mut ducking: ResMut<Ducking>,
     mut mixer: ResMut<Mixer>,
     volumes: Res<crate::audio::mixer::Volumes>,
@@ -107,18 +89,7 @@ fn duck(
     for &(id, path) in &ducking.0.music.instances {
         on.push((Source::Music(id, path), None));
     }
-    for (entity, clip) in &voices {
-        let source = Source::Voice(entity);
-        // A line's own event (`<bank>/VO/<strref>_m`), looked up once, as it starts.
-        let event = if ducking.0.is_running(&source) {
-            None
-        } else {
-            paragon_core::audio::voice_event_path(&clip.0).and_then(|path| mixer.bank.event(&path))
-        };
-        on.push((source, event));
-    }
-    played.0.retain(|(v, _)| mixer.alive(*v));
-    for (v, event) in &played.0 {
+    for (v, event) in mixer.ducking_events() {
         on.push((Source::Event(*v), Some(event.clone())));
     }
     for (source, event) in &on {
