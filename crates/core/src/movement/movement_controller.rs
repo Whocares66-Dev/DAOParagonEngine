@@ -1204,6 +1204,71 @@ mod steering_tests {
         }
     }
 
+    /// A controller `under_way` in `motion` with a move target, a target speed and a desired facing.
+    fn targeted(motion: Motion) -> MovementController<()> {
+        MovementController {
+            move_target: Some(7),
+            target_speed: 1.5,
+            desired_facing: Vec3::X,
+            ..under_way(motion)
+        }
+    }
+
+    /// `RequestStop` (0x00A63AC0) takes a walk or a run (1, 2) to `SetState(3)` (0x00A63ADD): the target speed is zeroed,
+    /// the move target and the drive kept (SetState's case 3, 0x00A63865).
+    #[test]
+    fn request_stop_0x00a63ac0_walk_or_run_stops_keeping_target_and_drive() {
+        for running in [false, true] {
+            let mut w = targeted(Motion::Moving);
+            w.running = running;
+            w.stop_movement(true);
+            assert_eq!(w.motion, Motion::Stopping, "running {running}");
+            assert_eq!(w.target_speed, 0.0, "running {running}");
+            assert_eq!((w.move_target, w.driven), (Some(7), true), "running {running}");
+        }
+    }
+
+    /// `RequestStop` (0x00A63AC0) takes a standing turn (4) to `SetState(0)` (0x00A63AD5): the move target cleared, the drive
+    /// over, the speed and the target speed zeroed (SetState's case 0, 0x00A6383F).
+    #[test]
+    fn request_stop_0x00a63ac0_standing_turn_goes_idle_and_clears() {
+        let mut w = MovementController::<()> {
+            speed: 1.5,
+            ..targeted(Motion::Turning)
+        };
+        w.stop_movement(true);
+        assert_eq!(w.motion, Motion::Idle);
+        assert_eq!((w.move_target, w.driven), (None, false));
+        assert_eq!((w.speed, w.target_speed), (0.0, 0.0));
+    }
+
+    /// `RequestStop` (0x00A63AC0) calls nothing for states 0 and 3 (JNZ at 0x00A63AD3): the move target, the drive and the
+    /// target speed stay.
+    #[test]
+    fn request_stop_0x00a63ac0_idle_or_stopping_is_left() {
+        for motion in [Motion::Idle, Motion::Stopping] {
+            let mut w = targeted(motion);
+            w.stop_movement(true);
+            assert_eq!(w.motion, motion);
+            assert_eq!(
+                (w.move_target, w.driven, w.target_speed),
+                (Some(7), true, 1.5),
+                "{motion:?}"
+            );
+        }
+    }
+
+    /// `RequestStop` (0x00A63AC0) writes only through `SetState` (0x00A63800), which leaves the desired facing (+0x8C): from
+    /// every state the stop keeps it.
+    #[test]
+    fn request_stop_0x00a63ac0_keeps_the_desired_facing() {
+        for motion in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let mut w = targeted(motion);
+            w.stop_movement(true);
+            assert_eq!(w.desired_facing, Vec3::X, "{motion:?}");
+        }
+    }
+
     /// With its argument clear, the JZ at 0x006A944A skips `RequestStop`: every state is kept, a walker in state 1 still
     /// walking with only its path dropped, a standing turn still turning.
     #[test]
