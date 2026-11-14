@@ -2204,6 +2204,170 @@ mod tests {
         assert!(s.appear_every_update && s.range == 71.0 && s.detect == 10_010);
     }
 
+    /// An active, living member besides the hero (in the party's active list, as `CCParty::Add` leaves it), of `level`
+    /// and with `abilities`.
+    fn member(w: &mut World, level: f32, abilities: &[i32]) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
+        let o = w.get_mut(m).unwrap();
+        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.properties
+            .insert((ATTRIBUTE_LEVEL, crate::world::properties::BASE), level);
+        o.abilities.extend(abilities.iter().copied());
+        w.party_state.joined.push(m);
+        w.set_dead_for_test(m, false);
+        m
+    }
+
+    /// The best rank is the highest of 100051 to 100054 over the living members (100054 tested first, 0x00631FD0).
+    #[test]
+    fn the_rank_is_the_highest_survival_rank_among_the_members() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
+        member(&mut w, 10.0, &[SURVIVAL_ABILITY + 2, SURVIVAL_ABILITY + 3]);
+        refresh_survival(&mut w, Some(&Tables));
+        assert_eq!(survival(&w).rank, 3);
+    }
+
+    /// A dead member (slot 0x1D0, 0x00631FBE) adds neither its rank, its level nor its Sense Darkspawn.
+    #[test]
+    fn a_dead_member_adds_nothing() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
+        let m = member(&mut w, 20.0, &[SURVIVAL_ABILITY + 4, SENSE_DARKSPAWN]);
+        w.set_dead_for_test(m, true);
+        refresh_survival(&mut w, Some(&Tables));
+        let s = survival(&w);
+        assert_eq!((s.rank, s.detect, s.darkspawn), (1, 8, false));
+        assert!((s.range - 42.6).abs() < 0.01);
+    }
+
+    /// With a rank, +0x428 is the row's DetectLevel plus the members' best level, each truncated (0x00632039, 0x006321E2):
+    /// row 2's 0 plus a member's 14.7 that has no Survival itself.
+    #[test]
+    fn the_threshold_is_detect_level_plus_the_best_truncated_level() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.9, &[SURVIVAL_ABILITY + 2]);
+        member(&mut w, 14.7, &[]);
+        refresh_survival(&mut w, Some(&Tables));
+        assert_eq!(survival(&w).detect, 14);
+    }
+
+    /// With a rank, +0x42C is the rank's row's Range times ranges.gda row 16's PrimaryRange over 100 (0x0063222C).
+    #[test]
+    fn the_range_is_the_ranks_range_percent_of_primary_range() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 2]);
+        assert!((survival(&w).range - 72.0 * 71.0 / 100.0).abs() < 0.001);
+    }
+
+    /// With a rank, flag 0x10 is the rank's row's Stealth (0x006321C8): only row 4's in the fixture.
+    #[test]
+    fn the_every_update_flag_is_the_ranks_stealth() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
+        assert!(!survival(&w).appear_every_update);
+        member(&mut w, 10.0, &[SURVIVAL_ABILITY + 4]);
+        refresh_survival(&mut w, Some(&Tables));
+        assert!(survival(&w).appear_every_update);
+    }
+
+    /// Flag 0x20 is any living member's Sense Darkspawn, with a rank or not, and is cleared when none has it
+    /// (0x00632048-0x00632063, 0x00632094-0x006320A1).
+    #[test]
+    fn sense_darkspawn_is_any_living_members() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 2]);
+        let m = member(&mut w, 10.0, &[SENSE_DARKSPAWN]);
+        refresh_survival(&mut w, Some(&Tables));
+        let s = survival(&w);
+        assert!(s.darkspawn && s.rank == 2);
+        w.get_mut(m).unwrap().abilities.retain(|&a| a != SENSE_DARKSPAWN);
+        refresh_survival(&mut w, Some(&Tables));
+        assert!(!survival(&w).darkspawn);
+    }
+
+    /// With no rank: the threshold -1, the flags but 0x20 cleared and the tracked set (+0x418) emptied (0x006320A7-0x006320CD).
+    #[test]
+    fn no_rank_clears_the_threshold_the_flags_and_the_tracked_set() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 4]);
+        assert!(survival(&w).appear_every_update);
+        let hero = w.hero();
+        w.tracked = vec![hero + 100];
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .retain(|&a| a != SURVIVAL_ABILITY + 4);
+        refresh_survival(&mut w, Some(&Tables));
+        let s = survival(&w);
+        assert_eq!((s.rank, s.detect, s.appear_every_update), (0, -1, false));
+        assert!(w.tracked.is_empty());
+    }
+
+    /// With no rank and no Sense Darkspawn the range is 0 (0x006320B0, returning at 0x006320DB).
+    #[test]
+    fn no_rank_and_no_sense_darkspawn_track_nothing() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
+        let hero = w.hero();
+        w.get_mut(hero)
+            .unwrap()
+            .abilities
+            .retain(|&a| a != SURVIVAL_ABILITY + 3);
+        refresh_survival(&mut w, Some(&Tables));
+        assert_eq!(survival(&w), Survival::default());
+    }
+
+    /// Sense Darkspawn with no rank: row 1's Range over PrimaryRange, the threshold -1, no every-update flag
+    /// (0x0063211B-0x00632141).
+    #[test]
+    fn sense_darkspawn_alone_takes_row_1s_range_and_no_threshold() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[]);
+        member(&mut w, 10.0, &[SENSE_DARKSPAWN]);
+        refresh_survival(&mut w, Some(&Tables));
+        let s = survival(&w);
+        assert_eq!(
+            (s.rank, s.detect, s.darkspawn, s.appear_every_update),
+            (0, -1, true, false)
+        );
+        assert!((s.range - 60.0 * 71.0 / 100.0).abs() < 0.001);
+    }
+
+    /// With a rank the tracked set is left as it is: only the no-rank branch clears it (0x006320AE).
+    #[test]
+    fn a_rank_keeps_the_tracked_set() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.tracked = vec![hero + 100];
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 1]);
+        assert_eq!(w.tracked, vec![hero + 100]);
+    }
+
+    /// Every call works everything out again from 0 (0x00631F35-0x00631F51): a stale stored rank is replaced.
+    #[test]
+    fn each_refresh_starts_from_nothing() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[SURVIVAL_ABILITY + 2]);
+        w.survival.rank = 4;
+        w.survival.detect = 99;
+        refresh_survival(&mut w, Some(&Tables));
+        assert_eq!((survival(&w).rank, survival(&w).detect), (2, 10));
+    }
+
+    /// A caller with no tables at hand (a join from the host) takes the rows the first refresh with them kept.
+    #[test]
+    fn a_refresh_without_tables_uses_the_rows_kept() {
+        let mut w = World::default();
+        hero_has(&mut w, 10.0, &[]);
+        member(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
+        refresh_survival(&mut w, None);
+        let s = survival(&w);
+        assert_eq!((s.rank, s.detect), (3, 12));
+        assert!((s.range - 85.0 * 71.0 / 100.0).abs() < 0.001);
+    }
+
     /// #213: the tracking test sits inside the leader's branch of 0x006B8540 (bVar3: the perceiver is the party's leader
     /// and the party's range is above 0), so another creature of the party never takes a hostile it cannot see, however
     /// well the party tracks: the leader takes it silently, a follower beside it not at all.
