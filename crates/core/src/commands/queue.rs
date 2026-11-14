@@ -653,6 +653,18 @@ impl World {
             crate::animation::sync_align::reverse_if_positive(self, object);
             crate::animation::sync_align::stop_partner_rate(self, object);
         }
+        // FlyEnd's (0x00747330), whatever the status, for an object that is a creature (its slot 0x10 at 0x0074733F):
+        // `CCCreature::EnableControllerCollision` (CALL 0x006A0E10 at 0x00747347), its controller counted in again
+        // (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x006A0E15) and its manual placement ended (slot +0x178,
+        // `EndManualPlacement` 0x006BA870, at 0x006A0E25): what the flight's `DisableControllerCollision` took is given back.
+        if done.kind == crate::commands::FLY
+            && self
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            crate::movement::set_controller_interaction_count(self, object, 1);
+            self.end_manual_placement(object);
+        }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::effects::death::death_command_ended`).
         if done.kind == crate::commands::EXECUTE_EFFECT && status != SUCCESSFUL {
@@ -922,6 +934,35 @@ mod commands_tests {
         });
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(current_command_type(&w, c), ATTACK);
+    }
+
+    /// `Commands::FlyEnd` (0x00747330): a flight's end, however it ends, gives the creature its controller back
+    /// (`EnableControllerCollision` 0x006A0E10: the interaction count 1, the manual placement ended and the creature snapped to
+    /// the ground), which the flight's `DisableControllerCollision` (0x007A2F86) took.
+    #[test]
+    fn fly_end_0x00747330_switches_the_controller_collision_back_on() {
+        for status in [FAILED, CLEARED] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.add_command(
+                c,
+                CommandData {
+                    kind: crate::commands::FLY,
+                    ..CommandData::default()
+                },
+            );
+            w.start_next(c);
+            crate::movement::disable_controller_collision(&mut w, c);
+            if status == CLEARED {
+                w.clear_all_commands(c);
+            } else {
+                w.complete(c, status);
+            }
+            let o = w.get(c).unwrap();
+            assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1));
+            assert!(!o.state.contains_key(crate::movement::MANUAL_PLACEMENT));
+            assert!(w.placement_snaps.contains(&c));
+        }
     }
 
     /// A creature with a command of `kind` under way, static or not, and a static and a plain one waiting.

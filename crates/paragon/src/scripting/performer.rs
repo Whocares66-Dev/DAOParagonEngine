@@ -29,6 +29,16 @@ use std::time::Duration;
 /// with (its idle, walk, draw and swings, chosen by their trees when it was made) is the same in both.
 pub type ClipCache = paragon_core::performing::ClipCache<AnimationNodeIndex>;
 
+/// A walk to a placeable's use spot under way (ApproachMelee 0x007AA560, sub-action 4): the placeable, the spot (its floor the
+/// grid cell's height, for slot 33's arrival 0x0074D0A0), and whether a use follows the arrival (sub-action 21,
+/// CommandUseObject's; a move to the placeable, `MoveToObjectStart` 0x00746F00, adds sub-action 4 alone and ends with the walk).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Using {
+    pub(super) target: u32,
+    pub(super) spot: Vec3,
+    pub(super) uses: bool,
+}
+
 /// A creature's animations for its commands: its pause, and each animation it has a clip for
 /// by its row of the animation tables (graph node, seconds); and when what it is doing ends.
 #[derive(Component)]
@@ -55,8 +65,8 @@ pub struct Performer {
     pub(super) moving: bool,
     /// Its attack command under way (S5, `Attacking::carry_out`).
     pub(super) attack: Option<AttackState>,
-    /// The placeable a use-object command walks to, used when the walk ends.
-    pub(super) using: Option<(u32, Vec3)>,
+    /// The placeable whose use spot it walks to (ApproachMelee, sub-action 4), and what follows the walk's end.
+    pub(super) using: Option<Using>,
     /// A move to an object's approach countdown (+0xCEC), only where the command's float 5 is above 0: armed at the
     /// approach's first run (`ApproachMelee` 0x007AA6A8, `ApproachRanged` 0x007AA312), ticked by the creature's own update
     /// ([`super::abilities::tick_approach`]) and read by `ApproachTimedOut` (0x007A2210) for COMMAND_FAILED_TIMEOUT (-10).
@@ -2129,6 +2139,47 @@ pub(super) fn mark_named_nodes(mut commands: Commands, named: Query<(Entity, &Na
         };
         commands.entity(entity).insert(node);
     }
+}
+
+/// `CCCreature::AnimationStepLength` (0x006957A0) of a creature's row in seconds: the row's clip and what its `TransitionTo`s
+/// lead on to up to the first loop (core's `animation_step_length`), over the creature's own nodes. A row its trees lack but
+/// which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0.
+pub(super) fn step_seconds(
+    install: &daolib_sys::Index,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    world: &paragon_core::World,
+    object: u32,
+    performer: &Performer,
+    row: i32,
+) -> f32 {
+    use paragon_core::Data;
+    let data = InstallData::new(install, talks);
+    let tree = super::approach::clip_tree_of(world, object);
+    let clips = &performer.clips;
+    let node = |r: i32| -> i32 {
+        let seconds = clips.get(&r).map(|c| c.1).or_else(|| {
+            tree.as_ref()
+                .and_then(|t| data.animation_length(t.appearance, t.gender, r))
+        });
+        let named = data
+            .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
+            .is_some_and(|n| !n.is_empty());
+        paragon_core::animation::get_node_length_by_id(r, seconds, named)
+    };
+    let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
+    let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
+    let file = |r: i32| tree.as_ref().and_then(|t| tree_file(install, t, clips.trees(), r));
+    paragon_core::movement::ms_seconds(paragon_core::animation::animation_step_length(
+        &paragon_core::animation::StepRows {
+            length_ms: &node,
+            has_node: &|r| clips.contains_key(&r),
+            loops: &looping,
+            transition_to: &next,
+            event_ms: &|r, id| file(r).and_then(|f| clip_event_ms(install, &f, id as u32)),
+            killer: paragon_core::killer_rows(world, object),
+        },
+        row,
+    ))
 }
 
 /// The animation tables' number among the m2da tables (anim_base): `TransitionTo` is a row's next.

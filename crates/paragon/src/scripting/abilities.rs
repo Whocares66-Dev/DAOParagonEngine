@@ -83,10 +83,7 @@ pub(super) fn tick_approach(
                 attack.approach.tick_in_update(update_ms);
             }
             let p = &mut *performer;
-            let searched = p.searching.as_mut().and_then(|s| match &mut s.then {
-                super::route::Then::Object { timer } => timer.as_mut(),
-                _ => None,
-            });
+            let searched = p.searching.as_mut().and_then(|s| s.then.timer_mut());
             if let Some(timer) = searched.or(p.approach_timer.as_mut()) {
                 timer.tick_in_update(update_ms);
             }

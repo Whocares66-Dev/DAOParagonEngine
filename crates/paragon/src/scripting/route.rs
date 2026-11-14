@@ -89,18 +89,22 @@ pub(super) enum Then {
         retarget: bool,
         asked: Vec3,
     },
-    /// A use's walk to its spot (ApproachMelee 0x007AA560), then sub-action 21's use; `retried` once the spot was asked
-    /// again for a barred path whose blocker is the target.
+    /// A walk to a placeable's use spot (ApproachMelee 0x007AA560, sub-action 4): a use's, then sub-action 21's use (`uses`,
+    /// CommandUseObject), or a move to the placeable's, which ends with the walk (`MoveToObjectStart` 0x00746F00 adds sub-action 4
+    /// alone). `retried` once the spot was asked again for a barred path whose blocker is the target; `timer` the approach's
+    /// countdown while the search runs, armed where the command's float 5 is above 0 (0x007AA6A8).
     Use {
         target: u32,
         personal_space: f32,
         retried: bool,
+        uses: bool,
+        timer: Option<paragon_core::approach::Approach>,
     },
     /// A conversation's walk (sub-action 15, or 14 to a placeable), then sub-action 12's EVENT_TYPE_DIALOGUE; the band
     /// ([`Searching::range`]) ends a walk to a creature within its reach.
     Talk { target: u32, file: String },
-    /// A move to an object (sub-action 4 to a placeable, 15 to anything else), with its approach's countdown while the
-    /// search runs (the performer's once the walk begins, `Performer::approach_timer`).
+    /// A move to an object that is no placeable (sub-action 15; a placeable's is [`Then::Use`]), with its approach's countdown
+    /// while the search runs (the performer's once the walk begins, `Performer::approach_timer`).
     Object {
         timer: Option<paragon_core::approach::Approach>,
     },
@@ -113,6 +117,16 @@ pub(super) enum Then {
     /// A walk to a creature given a new goal in place (ApproachRanged's re-goal, 0x007AA2F0: SetApproachGoal, flag 3): as a
     /// retargeted move, its band's goal the new one, its float 2 kept.
     Regoal,
+}
+
+impl Then {
+    /// The approach's countdown its search carries (ApproachMelee's or ApproachRanged's, +0xCEC), where it has one.
+    pub(super) fn timer_mut(&mut self) -> Option<&mut paragon_core::approach::Approach> {
+        match self {
+            Then::Object { timer } | Then::Use { timer, .. } => timer.as_mut(),
+            _ => None,
+        }
+    }
 }
 
 /// A walk's path search under way ([`super::performer::Performer::searching`]).
@@ -175,10 +189,7 @@ pub(super) fn step_search(
     }
     // ApproachMelee's and ApproachRanged's later runs give -10 for a countdown run out before the move update
     // (ApproachTimedOut 0x007A2210, its float 5 test at 0x007A2226); the first run does not test it.
-    if let Then::Object { timer: Some(timer) } = &mut search.then
-        && search.calls > 0
-        && timer.timed_out()
-    {
+    if search.calls > 0 && search.then.timer_mut().is_some_and(|timer| timer.timed_out()) {
         world.0.complete(object, TIMEOUT);
         return;
     }
@@ -350,11 +361,15 @@ pub(super) fn step_search(
             performer.stall.restart();
             performer.begin_move(walker, body.player, body.transitions);
         }
-        Then::Use { target, .. } => {
+        Then::Use {
+            target, uses, timer, ..
+        } => {
             let spot = search.goal.truncate();
             if points.len() < 2 {
-                // Already on the spot.
-                use_placeable(world, install, cache, talks, target, object);
+                // Already on the spot: sub-action 4 is done, and a use's sub-action 21 follows.
+                if uses {
+                    use_placeable(world, install, cache, talks, target, object);
+                }
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
@@ -366,10 +381,12 @@ pub(super) fn step_search(
             performer.band = Some(Band::ranged(spot, 0.0, 0.0));
             // The spot is a 3D point for slot 33 (0x0074D0A0): its floor the grid cell's height, as `MeleeRingSpot` gives a free spot
             // (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240).
-            performer.using = Some((
+            performer.using = Some(super::performer::Using {
                 target,
-                spot.extend(grid.as_deref().map_or(0.0, |g| g.0.grid_height_at(spot.core()))),
-            ));
+                spot: spot.extend(grid.as_deref().map_or(0.0, |g| g.0.grid_height_at(spot.core()))),
+                uses,
+            });
+            performer.approach_timer = timer;
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Talk { target, file } => {
@@ -397,7 +414,7 @@ pub(super) fn step_search(
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
-            // Sub-action 4 (a placeable) sets float 2 to 0, 15 to float 0 - float 1.
+            // Sub-action 15 sets float 2 to float 0 - float 1 (0x007AA2B5).
             performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
             performer.approach_timer = timer;
             performer.begin_move(walker, body.player, body.transitions);
@@ -500,6 +517,8 @@ fn failed(
         target,
         personal_space,
         retried: false,
+        uses,
+        timer,
     } = *then
         && world.0.path_blockers.get(&object) == Some(&target)
         && let Some(g) = grid
@@ -522,6 +541,8 @@ fn failed(
                 target,
                 personal_space,
                 retried: true,
+                uses,
+                timer,
             },
         });
         return;
@@ -638,6 +659,8 @@ mod search_tests {
             target: 1,
             personal_space: 0.5,
             retried,
+            uses: true,
+            timer: None,
         };
         assert!(fresh_stop(&moving(false)));
         assert!(fresh_stop(&use_(false)));
@@ -645,5 +668,26 @@ mod search_tests {
         assert!(!fresh_stop(&use_(true)));
         assert!(!fresh_stop(&moving(true)));
         assert!(!fresh_stop(&Then::Regoal));
+    }
+
+    /// ApproachMelee (0x007AA560) arms the countdown from float 5 (0x007AA6A8) for a placeable's walk as ApproachRanged does
+    /// for a creature's: a move to a placeable (`MoveToObjectStart` 0x00746F00's sub-action 4) times out by it (-10,
+    /// `ApproachTimedOut` 0x007A2210), so the use spot's walk carries it.
+    #[test]
+    fn a_walk_to_a_use_spot_carries_its_approach_countdown() {
+        use super::Then;
+        use paragon_core::approach::Approach;
+        let timer = Some(Approach::new(0.0, Some(1.0)));
+        let mut walk = Then::Use {
+            target: 1,
+            personal_space: 0.5,
+            retried: false,
+            uses: false,
+            timer,
+        };
+        assert!(walk.timer_mut().is_some());
+        let mut object = Then::Object { timer };
+        assert!(object.timer_mut().is_some());
+        assert!(Then::Interact.timer_mut().is_none());
     }
 }

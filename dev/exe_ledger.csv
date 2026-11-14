@@ -6861,7 +6861,7 @@ Game,0x006a0ce0,14424,CCCreature::ReserveAreaSlot,ported,crates/core/src/move_ma
 Game,0x006a0d40,14425,CCCreature::ReleaseAreaSlot,ported,crates/core/src/move_marker.rs,yes,CCCreature::ReleaseAreaSlot: releasing the pooled marker is dropping the slot from core move_marker.rs AreaSlots; the host's visual is stopped when its key is no longer wanted.
 Game,0x006a0da0,14426,Abilities::SetItemObjectForAbility,ported,crates/core/src/party/item_abilities.rs,yes,
 Game,0x006a0df0,14427,CCCreature::DisableControllerCollision,ported,crates/core/src/movement.rs,,
-Game,0x006a0e10,14428,CCCreature::EnableControllerCollision,not-needed,,,CCCreature::EnableControllerCollision: sets the controller interaction count to 1; the host's
+Game,0x006a0e10,14428,CCCreature::EnableControllerCollision,ported,crates/core/src/commands/queue.rs,,
 Game,0x006a0e30,14429,CCCreature::AdjustControllerInteractionCount,ported,crates/core/src/movement.rs,,
 Game,0x006a0e70,14430,CCCreature::GetShownInRoom,ported,crates/core/src/world/creature.rs,yes,
 Game,0x006a0ea0,14431,CCCreature::SetShownInRoom,ported,crates/core/src/world.rs,yes,CCCreature::SetShownInRoom: sets the room flag and the fade timer; the renderer's (shown_in_room is the predicate)

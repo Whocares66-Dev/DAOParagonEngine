@@ -7894,7 +7894,6 @@ gog,decision,note
 0x006a0730,not-needed,CCCreature::ReloadHeldItemModel: resets a held weapon's LODs
 0x006a0ce0,replaced,CCCreature::ReserveAreaSlot: a move order's marker takes a slot of the area's pooled visuals; core move_marker.rs AreaSlots holds a serial per creature and the host draws vfx 30000 by it (render/vfx/start.rs).
 0x006a0d40,replaced,CCCreature::ReleaseAreaSlot: releasing the pooled marker is dropping the slot from core move_marker.rs AreaSlots; the host's visual is stopped when its key is no longer wanted.
-0x006a0e10,not-needed,CCCreature::EnableControllerCollision: sets the controller interaction count to 1; the host's
 0x006a0ea0,not-needed,CCCreature::SetShownInRoom: sets the room flag and the fade timer; the renderer's (shown_in_room is the predicate)
 0x006a0ed0,not-needed,CCCreature::ForEachHandSlotItem: the iteration over the three hand slots; an iterator replaces it
 0x006a1180,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve

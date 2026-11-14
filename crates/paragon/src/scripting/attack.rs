@@ -9,7 +9,7 @@
 
 use super::abilities::{Caster, Host};
 use super::install_data::InstallData;
-use super::performer::{BLEND, Performer, TABLE_ANIMATIONS};
+use super::performer::{BLEND, Performer};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
 use crate::vector::ToGlam;
@@ -361,39 +361,7 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
     }
 
     fn step_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
-        use paragon_core::Data;
-        let install = self.install;
-        let data = InstallData::new(install, self.talks);
-        let tree = super::approach::clip_tree_of(world, object);
-        let clips = &self.performer().clips;
-        // A row the creature's trees lack but which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0.
-        let node = |r: i32| -> i32 {
-            let seconds = clips.get(&r).map(|c| c.1).or_else(|| {
-                tree.as_ref()
-                    .and_then(|t| data.animation_length(t.appearance, t.gender, r))
-            });
-            let named = data
-                .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
-                .is_some_and(|n| !n.is_empty());
-            paragon_core::animation::get_node_length_by_id(r, seconds, named)
-        };
-        let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
-        let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
-        let file = |r: i32| {
-            tree.as_ref()
-                .and_then(|t| super::performer::tree_file(install, t, clips.trees(), r))
-        };
-        paragon_core::movement::ms_seconds(paragon_core::animation::animation_step_length(
-            &paragon_core::animation::StepRows {
-                length_ms: &node,
-                has_node: &|r| clips.contains_key(&r),
-                loops: &looping,
-                transition_to: &next,
-                event_ms: &|r, id| file(r).and_then(|f| super::performer::clip_event_ms(install, &f, id as u32)),
-                killer: paragon_core::killer_rows(world, object),
-            },
-            row,
-        ))
+        super::performer::step_seconds(self.install, self.talks, world, object, self.performer(), row)
     }
 
     fn lunge(&mut self, object: u32, to: paragon_core::math::Vec3, rate: f32) {

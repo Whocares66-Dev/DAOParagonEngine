@@ -402,7 +402,18 @@ pub(crate) fn carry_out(
     let mut turn = creatures.iter_many_mut(&pass.entities);
     while let Some(item) = turn.fetch_next() {
         // An entity of the creature that is not of this query (no performer, a stale drawing) is passed by.
-        let Ok((_, object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion, _, _)) = item
+        let Ok((
+            entity,
+            object,
+            mut performer,
+            mut player,
+            mut transitions,
+            mut at,
+            mut walker,
+            mut motion,
+            _,
+            clip_tree,
+        )) = item
         else {
             continue;
         };
@@ -630,10 +641,7 @@ pub(crate) fn carry_out(
                 // The timeout is tested on the re-goal's run too: a target that keeps moving re-goals every update
                 // (ApproachTimedOut 0x007A2210).
                 let p = &mut *performer;
-                let searched = p.searching.as_mut().and_then(|s| match &mut s.then {
-                    Then::Object { timer } => timer.as_mut(),
-                    _ => None,
-                });
+                let searched = p.searching.as_mut().and_then(|s| s.then.timer_mut());
                 if searched.or(p.approach_timer.as_mut()).is_some_and(|a| a.timed_out()) {
                     performer.approach_timer = None;
                     performer.moving = false;
@@ -977,7 +985,7 @@ pub(crate) fn carry_out(
             let in_band = performer.band.is_some_and(|b| b.holds(here))
                 || performer
                     .using
-                    .is_some_and(|(target, spot)| move_update::use_arrived(&world, target, at.translation, spot));
+                    .is_some_and(|u| move_update::use_arrived(&world, u.target, at.translation, u.spot));
             if in_band {
                 walker.stop_movement(true);
             }
@@ -1063,9 +1071,19 @@ pub(crate) fn carry_out(
             // counter ends the command with -4, INVALID_PATH (dev/PLACEABLES.md (c); dev/TURN_BASED.md "When the approach
             // would not arrive"), with no use sent. The counter's 1 s of standing is not waited out here.
             let status = SUCCESSFUL;
-            if let Some((target, _)) = performer.using.take() {
-                // Arrived: the band holds or slot 33 answered (above); the path's end outside both is the stall's -4.
-                use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
+            if let Some(using) = performer.using.take()
+                && using.uses
+            {
+                // Arrived: the band holds or slot 33 answered (above); the path's end outside both is the stall's -4. A move to
+                // the placeable ends here; a use's sub-action 21 follows.
+                use_placeable(
+                    &mut world,
+                    &install.0,
+                    &mut cache,
+                    talks.as_deref(),
+                    using.target,
+                    object.0,
+                );
             }
             if let Some((target, file)) = performer.talking.take() {
                 match performer.talk_face.take() {
@@ -1205,13 +1223,22 @@ pub(crate) fn carry_out(
                 );
                 continue;
             } else {
+                // A flight's sub-action 37 answers 1 at its step's end with no play call (0x007A4390, its int 4 0 and flag 4
+                // unset): the clip goes on to what its clip set hands it to, no pause asked.
+                let flight = world
+                    .0
+                    .get(object.0)
+                    .and_then(|o| o.current.as_ref())
+                    .is_some_and(|c| c.kind == FLY);
                 world.0.complete(object.0, SUCCESSFUL);
                 trace_lines.push(format!("{now:.2} s: object {} completes its command", object.0));
                 if trace {
                     info!("{now:.2} s: object {} completes its command", object.0);
                 }
-                let pause = performer.pause;
-                transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
+                if !flight {
+                    let pause = performer.pause;
+                    transitions.play(&mut player, PAUSE_ROW, pause, BLEND).repeat();
+                }
             }
         }
         // A command a load put back as under way resumes from its saved sub-actions: the engine's restore calls no start
@@ -1493,8 +1520,9 @@ pub(crate) fn carry_out(
             continue;
         }
         // A weapon switch (`Commands::SwitchWeaponSetsStart` 0x00743570: sub-action 22, ForScript_SwitchWeaponSet, then
-        // sub-action 48 with 1 when the weapons are drawn): the set made active, the drawn state kept. Not yet: the new set's
-        // models drawn on the creature (the redraw is sub-action 48's).
+        // sub-action 48 with 1 when the weapons are drawn): the set made active, the drawn state kept. The new set's models are
+        // drawn on the creature by the figure's redraw for what its hands hold (world/level.rs: `redraw_worn`'s `DrawnHands`,
+        // `redraw_hero` for the hero), as `OnItemEquipped` rebuilds the model (0x006C16E0).
         if command.kind == SWITCH_WEAPON_SETS {
             // 0x007435A6: the object's creature cast (slot 0x10) null, the start answers 0 and adds no sub-action: anything but a
             // creature does nothing and the command ends in success with no sub-action to run (`CCObject::StepCommands` 0x0073D320).
@@ -1513,10 +1541,10 @@ pub(crate) fn carry_out(
         }
         // A flight (`Commands::FlyStart` 0x00742C30: sub-action 47, commands.md). Its sub-action (`CSSubActionHandler::Fly`
         // 0x007A2B60, `paragon_core::carry_out::fly_at`) fails a place further than 30 m on the ground, or one with no straight
-        // way where the command's flag 0 is clear (-4); at the place and facing it it is done. Otherwise it adds sub-action 37
-        // of the chosen clip (0x007A3053), whose placement ends with the creature on the point at the place's facing: the
-        // creature is put at that end here, and the command answered. `Commands::FlyEnd` (0x00747330) then switches the
-        // controller collision back on (`EnableControllerCollision`, 0x00747347).
+        // way where the command's flag 0 is clear (-4); at the place and facing it it is done. Otherwise it switches the
+        // controller collision off at once where the chosen clip has no event 0x23 (0x007A2F86) and adds sub-action 37 of the
+        // clip (0x007A3053), which the command then runs ([`fly_clip_played`]). `Commands::FlyEnd` (0x00747330) switches the
+        // collision back on however the command ends (core's `command_completed`).
         if command.kind == FLY {
             // 0x00742C60: a non-creature owner (slot 0x10's cast null) answers 0, adds no sub-action and is not moved.
             let is_creature = world
@@ -1526,6 +1554,10 @@ pub(crate) fn carry_out(
             let mut answer = SUCCESSFUL;
             if let (true, Some(l)) = (is_creature, command.location) {
                 let mover = super::route::mover_of(&install.0, &world.0, object.0);
+                // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
+                let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    paragon_core::per_space(f, object.0)
+                });
                 let walks = |from: paragon_core::math::Vec3, to: paragon_core::math::Vec3| {
                     // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
                     // placeable counter not minded. No grid: nothing stands in the way.
@@ -1540,26 +1572,63 @@ pub(crate) fn carry_out(
                     })
                 };
                 let skip_walk_test = command.flags.first().copied().unwrap_or(false);
-                // `HasAnimation` (0x00694E70) and the clip's events 35 and 36 (0x00A38780) choose only which clip carries the
-                // creature to the placement's end, which is the same for each: the plain flight or turn is asked for.
+                // `HasAnimation` (0x00694E70): a node of the creature's trees for the row.
+                let has_clip = |row: i32| performer.clips.contains_key(&row);
+                let clip_events = |row: i32| fly_clip(&install.0, clip_tree, &performer, row);
                 let flight = paragon_core::carry_out::fly_at(
                     &world.0,
                     object.0,
                     &l,
                     skip_walk_test,
-                    mover.size,
+                    personal_space,
                     &walks,
-                    &|_| false,
-                    &|_| None,
+                    &has_clip,
+                    &clip_events,
                 );
                 match flight {
                     paragon_core::carry_out::Fly::Failed(code) => answer = code,
                     paragon_core::carry_out::Fly::Done => {}
-                    paragon_core::carry_out::Fly::Play { .. } => {
-                        at.translation = l.position.glam();
-                        walker.orientation = paragon_core::math::Vec3::from_angle(l.facing);
-                        at.rotation = crate::vector::yaw_rotation(walker.orientation);
-                        walker.stop_movement(true);
+                    paragon_core::carry_out::Fly::Play {
+                        clip,
+                        facing,
+                        fraction,
+                        no_collision,
+                    } => {
+                        if no_collision {
+                            paragon_core::movement::disable_controller_collision(&mut world.0, object.0); // CALL at 0x007A2F86
+                        } else if let Some(events) = fly_clip(&install.0, clip_tree, &performer, clip) {
+                            // The clip's own event 0x23 turns the controller off when the clip reaches it
+                            // (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23).
+                            commands.entity(entity).insert(super::death::ControllerOffAt(
+                                now + paragon_core::movement::ms_seconds(events.collision_ms),
+                            ));
+                        }
+                        let seconds = super::performer::step_seconds(
+                            &install.0,
+                            talks.as_deref(),
+                            &world.0,
+                            object.0,
+                            &performer,
+                            clip,
+                        );
+                        let played = FlyPlay {
+                            clip,
+                            seconds,
+                            placement: paragon_core::sync::Placement {
+                                position: Some(l.position),
+                                facing: Some(facing),
+                                percentage: fraction,
+                            },
+                        };
+                        let mut body = Body {
+                            performer: &mut performer,
+                            player: &mut player,
+                            transitions: &mut transitions,
+                            at: &at,
+                            walker: &mut walker,
+                        };
+                        fly_clip_played(&mut commands, entity, &install.0, clip_tree, &mut body, played, now);
+                        continue;
                     }
                 }
             }
@@ -1609,7 +1678,17 @@ pub(crate) fn carry_out(
         // placeable's centre, no farther from it than the spot is, or on the spot (0x0074D0A0). A path barred by a
         // door (answer 6) ends the command with -9 and the blocker (find_route), the scripts' to answer. The use's checks
         // (sight, the state's actions) and the action kept for GetPlaceableAction are the arrival's (`use_placeable`).
-        if command.kind == USE_OBJECT {
+        // A move to a placeable is the same walk: `MoveToObjectStart` (0x00746F00) adds sub-action 4 where the target's slot
+        // 0x24 (its placeable cast) is not null, ApproachMelee, which asks the placeable's use spot (its slot 0x98, `GetUseSpot`
+        // 0x0074F240) and ends on slot 33's arrival; no sub-action 21 follows it, so nothing is used.
+        let to_placeable = command.kind == MOVE_TO_OBJECT
+            && command
+                .objects
+                .first()
+                .and_then(|o| world.0.get(*o))
+                .is_some_and(|t| t.kind == paragon_core::ObjectType::Placeable);
+        if command.kind == USE_OBJECT || to_placeable {
+            let uses = command.kind == USE_OBJECT;
             let Some(target) = command.objects.first().copied() else {
                 world.0.complete(object.0, FAILED);
                 continue;
@@ -1652,11 +1731,18 @@ pub(crate) fn carry_out(
                 continue;
             };
             let spot_floor = grid.as_ref().map_or(0.0, |g| g.0.grid_height_at(spot.core()));
+            // ApproachMelee's first run answers 1 where slot 33 says the creature is in reach (`CALL EDX` of [vtable + 0x84] at
+            // 0x007AA749, `MOV EAX, 0x1` at 0x007AA74F).
             if paragon_core::approach::in_melee_reach(there.core(), here.core(), spot.extend(spot_floor).core()) {
-                use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
+                if uses {
+                    use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
+                }
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
+            // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8).
+            let timer = paragon_core::approach::approach_timeout(&command)
+                .map(|t| paragon_core::approach::Approach::new(now, Some(t)));
             // ApproachMelee's first run goes on to the move update 0x007A9130 (0x007AA7BA), whose search answers as a
             // move's ([`step_search`]); a -9 there whose blocker is the target asks the spot again.
             performer.searching = Some(Searching {
@@ -1668,6 +1754,8 @@ pub(crate) fn carry_out(
                     target,
                     personal_space,
                     retried: false,
+                    uses,
+                    timer,
                 },
             });
             let mut body = Body {
@@ -1688,15 +1776,13 @@ pub(crate) fn carry_out(
             );
             continue;
         }
-        // A move to an object (0x00746F00, commands.md): to a placeable, its use spot (here the
-        // walkable ground nearest it, as for a use); to anything else, within float 0's range of it
-        // (ApproachRanged), or, where float 4 is set (MoveAwayFromObject), to the point
-        // `flee_goal` finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
+        // A move to an object that is no placeable (0x00746F00, commands.md; a placeable's is the use spot's walk above):
+        // within float 0's range of it (ApproachRanged, sub-action 15), or, where float 4 is set (MoveAwayFromObject), to the
+        // point `flee_goal` finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
         if command.kind == MOVE_TO_OBJECT
             && let Some(target) = command.objects.first().and_then(|o| world.0.get(*o))
         {
             let there = target.position.glam().truncate();
-            let placeable = target.kind == paragon_core::ObjectType::Placeable;
             let here = at.translation.truncate();
             // ApproachRanged (0x007AA200) clamps floats 0 and 1 first (ClampRangeFloats 0x007A2270), tests the band
             // (WithinBand 0x007A3090) and walks to a goal float 1 from the target (`move_update::plain_goal`).
@@ -1708,32 +1794,30 @@ pub(crate) fn carry_out(
             // ApproachTargetValid (0x007A59C0, the -7 exit of 0x007AA28B): a dead target, unless flag 13 allows it, or the
             // creature itself with no away distance, is a target gone. (Tested at the start only; the engine tests it on
             // every update of the approach.)
-            if !placeable
-                && (paragon_core::approach::target_gone(
-                    world.0.is_dead(target.id),
-                    command.flag(13),
-                    world.0.get(target.id).map(|t| t.area) != world.0.get(object.0).map(|o| o.area),
-                    command.objects[0] == object.0,
-                    away,
-                ))
-            {
+            if paragon_core::approach::target_gone(
+                world.0.is_dead(target.id),
+                command.flag(13),
+                world.0.get(target.id).map(|t| t.area) != world.0.get(object.0).map(|o| o.area),
+                command.objects[0] == object.0,
+                away,
+            ) {
                 world.0.complete(object.0, paragon_core::TARGET_DESTROYED);
                 continue;
             }
             // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
-            let flee = (!placeable && away != 0.0).then(|| {
+            let flee = (away != 0.0).then(|| {
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     paragon_core::per_space(f, object.0)
                 })
             });
-            // The approach (sub-action 4 to a placeable, 15 to anything else: 0x00746F00) runs the move update 0x007A9130
-            // from its first run (0x007AA7BA, 0x007AA200): a search, as a move's ([`step_search`]), unless the creature
-            // is in range already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once).
-            // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8, 0x007AA312).
+            // The approach (sub-action 15: 0x00746F00) runs the move update 0x007A9130 from its first run (0x007AA200): a
+            // search, as a move's ([`step_search`]), unless the creature is in range already or flees (0x007A5450's straight
+            // walk: the goal's RequestPath answers 1 at once).
+            // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA312).
             let timer = paragon_core::approach::approach_timeout(&command)
                 .map(|t| paragon_core::approach::Approach::new(now, Some(t)));
-            if carry_out::approach_searches(placeable, flee.is_some(), here.core(), there.core(), range, least) {
-                performer.follow = (!placeable && flee.is_none()).then_some(move_update::Follow {
+            if carry_out::approach_searches(flee.is_some(), here.core(), there.core(), range, least) {
+                performer.follow = flee.is_none().then_some(move_update::Follow {
                     command: command.id,
                     target: command.objects[0],
                     seen: there,
@@ -1743,7 +1827,7 @@ pub(crate) fn carry_out(
                 performer.searching = Some(Searching {
                     command: command.id,
                     goal: there.extend(0.0),
-                    range: if placeable { (0.0, 0.0) } else { (range, least) },
+                    range: (range, least),
                     calls: 0,
                     then: Then::Object { timer },
                 });
@@ -2179,6 +2263,83 @@ pub(crate) fn carry_out(
     }
     projectile_sounds.write_batch(shots);
     arrows_seen.write_batch(arrows);
+}
+
+/// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them: the creature's node for the row
+/// (`AnimBase::FindNodeByAnimationId`), none where it has none; its first event 0x23 (collision off) and 0x24 (impact) in
+/// milliseconds, -1 for none (`AnimBase::ClipEventsEntry::GetEventTimeMs` 0x00A38780, CALLs at 0x007A2F7A and 0x007A2F9D), and
+/// its length (`CCCreature::AnimationLength`).
+fn fly_clip(
+    install: &daolib_sys::Index,
+    clip_tree: Option<&crate::world::level::ClipTree>,
+    performer: &Performer,
+    row: i32,
+) -> Option<carry_out::FlyClip> {
+    /// `GetEventTimeMs`'s answer for a clip with no such event.
+    const NO_EVENT: i32 = -1;
+    /// `OnAnimationEvent`'s case 0x23 (0x006C0BF0): the controller turned off.
+    const COLLISION_OFF_EVENT: u32 = 0x23;
+    /// The flight's impact, whose share of the clip ends the placement's ease (0x007A2F9D).
+    const IMPACT_EVENT: u32 = 0x24;
+    let &(_, seconds) = performer.clips.get(&row)?;
+    let file = clip_tree.and_then(|tree| super::performer::row_file(install, tree, performer, row).map(|(f, _)| f));
+    let event = |id: u32| {
+        file.as_deref()
+            .and_then(|f| super::performer::clip_event_ms(install, f, id))
+            .unwrap_or(NO_EVENT)
+    };
+    Some(carry_out::FlyClip {
+        collision_ms: event(COLLISION_OFF_EVENT),
+        impact_ms: event(IMPACT_EVENT),
+        length_ms: (seconds * paragon_core::ai_slice::MS_PER_SECOND) as i32,
+    })
+}
+
+/// What a flight's sub-action 37 plays, as `CSSubActionHandler::Fly` (0x007A2B60) fills its data: int 0 the clip, flags 1 and 2
+/// (the place and the yaw placed), vector 1 the point, float 2 the facing and float 1 the impact's share; and the clip's step.
+struct FlyPlay {
+    clip: i32,
+    /// `CCCreature::AnimationStepLength` (CALL 0x006957A0 at 0x007A4457) of the clip: sub-action 37's time with its flag 4 and
+    /// int 4 unset, and the length `ApplyAnimationPlacement` takes its end time from.
+    seconds: f32,
+    placement: paragon_core::sync::Placement,
+}
+
+/// A flight's sub-action 37 (`CSSubActionHandler::PlayAnimation` 0x007A4390) on its first run. The clip is played at the commands'
+/// blend 2.5, its int 7 unset. `ApplyAnimationPlacement` (0x007A3370) sets the root motion's target place (flag 1, vector 1) and
+/// target yaw (flag 2, float 2), clears the movement controller's desired facing (`SetDesiredFacing` of the zero vector, CALL at
+/// 0x007A33CB) and ends the ease at float 1 of the step, at least 101 ms ([`paragon_core::sync::end_ms`]). Only a clip with a gob
+/// track moves the creature (`start_motion`). The walk is dropped (`CCCreature::DropWalk`), and the command lasts the step: its
+/// end is the sub-action's answer 1 (the performer's `until`).
+fn fly_clip_played(
+    commands: &mut Commands,
+    entity: Entity,
+    install: &daolib_sys::Index,
+    clip_tree: Option<&crate::world::level::ClipTree>,
+    body: &mut Body<'_>,
+    played: FlyPlay,
+    now: f32,
+) {
+    if let Some(&(node, _)) = body.performer.clips.get(&played.clip) {
+        body.transitions.play(body.player, played.clip, node, BLEND);
+    }
+    if let Some(tree) = clip_tree {
+        super::performer::effects::start_motion(
+            commands,
+            entity,
+            install,
+            tree,
+            &*body.performer,
+            played.clip,
+            played.seconds,
+            body.at.translation,
+            body.walker.orientation,
+            Some(played.placement),
+        );
+    }
+    body.walker.desired_facing = paragon_core::math::Vec3::ZERO;
+    body.walker.drop_walk();
+    body.performer.until = Some(now + played.seconds.max(0.0));
 }
 
 /// PARAGON_MOVE="tag,x,y": the creature of that tag is given CommandMoveToLocation to (x, y) in the

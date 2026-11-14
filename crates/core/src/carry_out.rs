@@ -554,11 +554,11 @@ pub fn no_target_status(kind: i32) -> i32 {
     }
 }
 
-/// Whether a move to an object searches for its way at its start: to a placeable always, to anything else unless the creature is in
-/// range already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). The approach (sub-action 4 to a
-/// placeable, 15 to anything else: 0x00746F00) runs the move update 0x007A9130 from its first run (0x007AA7BA, 0x007AA200).
-pub fn approach_searches(placeable: bool, flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
-    placeable || (!flees && !crate::within_band(here, there, range, least))
+/// Whether a move to an object that is no placeable searches for its way at its start: unless the creature is in range already or
+/// flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). Its approach (sub-action 15, `MoveToObjectStart`
+/// 0x00746F00; a placeable's is sub-action 4, the use spot's walk) runs the move update 0x007A9130 from its first run (0x007AA200).
+pub fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
+    !flees && !crate::within_band(here, there, range, least)
 }
 
 /// A jump's reach: 0x007A4100 to a location, 20 m; JumpToObject's, 5 m (lib-agent-2-jumpz.md).
