@@ -3797,6 +3797,66 @@ mod tests {
         assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(8));
     }
 
+    /// `CCParty::LoadFromSave` (0x0062F320) with no party block (0x0062F32E taken) loads neither the plot manager nor the
+    /// inventory: the import refuses such a save before the party's load is reached.
+    #[test]
+    fn load_from_save_0x0062f320_without_the_party_block_loads_nothing() {
+        let mut w = crate::World::default();
+        let no_party = SavedHero {
+            has_hero: true,
+            has_party: false,
+        };
+        let mut party_loaded = false;
+        assert!(!create_hero_from_chargen(
+            &mut w,
+            no_party,
+            false,
+            |_, _| true,
+            |_| party_loaded = true
+        ));
+        assert!(!party_loaded);
+    }
+
+    /// `CCParty::LoadFromSave` (0x0062F320): the plot manager the new party makes afresh (`EnsurePlotManager` 0x0062EBC0) takes
+    /// the save's stored flags (`PlotManager::Load` 0x0075E300); none of the replaced party's plots stay.
+    #[test]
+    fn load_from_save_0x0062f320_loads_the_plot_manager_into_the_new_party() {
+        let mut w = crate::World::default();
+        w.restore_plot("old_plot", [1, 0, 0, 0]);
+        assert!(create_hero_from_chargen(
+            &mut w,
+            saved(),
+            false,
+            |_, _| true,
+            |w| w.restore_plot("saved_plot", [5, 0, 0, 0])
+        ));
+        assert_eq!(w.plots_stored(), [("saved_plot".to_owned(), [5, 0, 0, 0])]);
+    }
+
+    /// `CCParty::LoadFromSave` (0x0062F320): the inventory (slot 0x70, 0x0062F378) loads into the new party whether or not the
+    /// plot manager's struct was there, and the replaced party's recipes are gone.
+    #[test]
+    fn load_from_save_0x0062f320_loads_the_inventory_without_a_plot_manager() {
+        let mut w = crate::World::default();
+        let old_party = w.party();
+        w.recipes.push(7);
+        let mut loaded_into = crate::OBJECT_INVALID;
+        assert!(create_hero_from_chargen(
+            &mut w,
+            saved(),
+            false,
+            |_, _| true,
+            |w| {
+                loaded_into = w.party();
+                w.recipes.push(3);
+            }
+        ));
+        assert_ne!(loaded_into, old_party);
+        assert_eq!(loaded_into, w.party());
+        assert_eq!(w.recipes, [3]);
+        assert!(w.plots_stored().is_empty());
+    }
+
     /// A save without the hero's record or the party's (0x0069DF57, 0x0069DF70) changes nothing; a hero whose record
     /// cannot be laid over fails the import (0x0069E060).
     #[test]
