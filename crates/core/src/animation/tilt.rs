@@ -14,7 +14,8 @@
 //! (0.2), mode 1 the one at 0x00C021E8 (0.8), and mode 0 with a root-motion clip held (`IsRootMotionClipHeld` 0x00695670, the
 //! animation set's +0xC0) the one at 0x00C021EC (0.1); else 1.
 
-use crate::math::{Quat, Vec2, Vec3};
+use crate::math::angle::degrees_to_radians;
+use crate::math::{Quat, Vec3};
 
 /// The limit corpses and sleepers take, degrees (`s_terrainTiltMinLimitDegrees`, the float at 0x00C021D8 that
 /// `UpdateTerrainTilt` 0x006A7520 raises both limits to at 0x006A75A9).
@@ -30,12 +31,15 @@ pub struct Params {
     pub height: f32,
 }
 
-/// The (pitch, roll) a ground normal gives a creature heading `yaw` (radians about z, 0 along +y); the roll is
+/// The (pitch, roll) a ground normal gives a creature of this orientation vector (the object's +0x130); the roll is
 /// `Quaternion::Roll` (0x004EE420, [`Quat::roll`]).
-pub fn sample(normal: Vec3, yaw: f32) -> (f32, f32) {
-    // `Quaternion::FromTo` (0x004EDF80) of `Vector3::UnitZ` and the normal, times the heading's turn about z
-    // (`FromAxisAngle`, `Multiply`), as `UpdateTerrainTilt` (0x006A7520) builds it.
-    let q = Quat::from_to(Vec3::Z, normal) * Quat::from_rotation_z(yaw);
+pub fn sample(normal: Vec3, orientation: Vec3) -> (f32, f32) {
+    // The heading's turn about z: the orientation's bearing (`Vector3::ToAngle`, the call at 0x006A761C, degrees) times
+    // the double at 0x00AF14C0 (0x006A7629), the radians `Quaternion::FromAxisAngle` takes about `Vector3::UnitZ`.
+    let heading = Quat::from_axis_angle(Vec3::Z, degrees_to_radians(orientation.to_angle()));
+    // `Quaternion::FromTo` (0x004EDF80) of `Vector3::UnitZ` and the normal, times that turn (`Multiply`), as
+    // `UpdateTerrainTilt` (0x006A7520) builds it.
+    let q = Quat::from_to(Vec3::Z, normal) * heading;
     (q.pitch(), q.roll())
 }
 
@@ -72,26 +76,27 @@ pub fn rate(moving: bool, running: bool, root_motion_clip_held: bool) -> f32 {
     }
 }
 
-/// The (pitch, roll) in degrees a creature at `at` heading `yaw` is to tilt to: its limits (raised to [`LYING`] with a
+/// The (pitch, roll) in degrees a creature at `at` of orientation vector `orientation` is to tilt to: its limits (raised to [`LYING`] with a
 /// precision of 1 while it lies dying), by the normal `probe` finds under a point (the physics scene's), clamped.
 pub fn target(
     probe: impl Fn(Vec3) -> Option<Vec3>,
     p: Params,
     at: Vec3,
-    yaw: f32,
+    orientation: Vec3,
     limits: (f32, f32),
     precision: i32,
 ) -> (f32, f32) {
     let (pitch, roll) = match precision {
-        0 => probe(at).map_or((0.0, 0.0), |n| sample(n, yaw)),
+        0 => probe(at).map_or((0.0, 0.0), |n| sample(n, orientation)),
         1 => {
-            let forward = Vec2::new(-yaw.sin() * p.space, yaw.cos() * p.space);
+            // The orientation vector times the personal space (`Vector3::Scale3` of +0x130, 0x006A7520), ahead and behind.
+            let forward = orientation.xy() * p.space;
             let lift = at.z + p.height;
             let (ahead, behind) = ((at.xy() + forward).extend(lift), (at.xy() - forward).extend(lift));
             match [probe(ahead), probe(behind)] {
                 [Some(a), Some(b)] => {
-                    let (pa, ra) = sample(a, yaw);
-                    let (pb, rb) = sample(b, yaw);
+                    let (pa, ra) = sample(a, orientation);
+                    let (pb, rb) = sample(b, orientation);
                     ((pa + pb) * 0.5, (ra + rb) * 0.5)
                 }
                 _ => (0.0, 0.0),
@@ -211,16 +216,21 @@ impl Tilt {
 mod tests {
     use super::*;
 
+    /// The orientation vector whose bearing is `yaw` radians from +y.
+    fn facing(yaw: f32) -> Vec3 {
+        Vec3::new(-yaw.sin(), yaw.cos(), 0.0)
+    }
+
     #[test]
     fn flat_ground_is_level() {
-        let (p, r) = sample(Vec3::new(0.0, 0.0, 1.0), 0.7);
+        let (p, r) = sample(Vec3::new(0.0, 0.0, 1.0), facing(0.7));
         assert!(p.abs() < 1e-3 && r.abs() < 1e-3);
     }
 
     #[test]
     fn a_rise_ahead_is_nose_up() {
         // Heading +y (yaw 0); the ground rises along +y, so its normal leans back (-y).
-        let (p, r) = sample(Vec3::new(0.0, -0.2, 1.0), 0.0);
+        let (p, r) = sample(Vec3::new(0.0, -0.2, 1.0), Vec3::Y);
         assert!((p - 11.31).abs() < 0.1, "{p}");
         assert!(r.abs() < 1e-3);
     }
@@ -228,7 +238,7 @@ mod tests {
     #[test]
     fn lower_on_the_right_is_roll_positive() {
         // The ground falls toward +x (the right of a creature heading +y): the normal leans to +x.
-        let (p, r) = sample(Vec3::new(0.2, 0.0, 1.0), 0.0);
+        let (p, r) = sample(Vec3::new(0.2, 0.0, 1.0), Vec3::Y);
         assert!((r - 11.31).abs() < 0.1, "{r}");
         assert!(p.abs() < 1e-3);
     }
@@ -330,7 +340,7 @@ mod tests {
             height: 1.0,
             ..Params::default()
         };
-        assert_eq!(target(probe, p, at, 0.5, WIDE, 0), sample(normal, 0.5));
+        assert_eq!(target(probe, p, at, facing(0.5), WIDE, 0), sample(normal, facing(0.5)));
         assert_eq!(*asked.borrow(), [at]);
     }
 
@@ -352,16 +362,16 @@ mod tests {
             asked.borrow_mut().push(a);
             if a == ahead { Some(na) } else { Some(nb) }
         };
-        let (pitch, roll) = target(probe, p, at, 0.0, WIDE, 1);
-        let (pa, ra) = sample(na, 0.0);
-        let (pb, rb) = sample(nb, 0.0);
+        let (pitch, roll) = target(probe, p, at, Vec3::Y, WIDE, 1);
+        let (pa, ra) = sample(na, Vec3::Y);
+        let (pb, rb) = sample(nb, Vec3::Y);
         assert!((pitch - (pa + pb) * 0.5).abs() < 1e-4 && (roll - (ra + rb) * 0.5).abs() < 1e-4);
         assert_eq!(asked.borrow()[0], ahead);
         assert_eq!(asked.borrow()[1], behind);
         let ahead_missed = |a: Vec3| (a != ahead).then_some(nb);
-        assert_eq!(target(ahead_missed, p, at, 0.0, WIDE, 1), (0.0, 0.0));
+        assert_eq!(target(ahead_missed, p, at, Vec3::Y, WIDE, 1), (0.0, 0.0));
         let behind_missed = |a: Vec3| (a == ahead).then_some(na);
-        assert_eq!(target(behind_missed, p, at, 0.0, WIDE, 1), (0.0, 0.0));
+        assert_eq!(target(behind_missed, p, at, Vec3::Y, WIDE, 1), (0.0, 0.0));
     }
 
     /// The height the probes are raised by is the creature's `GetHeight(0)` (slot 0x1B0, 0x006A7603 to 0x006A7617): its
@@ -401,7 +411,7 @@ mod tests {
                 asked.borrow_mut().push(a);
                 Some(Vec3::Z)
             };
-            target(probe, p, Vec3::new(0.0, 0.0, 2.0), 0.0, WIDE, 1);
+            target(probe, p, Vec3::new(0.0, 0.0, 2.0), Vec3::Y, WIDE, 1);
             asked.into_inner()
         };
         let man = w.add(ObjectType::Creature, "man", "man", area, Vec3::ZERO);
@@ -432,7 +442,7 @@ mod tests {
         for precision in [2, -1] {
             let probe = |_: Vec3| -> Option<Vec3> { panic!("probed at precision {precision}") };
             assert_eq!(
-                target(probe, Params::default(), Vec3::ZERO, 0.0, WIDE, precision),
+                target(probe, Params::default(), Vec3::ZERO, Vec3::Y, WIDE, precision),
                 (0.0, 0.0)
             );
         }
@@ -453,7 +463,7 @@ mod tests {
         // Through the target: both axes are clamped, a negative limit giving the limit.
         let steep = |_: Vec3| Some(Vec3::new(0.3, -0.6, 1.0));
         assert_eq!(
-            target(steep, Params::default(), Vec3::ZERO, 0.0, (-5.0, -2.0), 0),
+            target(steep, Params::default(), Vec3::ZERO, Vec3::Y, (-5.0, -2.0), 0),
             (-5.0, -2.0)
         );
     }
@@ -499,11 +509,11 @@ mod tests {
     #[test]
     fn the_target_is_clamped_to_the_limits_and_a_miss_is_level() {
         let steep = |_: Vec3| Some(Vec3::new(0.0, -0.6, 1.0));
-        let (pitch, _) = target(steep, Params::default(), Vec3::ZERO, 0.0, (16.0, 4.0), 0);
+        let (pitch, _) = target(steep, Params::default(), Vec3::ZERO, Vec3::Y, (16.0, 4.0), 0);
         assert_eq!(pitch, 16.0);
         let missed = |_: Vec3| None;
         assert_eq!(
-            target(missed, Params::default(), Vec3::ZERO, 0.0, (16.0, 4.0), 1),
+            target(missed, Params::default(), Vec3::ZERO, Vec3::Y, (16.0, 4.0), 1),
             (0.0, 0.0)
         );
     }

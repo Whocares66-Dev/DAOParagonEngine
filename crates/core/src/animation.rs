@@ -716,7 +716,7 @@ mod animation_tests {
                 "the victim is bound only once its death is shown"
             );
             let model = (Vec3::ZERO, Quat::IDENTITY);
-            let step = w.sync_root_pose(attacker, SECOND, model, Vec3::ZERO, 0.0).unwrap();
+            let step = w.sync_root_pose(attacker, SECOND, model, Vec3::ZERO, Vec3::Y).unwrap();
             // `StepToGoal` (0x007C1880) moves by the step times the direction over the length of (x, y, z, 1) (CALL 0x007C1984).
             let hook = VICTIM_AT.x;
             assert!(

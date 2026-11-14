@@ -58,8 +58,7 @@
 //! `Stall` is the approach's standing rule (`0x007A9130`, DAOLib dev/TURN_BASED.md, "What ends an
 //! approach otherwise").
 
-use crate::math::Vec2;
-use crate::math::Vec3;
+use crate::math::{Quat, Vec2, Vec3};
 use std::collections::HashMap;
 
 use crate::combat::attack::{MELEE_REACH, per_space};
@@ -95,8 +94,6 @@ const STEP: f32 = 9.0;
 const RUN_CENTRE: i32 = 1;
 /// The places each covered place adds to a run, one to each side (`uVar5 + 2`, 0x007CB9E0's loop).
 const RUN_PER_COVERED: i32 = 2;
-/// What a place's two vertices summed are divided by for its middle (`PlaceMiddle` 0x007CB620, `Vector3::DivideScalar` by 2.0).
-const MIDDLE_DIVISOR: f32 = 2.0;
 /// What the ring's radius adds to the personal space (1.2 and the 0.1 `0x007CB400` adds).
 const RING_EXTRA: f32 = MELEE_REACH + 0.1;
 /// The most `MeleeRingOffset` moves a centre (`0x00C02204`).
@@ -284,10 +281,34 @@ impl Rings {
     }
 }
 
-/// A bearing in degrees clockwise from +Y, in [0, 360) (`MeleeRing::WrapAngle` `0x007CAD20`: the angle wrapped by 360; `PointAtRingHeight`
-/// `0x007CAF30`, which sets a point's z to the ring's own before the angle is taken, is the 2D difference every caller here takes).
+/// A bearing in degrees clockwise from +Y, in [0, 360), as `MeleeRing::PlaceOfPoint` (0x007CAF60) takes a point's: the
+/// difference made unit by `Vector3::Normalized` (so a point on the centre is (1, 0, 0), a bearing of 90), its
+/// `Vector3::SignedAngleBetween` (0x004D4D10) with `Vector3::UnitY`, wrapped by 360 (`MeleeRing::WrapAngle` 0x007CAD20).
+/// `PointAtRingHeight` (0x007CAF30), which sets a point's z to the ring's own before the angle is taken, is the 2D
+/// difference every caller here takes.
 fn bearing(dx: f32, dy: f32) -> f32 {
-    dx.atan2(dy).to_degrees().rem_euclid(360.0)
+    Vec3::new(dx, dy, 0.0)
+        .normalized()
+        .signed_angle_between(Vec3::Y)
+        .rem_euclid(360.0)
+}
+
+/// The unit direction of a ring's vertex at `angle` degrees clockwise from +Y: `MeleeRing::BuildPlaces` (0x007CB400) turns
+/// `Vector3::UnitY` by `Quaternion::FromYawPitchRoll` of the angle negated, in degrees as the ring holds its step
+/// (360 over the places, +0x14), through `Quaternion::RotateVector`.
+fn vertex_direction(angle: f32) -> Vec2 {
+    Quat::from_yaw_pitch_roll(-angle, 0.0, 0.0).rotate(Vec3::Y).xy()
+}
+
+/// `MeleeRing::PlaceDirection` (0x007CB6B0): the unit direction from the ring's centre to a place's middle, the middle
+/// (`PlaceMiddle` 0x007CB620) halfway between the place's two vertices (their sum through `Vector3::DivideScalar` by 2),
+/// made unit by `Vector3::Normalized`.
+fn place_direction(place: i32) -> Vec2 {
+    let low = place as f32 * STEP;
+    let middle = (vertex_direction(low) + vertex_direction(low + STEP))
+        .extend(0.0)
+        .divide_scalar(2.0);
+    middle.normalized().xy()
 }
 
 /// One ring's data from the appearance (ring 0, apr_base) or the meleering row (rings 1 to 9).
@@ -525,8 +546,7 @@ fn run_half(radius: f32, space: f32, offset: f32) -> i32 {
 /// (`PlaceCoveredByCircle` 0x007CB790, called at 0x007CBA65, [`place_covered_by_circle`]), from place 1 up to the first that it does not (0x007CBA6C) or
 /// the last (0x007CBA77). The ring's centre is taken as the origin: the geometry is the same wherever it is.
 pub fn width_in_places(radius: f32, width: f32) -> u32 {
-    let middle = (STEP / MIDDLE_DIVISOR).to_radians();
-    let point = Vec2::new(middle.sin() * radius, middle.cos() * radius);
+    let point = place_direction(0) * radius;
     let mut count = RUN_CENTRE as u32;
     for place in 1..PLACES {
         if !place_covered_by_circle(Vec2::ZERO, radius, place, point, width) {
@@ -542,12 +562,7 @@ pub fn width_in_places(radius: f32, width: f32) -> u32 {
 /// circle or the nearest point of the segment at most `width` away), or the point lies in that triangle
 /// (`Geometry::PointInTriangle`, `point_in_triangle`).
 pub fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: Vec2, width: f32) -> bool {
-    let on = |a: f32| {
-        Vec2::new(
-            centre.x + a.to_radians().sin() * radius,
-            centre.y + a.to_radians().cos() * radius,
-        )
-    };
+    let on = |a: f32| centre + vertex_direction(a) * radius;
     let low = place as f32 * STEP;
     let (e0, e1) = (on(low), on(low + STEP));
     [(centre, e0), (e0, e1), (e1, centre)]
@@ -657,8 +672,8 @@ fn claim_in_ring(
             continue;
         }
         // `MeleeRing::PlaceDirection` `0x007CB6B0`: the unit vector from the centre to the middle of place c.
-        let angle = (c as f32 * STEP + STEP / 2.0).to_radians();
-        let at = |r: f32| Vec2::new(centre.x + angle.sin() * r, centre.y + angle.cos() * r);
+        let direction = place_direction(c);
+        let at = |r: f32| centre + direction * r;
         // The point at the stand radius; if it does not fit and the attacker is inside the radius (the byte argument
         // `nearOK`, which the only caller `0x007CC2B0` passes as dist < den, its `bVar` from `_CIsqrt` of the attacker
         // to the ring's centre), the radius steps inward by max(0.1 * (den - dist), 0.01), a floor
@@ -776,9 +791,7 @@ fn body_places(centre: Vec2, radius: f32, at: Vec2, width: f32, near: &[bool; PL
     let toward = Vec3::new(point.x - centre.x, point.y - centre.y, 0.0).normalized();
     let turned_away = |p: i32| {
         let p = p.rem_euclid(n);
-        let low = p as f32 * STEP;
-        let middle = (low + STEP / 2.0).to_radians();
-        if middle.sin() * toward.x + middle.cos() * toward.y < 0.0 {
+        if place_direction(p).extend(0.0).dot(toward) < 0.0 {
             return true;
         }
         !place_covered_by_circle(centre, radius, p as usize, point, width)
@@ -851,10 +864,7 @@ const SLOPE_DEGREES: f32 = 60.0;
 fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
     let centre = g.centre.xy();
     let disabled = disabled_places(&g.data, face).unwrap_or([true; PLACES]);
-    let vertex = |i: usize| {
-        let a = (i as f32 * STEP).to_radians();
-        Vec2::new(centre.x + a.sin() * g.radius, centre.y + a.cos() * g.radius)
-    };
+    let vertex = |i: usize| centre + vertex_direction(i as f32 * STEP) * g.radius;
     if (walls.ring_clear)(centre, g.radius) {
         ring.near = [false; PLACES];
     } else {
@@ -1156,6 +1166,31 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PlaceOfPoint` 0x007CAF60: the bearing is `SignedAngleBetween` of the unit difference with +Y, clockwise, wrapped by
+    /// 360; a point on the centre is (1, 0, 0) by `Vector3::Normalized`, a bearing of 90.
+    #[test]
+    fn a_bearing_is_the_signed_angle_from_plus_y_and_a_point_on_the_centre_is_due_east() {
+        assert_eq!(bearing(0.0, 2.0), 0.0);
+        assert!((bearing(3.0, 0.0) - 90.0).abs() < 1e-3);
+        assert!((bearing(0.0, -1.0) - 180.0).abs() < 1e-3);
+        assert!((bearing(-5.0, 0.0) - 270.0).abs() < 1e-3);
+        assert!((bearing(0.0, 0.0) - 90.0).abs() < 1e-3, "no direction is (1, 0, 0)");
+    }
+
+    /// `BuildPlaces` 0x007CB400: a vertex is +Y turned by the angle negated, so clockwise; `PlaceDirection` 0x007CB6B0 is
+    /// the unit direction of the middle of a place's two vertices.
+    #[test]
+    fn a_rings_vertices_run_clockwise_from_plus_y() {
+        let near = |a: Vec2, b: Vec2| (a - b).length() < 1e-5;
+        assert!(near(vertex_direction(0.0), Vec2::Y));
+        assert!(near(vertex_direction(90.0), Vec2::X));
+        assert!(near(vertex_direction(180.0), -Vec2::Y));
+        let middle = place_direction(0);
+        let half = (STEP / 2.0).to_radians();
+        assert!(near(middle, Vec2::new(half.sin(), half.cos())), "{middle:?}");
+        assert!((middle.length() - 1.0).abs() < 1e-6, "unit, not the chord's middle");
+    }
     use crate::commands::CommandData;
     use crate::world::ObjectType;
 

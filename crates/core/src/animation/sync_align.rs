@@ -477,9 +477,9 @@ pub fn after_play(world: &mut crate::World, owner: u32, animation: i32, fourth: 
 pub struct SyncMove {
     /// The place the controller moves it to (`MoveTo`, vtable +0x11C), its z the ground cache's the host puts in (0x006A3492).
     pub goal: Vec3,
-    /// The facing it is set to (`CCObject::SetOrientation` of `Vector3::FromAngle(Quaternion::Yaw(rotation))`, 0x006A34F9), in
-    /// radians, 0 along +y.
-    pub facing: f32,
+    /// The orientation it is set to (`CCObject::SetOrientation`, 0x006A34F9): `Vector3::FromAngle` (0x004EAE30) of the
+    /// stepped rotation's `Quaternion::Yaw` (0x004EE310), the yaw in degrees as the two functions pass it.
+    pub orientation: Vec3,
 }
 
 impl crate::World {
@@ -487,8 +487,9 @@ impl crate::World {
     /// within 1e-6 of 0 (0x006A32AE-0x006A32DA; the host asks first, [`Self::sync_rate_runs`]): `model` is its model's place and
     /// rotation (slots 0x34 and 0x38 of the model object, 0x006A3191, 0x006A31A9), which Paragon takes to be the creature's own
     /// drawn place (the exe sets the model apart from the creature with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1; one drawn
-    /// place stands for both here), `start` the creature's place (+0x120) at the start of the frame and `facing` the facing of the
-    /// orientation the root motion left it (the orientation passed to `RootMotion::Update` 0x00A65ED0 at 0x006A3298, then `Vector3::ToAngle` at 0x006A33F7: radians, 0 along +y).
+    /// place stands for both here), `start` the creature's place (+0x120) at the start of the frame and `orientation` the
+    /// orientation the root motion left it (the vector passed to `RootMotion::Update` 0x00A65ED0 at 0x006A3298; its bearing is
+    /// taken by `Vector3::ToAngle` at 0x006A33F7, in degrees, and made the goal's turn by `Quaternion::FromYawPitchRoll`).
     /// - A rate above 1e-6 (0x006A32F7-0x006A3324): `AdjustRootMotion` (0x007C1B70, [`SyncAlign::adjust_root_motion`], the call at
     ///   0x006A3324), which puts the model's "root" node on the bound creature's hook 3, the place the creature is moved to.
     /// - A rate below -1e-6 (`IsRateNegative` 0x0069F840, 0x006A3362): `StepToGoal` (0x007C1880, the call at 0x006A342E) from the model
@@ -502,7 +503,7 @@ impl crate::World {
         dt: f32,
         model: (Vec3, Quat),
         start: Vec3,
-        facing: f32,
+        orientation: Vec3,
     ) -> Option<SyncMove> {
         let record = self.sync_aligns.get(&owner)?.record()?;
         let (rate, bound) = (record.rate, record.creature?);
@@ -528,14 +529,14 @@ impl crate::World {
                     .adjust_root_motion(dt, model, own, partner, facing_vector);
             Some(SyncMove {
                 goal,
-                facing: yaw_of(rotation),
+                orientation: Vec3::from_angle(rotation.yaw()),
             })
         } else if rate < -EPS {
-            let to = (start, Quat::from_yaw_pitch(facing, 0.0));
+            let to = (start, Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0));
             let (goal, rotation, _) = self.sync_aligns.get(&owner)?.step_to_goal(dt, model, to, REVERSE_SCALE);
             Some(SyncMove {
                 goal,
-                facing: yaw_of(rotation),
+                orientation: Vec3::from_angle(rotation.yaw()),
             })
         } else {
             None
@@ -553,8 +554,8 @@ impl crate::World {
 
     /// The end of the sync part of `ApplyRootMotion` for a negative rate (0x006A34FE-0x006A35B0, 0x006A35E3-0x006A35EF): after the
     /// creature has been moved and turned, the model is stepped again (`StepToGoal`, the call at 0x006A35AB) from where it is toward
-    /// the creature's place at the start of the frame (`start`) with the ground's z `ground_z` (0x006A3524-0x006A352A) and the facing
-    /// `facing` of the orientation the root motion left (0x006A3574), at a scale of -1.0; where it has arrived the rate is set to 0
+    /// the creature's place at the start of the frame (`start`) with the ground's z `ground_z` (0x006A3524-0x006A352A) and the bearing
+    /// of `orientation`, the orientation the root motion left (`Vector3::ToAngle`, 0x006A3574), at a scale of -1.0; where it has arrived the rate is set to 0
     /// (`SyncAlign::SetRate(0)`, the call at 0x006A35EF), which ends the reverse. Nothing for a rate not negative.
     pub fn sync_reverse_step(
         &mut self,
@@ -563,12 +564,15 @@ impl crate::World {
         model: (Vec3, Quat),
         start: Vec3,
         ground_z: f32,
-        facing: f32,
+        orientation: Vec3,
     ) {
         if !self.sync_aligns.get(&owner).is_some_and(|s| s.is_rate_negative()) {
             return;
         }
-        let to = (Vec3::new(start.x, start.y, ground_z), Quat::from_yaw_pitch(facing, 0.0));
+        let to = (
+            Vec3::new(start.x, start.y, ground_z),
+            Quat::from_yaw_pitch_roll(orientation.to_angle(), 0.0, 0.0),
+        );
         let Some((_, _, reached)) = self
             .sync_aligns
             .get(&owner)
@@ -593,30 +597,27 @@ pub struct NodePlace {
     pub rotation: Quat,
 }
 
-/// A rotation's yaw in radians, 0 along +y: `Quaternion::Yaw` (0x004EE310), which answers degrees (`ApplyRootMotion` gives
-/// it to `Vector3::FromAngle` as it is, 0x006A34F9), turned by the exe's factor ([`degrees_to_radians`]).
-fn yaw_of(q: Quat) -> f32 {
-    crate::math::angle::degrees_to_radians(q.yaw())
-}
-
 impl SyncAlign {
     /// The goal `AdjustRootMotion` (0x007C1B70) walks the root to, from the root's own place `root` (the arguments b and c), the two
     /// nodes of the record (`own`, the creature's, found at the animation host's slot 0x7C with 3; `partner`, the record's +8),
     /// and `facing`, the creature's facing vector (+0x130):
     /// - the position is the creature's node less the partner's node's offset from the root, the offset times the record's dwarf
     ///   offset (`own - dwarf * (partner - root)`, 0x007C1D5F to 0x007C1DDF);
-    /// - the rotation is a yaw only: for the attacker the yaw of the creature's node less that of the partner's plus the root's
-    ///   (0x007C1C86 to 0x007C1CBB); for the other the facing vector negated, as an angle (`Vector::ToAngle` 0x004EE570: the same
-    ///   angle `atan2(-x, y)` that the facing is kept as).
+    /// - the rotation is a yaw only, in degrees, made a quaternion by `Quaternion::FromYawPitchRoll` with no pitch or roll: for
+    ///   the attacker `Quaternion::Yaw` (0x004EE310) of the creature's node less that of the partner's plus the root's
+    ///   (0x007C1C86 to 0x007C1CBB); for the other `Vector3::ToAngle` (0x004EE570) of the facing vector negated.
     pub fn goal_pose(&self, root: (Vec3, Quat), own: NodePlace, partner: NodePlace, facing: Vec3) -> (Vec3, Quat) {
         let r = self.record.clone().unwrap_or_default();
         let yaw = if r.attacker {
-            yaw_of(own.rotation) - (yaw_of(partner.rotation) - yaw_of(root.1))
+            own.rotation.yaw() - (partner.rotation.yaw() - root.1.yaw())
         } else {
-            (facing.x).atan2(-facing.y)
+            (-facing).to_angle()
         };
         let away = partner.position - root.0;
-        (own.position - away * r.dwarf_offset, Quat::from_yaw_pitch(yaw, 0.0))
+        (
+            own.position - away * r.dwarf_offset,
+            Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
+        )
     }
 
     /// `AdjustRootMotion` (0x007C1B70): the pose the root is given this frame. Once the record has reached its goal the goal is
@@ -828,7 +829,8 @@ mod tests {
             node(0.0, 0.2),
             Vec3::new(0.0, 1.0, 0.0),
         );
-        assert!((yaw_of(rot) - 0.4).abs() < 1e-5);
+        // 0.5 - (0.2 - 0.1) radians of turn about z, read back as `Quaternion::Yaw`'s degrees.
+        assert!((rot.yaw() - 0.4f32.to_degrees()).abs() < 1e-3);
         // Stepping: at the record's rate, then held at the goal.
         s.set_rate(1.0);
         let start = (Vec3::ZERO, Quat::IDENTITY);
@@ -950,11 +952,13 @@ mod tests {
         let (mut w, owner, _) = pair(HOOK);
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(SLOW_RATE));
         let model = (Vec3::ZERO, Quat::IDENTITY);
-        let step = w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, 0.0).unwrap();
+        let step = w.sync_root_pose(owner, SECOND, model, Vec3::ZERO, Vec3::Y).unwrap();
         assert!(near(step.goal.x, walked(SLOW_RATE * SECOND, HOOK_X)), "{:?}", step.goal);
         // A rate over the flag's bound is at the goal at once.
         set_rate(&mut w, owner, AT_ONCE + 1.0);
-        let step = w.sync_root_pose(owner, f32::EPSILON, model, Vec3::ZERO, 0.0).unwrap();
+        let step = w
+            .sync_root_pose(owner, f32::EPSILON, model, Vec3::ZERO, Vec3::Y)
+            .unwrap();
         assert!(near(step.goal.x, HOOK.x));
     }
 
@@ -971,13 +975,13 @@ mod tests {
         // The model is away from home; a step of `dt` seconds at the reverse's rate moves it that much nearer, and not yet home.
         let (away, dt) = (AWAY, STEP / REVERSE_RATE.abs());
         let model = (Vec3::new(away, 0.0, 0.0), Quat::IDENTITY);
-        let step = w.sync_root_pose(owner, dt, model, Vec3::ZERO, 0.0).unwrap();
+        let step = w.sync_root_pose(owner, dt, model, Vec3::ZERO, Vec3::Y).unwrap();
         assert!(near(step.goal.x, away - walked(STEP, away)), "{:?}", step.goal);
-        w.sync_reverse_step(owner, dt, model, Vec3::ZERO, 0.0, 0.0);
+        w.sync_reverse_step(owner, dt, model, Vec3::ZERO, 0.0, Vec3::Y);
         assert!(w.sync_align(owner).unwrap().is_rate_negative());
         // Within the goal's radius of home the step arrives and the rate is 0.
         let home = (Vec3::new(GOAL_RADIUS * STEP, 0.0, 0.0), Quat::IDENTITY);
-        w.sync_reverse_step(owner, dt, home, Vec3::ZERO, 0.0, 0.0);
+        w.sync_reverse_step(owner, dt, home, Vec3::ZERO, 0.0, Vec3::Y);
         assert!(!w.sync_rate_runs(owner));
     }
 

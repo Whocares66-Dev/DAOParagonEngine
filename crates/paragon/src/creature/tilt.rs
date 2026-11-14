@@ -120,8 +120,8 @@ fn height(world: &paragon_core::World, data: &InstallData, object: Option<u32>, 
     }
 }
 
-/// The (pitch, roll) in degrees of a creature at `at` heading `yaw`, clamped to its limits: the rule is core's, the normals
-/// are the physics scene's.
+/// The (pitch, roll) in degrees of a creature at `at` heading `yaw` (Bevy's, radians about z), clamped to its limits: the
+/// rule is core's and takes the creature's orientation vector; the normals are the physics scene's.
 fn target(ground: &Ground, p: Params, at: Vec3, yaw: f32, limits: (f32, f32), precision: i32) -> (f32, f32) {
     tilt_rules::target(
         |a| {
@@ -131,7 +131,7 @@ fn target(ground: &Ground, p: Params, at: Vec3, yaw: f32, limits: (f32, f32), pr
         },
         p,
         at.core(),
-        yaw,
+        paragon_core::math::Vec3::new(-yaw.sin(), yaw.cos(), 0.0),
         limits,
         precision,
     )

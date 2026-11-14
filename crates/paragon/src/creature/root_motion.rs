@@ -521,12 +521,15 @@ fn apply_sync(
             continue;
         };
         let start = transform.translation;
-        let facing = transform.rotation.to_euler(EulerRot::ZYX).0;
+        // The creature's orientation vector (the object's +0x130), from the yaw Bevy's transform holds.
+        let yaw = transform.rotation.to_euler(EulerRot::ZYX).0;
+        let orientation = paragon_core::math::Vec3::new(-yaw.sin(), yaw.cos(), 0.0);
         let model = (start.core(), transform.rotation.core());
-        let Some(step) = script
-            .bypass_change_detection()
-            .0
-            .sync_root_pose(object.0, dt, model, start.core(), facing)
+        let Some(step) =
+            script
+                .bypass_change_detection()
+                .0
+                .sync_root_pose(object.0, dt, model, start.core(), orientation)
         else {
             continue;
         };
@@ -555,17 +558,19 @@ fn apply_sync(
             ),
             _ => goal,
         };
+        // The walker and Bevy's transform hold the orientation as its bearing in radians.
+        let facing = f32::atan2(-step.orientation.x, step.orientation.y);
         if let Some(walker) = walker.as_deref_mut() {
-            walker.facing = step.facing;
+            walker.facing = facing;
         }
         positions.insert(object.0, placed.core());
         transform.translation = placed;
-        transform.rotation = Quat::from_rotation_z(step.facing);
+        transform.rotation = Quat::from_rotation_z(facing);
         let ground_z = ground.as_deref().map_or(placed.z, |g| g.height(placed.to_array()));
         script
             .bypass_change_detection()
             .0
-            .sync_reverse_step(object.0, dt, model, start.core(), ground_z, facing);
+            .sync_reverse_step(object.0, dt, model, start.core(), ground_z, orientation);
     }
 }
 
