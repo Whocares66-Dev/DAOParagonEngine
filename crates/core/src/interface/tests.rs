@@ -2170,6 +2170,72 @@ fn start_chargen_import_flag_belongs_to_creation() {
     assert!(!w.interface.chargen_import_enabled);
 }
 
+/// StartCharGen (0x0066B0E0) asks for character creation's mode unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D) after
+/// setting the mode's level-up byte to whether it is a level-up (0x0066B377); the controller's next update takes the request off
+/// its stack, and the mode's enter clears the finished byte (0x0071956A). A level-up of a creature whose auto level-up is on
+/// ends at its message (the jump to 0x0066B394) and asks for no mode.
+#[test]
+fn start_chargen_asks_for_character_creations_mode_and_the_controller_takes_it() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut w = World::default();
+    w.switch_mode(GameMode::Explore, true);
+    let hero = w.hero();
+    call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(1), I(0)]);
+    assert!(w.interface.chargen.level_up);
+    assert_eq!(w.interface.game_mode, GameMode::Explore, "filed, not switched");
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen);
+    assert!(!w.interface.chargen.finished);
+    assert!(w.interface.mode_requests.is_empty());
+
+    let mut w = World::default();
+    w.switch_mode(GameMode::Explore, true);
+    let hero = w.hero();
+    call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(0), I(0)]);
+    assert!(!w.interface.chargen.level_up, "creation");
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen);
+
+    let mut w = World::default();
+    w.switch_mode(GameMode::Explore, true);
+    let hero = w.hero();
+    w.interface.auto_level_up.insert(hero, 1);
+    call(&mut w, hero, START_CHAR_GEN, &[O(hero), I(1), I(0)]);
+    assert!(
+        w.interface.mode_requests.is_empty(),
+        "the auto level-up asks for no mode"
+    );
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+}
+
+/// `FinishFullScreenGUIForMode` (0x0060B200) in mode 11 with the hero's folder made sets the mode's finished byte (`SetFinished`
+/// 0x00719290): `IsFinished` (0x00719250) answers true, so the controller's next update takes the standing base slot
+/// (`TakeRequest` 0x00640C60) and creation is left. Without the folder (the JZ at 0x0060B235), or in another mode, nothing is
+/// finished and creation stays.
+#[test]
+fn the_full_screens_finish_ends_character_creation_for_the_base_mode() {
+    let mut w = World::default();
+    w.switch_mode(GameMode::Explore, true);
+    w.interface.set_game_mode(GameMode::CharGen, false);
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen);
+    assert!(!w.interface.finish_chargen(false));
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen, "no folder: not finished");
+    assert!(w.interface.finish_chargen(true));
+    assert!(!w.interface.chargen.is_interruptible());
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+    assert!(!w.interface.finish_chargen(true), "explore has no creation to finish");
+    // Entered again, the mode is not finished (0x0071956A).
+    w.interface.set_game_mode(GameMode::CharGen, false);
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen);
+    assert!(w.interface.chargen.is_interruptible());
+}
+
 /// SetMapPinState sets a waypoint's alone, any non-zero as 1; GetMapPinState is -1 for anything
 /// else. SetMapPatchState aborts the script, as the exe's null function does (waypatches.md).
 #[test]

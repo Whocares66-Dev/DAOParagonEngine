@@ -114,11 +114,46 @@ impl TimeScale {
 /// 0x00AE7BD8, 0.1 as a float), so both clocks stand at 0.1 s a frame.
 pub const ANIMATION_STEP_MAX: f32 = 0.1;
 
+/// The animation manager's pause byte (`AnimationManager` +0x94, written by `SetPaused` 0x00810300, its vftable slot 0x14:
+/// `MOV byte ptr [ECX + 0x94], AL`), which `Update` (0x0080E280) tests. It is not the game's pause itself but the last value
+/// handed to it: `CClientExoApp::SetWorldClocksStopped` (0x005D5540) hands it the clocks' new state only when that state changes
+/// (its test of the app's +0x100 byte at the head), and character creation's enter unpauses it with the game paused
+/// (`GameModeCharGen::Enter` 0x00719540, the CALL through slot 0x14 at 0x0071966D), so the creation's figure moves while the
+/// world stands, until the clocks next change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AnimationPause {
+    /// The world clocks' state as `SetWorldClocksStopped` last set it (the app's +0x100).
+    clocks_stopped: bool,
+    /// The manager's byte (+0x94).
+    paused: bool,
+}
+
+impl AnimationPause {
+    /// `CClientExoApp::SetWorldClocksStopped` (0x005D5540) as it reaches the manager: a change of the clocks' state is handed
+    /// on (`SetPaused(stopped)` through slot 0x14); the same state again does nothing, the manager's byte left as it is.
+    pub fn clocks_stopped(&mut self, stopped: bool) {
+        if self.clocks_stopped != stopped {
+            self.clocks_stopped = stopped;
+            self.paused = stopped;
+        }
+    }
+
+    /// `AnimationManager::SetPaused` (0x00810300) called directly, as creation's enter does with 0.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// The manager's byte, which [`animation_step`] takes.
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+}
+
 /// The animation clock's step for a frame (`AnimationManager::Update` 0x0080E280, called by `EclipseGame::FrameStep` 0x004025C0
 /// after `CClientExoApp::FrameUpdate` has set the manager's scale, `SetTimeScale` slot 0x18, from the fade's current value in
 /// the same frame): the real seconds since the last frame, capped at [`ANIMATION_STEP_MAX`], times the scale just set; the
-/// frame delta is 0 while the game is paused (+0x74 set, which leaves 0x68 at 0). The world timer takes the speed `FrameUpdate`
-/// stores (+0x54) only at its next `Advance`, a frame later.
+/// frame delta is 0 while the manager is paused (its byte set, [`AnimationPause::paused`], which leaves 0x68 at 0). The world
+/// timer takes the speed `FrameUpdate` stores (+0x54) only at its next `Advance`, a frame later.
 pub fn animation_step(real: f32, scale: f32, paused: bool) -> f32 {
     if paused {
         0.0
@@ -137,6 +172,25 @@ mod tests {
         assert!((animation_step(0.5, 0.5, false) - 0.05).abs() < 1e-7);
         assert!((animation_step(0.02, 0.5, false) - 0.01).abs() < 1e-7);
         assert_eq!(animation_step(0.5, 0.5, true), 0.0);
+    }
+
+    /// `SetWorldClocksStopped` (0x005D5540) hands the manager a change of the clocks only; creation's enter (0x0071966D) unpauses
+    /// the manager with the clocks stopped, and it stays so until the clocks next change (the leave's unpause, or a pause after
+    /// a stop that stayed).
+    #[test]
+    fn the_animation_pause_follows_the_clocks_changes_and_creations_unpause_outlives_them() {
+        let mut pause = AnimationPause::default();
+        pause.clocks_stopped(true);
+        assert!(pause.paused());
+        pause.set_paused(false);
+        // The clocks stopped again (no change): the manager's byte is left as creation set it.
+        pause.clocks_stopped(true);
+        assert!(!pause.paused());
+        // The clocks go on, then stop: both handed on.
+        pause.clocks_stopped(false);
+        assert!(!pause.paused());
+        pause.clocks_stopped(true);
+        assert!(pause.paused());
     }
 
     /// Only a creature that holds the scale (a deathblow's) changes it, and when the last lets go the world is at full

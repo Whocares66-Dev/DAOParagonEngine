@@ -327,9 +327,11 @@ fn turn_figure(
 
 /// The idle twitch (the paperdoll's update, 0x007B4BB0; [`paragon_core::gui_paperdoll::Paperdoll::twitch`] has its wait
 /// and its draws, from the C runtime's `rand`): the row drawn is played where the figure has a clip for it, and the pause
-/// put back at its end.
+/// put back at its end. Its seconds are the mode's update's (`GameModeCharGen::Update` 0x007193C0 hands its `dt` to
+/// `UpdatePaperdoll`, the CALL at 0x0071940E), which `FrameUpdate` takes from the frame's own clock (the game's +0xB4, slot 8,
+/// 0x005D759B), not the world timer: they run while character creation's mode pauses the world.
 fn twitch_figure(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut stage: ResMut<Stage>,
     mut world: ResMut<ScriptWorld>,
     mut figures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
@@ -390,9 +392,10 @@ fn tell_tree(
 }
 
 /// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the rig's
-/// place to the game camera.
+/// place to the game camera. Its seconds are the frame's, as the twitch's ([`twitch_figure`]): the world's pause in character
+/// creation does not stop the blend.
 fn camera(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     tree: Res<SharedTree>,
     mut stage: ResMut<Stage>,
     figures: Query<Entity, With<Paperdoll>>,

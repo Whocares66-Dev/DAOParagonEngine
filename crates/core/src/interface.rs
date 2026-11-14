@@ -235,6 +235,9 @@ pub struct Interface {
     pub gui_shown: HashSet<i32>,
     /// The game's time scale (a deathblow's slow motion; core's `time_scale`, `CClientExoApp` +0x2BC).
     pub time_scale: crate::time_scale::TimeScale,
+    /// The animation manager's pause byte (`AnimationManager` +0x94): the clocks' changes handed on, and character creation's
+    /// unpause (`crate::time_scale::AnimationPause`).
+    pub animation_pause: crate::time_scale::AnimationPause,
     /// The explore camera's follow list (`CameraControllerBase` +0x30, `SetObjectFollowed` 0x007EED00: an id pushed on, every
     /// entry of it taken off): the deathblows' at a placement (combat/deathblow.rs). An effect's CameraFollow is the camera's own.
     pub camera_followed: Vec<u32>,
@@ -427,8 +430,10 @@ pub struct Interface {
     /// ends (`PartyPickerPhase::update`), which `IsFinished` (0x0076AAB0, slot 11) answers by; the picker is no base mode and not
     /// interruptible, so the controller's take waits for it ([`Self::takes_request_now`]).
     pub picker_finished: bool,
-    /// Character creation's data (`GameModeCharGen`): its finished byte (+0x86) is cleared by the mode's enter (0x00719540,
-    /// [`crate::World::switch_game_mode`]); `IsInterruptible` (0x00719260, slot 12) answers by it ([`mode_effects::CharGenMode::is_interruptible`]).
+    /// Character creation's data (`GameModeCharGen`): its level-up byte (+0x84) is StartCharGen's (0x0066B377); its finished byte
+    /// (+0x86) is cleared by the mode's enter (0x00719540, [`crate::World::switch_game_mode`]) and set by the full screen's finish
+    /// ([`Self::finish_chargen`]); `IsFinished` (0x00719250, slot 11) and `IsInterruptible` (0x00719260, slot 12) answer by it
+    /// ([`mode_effects::CharGenMode::is_interruptible`]).
     pub chargen: crate::interface::mode_effects::CharGenMode,
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
     /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
@@ -610,6 +615,23 @@ impl Interface {
         self.movie.active = true; // MOV byte ptr [ESI + 0x84], 1 at 0x006DC713
     }
 
+    /// `GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode` (0x0060B200), character creation's branch, which the full screen's
+    /// hide (`HideFullScreenGUIMessage` 0x0060B2E0) and the last pop (`PopGUIScreenMessage` 0x0060F270) run: in mode 11 (the test at
+    /// 0x0060B214), with the save-game object and the hero's folder made (`SaveGame::CreateCharacterFolder` 0x00645FC0, the JZ at
+    /// 0x0060B235: `character_folder`), the mode is finished (`MOV byte ptr [ECX + 0x86], 1` at 0x00719290, the JMP at 0x0060B241),
+    /// so the controller's next update takes the stack first, else the standing base slot (`TakeRequest` 0x00640C60), as at the
+    /// party picker's end. The paperdoll's portrait made again before it (`GameModeCharGen::RefreshPaperdoll` 0x00719490) is the
+    /// host's. The GUI mode's branch (0x0060B246, `GameModeGUI::SetFinished` 0x00717BA0) is [`crate::World::leave_gui_mode`]'s.
+    /// A no-op in any other mode, or where the folder was not made. Answers whether the mode was finished.
+    pub fn finish_chargen(&mut self, character_folder: bool) -> bool {
+        if self.game_mode != GameMode::CharGen || !character_folder {
+            return false;
+        }
+        self.chargen.finish();
+        self.base_pending = true;
+        true
+    }
+
     /// Whether a request waits for the controller's take: the stack's, or the base slot's.
     pub fn mode_request_waiting(&self) -> bool {
         self.base_pending || !self.mode_requests.is_empty()
@@ -621,7 +643,8 @@ impl Interface {
     /// when its +0x84 is clear ([`MovieMode::active`], `IsFinished` 0x006DC3A0); a
     /// screen closes at `World::leave_gui_mode`, so none is finished here; a screen (`GameModeGUI::IsInterruptible`
     /// 0x00718740, while open) and the start menu are interruptible; character creation is while its finished byte is clear
-    /// (`GameModeCharGen::IsInterruptible` 0x00719260, [`mode_effects::CharGenMode::is_interruptible`]). The loading mode's slots are the
+    /// (`GameModeCharGen::IsInterruptible` 0x00719260, [`mode_effects::CharGenMode::is_interruptible`]) and finished once it is set
+    /// (`IsFinished` 0x00719250, [`Self::finish_chargen`]). The loading mode's slots are the
     /// host's (`World::mode_request_waits`), so a request waits under it until the host takes it. The party picker is finished
     /// when its +0x98 is set ([`Self::picker_finished`], `IsFinished` 0x0076AAB0).
     pub fn takes_request_now(&self) -> bool {
@@ -634,6 +657,7 @@ impl Interface {
         let finished = match self.game_mode {
             GameMode::Movie => !self.movie.active,
             GameMode::PartyPicker => self.picker_finished, // `IsFinished` 0x0076AAB0: MOV AL, [ECX + 0x98]
+            GameMode::CharGen => self.chargen.finished,    // `IsFinished` 0x00719250: MOV AL, [ECX + 0x86]
             _ => false,
         };
         self.game_mode
@@ -666,6 +690,7 @@ impl Default for Interface {
             party_picker: 0,
             gui_shown: HashSet::new(),
             time_scale: crate::time_scale::TimeScale::default(),
+            animation_pause: crate::time_scale::AnimationPause::default(),
             camera_followed: Vec::new(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),

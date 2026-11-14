@@ -3056,11 +3056,12 @@ impl World {
             self.interface.loading_lod = false;
             self.interface.loading.interruptible = false;
         }
-        // `GameModeCharGen::Enter` (0x00719540) remembers whether the game was paused (before its own `SetPaused(1)`) and clears the
-        // finished byte, which `IsInterruptible` (0x00719260) reads.
+        // `GameModeCharGen::Enter` (0x00719540) clears the finished byte first (0x0071956A), which `IsFinished` (0x00719250) and
+        // `IsInterruptible` (0x00719260) read, so the controller's next take waits on the new mode. The rest of the enter (the
+        // pause it remembers and sets, the screen, the animation manager) is the host's, made after the old mode's leave has let
+        // its own pause go (`CharGenMode::enter`, gui.rs `front_end`).
         if mode == GameMode::CharGen {
-            let paused = self.paused();
-            self.interface.chargen.enter(paused);
+            self.interface.chargen.finished = false;
         }
         // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).
         self.band_pass_due = true;

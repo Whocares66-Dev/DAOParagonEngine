@@ -89,7 +89,13 @@ pub fn game_mode(
                 camera.write(crate::camera::CameraTarget::Entered);
             }
         }
-        // The old mode's Leave: its group taken if still there (CharGen's takes only its own).
+        // Character creation's Enter (0x00719540) turns the camera's collision off too (`CameraRig::SetCollisionMode(0, true)`, the
+        // CALL 0x006C2890 at 0x00719675), as the loading mode's does.
+        if mode == GameMode::CharGen {
+            camera.write(crate::camera::CameraTarget::ClearPullIn);
+        }
+        // The old mode's Leave: its group taken if still there (CharGen's takes only `GameModeCharGen`, the name at 0x00B12FF0
+        // pushed at 0x007196B7 for the `Deactivate` at 0x007196E6, so a level-up's group stays until the next enter replaces it).
         if let Some(group) = previous.and_then(|m| mode_group(m, false)) {
             modes.deactivate(Slot::GameMode, group);
         }
@@ -97,9 +103,10 @@ pub fn game_mode(
             // `GameModeExplore::Leave` (0x00711480) pops the group and leaves `s_postCutsceneInputFilterTimer` as it is.
             modes.pop(Group::PostCutsceneInputFilter);
         }
-        // The new mode's Enter: its group, but the conversation's, which waits for its first line.
+        // The new mode's Enter: its group, but the conversation's, which waits for its first line; character creation's is the
+        // level-up's where its level-up byte is set (+0x84, the test at 0x00719575).
         if mode != GameMode::Dialog
-            && let Some(group) = mode_group(mode, false)
+            && let Some(group) = mode_group(mode, w.interface.chargen.level_up)
         {
             modes.activate(Slot::GameMode, group);
         }

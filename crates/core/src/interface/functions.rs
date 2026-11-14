@@ -682,9 +682,9 @@ impl Functions<'_> {
         }
         if command == START_CHAR_GEN {
             // StartCharGen(oCreature, nMode, bImportEnabled) (0x0066B0E0, DAOLib dev/CHARGEN.md): mode 0 publishes the
-            // creature as `CharGenCreature`, opens the creation screen (GUI screen 1) and asks for game mode 11 (character
-            // creation); mode 1 opens the level-up screen (0x2E). The screen and the mode are the host's, which takes the
-            // request (a creation already made, as PARAGON_NEW_GAME makes one, leaves it unanswered).
+            // creature as `CharGenCreature`, gives it to the creation screen (GUI screen 1) and asks for game mode 11 (character
+            // creation); mode 1 gives it to the level-up screen (0x2E). The screens are the host's, which takes the request and
+            // shows the one the mode's enter shows (a creation already made, as PARAGON_NEW_GAME makes one, opens none).
             let creature = m.pop_object()?;
             let mode = m.pop_int()?;
             let import_enabled = m.pop_int()? != 0;
@@ -703,6 +703,22 @@ impl Functions<'_> {
             }
             self.world.interface.start_chargen = Some((creature, mode));
             self.log.push(format!("gui: character creation, mode {mode}"));
+            // A level-up of a creature whose auto level-up is on is sent AutoLevelUpMessage and ends there (the jump to 0x0066B394
+            // after the send): no screen and no mode, the host's send as it takes the request.
+            let auto = mode == 1
+                && self
+                    .world
+                    .interface
+                    .auto_level_up
+                    .get(&creature)
+                    .is_some_and(|a| *a != 0);
+            if !auto {
+                // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at 0x0066B377), for any
+                // mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D): it
+                // goes on the controller's stack and is taken where the mode allows (`Interface::takes_request_now`).
+                self.world.interface.chargen.level_up = mode == 1;
+                self.world.interface.set_game_mode(GameMode::CharGen, false);
+            }
             return Ok(());
         }
         if command == SHOW_START_MENU {

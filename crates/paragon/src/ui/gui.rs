@@ -4128,7 +4128,11 @@ fn chargen_message(
         // the engine closes the movie, which is told so (`FinishSceneFromGame`, SceneManager.EndMovie), and the movie's
         // FinishScene sends CharGenEnd with its exit point when the player ended it (CharGen.bUserExit; DAOLib
         // dev/CHARGEN.md, "CharGenEnd's int 1").
+        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0) first finishes character creation's mode
+        // (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3): the hero's folder is the save writer's, made as it
+        // first saves (savewrite.rs), so it stands made here.
         "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
+            world.0.interface.finish_chargen(true);
             tree.invokes
                 .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
         }
@@ -5030,11 +5034,13 @@ fn screen_pause(
 ) {
     let up = {
         let tree = tree.0.lock().unwrap();
-        // The party picker is its own mode (12, gui_party.rs), not GameModeGUI. A script's box switches to this mode to be
-        // shown (`ShowPendingDialogBox` 0x0060BA80).
+        // The party picker is its own mode (12, gui_party.rs), not GameModeGUI, and the level-up screen is character
+        // creation's (11), shown by its enter (`ShowOnlyFullScreen(0x2E)` at 0x00719652, `chargen_mode`), which asks for no
+        // GUI mode. A script's box switches to this mode to be shown (`ShowPendingDialogBox` 0x0060BA80).
         tree.front_end == 2
             && (tree.popup_gui
-                || (tree.screen != Screen::PartyPicker && (tree.any_screen() || tree.container.is_some())))
+                || (!matches!(tree.screen, Screen::PartyPicker | Screen::LevelUp)
+                    && (tree.any_screen() || tree.container.is_some())))
     };
     // The screens as they stand now, which the switch the enter or the leave below makes asks of them (`OnGameModeChanged`
     // runs after the scene is shown: the exe's show comes first, its mode request is taken at the controller's next update).
@@ -5110,7 +5116,7 @@ fn screen_pause(
 /// MODULE_START sent to the module, whose start plays the intro), creation opened when a script starts it (StartCharGen,
 /// mode 0, at the intro's end: sp_module_start's `GEN_START_CHARGEN`, DAOLib dev/CHARGEN.md), and the hero list the menu's
 /// Load Game and Resume are enabled by. (The screens the menu pushes show its buttons again themselves as they close:
-/// SaveLoad.as:295, the options' likewise.)
+/// SaveLoad.as:295, the options' likewise.) Then character creation's mode as it is entered and left (`chargen_mode`).
 fn front_end(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
@@ -5121,6 +5127,8 @@ fn front_end(
     mut state: ResMut<CharGenState>,
     mut listed: Local<bool>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
+    mut time: ResMut<Time<Virtual>>,
+    mut in_chargen: Local<bool>,
 ) {
     let request = world.0.interface.start_chargen.take();
     let front = {
@@ -5145,11 +5153,11 @@ fn front_end(
                 info!("front end: character creation");
             }
             // The level-up (0x0066B0E0, mode 1, no gate): a creature with auto level-up on is sent AutoLevelUpMessage (event
-            // 56 on the module, 0x007FCF60); else scene 0x2E on it. (`auto` below, the lock let go first.)
+            // 56 on the module, 0x007FCF60); else scene 0x2E's object, which the GUI system's slot 0x60 answers (the CALL at
+            // 0x0066B32B), is given the creature (its +0xC0, 0x0066B335), and the mode asked for shows the scene as it is
+            // entered (`chargen_mode`). (`auto` below, the lock let go first.)
             Some((creature, 1)) if !world.0.interface.auto_level_up.get(&creature).is_some_and(|a| *a != 0) => {
                 t.levelup = creature;
-                t.show_screen(Screen::LevelUp);
-                world.0.interface.open_container = None;
             }
             Some((_, 1)) => {}
             Some((creature, mode)) => debug!("front end: StartCharGen {creature} mode {mode} not answered"),
@@ -5171,6 +5179,53 @@ fn front_end(
         crate::ui::saves::refresh(&tree, &world, &install.0, &talks, reset); // CALL 0x0064CC20
     }
     *listed = front == 0;
+    chargen_mode(&tree, &mut world.0, &mut time, &mut in_chargen);
+}
+
+/// Character creation's mode (11, `GameModeCharGen`) as the host makes its enter and leave, the controller having switched it
+/// (core's `World::switch_mode`, which clears the finished byte). It runs after the GUI mode's own (`screen_pause`, before it in
+/// the frame's chain), so a screen's leave has let its pause go before this enter remembers the pause, as the exe's switch
+/// leaves the old mode before it enters the new (`GameModeController::SwitchMode` 0x00641D30).
+///
+/// - The leave (`GameModeCharGen::Leave` 0x00719690): the game unpaused where it is paused now and was not as the mode was
+///   entered (0x0071972E to 0x00719741). Its input group is contexts.rs's; the creation screen's hide (the GUI system's slot
+///   0x38 with 1) and `GUIPaperdoll::Shutdown` are the creation screen's own end (`CharGenEnd`, front_end 2).
+/// - The enter (`GameModeCharGen::Enter` 0x00719540, [`paragon_core::mode_effects::CharGenMode::enter`]): the pause remembered,
+///   then `SetPaused(1, 0)` (0x00719610), which stops the world clocks and with them the animation manager
+///   (`SetWorldClocksStopped` 0x005D5540); the selected character the controlled one (`SetSelectedChar` 0x0060C830 at
+///   0x00719641); the one full-screen screen shown (`ShowOnlyFullScreen` 0x00611740): the level-up's (0x2E, 0x00719652), or for
+///   creation the creation screen (1, 0x0071965B), already up from the request, and the animation manager unpaused
+///   (0x0071966D) so the creation's figure moves over the paused world. The input group and the camera's collision are
+///   contexts.rs's.
+///
+/// A creation the front end did not open (front_end not 1: the hero PARAGON_NEW_GAME makes, which has no creation screen) has
+/// no screen whose hide (`HideFullScreenGUIMessage` 0x0060B2E0) finishes the mode, so it is finished at its enter
+/// (`Interface::finish_chargen`), and the controller's next update leaves it.
+fn chargen_mode(tree: &SharedTree, world: &mut paragon_core::World, time: &mut Time<Virtual>, inside: &mut bool) {
+    let now = world.interface.game_mode == GameMode::CharGen;
+    if *inside && !now && world.interface.chargen.leave(time.is_paused()) {
+        time.unpause(); // CALL SetPaused 0x005D6740 at 0x00719741
+    }
+    if now && !*inside {
+        let enter = world.interface.chargen.enter(time.is_paused());
+        time.pause(); // CALL SetPaused 0x005D6740 at 0x00719610
+        let animations = &mut world.interface.animation_pause;
+        animations.clocks_stopped(true);
+        if enter.unpause_animations {
+            animations.set_paused(false); // the manager's slot 0x14, the CALL at 0x0071966D
+        }
+        let controlled = paragon_core::controlled(world);
+        let mut t = tree.0.lock().unwrap();
+        t.set_selected_char(Some(controlled));
+        if enter.screen == paragon_core::scenes::def(Screen::LevelUp).id {
+            t.show_screen(Screen::LevelUp);
+            world.interface.open_container = None;
+        } else if t.front_end != 1 {
+            drop(t);
+            world.interface.finish_chargen(true);
+        }
+    }
+    *inside = now;
 }
 
 /// A message as a movie sends it, for a test (the remote control's `gui` action `send`).
@@ -5311,6 +5366,13 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
                 paragon_core::close_container(f, container)
             });
         }
+        // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0) first finishes character creation's mode, the level-up's
+        // (`FinishFullScreenGUIForMode` 0x0060B200, the CALL at 0x0060B2E3; the hero's folder stands made, as the save writer
+        // makes it as it first saves, savewrite.rs), so the controller's next update leaves it; the GUI mode's finish is the
+        // screens' going (`screen_pause`).
+        if message == "GUI.HideFullScreenGUI" {
+            world.0.interface.finish_chargen(true);
+        }
         // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
         let mut tree = tree.0.lock().unwrap();
         if tree.any_screen() {
@@ -5357,7 +5419,9 @@ fn actions(
     tree: Res<SharedTree>,
     mut chargen: ResMut<CharGenState>,
     mut stage: ResMut<crate::ui::stage::Stage>,
-    time: Res<Time>,
+    // The buttons' turn reads the graphics' frame time (+0x48, `RotatePaperdollLeftMessage` 0x007B2310), which a pause does not
+    // stop, as the interface's own (`drive`): character creation's mode turns the figure over the paused world.
+    time: Res<Time<Real>>,
     mut job: ResMut<crate::ui::saves::SaveJob>,
     mut camera: MessageWriter<crate::camera::CameraTarget>,
     mut logged: Local<std::collections::HashSet<String>>,
@@ -5841,13 +5905,19 @@ mod tests {
     }
 
     /// The front end run for one frame on a StartCharGen level-up request (mode 1) for `creature`, with the creature's
-    /// auto level-up as `auto` (none: never set): the screen up and the creature it works on after. None without the install.
-    fn level_up_request(creature: u32, auto: Option<i32>) -> Option<(Screen, u32)> {
+    /// auto level-up as `auto` (none: never set), and with character creation's mode entered as the controller enters it
+    /// where StartCharGen asked for it (`entered`, the level-up byte set): the screen up, the creature it works on and whether
+    /// the clock is paused after. None without the install.
+    fn level_up_request(creature: u32, auto: Option<i32>, entered: bool) -> Option<(Screen, u32, bool)> {
         let install = crate::test_support::install()?;
         let mut world = paragon_core::World::default();
         world.interface.start_chargen = Some((creature, 1));
         if let Some(a) = auto {
             world.interface.auto_level_up.insert(creature, a);
+        }
+        if entered {
+            world.interface.chargen.level_up = true;
+            world.switch_mode(GameMode::CharGen, true);
         }
         let tree = SharedTree::default();
         // Past the start menu (0 lists the heroes) and not waiting on creation (3).
@@ -5861,6 +5931,7 @@ mod tests {
             .init_resource::<Talks>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::scripting::ScriptCache>()
+            .init_resource::<Time<Virtual>>()
             .add_systems(Update, front_end);
         app.update();
         assert_eq!(
@@ -5868,8 +5939,9 @@ mod tests {
             None,
             "the request is taken"
         );
+        let paused = app.world().resource::<Time<Virtual>>().is_paused();
         let t = tree.0.lock().unwrap();
-        Some((t.screen, t.levelup))
+        Some((t.screen, t.levelup, paused))
     }
 
     /// `General::Token::GetValue` 0x00650F70, as STARTCHARGEN (0x0066B0E0) uses it: a level-up of a creature with auto
@@ -5877,7 +5949,7 @@ mod tests {
     /// handler (0x007FCF60) raises the chargen event on the module; the level-up screen is not shown for it.
     #[test]
     fn get_value_0x00650f70_sends_the_auto_level_up_to_the_level_up_screens_handler() {
-        let Some((screen, levelup)) = level_up_request(7, Some(1)) else {
+        let Some((screen, levelup, _)) = level_up_request(7, Some(1), false) else {
             return;
         };
         assert_ne!(screen, Screen::LevelUp);
@@ -5885,16 +5957,99 @@ mod tests {
     }
 
     /// STARTCHARGEN (0x0066B0E0) takes the GetValue path only with auto level-up on (`GetAutoLevelUp` not 0): with it off,
-    /// or never set, the level-up screen is shown on the creature instead.
+    /// or never set, the level-up screen's object is given the creature (0x0066B335), and the screen is shown, the game
+    /// paused, by character creation's mode as it is entered (0x00719652, 0x00719610).
     #[test]
     fn get_value_0x00650f70_is_not_reached_with_auto_level_up_off() {
         for auto in [Some(0), None] {
-            let Some((screen, levelup)) = level_up_request(7, auto) else {
+            let Some((screen, levelup, paused)) = level_up_request(7, auto, true) else {
                 return;
             };
             assert_eq!(screen, Screen::LevelUp, "auto {auto:?}");
             assert_eq!(levelup, 7, "auto {auto:?}");
+            assert!(paused, "auto {auto:?}");
         }
+    }
+
+    /// The level-up's request alone shows nothing (0x0066B0E0 gives the screen's object its creature and asks for the mode);
+    /// the screen comes with the mode's enter (`ShowOnlyFullScreen(0x2E)` at 0x00719652), not GameModeGUI's.
+    #[test]
+    fn a_level_up_request_waits_for_its_mode_to_show_the_screen() {
+        let Some((screen, levelup, paused)) = level_up_request(7, None, false) else {
+            return;
+        };
+        assert_eq!(screen, Screen::None);
+        assert_eq!(levelup, 7);
+        assert!(!paused);
+    }
+
+    /// Character creation's mode entered by the controller (core's take): the enter pauses the game (0x00719610), remembering it
+    /// was not (0x00719602), and unpauses the animation manager for creation (0x0071966D); the creation screen's hide finishes
+    /// the mode (0x0060B200 → 0x00719290), the controller's next update leaves it for the base mode, and the leave unpauses
+    /// what the enter paused (0x00719741).
+    #[test]
+    fn creations_mode_pauses_the_world_but_not_its_figure_and_its_leave_unpauses() {
+        let tree = SharedTree::default();
+        tree.0.lock().unwrap().front_end = 1;
+        let mut world = paragon_core::World::default();
+        world.switch_mode(GameMode::Explore, true);
+        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.tick(0.0);
+        let mut time = Time::<Virtual>::default();
+        let mut inside = false;
+        chargen_mode(&tree, &mut world, &mut time, &mut inside);
+        assert!(time.is_paused());
+        assert!(!world.interface.animation_pause.paused(), "creation's figure moves");
+        assert!(!world.interface.chargen.finished, "the creation screen ends it");
+        assert!(world.interface.finish_chargen(true));
+        world.tick(0.0);
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        chargen_mode(&tree, &mut world, &mut time, &mut inside);
+        assert!(!time.is_paused());
+    }
+
+    /// A level-up entered over a paused game: its screen shown (0x2E, 0x00719652), the animation manager left paused (the
+    /// level-up's enter jumps past the unpause, 0x00719657), and its leave leaves the game paused (the byte +0x85 set, 0x00719739).
+    #[test]
+    fn a_level_up_entered_paused_shows_its_screen_and_leaves_the_game_paused() {
+        let tree = SharedTree::default();
+        tree.0.lock().unwrap().front_end = 2;
+        let mut world = paragon_core::World::default();
+        world.switch_mode(GameMode::Explore, true);
+        world.interface.chargen.level_up = true;
+        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.tick(0.0);
+        let mut time = Time::<Virtual>::default();
+        time.pause();
+        let mut inside = false;
+        chargen_mode(&tree, &mut world, &mut time, &mut inside);
+        assert_eq!(tree.0.lock().unwrap().screen, Screen::LevelUp);
+        assert!(world.interface.animation_pause.paused());
+        assert!(world.interface.finish_chargen(true));
+        world.tick(0.0);
+        chargen_mode(&tree, &mut world, &mut time, &mut inside);
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        assert!(time.is_paused());
+    }
+
+    /// A creation the front end did not open (a hero already made, as PARAGON_NEW_GAME makes one) has no screen to end it: it
+    /// is finished at its enter, and the controller's next update leaves it, the pause let go.
+    #[test]
+    fn a_creation_with_no_screen_up_is_finished_at_its_enter() {
+        let tree = SharedTree::default();
+        tree.0.lock().unwrap().front_end = 2;
+        let mut world = paragon_core::World::default();
+        world.switch_mode(GameMode::Explore, true);
+        world.interface.set_game_mode(GameMode::CharGen, false);
+        world.tick(0.0);
+        let mut time = Time::<Virtual>::default();
+        let mut inside = false;
+        chargen_mode(&tree, &mut world, &mut time, &mut inside);
+        assert!(world.interface.chargen.finished);
+        world.tick(0.0);
+        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        chargen_mode(&tree, &mut world, &mut time, &mut inside);
+        assert!(!time.is_paused());
     }
 
     /// The remote control's pointer stands for the window's only until a person moves the real mouse: a test's last point

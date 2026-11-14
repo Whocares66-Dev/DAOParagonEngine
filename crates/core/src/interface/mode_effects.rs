@@ -349,7 +349,8 @@ pub struct CharGenMode {
     /// Whether the game was paused as the mode was entered (+1): its leave unpauses only if it was not.
     pub was_paused: bool,
     /// The mode's finished byte (+2, GameModeCharGen +0x86): `IsFinished` (0x00719250) answers it, `IsInterruptible` (0x00719260) its
-    /// negation. The constructor (0x00719222) and the enter (0x0071956A) clear it and no function sets it, so it stays clear.
+    /// negation. The constructor (0x00719222) and the enter (0x0071956A) clear it; `SetFinished` (0x00719290, [`Self::finish`])
+    /// sets it, reached from the full screen's finish (`FinishFullScreenGUIForMode` 0x0060B200's JMP at 0x0060B241).
     pub finished: bool,
 }
 
@@ -367,8 +368,11 @@ pub struct CharGenEnter {
 }
 
 impl CharGenMode {
-    /// The enter (0x00719540): the game paused (`SetPaused(1)`, remembering whether it was), the selected character the controlled
-    /// one, the camera's collision off.
+    /// The enter (0x00719540): the finished byte cleared before anything else (0x0071956A), the input group activated, whether
+    /// the game was paused remembered (0x00719602) before its own `SetPaused(1)` (0x00719610), the selected character the
+    /// controlled one (0x00719641), the one full-screen screen shown (`ShowOnlyFullScreen` 0x00611740, 0x00719652 or 0x0071965B),
+    /// for creation the animation manager unpaused (0x0071966D), the camera's collision off (0x00719675). The host makes the
+    /// effects ([`CharGenEnter`]) with `paused` the game's pause as the enter finds it.
     pub fn enter(&mut self, paused: bool) -> CharGenEnter {
         self.was_paused = paused;
         self.finished = false;
@@ -386,6 +390,12 @@ impl CharGenMode {
     /// `IsInterruptible` (0x00719260, slot 12): `CMP byte [ECX+0x86], AL` / `SETZ AL` at 0x00719262, true until the mode is finished.
     pub fn is_interruptible(&self) -> bool {
         !self.finished
+    }
+
+    /// `SetFinished` (0x00719290: `MOV byte ptr [ECX + 0x86], 1` / `RET`): the mode is over, `IsFinished` answers true and
+    /// `IsInterruptible` false.
+    pub fn finish(&mut self) {
+        self.finished = true;
     }
 
     /// The leave (0x00719690): the screen 1 hidden and `GameMode::Leave`; the game unpaused when it is paused now and was not

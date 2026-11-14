@@ -6181,9 +6181,7 @@ gog,decision,note
 0x0060ad80,not-needed,PlaySoundSetEntryMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0060adf0,not-needed,PlaySoundSetEntryMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060ae60,replaced,"GUI::DragonAgeGUISystem::Initialize: DragonAgeGUISystem::Initialize (the base, the tactics and item commands, scene 0x12 cached): the command match, and the start menu opened by the front end (ui/gui.rs)."
-0x0060b200,left,"GUI::DragonAgeGUISystem::FinishFullScreenGUIForMode: left: the chargen branch creates the hero's save folder and sets the finished flag; Paragon makes the folder when it first saves (savewrite.rs), with the same contents."
 0x0060b260,left,"GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage: left: an unknown scene name popping every screen, and the world map refused with the map already up, are reached by no shipped script or key."
-0x0060b2e0,left,GUI::DragonAgeGUISystem::HandleMessage_HideFullScreenGUIMessage: left: its chargen side is FinishFullScreenGUIForMode's (see 0x0060b200).
 0x0060b300,left,"GUI::DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage: left: the exe requests game mode 3 at once and the mode controller queues it behind a dialog or cutscene (InsertRequest); ui/crafting.rs waits for the same moment, so the screen opens when the mode would."
 0x0060b3c0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideCraftingGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (core's interface/tree.rs), from the script command or mode that opens them; no sender of this message exists."
 0x0060b4d0,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToStoreMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
@@ -9124,7 +9122,6 @@ gog,decision,note
 0x00718fc0,replaced,"Messages::RegisterText<AreaTransitionMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00719080,not-needed,constructor: the mode is a plain struct or Bevy state
 0x00719200,not-needed,GameModeCharGen::GameModeCharGen: Constructor.
-0x00719250,left,"GameModeCharGen::IsFinished: the byte it reads (+0x86) is stored by the constructor (0x00719222) and the enter (0x0071956A), both 0, and by no other function in the facts store (the copy constructor 0x00719381 copies it), so it answers false for the mode's whole life; Paragon holds no finished state for the mode, which is the same answer. The mode itself is not entered by the app (#459)."
 0x00719270,not-needed,destructor: Rust drops the mode
 0x007192e0,not-needed,scalar deleting destructor: Rust drops the mode
 0x007192f0,not-needed,scalar deleting destructor: Rust drops the mode
@@ -12620,7 +12617,6 @@ gog,decision,note
 0x0080fc50,not-needed,"Animation::AnimationManager::CreateTreeFromXml: converts a hand-authored XML animation tree to GFF4 (AnimationTreeBuilder); the install ships its trees as GFF .anb, which DAOLib's Anb reads, so the XML text form is not read; checked with ghilana 2026-11-05: the install holds no XML animation tree (its .xml resources are .mat, .sta, .ffx, .sub, .fnt, texture atlas lists and configs only)"
 0x0080fdf0,replaced,"Animation::AnimationManager::GetAnimationLength: a clip's length by name: daolib-sys Clip/Gad length (the .gad's AnimationAnimLength, creature/root_motion.rs GadTotals)"
 0x00810210,not-needed,Animation::AnimationManager::AnimationManager: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00810300,replaced,SetPaused: the game's pause is Bevy's virtual time pause (the animation systems run on it)
 0x00810310,replaced,"Animation::AnimationManager::SetTimeScale: the animation clock's time scale (+0x78, 1.0): Bevy's Time<Virtual> scales the game's clock and the pause gate (creature/pose_gate.rs)"
 0x00810320,replaced,Animation::AnimationManager::GetTime: the animation clock (the game's or the raw): Bevy's Time<Virtual> and Time<Real>
 0x00810360,not-needed,Animation::AnimationManager::~AnimationManager: destructor of engine plumbing: Rust drops what it owns

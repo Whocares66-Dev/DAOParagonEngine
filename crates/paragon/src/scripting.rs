@@ -672,7 +672,13 @@ fn game_time_scale(
     real: Res<Time<Real>>,
     mut step: ResMut<crate::frame::AnimationStep>,
 ) {
-    step.0 = crate::frame::step_time_scale(&mut world.0.interface.time_scale, &mut time, real.delta_secs());
+    let ui = &mut world.0.interface;
+    step.0 = crate::frame::step_time_scale(
+        &mut ui.time_scale,
+        &mut ui.animation_pause,
+        &mut time,
+        real.delta_secs(),
+    );
 }
 
 /// The game is paused when the tutorials' control pauses it (`TutorialControl::paused`, set by a tutorial that allows pausing),
