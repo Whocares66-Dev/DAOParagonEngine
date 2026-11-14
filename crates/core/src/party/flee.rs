@@ -30,9 +30,12 @@ const ARC: f64 = 1.26;
 /// A mover on the target's own spot has no direction: it takes a random one (0x00B21168).
 const SAME_SPOT: f32 = 1e-6;
 
-/// The angle step of the fan for a mover of personal space `space` fleeing to `away` metres.
+/// The angle step of the fan for a mover of personal space `space` fleeing to `away` metres (0x007A5575..0x007A561F): the
+/// quotient cut toward zero by `_ftol2_sse` (0x008E34F0), whose answer for one past the 32-bit range (a script's `away` near
+/// 0) is 0x80000000, so that the step is then the least (0x007A55CB), not the most.
 pub fn fan_step(space: f32, away: f32) -> i32 {
-    let v = (f64::from(space) * 360.0 / (f64::from(away) * ARC)) as i32;
+    // `away` times 1.26 kept as a double (`FSTP double` at 0x007A558C), the space times 360.0 divided by it.
+    let v = crate::interface::panels::messages::int(f64::from(space) * 360.0 / (f64::from(away) * ARC));
     v.clamp(STEP_MIN, STEP_MAX)
 }
 
@@ -40,6 +43,9 @@ pub fn fan_step(space: f32, away: f32) -> i32 {
 /// stream (`ChooseAwayGoal::s_randomSeed`, [`crate::random::Randoms::away_goal_below`]); `free(point, strict)` is the walk
 /// grid's `IsFree` for the mover (strict: with the crowd flag); `direct(goal)` is the straight-walk test
 /// from where the mover stands.
+///
+/// Left: the compare at 0x007A54B7 takes an unordered squared offset to the spin too (`TEST AH, 0x41`); a place that is
+/// not a number is none the game gives a creature, so only the ordered compare is here.
 pub fn flee_goal(
     mover: Vec2,
     target: Vec2,
@@ -50,11 +56,9 @@ pub fn flee_goal(
     direct: &dyn Fn(Vec2) -> bool,
 ) -> Option<Vec2> {
     let (dx, dy) = (mover.x - target.x, mover.y - target.y);
-    let spin = if dx * dx + dy * dy <= SAME_SPOT {
-        random(720) - 360
-    } else {
-        0
-    };
+    // The squares summed on the x87 stack and stored as a float once (0x007A5483..0x007A54AF), then compared (0x007A54B7).
+    let squared = (f64::from(dx) * f64::from(dx) + f64::from(dy) * f64::from(dy)) as f32;
+    let spin = if squared <= SAME_SPOT { random(720) - 360 } else { 0 };
     // `Vector3::Normalized` (0x00451A30, called at 0x007A551F) of (dx, dy, 0): (1, 0, 0) for a squared length of 1e-6 or less.
     let dir = Vec3::new(dx, dy, 0.0).normalized().xy();
     let step = fan_step(space, away);
@@ -415,5 +419,65 @@ mod tests {
         let asked = asked.into_inner();
         assert_eq!(&asked[..2], [false, true]);
         assert!(asked[2..].iter().all(|&s| s), "{asked:?}");
+    }
+
+    /// `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers 0x80000000 for a quotient past 32 bits, which is under 10
+    /// at 0x007A55CB: the step of an away near 0 is the least, not the most.
+    #[test]
+    fn choose_away_goal_0x007a5450_an_untruncatable_step_is_the_least() {
+        assert_eq!(fan_step(0.6, 1e-12), STEP_MIN);
+        assert_eq!(fan_step(0.6, 0.0), STEP_MIN);
+        // The greatest quotients that do truncate are the most.
+        assert_eq!(fan_step(0.6, 1e-6), STEP_MAX);
+    }
+
+    /// 0x007A54CE..0x007A550E, 0x007A5674: the spin drawn on the spot is added to every angle: a draw of 450 turns the fan 90
+    /// degrees from +x.
+    #[test]
+    fn choose_away_goal_0x007a5450_the_spin_turns_the_fan() {
+        let mut rng = |n: i32| if n == 720 { 450 } else { 10 };
+        let goal = flee_goal(Vec2::ZERO, Vec2::ZERO, 5.0, 0.6, &mut rng, &|_, _| true, &|_| true).unwrap();
+        assert!(goal.x.abs() < 1e-3 && (goal.y - 5.0).abs() < 1e-3, "{goal:?}");
+    }
+
+    /// 0x007A5743 then 0x007A578E: `IsFree` first, and the straight walk only of a point that is free; a point free but not
+    /// straight to walk is no goal and no fallback.
+    #[test]
+    fn choose_away_goal_0x007a5450_a_goal_must_be_free_and_straight_to_walk() {
+        let walks = std::cell::Cell::new(0);
+        let direct = |_: Vec2| {
+            walks.set(walks.get() + 1);
+            true
+        };
+        let mut rng = |_| 10;
+        let (mover, target) = (Vec2::new(3.0, 0.0), Vec2::ZERO);
+        assert_eq!(
+            flee_goal(mover, target, 13.0, 0.6, &mut rng, &|_, _| false, &direct),
+            None
+        );
+        assert_eq!(walks.get(), 0);
+        let strict_asked = std::cell::Cell::new(false);
+        let free = |_: Vec2, strict: bool| {
+            strict_asked.set(strict_asked.get() || strict);
+            true
+        };
+        assert_eq!(flee_goal(mover, target, 13.0, 0.6, &mut rng, &free, &|_| false), None);
+        assert!(!strict_asked.get(), "no fallback was kept, no strict test made");
+    }
+
+    /// 0x007A5703 and 0x007A579C: once a fallback is kept the first `IsFree` is the strict one, and a point passing it and
+    /// the straight walk wins with no second test.
+    #[test]
+    fn choose_away_goal_0x007a5450_after_a_fallback_the_first_test_is_strict() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        // Straight away is free only loosely; every other angle is free strictly.
+        let free = |p: Vec2, strict: bool| {
+            asked.borrow_mut().push(strict);
+            !strict || p.y.abs() > 0.5
+        };
+        let mut rng = |_| 10;
+        let goal = flee_goal(Vec2::new(3.0, 0.0), Vec2::ZERO, 13.0, 0.6, &mut rng, &free, &|_| true).unwrap();
+        assert!((bearing(goal) - 13.0).abs() < 0.01, "{goal:?}");
+        assert_eq!(asked.into_inner(), [false, true, true]);
     }
 }
