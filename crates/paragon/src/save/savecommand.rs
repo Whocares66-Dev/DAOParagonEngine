@@ -302,6 +302,122 @@ mod tests {
         assert_eq!((saved.target_object, saved.condition_object), (0, 0));
     }
 
+    /// One saved row put back on the hero (in the pool from the start) and read out as core holds it.
+    fn load_row(e: SavedTacticEntry) -> Tactic {
+        let mut world = World::default();
+        let hero = world.hero();
+        let saved = SavedTactics {
+            entries: vec![e],
+            ..SavedTactics::default()
+        };
+        restore_tactics(&mut world, hero, &saved);
+        paragon_core::tactics_of(&world, hero)
+            .expect("the hero has a tactics object")
+            .entries
+            .remove(0)
+    }
+
+    /// 0x007ADD76: Enabled (0x41B9) is the row's on/off as read, off included (the ctor's on is overwritten).
+    #[test]
+    fn read_from_save_0x007add20_enabled_is_taken_as_read() {
+        let on = load_row(SavedTacticEntry {
+            enabled: true,
+            ..SavedTacticEntry::default()
+        });
+        let off = load_row(SavedTacticEntry {
+            enabled: false,
+            ..SavedTacticEntry::default()
+        });
+        assert!(on.enabled);
+        assert!(!off.enabled);
+    }
+
+    /// 0x007ADDA6: the Target byte (0x41BA) is zero-extended into the row's target type.
+    #[test]
+    fn read_from_save_0x007add20_target_byte_is_zero_extended() {
+        let row = load_row(SavedTacticEntry {
+            target: 200,
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!(row.target_type, 200);
+    }
+
+    /// 0x007ADDDA: the Condition word (0x41BB) is zero-extended, so one above 0x7FFF stays positive.
+    #[test]
+    fn read_from_save_0x007add20_condition_word_is_zero_extended() {
+        let row = load_row(SavedTacticEntry {
+            condition: 0x8001,
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!(row.condition, 0x8001);
+    }
+
+    /// Command (0x41BC) and CommandParam (0x41BD) are the row's command and parameter as read, negatives included.
+    #[test]
+    fn read_from_save_0x007add20_command_and_param_are_taken_as_read() {
+        let row = load_row(SavedTacticEntry {
+            command: 7,
+            command_param: -3,
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!((row.command, row.param), (7, -3));
+    }
+
+    /// With 0x41C5 present, the item's tag (0x41C5) and resref (0x41C6) are the row's.
+    #[test]
+    fn read_from_save_0x007add20_item_tag_and_resref_are_taken_as_read() {
+        let row = load_row(SavedTacticEntry {
+            item_tag: "potion".into(),
+            item_resref: "gen_im_potion".into(),
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!(row.item_tag, "potion");
+        assert_eq!(row.item_resref, "gen_im_potion");
+    }
+
+    /// 0x007ADE59: without 0x41C5 the strings are not read, and the row keeps the ctor's empty tag and resref.
+    #[test]
+    fn read_from_save_0x007add20_no_item_tag_leaves_the_strings_empty() {
+        let row = load_row(SavedTacticEntry::default());
+        assert!(row.item_tag.is_empty());
+        assert!(row.item_resref.is_empty());
+    }
+
+    /// The target (0x41B2) and condition (0x41B3) objects are the row's; -1 (the read's default, 0x007ADED5 and
+    /// 0x007ADF10) and 0 (the ctor's, what a save holds) name none.
+    #[test]
+    fn read_from_save_0x007add20_objects_read_with_minus_1_and_0_as_none() {
+        let named = load_row(SavedTacticEntry {
+            target_object: 5,
+            condition_object: 12,
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!((named.target_object, named.condition_object), (Some(5), Some(12)));
+        let absent = load_row(SavedTacticEntry {
+            target_object: u32::MAX,
+            condition_object: u32::MAX,
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!((absent.target_object, absent.condition_object), (None, None));
+        let none = load_row(SavedTacticEntry {
+            target_object: NO_OBJECT,
+            condition_object: NO_OBJECT,
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!((none.target_object, none.condition_object), (None, None));
+    }
+
+    /// CommandItem (+0xC8) is not read: a loaded Use Item row has the ctor's -1.
+    #[test]
+    fn read_from_save_0x007add20_command_item_stays_invalid() {
+        let row = load_row(SavedTacticEntry {
+            command: paragon_core::TACTIC_USE_ITEM,
+            item_tag: "potion".into(),
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!(row.command_item, paragon_core::OBJECT_INVALID);
+    }
+
     #[test]
     fn tactics_round_trip_through_the_pool() {
         let mut world = World::default();
