@@ -1283,6 +1283,48 @@ mod tests {
         assert_eq!(ring_radius(0.35), 0.35 + MELEE_REACH + tenth);
         assert!(ring_radius(f32::NAN).is_nan());
     }
+
+    /// The point at `degrees` clockwise from +Y, half way out on a ring of radius 10 about the origin.
+    fn at_bearing(degrees: f32) -> Vec2 {
+        let a = degrees.to_radians();
+        Vec2::new(a.sin(), a.cos()) * 5.0
+    }
+
+    /// `MeleeRing::ValidateCountIndex` 0x007CAD00 stores 0 over a negative index (0x007CAD05, 0x007CAD0C), so the count
+    /// `BuildPlaces` reads (0x007CB427) is always the 40 of 0x00B230F8[0]: a run as wide as the ring is place 0 and its 39 others,
+    /// whatever the radius.
+    #[test]
+    fn a_ring_always_has_the_tables_first_count_of_places() {
+        for radius in [0.5, 1.55, 10.0] {
+            assert_eq!(
+                width_in_places(radius, 1000.0),
+                2 * PLACES as u32 - 1,
+                "radius {radius}"
+            );
+        }
+    }
+
+    /// An index of 1 or more is stored over with 0 (0x007CAD07..0x007CAD0C), so no later entry of 0x00B230F8 is used: the
+    /// 40 places close the ring, place 39 ending at 360 degrees where place 0 begins.
+    #[test]
+    fn a_rings_forty_places_close_the_circle() {
+        assert_eq!(PLACES as f32 * STEP, 360.0);
+        let last = at_bearing(355.5);
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, PLACES - 1, last, 0.001));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, PLACES - 2, last, 0.001));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 0, last, 0.001));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, at_bearing(4.5), 0.001));
+    }
+
+    /// An index of 0 is kept (0x007CAD0A), so the places are 40 of 9 degrees: place 10 spans 90 to 99 degrees clockwise from +Y.
+    #[test]
+    fn a_rings_places_are_nine_degrees_each() {
+        let inside = at_bearing(94.5);
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 10, inside, 0.001));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 9, inside, 0.001));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 11, inside, 0.001));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 9, at_bearing(85.5), 0.001));
+    }
     use crate::commands::CommandData;
     use crate::world::ObjectType;
 
