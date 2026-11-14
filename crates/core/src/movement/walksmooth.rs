@@ -1051,24 +1051,22 @@ mod tests {
         assert!(is_obtuse_turn(p[2], p[1], p[0]));
     }
 
-    /// The corner pass (0x00A4C930) leaves an obtuse corner whose cut is blocked as it is (0x00A4CC48 JNZ past the
-    /// setback points), where a right-angle one is rounded by setback points.
+    /// The corner pass (0x00A4C930) leaves an obtuse corner whose cut is blocked as it is (TEST AL,AL / JNZ at 0x00A4CC46
+    /// past the setback points): its edges, 3 and about 2.7 long, are over the setback's least and would else be set back.
     #[test]
     fn a_corner_pass_leaves_an_obtuse_corner_with_a_blocked_cut_untouched() {
         // The cut runs from the midpoint (4, 1) to the midpoint (9.5, 2); one kind 8 cell on it at x 7 to 7.5, y 1.5 to 2.
         let mut g = open(40);
         g.set_kind(3, 14, 8);
-        let mut s = Smoother::new(
-            Mover {
-                size: 0.25,
-                class: 0,
-                budget: None,
-            },
-            true,
-        );
+        let mover = Mover {
+            size: 0.25,
+            class: 0,
+            budget: None,
+        };
+        let mut s = Smoother::new(mover, true);
         s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (12.0, 3.0)]);
         let (a2, b, c2) = (Vec3::new(4.0, 1.0, 0.0), s.points[1], Vec3::new(9.5, 2.0, 0.0));
-        assert!(!s.walks(&g, a2, c2));
+        assert!(!g.direct(a2.xy(), c2.xy(), mover));
         assert!(is_obtuse_turn(a2, b, c2));
         let before = s.points.clone();
         assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
