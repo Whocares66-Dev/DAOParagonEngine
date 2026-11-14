@@ -34,9 +34,9 @@ use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Sto
 use paragon_core::GameMode;
 use paragon_core::chargen::{AssignAbility, AssignAttribute, Select, SelectKind, SelectStep};
 use paragon_core::gui_rules::{changes_hero, keeps_world_map_up, levelup_target, unescape};
-pub(crate) use paragon_core::gui_screens::world_map_refused;
+use paragon_core::gui_screens::world_map_refused;
 use paragon_core::gui_screens::{HIDDEN_NOT_CLOSED, MAIN_INTERFACE};
-pub(crate) use paragon_core::gui_rules::{first_prereq_of, handle_message_show_container_gui_message};
+use paragon_core::gui_rules::{first_prereq_of, handle_message_show_container_gui_message};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::keys::{self, RawKey};
@@ -1255,7 +1255,7 @@ fn refresh_tree(
                 }
             }
         }
-        crate::ui::upgrade::UpgradeView { backpack, inactive }
+        paragon_core::panels::upgrade::UpgradeView { backpack, inactive }
     });
     tree.money = w
         .get(w.party())
@@ -1393,7 +1393,7 @@ fn refresh_tree(
             name: creature_name(o, &install.0, &talks, creature_names),
             tag: o.tag.clone(),
             portrait: portraits.0.get(&id).cloned(),
-            portrait_tint: crate::ui::portrait::member_tint(o.creature.portrait_background, || {
+            portrait_tint: paragon_core::portrait::member_tint(o.creature.portrait_background, || {
                 *tints
                     .entry(o.tag.clone())
                     .or_insert_with_key(|tag| crate::ui::portrait::tint_of(&install.0, tag))
@@ -1954,7 +1954,7 @@ struct Hook {
     /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
     tags: Vec<(String, String)>,
     /// The tactics tables the tactics screen's lists are made from, read on its first ask.
-    tactics: crate::ui::tactics::Tables,
+    tactics: paragon_core::panels::tactics::Tables,
     /// What the movie's call may reach (see [`Lend`]).
     lend: Lend,
     /// The movie's time scale (`GuiMovie` +0x30), shared with its [`Movie`], whose step runs at it.
@@ -2256,7 +2256,7 @@ impl Host for Hook {
                 crate::ui::tactics::make(&mut self.tactics, &self.install);
                 let tree = self.tree.lock().unwrap();
                 let ability = |a| crate::ui::tactics::ability_columns(&self.tactics, &self.install, a);
-                let lists = crate::ui::tactics::Lists {
+                let lists = paragon_core::panels::tactics::Lists {
                     ability: &ability,
                     tables: &self.tactics,
                     members: &tree.members,
@@ -2299,7 +2299,7 @@ impl Host for Hook {
             "GetObjectNameByID" => {
                 let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
                 // The name lookup of 0x007160B0: `GetObjectById`, then the +0xD4 text (0x007160B0 reads it at 0x00716194)
-                let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().object_names, id); // 0x00716194
+                let name = paragon_core::panels::tactics::name_of(&self.tree.lock().unwrap().object_names, id); // 0x00716194
                 Some(ExternalValue::String(name).into())
             }
             // `GuiFSCommand::GetNumMembers` 0x0051BE40: the attribute's child count (for a path the tree lacks the exe sets no answer and the movie keeps its preset; here 0).
@@ -2376,7 +2376,7 @@ impl Host for Hook {
             | "EnableGameMessage"
             | "BlockGameMessage"
             | "BlockGameMessagesByDefault" => {
-                if let Some(command) = crate::input::contexts::ContextCommand::parse(name, args) {
+                if let Some(command) = paragon_core::input::contexts::ContextCommand::parse(name, args) {
                     self.contexts.send(command);
                 }
                 None
@@ -3228,7 +3228,7 @@ fn drive(
         }
         // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
         // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
-        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != crate::ui::map::Leg::None {
+        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != paragon_core::panels::map::Leg::None {
             let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
             let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
             tree.0.lock().unwrap().map_motion = Some((travelling, animating));
@@ -3658,11 +3658,11 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     }
     let Some(config) = &state.morph_config else { return };
     let gender = if state.gender == 2 { 2 } else { 1 };
-    let rg = crate::ui::appearance::race_gender(state.race, gender);
+    let rg = paragon_core::panels::appearance::race_gender(state.race, gender);
     let lists = crate::ui::appearance::lists(config, rg);
-    state.preset = crate::ui::appearance::preset(&lists, state.preset_at)
+    state.preset = paragon_core::panels::appearance::preset(&lists, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
-        .filter(|file| crate::ui::appearance::load_head_preset_by_name(Some(file)).is_some())
+        .filter(|file| paragon_core::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
         .unwrap_or_default();
     state.loaded =
         crate::ui::appearance::loaded_edits(install, &state.preset, state.race, gender, state.background, config);
@@ -3675,9 +3675,9 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
     let models = loaded.as_mut().map(|p| p.models()).unwrap_or_default();
     let name = |id: u32| talks.string(id).unwrap_or_default();
-    tree.appearance = crate::ui::appearance::AppearanceView {
-        groups: crate::ui::appearance::groups(&name),
-        sliders: crate::ui::appearance::sliders(
+    tree.appearance = paragon_core::panels::appearance::AppearanceView {
+        groups: paragon_core::panels::appearance::groups(&name),
+        sliders: paragon_core::panels::appearance::sliders(
             &lists,
             state.race,
             gender,
@@ -3718,7 +3718,7 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
         return;
     }
     // The sliders the movie has moved, with their values.
-    let moved = |t: &Tree| crate::ui::appearance::moved(&t.appearance.sliders, &t.written);
+    let moved = |t: &Tree| paragon_core::panels::appearance::moved(&t.appearance.sliders, &t.written);
     let mut now = moved(t);
     if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
         // `SetHeadPreset` (0x0080AD80) gives the value as the movie sets it to `LoadHeadPreset`, which keeps it (+0x298).
@@ -3752,11 +3752,11 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
     // which the movie is shown (seen in the game: they stay 0 when the beard is taken off again). The build's own setters
     // ask for no other head (`CommandCreateMorph::Execute` 0x007C11D0's building byte): the head stands made from the
     // sliders as they are left.
-    let rg = crate::ui::appearance::race_gender(state.race, gender);
+    let rg = paragon_core::panels::appearance::race_gender(state.race, gender);
     let Tree {
         appearance, written, ..
     } = t;
-    let left = crate::ui::appearance::command_create_morph_execute(&mut appearance.sliders, written, rg, beard);
+    let left = paragon_core::panels::appearance::command_create_morph_execute(&mut appearance.sliders, written, rg, beard);
     state.head_made = Some((key.0, left));
 }
 
@@ -3984,7 +3984,7 @@ fn chargen_message(
                             .get(w.hero())
                             .and_then(|h| h.strings.get("name").cloned())
                             .unwrap_or_default();
-                        crate::save::savewrite::hero_folder(&name)
+                        paragon_core::panels::saves::hero_folder(&name)
                     })
                 },
             );
@@ -4463,7 +4463,7 @@ fn screen_message(
         }
         // The appearance page's Background slider set (`GUIPaperdoll::SetPortraitBackground` 0x007FF450): the party hero's
         // record takes the value the paper creature's took.
-        crate::ui::portrait::BACKGROUND_SET => {
+        paragon_core::portrait::BACKGROUND_SET => {
             if let Ok(value) = args.trim().parse() {
                 paragon_core::chargen::set_portrait_background(&mut world.0, value);
             }
@@ -4618,7 +4618,7 @@ fn screen_message(
         }
         // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
         "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
-        "GUIItemExamine.ShowItemExamine" => crate::ui::examine::show(&mut tree.0.lock().unwrap(), args),
+        "GUIItemExamine.ShowItemExamine" => paragon_core::panels::examine::show(&mut tree.0.lock().unwrap(), args),
         // `SetItemListFilterMessage` (GUIInventory's handler 0x00731B10): the backpack view's filter by the tab's key
         // (`FilteredGroupedItemView::SetFilterByKey`), and the screen keeps the tab (+0x1F4).
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
@@ -4735,7 +4735,7 @@ fn abilities_chains(
         talks,
         creature,
         kind,
-        crate::ui::abilities::SPELLBOOK,
+        paragon_core::panels::abilities::SPELLBOOK,
     );
 }
 
@@ -4756,10 +4756,10 @@ fn levelup_chains(
         let tree = tree.0.lock().unwrap();
         if tree.screen == Screen::LevelUp {
             (tree.levelup, 2, vec![1, 2, 3])
-        } else if let Some(kind) = crate::ui::abilities::kind(&tree)
+        } else if let Some(kind) = paragon_core::panels::abilities::kind(&tree)
             && let Some(m) = tree.members.get(tree.selected)
         {
-            (m.id, crate::ui::abilities::SPELLBOOK, vec![kind])
+            (m.id, paragon_core::panels::abilities::SPELLBOOK, vec![kind])
         } else {
             *last = None;
             return;
@@ -4908,7 +4908,7 @@ fn screen_keys(
             }
             // The one GUI message a binding may make (0x00611A20); the groups have let its text through.
             KeyMessage::Other(text) if text.starts_with("InvokeCallbackMessage ") => out.push(text.into()),
-            KeyMessage::Other(text) if !crate::ui::messages::bindable(text) => {
+            KeyMessage::Other(text) if !paragon_core::panels::messages::bindable(text) => {
                 debug!("gui: a binding may not make {text}");
             }
             _ => {}
@@ -4926,7 +4926,7 @@ fn screen_keys(
         && !tree.closing
         && !tree.popup
         && tree.screen != Screen::PartyPicker
-        && tree.map_leg == crate::ui::map::Leg::None
+        && tree.map_leg == paragon_core::panels::map::Leg::None
     {
         if let Some(top) = tree.pushed.last() {
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
@@ -5223,7 +5223,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
     }
     // `GUI.UpdateFloatyLayerStageSize <width> <height>`, the floaty movie's own message (0x00606840).
     if message.starts_with("GUI.UpdateFloatyLayerStageSize ") {
-        crate::ui::floaty::stage_size(&mut tree.0.lock().unwrap(), message);
+        paragon_core::floaty_layer::stage_size(&mut tree.0.lock().unwrap(), message);
         return true;
     }
     // `SetCursorMessage` (`GUISystem::HandleMessage_SetCursorMessage` 0x00523940): the name to `SetCursor`, the frame's cursor.
@@ -5394,7 +5394,7 @@ fn actions(
                 caster,
                 item,
                 conjuring,
-                inputs.is_down(crate::input::NumberedInput::ForceSelfTarget),
+                inputs.is_down(paragon_core::input::tables::NumberedInput::ForceSelfTarget),
                 selected.0,
             );
             // `GameModeGUI::PerformAbility` (0x00718110): in the GUI mode the order goes to the base mode, and where that then
@@ -5453,9 +5453,9 @@ fn actions(
             input.0 = Some(n + 1);
         } else {
             // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
-            let name = crate::ui::messages::name_of(&message).to_owned();
+            let name = paragon_core::panels::messages::name_of(&message).to_owned();
             if logged.insert(name.clone()) {
-                match crate::ui::messages::find(&name) {
+                match paragon_core::panels::messages::find(&name) {
                     Some(known) => info!("gui: {name} ({}): no handler in Paragon: {message}", known.name),
                     None => info!("gui: unknown message {message}"),
                 }
@@ -6220,7 +6220,7 @@ mod tests {
     /// default from: an empty one stays empty there, and so reaches `GUISystem::SetCursor` (0x00523960) as the empty name.
     #[test]
     fn gui_fs_command_set_cursor_0x0051c420_reaches_the_interfaces_cursor_as_it_is() {
-        use crate::input::cursor::{STANDARD, set_cursor};
+        use paragon_core::input::cursor::{STANDARD, set_cursor};
         use paragon_core::input::cursor::interface_default;
         let mut tree = Tree::default();
         gui_fs_command_set_cursor(&mut tree, "quickbar", "Hand");

@@ -28,7 +28,7 @@ use bevy::prelude::*;
 /// plotactiondefines' number in the data tables (m2da_base).
 const TABLE_PLOTACTIONDEFINES: i32 = 142;
 
-pub use paragon_core::panels::army::{ArmySlot, ArmyView, empty};
+use paragon_core::panels::army::{ArmySlot, ArmyView, empty};
 
 /// The bar's data from the script world each frame: the saved set's list built once the table is read, the movie's
 /// writes taken back, the view for the tokens.

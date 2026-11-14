@@ -14,13 +14,14 @@
 //! - **The interface's** ([`Slot::Interface`] and the set): what the movies ask by fscommand ([`ContextCommand`]),
 //!   applied at the next frame's start.
 
-use super::modes::{InputModes, Slot};
-use super::tables::Group;
+use super::modes::InputModes;
+use paragon_core::input::modes::Slot;
+use paragon_core::input::tables::Group;
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use paragon_core::GameMode;
-pub use paragon_core::input::contexts::ContextCommand;
+use paragon_core::input::contexts::ContextCommand;
 use paragon_core::input::contexts::{POST_CUTSCENE_FILTER_SECONDS, apply, mode_group, training_group};
 use paragon_core::mode_effects::loading_enter_retargets_camera;
 use std::sync::{Arc, Mutex};
@@ -226,7 +227,7 @@ pub fn cursor(
         // then `ValidTarget(object, TargetType)` (0x00710319).
         let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
         let valid = pick.record_valid(w, aim, portrait)
-            || object.is_some_and(|(id, _)| crate::input::aim::valid_target(w, id, aim.target_type));
+            || object.is_some_and(|(id, _)| paragon_core::targeting_rules::valid_target(w, id, aim.target_type));
         if valid {
             Group::TargetingModeOverValidTarget
         } else {

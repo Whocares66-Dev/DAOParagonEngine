@@ -53,7 +53,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
 use paragon_core::GameMode;
 use paragon_core::input::cursor::{Early, Idle, early, read_cur};
-pub use paragon_core::input::cursor::{STANDARD, set_cursor};
+use paragon_core::input::cursor::{STANDARD, set_cursor};
 use std::collections::HashMap;
 
 /// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0218..0x00AE0540).
@@ -278,7 +278,7 @@ fn choose(
                 } else {
                     match *under {
                         UnderCursor::Object(id) => {
-                            let secondary = inputs.is_down(crate::input::NumberedInput::ShowSecondaryInteraction);
+                            let secondary = inputs.is_down(paragon_core::input::tables::NumberedInput::ShowSecondaryInteraction);
                             let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
                             let name = object_cursor(w, &install.0, id, secondary, dialog);
                             if name != STANDARD && mouse.pressed(buttons.act) {
@@ -305,7 +305,7 @@ fn choose(
     ) {
         // 0x0068CD50: the idle cursor, set directly.
         // The point is `Input::AxisPair(CursorPosition)` (0x00892670, input 0x2B at 0x006948B0), through the groups' gate.
-        let at = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
+        let at = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         if idle.mode != Some(w.interface.game_mode) {
             idle.enter(w.interface.game_mode, at);
         }

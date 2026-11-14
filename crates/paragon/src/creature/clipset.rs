@@ -66,7 +66,7 @@ impl Next {
     }
 }
 
-pub use paragon_core::animation::clip_set::WeightTween;
+use paragon_core::animation::clip_set::WeightTween;
 
 /// A creature's clip set; on the entity of its [`AnimationPlayer`].
 #[derive(Component, Default, Clone, Debug)]

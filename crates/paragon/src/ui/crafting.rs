@@ -27,7 +27,7 @@ use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_core::crafting;
 use paragon_core::panels::crafting::icon_name;
 
-pub use paragon_core::panels::crafting::{CraftingView, RecipeView};
+use paragon_core::panels::crafting::{CraftingView, RecipeView};
 
 /// The worksheet table of bitm_base, whose `DefaultIcon` `ReadDisplay` reads (the table id pushed at 0x00753402's lookup, 0x00A2CC40).
 const BITM_BASE_TABLE: i32 = 6;

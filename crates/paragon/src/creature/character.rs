@@ -9,7 +9,7 @@
 
 use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
 use paragon_core::animation::character::{hero_preset, load_slot_tints};
-pub use paragon_core::model_node::{LodUndrawn, model_file_for_level};
+use paragon_core::model_node::{LodUndrawn, model_file_for_level};
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]
@@ -211,7 +211,7 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
 /// the bind's SnapshotAppearance 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends;
 /// the release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has equipped
 /// (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
-pub use paragon_core::animation::character::{CUT_WORN, cut_keeps};
+use paragon_core::animation::character::{CUT_WORN, cut_keeps};
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
 pub fn worn_in_cut(o: &paragon_core::Object, equipment: &mut Vec<LookItem>) {

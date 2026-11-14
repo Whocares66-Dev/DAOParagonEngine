@@ -118,7 +118,7 @@ pub(crate) fn controlled_look(
         let facing = Vec3::new(-facing.sin(), facing.cos(), 0.0);
         let free_look = inputs
             .as_deref()
-            .is_some_and(|i| i.is_down(crate::input::NumberedInput::FreeLookMode));
+            .is_some_and(|i| i.is_down(paragon_core::input::tables::NumberedInput::FreeLookMode));
         offset = controlled_look_offset(view, facing.core(), free_look, camera.is_tactical_view());
         let globals = figures
             .iter()

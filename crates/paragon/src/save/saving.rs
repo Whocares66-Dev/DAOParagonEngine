@@ -319,7 +319,7 @@ fn quicksave_ask(world: &World) -> SaveAsk {
         .unwrap_or_default();
     SaveAsk {
         kind: 2,
-        file: crate::save::capture::quicksave_name(&character),
+        file: paragon_core::panels::saves::quicksave_name(&character),
         name: String::new(),
     }
 }

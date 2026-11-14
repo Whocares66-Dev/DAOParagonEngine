@@ -86,7 +86,7 @@ pub fn apply(
     }
     t.subtitles = t.options.subtitles();
     // The Gamma option, applied to the whole picture (0x00412F1B, render/display_gamma.rs).
-    let want = crate::render::display_gamma::GammaOption(crate::render::display_gamma::gamma_of_slider(
+    let want = crate::render::display_gamma::GammaOption(paragon_core::screenshot::gamma_of_slider(
         t.options.number("VideoOptions.Gamma"),
     ));
     if *gamma != want {
@@ -248,7 +248,7 @@ fn alt_enter_released(keys: &ButtonInput<KeyCode>) -> bool {
 /// call when unchanged) gives `SetTextureQuality` (0x00459060, 0x005E1CCE) the option at +0x4A0 as read, unclamped
 /// (`Options::texture_quality`, as the start-up's). The quality set holds the option last applied (nothing else sets it
 /// after the start-up), so the option differing from it is the option changed. Answers the quality set where it changed.
-pub fn apply_changed_texture_pack(options: &crate::ui::options::Options) -> Option<i32> {
+pub fn apply_changed_texture_pack(options: &paragon_core::panels::options::Options) -> Option<i32> {
     let quality = options.texture_quality();
     if daolib_sys::texture_quality() == quality {
         return None;
@@ -283,7 +283,7 @@ fn default_keys(install: &daolib_sys::Index) -> std::collections::HashMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::options::Options;
+    use paragon_core::panels::options::Options;
 
     /// OnWindowMessage 0x00414970: Alt+Enter is WM_SYSKEYUP of VK_RETURN (0x00414E76), Enter let go with an Alt held (either
     /// one); Enter alone, Alt alone, or Enter let go after Alt are not it.

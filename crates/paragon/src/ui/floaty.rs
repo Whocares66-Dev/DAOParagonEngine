@@ -11,7 +11,6 @@ use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
-pub(crate) use paragon_core::floaty_layer::stage_size;
 use paragon_core::floaty_layer::{Batch, BatchArray, Choices, FloatyLayer, FrameScene, edge_crossing};
 use paragon_gui::player::ExternalValue;
 use std::collections::{HashMap, HashSet};

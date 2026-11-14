@@ -26,7 +26,7 @@
 use bevy::prelude::*;
 use std::path::PathBuf;
 
-pub use paragon_core::panels::options::Options;
+use paragon_core::panels::options::Options;
 use paragon_core::panels::options::{parse, profile_value};
 
 /// The player's profile, whose `Settings` folder holds the game's ini files ([`daolib_sys::profile_folder`]).

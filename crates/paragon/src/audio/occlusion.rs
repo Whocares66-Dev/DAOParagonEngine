@@ -21,7 +21,7 @@ use crate::vector::ToCore;
 use crate::world::level::Install;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-pub use paragon_core::audio::{Occluder, OcclusionState, TestInputs, Verdict, direct_occlusion, occludable_category};
+use paragon_core::audio::{Occluder, OcclusionState, TestInputs, Verdict, direct_occlusion};
 use paragon_core::audio::{ROLL_MODULUS, occlusion_passes_gates as passes_gates, occlusion_ray_ends};
 
 pub struct OcclusionPlugin;

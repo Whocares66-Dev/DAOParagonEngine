@@ -26,7 +26,7 @@
 use bevy::animation::{AnimatedBy, AnimationTargetId};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-pub use paragon_core::room_rules::RoomClip;
+use paragon_core::room_rules::RoomClip;
 use paragon_core::room_rules::tree_node;
 
 /// The labels of an .rml's model list and the fields of a model in it (DAOLib dev/gff4_fields.csv).

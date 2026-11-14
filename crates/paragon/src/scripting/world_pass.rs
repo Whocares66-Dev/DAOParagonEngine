@@ -104,7 +104,7 @@ struct Host<'a> {
     ground: Option<&'a crate::movement::ground::Ground>,
     /// The placeables' scene where the level has no shapes (ground.rs `sight`).
     placeables: Option<&'a crate::movement::ground::Ground>,
-    doors: &'a [crate::world::rooms::Door],
+    doors: &'a [paragon_core::room_rules::Door],
     grid: Option<&'a crate::movement::walk::Grid>,
     playing: Option<i32>,
 }
@@ -127,7 +127,7 @@ impl CreatureHost for Host<'_> {
     fn sees(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
         match self.ground {
             Some(g) => {
-                let blocked = |x: i32, y: i32| crate::world::rooms::pair_blocked(self.doors, x, y);
+                let blocked = |x: i32, y: i32| paragon_core::room_rules::pair_blocked(self.doors, x, y);
                 g.walks(world, a, b, &blocked) && g.sees(world, a, b)
             }
             None => self.placeables.is_none_or(|p| p.sees(world, a, b)),
@@ -156,7 +156,7 @@ impl CreatureHost for Host<'_> {
 
 impl Core<'_, '_> {
     /// The doors registered in the hero's area, which the room walk of perception's sight passes through.
-    fn doors(&mut self) -> Vec<crate::world::rooms::Door> {
+    fn doors(&mut self) -> Vec<paragon_core::room_rules::Door> {
         let world = &self.world.0;
         let hero_area = world.get(world.hero()).map(|h| h.area);
         world

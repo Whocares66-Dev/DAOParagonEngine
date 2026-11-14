@@ -24,8 +24,6 @@ use bevy::render::extract_component::ExtractComponent;
 use bevy::render::render_resource::ShaderType;
 use bevy::shader::ShaderRef;
 use bevy::ui_render::ui_pass;
-#[cfg_attr(not(feature = "gui"), allow(unused_imports))] // the options menu's (ui/options_menu.rs)
-pub use paragon_core::screenshot::gamma_of_slider;
 
 /// The gamma `GetGamma` gives for the option now; 1 is the identity.
 #[derive(Resource, Clone, Copy, PartialEq)]
@@ -94,6 +92,7 @@ pub fn give_cameras_the_ramp(
 
 #[cfg(test)]
 mod tests {
+    use paragon_core::screenshot::gamma_of_slider;
     use super::*;
 
     /// The ramp on the game's camera after a frame, as 1 / gamma; none where the picture is left as it is.

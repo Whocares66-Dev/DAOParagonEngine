@@ -51,14 +51,9 @@ use daolib_sys::{
 use paragon_core::frame_effects::RenderTarget;
 #[cfg(test)]
 use paragon_core::frame_effects::Runtime;
-pub use paragon_core::frame_effects::lists::CutEffect;
-pub(crate) use paragon_core::frame_effects::lists::{
-    Draw, PlannedStep, PlannedValue, Program, Source, Step, Surface, TargetSize, Texture,
-};
+use paragon_core::frame_effects::lists::{Draw, PlannedStep, Program, Source, Step, Surface, TargetSize, Texture};
 use paragon_core::frame_effects::lists::{EffectFiles, FloatResource, Grade, Instance, Owner};
-pub(crate) use paragon_core::frame_effects::{
-    engine_value, fb_eclipse_resource_set_attribute, float_default, parse_size,
-};
+use paragon_core::frame_effects::{engine_value, fb_eclipse_resource_set_attribute, float_default};
 use paragon_core::frame_target::{self, SharedTargets};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -412,7 +407,7 @@ impl FrameEffects {
     /// they now stand. The options are applied by the interface's options (ui/options_menu.rs), so a build without it
     /// keeps the start values.
     #[cfg(any(feature = "gui", test))]
-    pub fn apply_changed_options(&mut self, options: &crate::ui::options::Options) -> bool {
+    pub fn apply_changed_options(&mut self, options: &paragon_core::panels::options::Options) -> bool {
         let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
         let detail = crate::render::shadow::detail_of(options);
         self.lists.apply_changed_options(on, detail)
@@ -574,6 +569,8 @@ fn tick(real: Res<Time<Real>>, game: Res<Time<Virtual>>, effects: Option<ResMut<
 
 #[cfg(test)]
 mod tests {
+    use paragon_core::frame_effects::parse_size;
+    use paragon_core::frame_effects::lists::PlannedValue;
     use super::*;
     use daolib_sys::read_frame_effects;
     use paragon_core::frame_effects::lists::{List, Slot, blend_values_from};
@@ -792,8 +789,8 @@ mod tests {
         assert!(effects.instance(MID).enabled && effects.instance(BASE).enabled);
     }
 
-    fn frame_buffer_effects_option(value: &str) -> crate::ui::options::Options {
-        crate::ui::options::Options::from_texts(
+    fn frame_buffer_effects_option(value: &str) -> paragon_core::panels::options::Options {
+        paragon_core::panels::options::Options::from_texts(
             Some(&format!("[VideoOptions]\nEnableFrameBufferEffects={value}\n")),
             None,
         )
@@ -829,7 +826,7 @@ mod tests {
     #[test]
     fn client_options_apply_changed_options_0x005e1370_gives_the_frame_effects_a_changed_level() {
         let options = |effects: &str, level: &str| {
-            crate::ui::options::Options::from_texts(
+            paragon_core::panels::options::Options::from_texts(
                 Some(&format!(
                     "[VideoOptions]\nEnableFrameBufferEffects={effects}\nGraphicsDetailLevel={level}\n"
                 )),

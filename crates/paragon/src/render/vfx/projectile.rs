@@ -2,7 +2,8 @@
 //! is deleted (`CProjectile`'s states 3 and 4, 0x007E6C60, 0x007E6B40, 0x007E6CB0), and the crust hook a projectile is held at.
 
 use crate::creature::model_parts::CrustHook;
-use crate::render::vfx::playing::{CESSATION, MOST_STEP, VisualEffect, stop};
+use paragon_core::visual_effect::CESSATION;
+use crate::render::vfx::playing::{MOST_STEP, VisualEffect, stop};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 

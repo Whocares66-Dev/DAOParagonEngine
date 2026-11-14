@@ -20,10 +20,8 @@ use paragon_core::swing::carry_out::AttackHost;
 use std::time::Duration;
 
 // The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
-pub(super) use paragon_core::approach::TIMEOUT;
-pub(crate) use paragon_core::approach::{fighting, is_in_combat, quick_stall};
-pub use paragon_core::swing::SwingEvents;
-pub(super) use paragon_core::swing::{AttackState, CombatAnimTable};
+use paragon_core::swing::SwingEvents;
+use paragon_core::swing::CombatAnimTable;
 
 /// The combat animation table (table 104) as the install has it, read once (`CombatAnimTable::Load` 0x00A3B240 runs once, in
 /// the sub-action handler's constructor).

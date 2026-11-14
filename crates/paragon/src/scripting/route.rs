@@ -1,11 +1,12 @@
 //! A walker's path, as the engine's RequestPath finds it on the walk grid: the mover a creature is, the search spread over
 //! frames, and its answer.
 
-use super::attack::{Body, TIMEOUT, fighting};
+use super::attack::Body;
+use paragon_core::approach::{TIMEOUT, fighting};
 use super::commands::{begin_talk, use_placeable};
 use super::install_data::InstallData;
 use super::move_update::Band;
-use super::performer::{run_flag, runs};
+use paragon_core::performing::{run_flag, runs};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;

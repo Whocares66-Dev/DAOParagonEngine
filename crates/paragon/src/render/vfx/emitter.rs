@@ -20,14 +20,11 @@ use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-pub(crate) use paragon_core::emitter::blueprint::Emitter;
+use paragon_core::emitter::blueprint::Emitter;
 use paragon_core::emitter::blueprint::ShapeKind;
-pub(crate) use paragon_core::emitter::emitter_cutoff_opacity;
-pub(crate) use paragon_core::emitter::sim::{
-    NodeFrame, ParticleScene, Pose, UpdateInput, WorldShape, attachment_shapes, is_mesh_emitter, is_ribbon, life_share,
-    update,
-};
-pub(crate) use paragon_core::emitter::step;
+use paragon_core::emitter::emitter_cutoff_opacity;
+use paragon_core::emitter::sim::{NodeFrame, ParticleScene, Pose, UpdateInput, WorldShape, attachment_shapes, update};
+use paragon_core::emitter::step;
 use paragon_core::particle_orientation::Eye;
 
 /// MSVC's `rand` as every emitter shares it (core's `Lcg`), as a resource.

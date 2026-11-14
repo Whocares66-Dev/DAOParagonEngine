@@ -9,9 +9,8 @@ use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::EmitterSim;
 use paragon_core::effect_light::LightSim;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
-use crate::render::vfx::playing::{
-    DURATION, VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop,
-};
+use paragon_core::visual_effect::DURATION;
+use crate::render::vfx::playing::{VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
@@ -23,7 +22,7 @@ use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-pub(crate) use paragon_core::{held_pictures, visual_of};
+use paragon_core::held_pictures;
 use std::sync::Arc;
 
 /// A shape an effect's emitters are born on: its node, its place in the node's frame and its numbers.
@@ -588,7 +587,7 @@ pub(crate) fn start_effects(
         .filter_map(|(target, e)| {
             // `ShouldStartEffectVisual` (0x007C4A60, CALL 0x007A00DA): an instant effect's visual is refused for a holder whose
             // model level of detail (`GetModelLodLevel`, as `lod_of_band` draws it) is above 2.
-            let level = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, target)) as i32; // 0x007A00DA
+            let level = paragon_core::model_node::lod_of_band(paragon_core::band(&world.0, target)) as i32; // 0x007A00DA
             let refused = !paragon_core::should_start_effect_visual(e.duration_type, level); // CALL 0x007A00DA
             if refused {
                 return None;
@@ -1082,7 +1081,7 @@ pub(crate) fn spawn_effect(
         remote: asset_remote,
     };
     // `VfxManager::FinishPlacement`'s `AdvancePhase` (CALL 0x0079DA7B) from no phase: the first phase the tree has.
-    effect.phase = next_phase(&effect, crate::render::vfx::playing::CAST, false);
+    effect.phase = next_phase(&effect, paragon_core::visual_effect::CAST, false);
     effect
 }
 
@@ -1224,7 +1223,7 @@ mod tests {
         stopped.id = STOPPED_ID;
         stopped.visual_stopped = true;
         world.get_mut(c).unwrap().effects = vec![shown, stopped];
-        assert_eq!(super::held_pictures(&world, c), [(1, i64::from(ROW))]);
+        assert_eq!(paragon_core::held_pictures(&world, c), [(1, i64::from(ROW))]);
     }
 
     /// Fixture: a creature with a hand bone, the hand's attach node under it, and a weapon held at the node.

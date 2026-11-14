@@ -7,9 +7,9 @@
 //!
 //! The state and its rules are paragon-core's (`paragon_core::approach`); this is the step over the walker and the walk grid.
 
-use super::attack::{fighting, is_in_combat, quick_stall};
+use paragon_core::approach::{fighting, is_in_combat, quick_stall};
 use super::move_update::clamp_range;
-use super::performer::runs;
+use paragon_core::performing::runs;
 use super::route::{PathAnswer, mover_of, request_path};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;

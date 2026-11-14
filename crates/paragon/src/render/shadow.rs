@@ -84,7 +84,6 @@ use paragon_core::shadow_partition::{
     CasterBounds, EMPTY, NEAR_MARGIN, SIDE, add_sphere, compute_light_space_bounds, fit_projection, focus_place,
     set_light_direction,
 };
-pub use paragon_core::shadow_partition::{CasterSource, casts_into_sun_maps};
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
 /// at every detail the game starts with.
@@ -148,7 +147,7 @@ pub fn graphics_detail() -> i32 {
     detail_of(&crate::ui::options::load())
 }
 
-pub fn detail_of(options: &crate::ui::options::Options) -> i32 {
+pub fn detail_of(options: &paragon_core::panels::options::Options) -> i32 {
     paragon_core::shadow_maps::graphics_detail_of(options)
 }
 

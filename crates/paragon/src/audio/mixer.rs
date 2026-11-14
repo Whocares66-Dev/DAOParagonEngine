@@ -20,7 +20,7 @@
 //! controlled creature and the camera, 0.17 of the way to the camera (sound_settings row 17).
 
 use crate::audio::audio_device::AddDeviceAudio;
-use crate::audio::occlusion::OcclusionState;
+use paragon_core::audio::OcclusionState;
 use crate::audio::reverb::{BusOut, NO_SEND, ReverbBuses, ReverbInstance, ReverbPresets, SendTap};
 use crate::audio::soundbank::EventRef;
 use crate::audio::soundbank::{PcmData, SoundBank, Wave};
@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
 use paragon_core::GameMode;
-pub use paragon_core::audio::SoundSettings;
+use paragon_core::audio::SoundSettings;
 use paragon_core::audio::voice;
 use paragon_core::audio::{pause_names, scale_after_cutscene, voice_category_gain};
 use std::collections::BTreeMap;
@@ -732,7 +732,7 @@ impl Default for Volumes {
 }
 
 impl Volumes {
-    pub fn from_options(o: &crate::ui::options::Options) -> Self {
+    pub fn from_options(o: &paragon_core::panels::options::Options) -> Self {
         let gain = |disabled: &str, volume: &str| {
             voice::options_gain(
                 o.number(disabled) != 0.0,
@@ -970,7 +970,7 @@ fn reverb_buses(
     mut presets: ResMut<ReverbPresets>,
     mut clips: ResMut<Assets<Clip>>,
     mut commands: Commands,
-    mut started: Local<(bool, crate::audio::reverb::GroupProps)>,
+    mut started: Local<(bool, paragon_core::reverb::GroupProps)>,
 ) {
     if mixer.off {
         return;
@@ -987,7 +987,7 @@ fn reverb_buses(
             let clip = Clip {
                 pcm: Arc::new(PcmData {
                     samples: Vec::new(),
-                    rate: crate::audio::reverb::RATE as u32,
+                    rate: paragon_core::reverb::RATE as u32,
                     channels: 2,
                     markers: Vec::new(),
                 }),

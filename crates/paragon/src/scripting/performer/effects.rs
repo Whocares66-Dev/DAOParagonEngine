@@ -112,8 +112,8 @@ pub(in crate::scripting) fn clip_step_seconds(
             })
             .flatten()
     };
-    let ms = crate::creature::anim::animation_step_length(
-        &crate::creature::anim::StepRows {
+    let ms = paragon_core::animation::animation_step_length(
+        &paragon_core::animation::StepRows {
             length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
             has_node: &|r| lengths.contains_key(&r),
             loops: &|r| paragon_core::performing::row_type_loops(data, r),

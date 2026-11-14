@@ -31,7 +31,7 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::Cloth;
 use paragon_core::cloth_wind::ClothWindBlock;
-pub use paragon_core::cloth_wind::GustTrain;
+use paragon_core::cloth_wind::GustTrain;
 use paragon_core::cloth_wind::{bounding_sphere_centre, is_near};
 
 /// The time step the sheet is solved at.

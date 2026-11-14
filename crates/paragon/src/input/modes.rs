@@ -2,7 +2,6 @@
 
 use bevy::prelude::*;
 
-pub use paragon_core::input::modes::Slot;
 
 /// The groups, their rules and which are on now (core's [`paragon_core::input::modes::InputModes`]).
 #[derive(Resource, Debug, Default, Deref, DerefMut)]

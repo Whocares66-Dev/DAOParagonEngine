@@ -28,8 +28,8 @@ pub const LATENCY: u64 = 512;
 /// The frames a voice sends in one write, and a bus reads in one go.
 pub const BATCH: usize = 128;
 pub const BLOCK: usize = 64;
-pub use paragon_core::reverb::{Fdn, RATE};
-pub use paragon_core::reverb::{GroupProps, INSTANCES};
+use paragon_core::reverb::{Fdn, RATE};
+use paragon_core::reverb::INSTANCES;
 
 /// One reverb instance: the wet signals voices send, and the design it is to sound by.
 pub struct ReverbInstance {

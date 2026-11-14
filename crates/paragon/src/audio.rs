@@ -274,7 +274,6 @@ impl Voices {
     }
 }
 
-pub use paragon_core::conversation::bark_seconds;
 
 /// Who a voice belongs to: the conversation playing, or a bark (its entity). A slot holds one
 /// voice; a new one replaces it.

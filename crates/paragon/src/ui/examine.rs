@@ -15,7 +15,6 @@
 //! the token (`Name`, `BaseItemID`, `Icon`, `Cost`, `StackSize`, `Description`, `RuneSlots`, `Properties`, ...), which the
 //! tree answers as the inventory's own lists; its Close and a right click send `GUI.HideGUIScreen ItemExamine`.
 
-pub use paragon_core::panels::examine::show;
 
 #[cfg(test)]
 mod tests {

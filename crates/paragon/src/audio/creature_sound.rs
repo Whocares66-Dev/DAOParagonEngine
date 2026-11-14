@@ -26,7 +26,7 @@ use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
-pub use paragon_core::audio::clip_name;
+use paragon_core::audio::clip_name;
 use paragon_core::audio::event::{self as sound_event, MODE_3D, MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE};
 use paragon_core::audio::materials::{self as sound_tables, Materials, set_sound_materials};
 use paragon_core::audio::release_named;
@@ -230,13 +230,13 @@ pub fn start_event(
         spec.category = event.event().category.to_ascii_lowercase();
         // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
         spec.fade_out = sound_event::fade_out_seconds(event.event().fade_out_ms);
-        spec.looping = keep && part.repeat == crate::audio::soundbank::Repeat::Loop;
+        spec.looping = keep && part.repeat == paragon_core::audio::event::Repeat::Loop;
         spec.spatial = attenuated.then(|| Spatial {
             at,
             min: event.event().min_distance.max(1.0),
             max,
             envelope: part.distance_envelope().cloned(),
-            occludable: crate::audio::occlusion::occludable_category(&spec.category),
+            occludable: paragon_core::audio::occludable_category(&spec.category),
             scale,
             custom_rolloff,
             relative: mode & MODE_HEAD_RELATIVE != 0,
@@ -276,7 +276,7 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
             min: event.event().min_distance.max(1.0),
             max: sound_event::max_distance(mode, event.event().max_distance),
             envelope: part.distance_envelope().cloned(),
-            occludable: crate::audio::occlusion::occludable_category(&spec.category),
+            occludable: paragon_core::audio::occludable_category(&spec.category),
             scale: 1.0,
             custom_rolloff,
             relative: mode & MODE_HEAD_RELATIVE != 0,
@@ -359,7 +359,7 @@ impl Plugin for CreatureSoundPlugin {
 
 /// `Audio::ShouldPlayMovementSound` (0x007C4A80) for a creature: its size, the level of detail its band draws and the game's mode.
 fn movement_sound_allowed(w: &paragon_core::World, id: u32, m: &Materials) -> bool {
-    let lod = crate::creature::model_lod::lod_of_band(paragon_core::band(w, id));
+    let lod = paragon_core::model_node::lod_of_band(paragon_core::band(w, id));
     paragon_core::should_play_movement_sound(&m.size, lod, w.interface.game_mode)
 }
 

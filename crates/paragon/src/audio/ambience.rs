@@ -22,7 +22,8 @@
 //! Not done: cones, the reverb's sound, priorities (the engine never gives them to FMOD).
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
-use crate::audio::soundbank::{EventRef, Part, Repeat, parts, rand};
+use crate::audio::soundbank::{EventRef, Part, parts, rand};
+use paragon_core::audio::event::Repeat;
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::AreaSound;

@@ -56,7 +56,6 @@ impl Layers {
     }
 }
 
-pub use paragon_core::animation::{StepRows, animation_step_length};
 
 /// A clip of the install read and parsed once a run, by its name without case: the creatures of an area share most
 /// of their clips (a walk, a pause, the swings), and the parse is a call into the core for every key (issue #93).

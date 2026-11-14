@@ -3,7 +3,7 @@
 
 use daolib_sys::CutsceneAction;
 
-pub use paragon_core::cutscene::shake::*;
+use paragon_core::cutscene::shake::*;
 
 /// A shake's three tables, each the noise multiplied by one of its curves at `start + k x 0.01`; empty where it has fewer than three
 /// curves or its noise type is one the engine makes no table of.

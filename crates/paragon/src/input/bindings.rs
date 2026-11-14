@@ -4,8 +4,9 @@
 //! numbered inputs kept ([`Inputs`]).
 
 use super::modes::InputModes;
-use super::tables::{NumberedInput, Trigger};
-use super::word::{InputWord, Modifiers, held, mouse, mouse_code, scancode};
+use paragon_core::input::tables::{NumberedInput, Trigger};
+use paragon_core::input::word::{InputWord, Modifiers, mouse};
+use super::word::{held, mouse_code, scancode};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;

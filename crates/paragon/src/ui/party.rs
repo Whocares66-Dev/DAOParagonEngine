@@ -34,7 +34,7 @@ use bevy::window::PrimaryWindow;
 use paragon_core::GameMode;
 use paragon_core::screens::PARTYPICKER_INIT;
 
-pub use paragon_core::panels::party::PickerView;
+use paragon_core::panels::party::PickerView;
 
 /// The picker's enter, run where the controller's update has taken the request ShowPartyPickerMessage filed (0x007183A0: only
 /// `SetGameMode(12, 0, 0)`, CALL 0x007183B1; `World::tick`, CALL 0x00641F9A): the mode is 12 and was not last frame. From

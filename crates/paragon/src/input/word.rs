@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-pub use paragon_core::input::word::*;
+use paragon_core::input::word::*;
 
 /// The modifiers held now, from the keys down: either Shift, either Ctrl, either Alt (0x0087DFA0 tests the six
 /// scancodes 0x2A/0x36, 0x1D/0x9D and 0x38/0xB8).

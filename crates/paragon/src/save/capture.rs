@@ -1422,7 +1422,7 @@ fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-pub use paragon_core::panels::saves::{autosave_name, post_campaign_name, quicksave_name};
+use paragon_core::panels::saves::{autosave_name, post_campaign_name};
 
 /// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does (`HandleMessage_SaveGameMessage`
 /// 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
@@ -1489,11 +1489,11 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
         if crate::save::saving::json_format() {
             save_file(stem)
         } else {
-            crate::save::savewrite::slot_folder_of(stem)
+            paragon_core::panels::saves::slot_folder_of(stem)
                 .and_then(|slot| {
                     daolib_sys::save::find_save(&format!(
                         "own:{}/{slot}",
-                        crate::save::savewrite::hero_folder(&character)
+                        paragon_core::panels::saves::hero_folder(&character)
                     ))
                 })
                 .unwrap_or_default()

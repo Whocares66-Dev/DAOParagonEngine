@@ -871,7 +871,7 @@ impl Ground {
     /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
     /// object. `IAreaLayout::RoomAt` (0x005D1E00): the first hit of the ray (a placeable's shape skipped) whose room id the
     /// area's room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk (`GetLayoutChunk` 0x005CA100), whose id is
-    /// [`crate::world::rooms::LAYOUT_CHUNK`]. A level with no room list here (a chunked area's terrain chunks are its
+    /// [`paragon_core::room_rules::LAYOUT_CHUNK`]. A level with no room list here (a chunked area's terrain chunks are its
     /// rooms) takes the first hit as it is, INFERRED: its list of chunks is not read into `sees`.
     pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
         let hits = self.0.collision.read().ok()?.room_hits(at);
@@ -919,7 +919,7 @@ impl Ground {
     /// (as [`Ground::views`] passes everyone there).
     pub fn seen_from(&self, room: i32) -> paragon_core::RoomMask {
         use paragon_core::RoomMask;
-        if self.0.sees.is_empty() || self.0.chunked || room == crate::world::rooms::LAYOUT_CHUNK {
+        if self.0.sees.is_empty() || self.0.chunked || room == paragon_core::room_rules::LAYOUT_CHUNK {
             return RoomMask::ALL;
         }
         let index = |id: &i32| self.0.index.get(id).copied();
@@ -1716,7 +1716,7 @@ mod tests {
         // for both (`GetLayoutChunk` 0x005CA100), so each is in the other's room (the same chunk) and has one at all.
         let (w, a, b) = two();
         let ground = scene(&[(1101, &[1102])]);
-        assert_eq!(ground.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK));
+        assert_eq!(ground.room_of(&w, a), Some(paragon_core::room_rules::LAYOUT_CHUNK));
         assert!(ground.views(&w, a, b));
     }
 
@@ -2158,7 +2158,7 @@ mod tests {
     fn update_room_gives_no_room_to_an_object_in_no_area() {
         let (mut w, a, _) = two();
         let g = scene(&[]);
-        assert_eq!(g.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK), "in its area");
+        assert_eq!(g.room_of(&w, a), Some(paragon_core::room_rules::LAYOUT_CHUNK), "in its area");
         let module = w.module();
         let other = w.add(ObjectType::Creature, "o", "o", module, Vec3::ZERO.core());
         for (area, why) in [
@@ -2179,11 +2179,11 @@ mod tests {
         let (mut w, a, _) = two();
         let area = w.get(a).unwrap().area;
         let g = scene(&[]);
-        assert_eq!(g.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK));
+        assert_eq!(g.room_of(&w, a), Some(paragon_core::room_rules::LAYOUT_CHUNK));
         w.get_mut(a).unwrap().area = paragon_core::OBJECT_INVALID;
         assert_eq!(g.room_of(&w, a), None);
         w.get_mut(a).unwrap().area = area;
-        assert_eq!(g.room_of(&w, a), Some(crate::world::rooms::LAYOUT_CHUNK));
+        assert_eq!(g.room_of(&w, a), Some(paragon_core::room_rules::LAYOUT_CHUNK));
     }
 
     /// 0x00695DBB: only z is raised; the room is `RoomAt` (0x0067B3A0, at 0x00695DC6) of the object's own x and y. An object
@@ -2205,7 +2205,7 @@ mod tests {
         assert_eq!(g.room_of(&w, waypoint), g.room_at(here));
         assert_ne!(
             g.room_of(&w, waypoint),
-            Some(crate::world::rooms::LAYOUT_CHUNK),
+            Some(paragon_core::room_rules::LAYOUT_CHUNK),
             "a room of the tower"
         );
         w.get_mut(waypoint).unwrap().position = paragon_core::math::Vec3::from_array(away);

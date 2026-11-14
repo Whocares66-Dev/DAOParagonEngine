@@ -48,8 +48,8 @@ use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::view::{Msaa, Tonemapping};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
-pub(crate) use paragon_core::portrait::{BACKGROUND_SET, member_tint, paper_moves};
-pub(crate) use paragon_core::portrait::{GENDER_FEMALE, expression_clip, rendering_moves, static_portrait};
+use paragon_core::portrait::paper_moves;
+use paragon_core::portrait::{GENDER_FEMALE, expression_clip, rendering_moves, static_portrait};
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1219,7 +1219,7 @@ mod tests {
     #[test]
     fn moving_the_look_up_down_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+        tree.appearance.sliders = vec![paragon_core::panels::appearance::Slider {
             id: 0x32,
             name: String::new(),
             group: 0,
@@ -1322,7 +1322,7 @@ mod tests {
     #[test]
     fn moving_the_turn_left_right_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+        tree.appearance.sliders = vec![paragon_core::panels::appearance::Slider {
             id: 0x33,
             name: String::new(),
             group: 0,
@@ -1426,7 +1426,7 @@ mod tests {
     #[test]
     fn moving_the_camera_distance_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+        tree.appearance.sliders = vec![paragon_core::panels::appearance::Slider {
             id: 0x34,
             name: String::new(),
             group: 0,
@@ -1537,7 +1537,7 @@ mod tests {
     #[test]
     fn moving_the_move_left_right_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+        tree.appearance.sliders = vec![paragon_core::panels::appearance::Slider {
             id: 0x35,
             name: String::new(),
             group: 0,
@@ -1648,7 +1648,7 @@ mod tests {
     #[test]
     fn moving_the_move_up_down_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+        tree.appearance.sliders = vec![paragon_core::panels::appearance::Slider {
             id: 0x36,
             name: String::new(),
             group: 0,
@@ -1752,7 +1752,7 @@ mod tests {
     #[test]
     fn moving_the_expression_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::ui::appearance::Slider {
+        tree.appearance.sliders = vec![paragon_core::panels::appearance::Slider {
             id: 0x39,
             name: String::new(),
             group: 0,
@@ -1778,8 +1778,8 @@ mod tests {
     }
 
     /// A slider of the appearance page with the id given, standing at `value`.
-    fn slider(id: u8, value: f32) -> crate::ui::appearance::Slider {
-        crate::ui::appearance::Slider {
+    fn slider(id: u8, value: f32) -> paragon_core::panels::appearance::Slider {
+        paragon_core::panels::appearance::Slider {
             id,
             name: String::new(),
             group: 8,

@@ -76,7 +76,7 @@ pub fn level_up(
     let mut run = |kind: i32, ints: Vec<i32>| {
         chargen_event_on(world, install, cache, talks, creature, kind, ints, Vec::new()).map(|_| ())
     };
-    run(super::chargen::CHARGEN_START, vec![1])?;
+    run(paragon_core::chargen::CHARGEN_START, vec![1])?;
     for (kind, ints) in &steps {
         run(*kind, ints.clone()).map_err(|e| format!("{e} (after some of the events were applied)"))?;
     }

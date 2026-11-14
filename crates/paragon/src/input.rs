@@ -21,12 +21,10 @@ pub(crate) mod contexts;
 pub(crate) mod controls;
 pub(crate) mod cursor;
 pub(crate) mod modes;
-pub(crate) mod tables;
 pub(crate) mod target_cycle;
 pub(crate) mod word;
 
 pub use bindings::{ActionKeys, Inputs, KeyMessage};
-pub use tables::NumberedInput;
 
 use bevy::prelude::*;
 

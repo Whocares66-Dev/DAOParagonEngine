@@ -73,7 +73,7 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::OBJECT_INVALID;
-pub use paragon_core::targeting_rules::valid_target;
+use paragon_core::targeting_rules::valid_target;
 use paragon_core::targeting_rules::{Order, on_caster, order_off_caster};
 
 /// abi_* (Abilities), ranges.gda, apr_* (Appearances) and vfx_persistent: their worksheets (m2da_base).
@@ -101,7 +101,7 @@ const QUERY_MARGIN: f32 = 5.0;
 /// `sound_gui`'s row the cancel plays, in its "Click" column (0x00711AC0: the GUI's slot 0x124 with 3, "Click").
 const CANCEL_SOUND: i32 = 3;
 
-pub use paragon_core::targeting_rules::AimShape as Shape;
+use paragon_core::targeting_rules::AimShape;
 
 /// An ability waiting for its target (`g_abilityTargeting` 0x00C35F60 while its +0x40 is not 0).
 #[derive(Clone, Debug)]
@@ -113,7 +113,7 @@ pub struct Aim {
     pub target_type: i32,
     /// Who uses it (+0x50).
     pub caster: u32,
-    pub shape: Shape,
+    pub shape: AimShape,
     /// A circle's radius or a cone's angle in degrees (0x00C35F78), and a cone's length (0x00C35F7C).
     pub size: f32,
     pub length: f32,
@@ -294,24 +294,24 @@ fn begin_targeting(
     let float = |column: &str| number(install, ABILITIES, ability, column).unwrap_or(0.0);
     let idx = int("AOE_Idx");
     let shape = if idx > 0 {
-        Shape::Circle
+        AimShape::Circle
     } else {
         match int("AOE_Type") {
-            1 => Shape::Circle,
-            2 => Shape::Cone,
-            _ => Shape::Creature,
+            1 => AimShape::Circle,
+            2 => AimShape::Cone,
+            _ => AimShape::Creature,
         }
     };
     let (mut size, mut length) = match shape {
-        Shape::Circle if idx > 0 => (number(install, PERSISTENT, idx, "Radius").unwrap_or(0.0), 0.0),
-        Shape::Circle => (float("AOE_Param1"), 0.0),
-        Shape::Cone => (float("AOE_Param1"), float("AOE_Param2")),
-        Shape::Creature => (10.0, 10.0),
+        AimShape::Circle if idx > 0 => (number(install, PERSISTENT, idx, "Radius").unwrap_or(0.0), 0.0),
+        AimShape::Circle => (float("AOE_Param1"), 0.0),
+        AimShape::Cone => (float("AOE_Param1"), float("AOE_Param2")),
+        AimShape::Creature => (10.0, 10.0),
     };
     let mut scale = match shape {
-        Shape::Cone => length / 10.0,
-        Shape::Circle => size / 10.0,
-        Shape::Creature => 1.0,
+        AimShape::Cone => length / 10.0,
+        AimShape::Circle => size / 10.0,
+        AimShape::Creature => 1.0,
     };
     if scale == 0.0 {
         (size, length, scale) = (10.0, 10.0, 1.0);
@@ -341,9 +341,9 @@ fn begin_targeting(
 /// request is never out of reach (0x0071105B, 0x007110E9).
 fn begin_script_targeting(targeting: &mut AbilityTargeting, request: paragon_core::ScriptTarget, caster: u32) {
     let (shape, mut size, mut length, mut scale) = if request.size != 0.0 {
-        (Shape::Circle, request.size, 0.0, request.size / 10.0)
+        (AimShape::Circle, request.size, 0.0, request.size / 10.0)
     } else {
-        (Shape::Creature, 0.0, 0.0, 0.0)
+        (AimShape::Creature, 0.0, 0.0, 0.0)
     };
     if scale == 0.0 {
         (size, length, scale) = (10.0, 10.0, 1.0);
@@ -649,7 +649,7 @@ fn click(
         return;
     }
     let Some(mut point) = pick.point(w) else { return };
-    if aim.shape == Shape::Cone
+    if aim.shape == AimShape::Cone
         && let Some(from) = w.get(aim.caster).map(|o| o.position.glam())
         // CALL 0x0067A000 at 0x00711886.
         && paragon_core::distance_2d(point.core(), from.core()) > aim.reach
@@ -678,7 +678,7 @@ fn update_aim(
             let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
             let good = pick.object().is_some_and(|id| valid_target(w, id, aim.target_type))
                 || pick.record_valid(w, aim, portrait);
-            if aim.shape == Shape::Creature || !good {
+            if aim.shape == AimShape::Creature || !good {
                 return None;
             }
             let controlled = paragon_core::controlled(w);
@@ -691,7 +691,7 @@ fn update_aim(
                 .or_else(|| pick.point(w))
                 .unwrap_or_default();
             let mark = match aim.shape {
-                Shape::Circle => {
+                AimShape::Circle => {
                     let far = out_of_reach(aim, at, me_at);
                     Mark {
                         row: if far { RING_OUT_OF_REACH } else { RING_CIRCLE },
@@ -717,7 +717,7 @@ fn update_aim(
             let area_of = me.area;
             let mut inside = Vec::new();
             let reach_of_query = match aim.shape {
-                Shape::Cone => aim.length,
+                AimShape::Cone => aim.length,
                 _ => aim.size,
             } + QUERY_MARGIN;
             // Pass 2 (0x00710E09): the creatures come only from the room query about the aim's centre, which is not made where
@@ -753,7 +753,7 @@ fn update_aim(
                 // (0x006A21A0) and `Stub::ReturnZeroFloat` (0x0083A430): every other kind's radius is 0.
                 let radius = if creature { size_of(o, &mut spaces) } else { 0.0 };
                 let hit = match (aim.shape, mark.direction) {
-                    (Shape::Cone, Some(back)) => paragon_core::in_cone_2d(
+                    (AimShape::Cone, Some(back)) => paragon_core::in_cone_2d(
                         o.position,
                         radius,
                         mark.at.core(),
@@ -853,7 +853,7 @@ mod tests {
             item: OBJECT_INVALID,
             target_type: 0,
             caster: 0,
-            shape: Shape::Circle,
+            shape: AimShape::Circle,
             size: SIZE,
             length: 0.0,
             scale: 1.0,
@@ -891,7 +891,7 @@ mod tests {
             item: OBJECT_INVALID,
             target_type: 0,
             caster: 0,
-            shape: Shape::Circle,
+            shape: AimShape::Circle,
             size: SIZE,
             length: 0.0,
             scale: 1.0,

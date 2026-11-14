@@ -6,7 +6,8 @@ use crate::creature::update_gate::UpdateGate;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
-use crate::render::vfx::playing::{DURATION, VisualEffect, end, spawn_visual};
+use paragon_core::visual_effect::DURATION;
+use crate::render::vfx::playing::{VisualEffect, end, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
@@ -88,7 +89,7 @@ pub(crate) fn selection_rings(
             mode == GameMode::Combat,
             camera.is_some_and(|c| c.is_on() && c.is_tactical_view()),
             // `Input::IsDown(0x3A)` (0x0070B573), input 58.
-            inputs.is_down(crate::input::NumberedInput::RadialPartySelectMode),
+            inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
     let members = paragon_core::party_members(w);
     let controlled = paragon_core::controlled(w);

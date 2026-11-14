@@ -326,7 +326,7 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub use paragon_core::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
+use paragon_core::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 
 /// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
 /// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`

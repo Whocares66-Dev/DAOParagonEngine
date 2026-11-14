@@ -3,7 +3,9 @@
 //! sort takes.
 
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
-use crate::render::vfx::emitter::{Emitter, EmitterSim, is_ribbon};
+use paragon_core::emitter::blueprint::Emitter;
+use crate::render::vfx::emitter::EmitterSim;
+use paragon_core::emitter::sim::is_ribbon;
 use crate::vector::{ToCore, ToGlam};
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::Indices;
@@ -110,7 +112,7 @@ fn bounds_of(positions: &[[f32; 3]]) -> Option<Aabb> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::vfx::emitter::life_share;
+    use paragon_core::emitter::sim::life_share;
     use paragon_core::emitter::blueprint::AgeKey;
     use paragon_core::emitter::fill::{MOST_QUADS_A_DRAW, POOL_QUADS};
     use paragon_core::emitter::sim::Particle;

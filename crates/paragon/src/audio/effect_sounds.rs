@@ -1,7 +1,8 @@
 //! The visual effects' sounds (DAOLib dev/AUDIO.md Q9): the sound of each phase an effect enters, played at the effect,
 //! the duration's as one voice that follows it. The effects themselves are render/vfx's.
 
-use crate::render::vfx::playing::{CESSATION, DONE, DURATION, IMPACT, VisualEffect};
+use paragon_core::visual_effect::{CESSATION, DONE, DURATION, IMPACT};
+use crate::render::vfx::playing::VisualEffect;
 use crate::scripting::ScriptWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;

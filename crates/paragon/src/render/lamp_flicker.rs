@@ -27,7 +27,7 @@ use crate::world::level::LevelLights;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
-pub(crate) use paragon_core::random_wave::RandomWave;
+use paragon_core::random_wave::RandomWave;
 
 /// The generator's seed, `Animation::g_randomWaveSeed` (0x00C39778), 0 at the start: core's, as the app's resource.
 #[derive(Resource, Default)]

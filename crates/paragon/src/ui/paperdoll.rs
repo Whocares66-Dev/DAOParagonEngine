@@ -32,7 +32,7 @@
 //! before the figure is drawn into it, and a page with no figure, show the camera's clear or nothing (the engine's target
 //! with nothing in it was not read).
 
-use crate::creature::model_lod::lod_of_band_unavailable;
+use paragon_core::model_node::lod_of_band_unavailable;
 use crate::render::material::DaoCharacter;
 use crate::scripting::ScriptObject;
 use crate::ui::gui::SharedTree;

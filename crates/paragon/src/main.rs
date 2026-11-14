@@ -611,7 +611,7 @@ pub struct Platform(pub paragon_core::camera::Platform);
 
 impl Platform {
     /// The platform as `CreateMainWindow` (0x00416760) leaves it: the full-screen option read, nothing clipped yet.
-    pub fn from_options(options: &ui::options::Options) -> Self {
+    pub fn from_options(options: &paragon_core::panels::options::Options) -> Self {
         Self(paragon_core::camera::Platform {
             full_screen: options.number("VideoOptions.FullScreen") != 0.0,
             clipped: false,
@@ -699,7 +699,7 @@ fn pump_messages(
     }
 }
 
-/// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (ui::options::Options::resolution, 0x00416760). The
+/// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (paragon_core::panels::options::Options::resolution, 0x00416760). The
 /// interface is drawn unscaled against the window (NoScale) from 1024 by 768 up, and scaled down below that as the
 /// engine's view is (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080
 /// (the HUD and the inventory), so a window of another size than the game's shows it larger or smaller only as a
@@ -750,7 +750,7 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
                 .and_then(|s| s.parse::<f32>().ok())
                 .unwrap_or(60.0)
                 .to_radians(),
-            near: camera::projection::AREA_NEAR,
+            near: paragon_core::camera::AREA_NEAR,
             far: camera::projection::AREA_FAR,
             ..default()
         }),
@@ -802,7 +802,7 @@ mod tests {
     /// start value is 1, so a file without it is full screen.
     #[test]
     fn full_screen_is_the_fullscreen_option_and_defaults_on() {
-        let read = |text: &str| Platform::from_options(&ui::options::Options::from_texts(Some(text), None));
+        let read = |text: &str| Platform::from_options(&paragon_core::panels::options::Options::from_texts(Some(text), None));
         assert_eq!(read("[VideoOptions]\nFullScreen=0\n"), platform(false, false));
         assert_eq!(read("[VideoOptions]\nFullScreen=1\n"), platform(true, false));
         assert_eq!(read("[VideoOptions]\nResolutionWidth=800\n"), platform(true, false));

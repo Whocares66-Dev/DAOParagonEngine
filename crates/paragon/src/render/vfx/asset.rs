@@ -8,12 +8,12 @@ use crate::render::vfx::playing::PHASES;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Effect, EffectRow};
-pub(crate) use paragon_core::emitter::get_row_priority;
+use paragon_core::emitter::get_row_priority;
 use paragon_core::emitter::model_for_size;
-pub use paragon_core::emitter::tag;
+use paragon_core::emitter::tag;
 use std::sync::Arc;
 
-pub(crate) use paragon_core::visual_effect::{Channel, PhaseClip, blend_value};
+use paragon_core::visual_effect::{Channel, PhaseClip};
 
 /// An effect read once: its row, its model's parts, its phases' clips, each emitter's material.
 pub struct EffectAsset {
@@ -24,7 +24,7 @@ pub struct EffectAsset {
     pub(crate) tint: Option<Vec4>,
     pub(crate) effect: Effect,
     /// By item: an emitter's blueprint as core's simulation reads it, made from the model's once here.
-    pub(crate) emitters: Vec<Option<crate::render::vfx::emitter::Emitter>>,
+    pub(crate) emitters: Vec<Option<paragon_core::emitter::blueprint::Emitter>>,
     pub(crate) phases: [Option<PhaseClip>; 4],
     /// By item: an emitter's material, where its family is drawn.
     pub(crate) materials: Vec<Option<VfxMaterial>>,
@@ -36,7 +36,7 @@ pub struct EffectAsset {
 
 impl EffectAsset {
     /// Item `item`'s emitter blueprint, where it is an emitter.
-    pub(crate) fn emitter(&self, item: usize) -> Option<&crate::render::vfx::emitter::Emitter> {
+    pub(crate) fn emitter(&self, item: usize) -> Option<&paragon_core::emitter::blueprint::Emitter> {
         self.emitters.get(item).and_then(Option::as_ref)
     }
 }
@@ -223,7 +223,7 @@ impl EffectLibrary {
                 let emitter = item.emitter.as_ref()?;
                 let mesh = blueprint
                     .as_ref()
-                    .is_some_and(crate::render::vfx::emitter::is_mesh_emitter);
+                    .is_some_and(paragon_core::emitter::sim::is_mesh_emitter);
                 self.material(install, definitions, assets, look, emitter, mesh, tint)
             })
             .collect();

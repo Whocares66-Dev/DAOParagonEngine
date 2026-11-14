@@ -34,7 +34,7 @@ use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
 
 use paragon_core::panels::upgrade::item_at;
-pub use paragon_core::panels::upgrade::{UpgradeView, view_changed};
+use paragon_core::panels::upgrade::view_changed;
 
 /// OpenItemUpgradeGUI's screen, opened once nothing else is up and no conversation or cutscene runs (Sandal's line asks
 /// for it inside his conversation; it opens once the conversation is over, as the store's does: the request for the GUI mode waits,

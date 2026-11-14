@@ -5,7 +5,7 @@ use crate::render::material::{DaoCharacter, DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
-pub(crate) use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
+use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
 #[derive(Component)]

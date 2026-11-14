@@ -197,7 +197,7 @@ fn vfx_instants(
         let Ok(object) = objects.get(event.entity).map(|o| o.0) else {
             continue;
         };
-        let lod = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, object));
+        let lod = paragon_core::model_node::lod_of_band(paragon_core::band(&world.0, object));
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
             f.anim_event_vfx_instant(object, &event.text, lod <= 2)
         });

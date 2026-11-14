@@ -16,7 +16,7 @@ const AM: u32 = 0x5243F;
 const MONTHS: u32 = 336_947;
 
 use paragon_core::panels::datetime::read_column;
-pub use paragon_core::panels::datetime::{Dates, Parts};
+use paragon_core::panels::datetime::{Dates, Parts};
 
 /// The locale's patterns and words, read from the table and the talk table.
 pub fn dates(install: &Index, talks: &Talks) -> Dates {

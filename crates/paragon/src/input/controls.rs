@@ -229,7 +229,7 @@ pub fn update_cursor(
         // `CastCursorRay` (0x0070B590): the ray is cast from `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), the window's
         // pixels as ints; a negative one casts nothing (0x0070B5C4). The point is -1 on both with the cursor held or out of
         // the client area (`OnWindowMessage` 0x00414970, `bindings::held_cursor_point`).
-        let (x, y) = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
+        let (x, y) = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
         let (true, Some((camera, eye))) = (
             pointer.physical().is_some() && x >= 0 && y >= 0,
             cameras.iter().find(|(c, _)| c.is_active),
@@ -806,7 +806,7 @@ fn cursor_pick_traced(
     // 2026-11-07) of the ground's point, as `Ground::room_at` has it (placeable shapes skipped, the room list, the layout chunk):
     // its room's seen state (+0x100) 0, never seen.
     let hidden_room = |at: [f32; 3]| {
-        collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(crate::world::rooms::NEVER_SEEN)
+        collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(paragon_core::room_rules::NEVER_SEEN)
     };
     pick(&hits, scene.flag_b(), hidden_room, |id| {
         object_verdict(w, install, collision, &scene.rooms, controlled, id)
@@ -846,8 +846,8 @@ pub fn placeable_in_view(
     id: u32,
 ) -> bool {
     let Some(o) = w.get(id) else { return false };
-    let in_view = |room: i32| rooms.state_of(room).is_none_or(|s| s == crate::world::rooms::IN_VIEW);
-    let ids = [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2].map(|k| o.state.get(k).copied().unwrap_or(-1));
+    let in_view = |room: i32| rooms.state_of(room).is_none_or(|s| s == paragon_core::room_rules::IN_VIEW);
+    let ids = [paragon_core::room_rules::ROOM_1, paragon_core::room_rules::ROOM_2].map(|k| o.state.get(k).copied().unwrap_or(-1));
     if ids.iter().any(|r| *r != -1) {
         ids.iter().filter(|r| **r != -1).any(|r| in_view(*r))
     } else {
@@ -1044,7 +1044,7 @@ pub(crate) fn drag_box(
     // The box's points are `AxisPair(CursorPosition)` (input 0x2B, 0x00892670), ints in the window's pixels (`UpdateDragSelect`
     // 0x00712450 reads it for the start, the test and the corners). It is read whether or not the pointer is in the window: the
     // exe has no test of it (0x00712677, corners always from AxisPair), so a drag goes on past the window's edge.
-    let (x, y) = inputs.axis_pair(crate::input::NumberedInput::CursorPosition);
+    let (x, y) = inputs.axis_pair(paragon_core::input::tables::NumberedInput::CursorPosition);
     let cursor = Some(IVec2::new(x, y));
     // The interface takes a press in the frame's Update, after this system (#253): the hold that press began is not the game's
     // input, so the mode never sees `DragSelect` down for it (the exe's GUI context), and a drag begun under it ends.
@@ -1052,8 +1052,8 @@ pub(crate) fn drag_box(
         drag.interface_hold = true;
     }
     // The drag is held while `DragSelect` (input 48, 0x30) or `InclusiveDragSelect` (49, 0x31) is down (0x00712450, to 0x007124D9).
-    let mut held = inputs.is_down(crate::input::NumberedInput::DragSelect)
-        || inputs.is_down(crate::input::NumberedInput::InclusiveDragSelect);
+    let mut held = inputs.is_down(paragon_core::input::tables::NumberedInput::DragSelect)
+        || inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
     if !held {
         drag.interface_hold = false;
     }
@@ -1111,7 +1111,7 @@ pub(crate) fn drag_box(
                     })
                     .collect();
                 // `InclusiveDragSelect` (input 49, `IsDown` at 0x0071220F), the numbered input and not the Shift key itself.
-                let inclusive = inputs.is_down(crate::input::tables::NumberedInput::InclusiveDragSelect);
+                let inclusive = inputs.is_down(paragon_core::input::tables::NumberedInput::InclusiveDragSelect);
                 taken = paragon_core::rebuild_drag_selection(w, |m| inside.contains(&m), inclusive);
             }
             drag.taken = taken;

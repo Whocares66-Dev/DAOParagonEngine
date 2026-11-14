@@ -1,7 +1,9 @@
 //! An effect playing (`CCVisualEffect`): its phase machine (cast, impact, duration, cessation, done), the clips of the
 //! phase cross-faded onto its nodes' transforms and its emitters' and lights' live values, and its end.
 
-use crate::render::vfx::asset::{EffectAsset, PhaseClip, blend_value, tag};
+use crate::render::vfx::asset::EffectAsset;
+use paragon_core::visual_effect::{PhaseClip, blend_value};
+use paragon_core::emitter::tag;
 use crate::render::vfx::emitter::EmitterSim;
 use paragon_core::effect_light::{LightSim, drive_lights};
 use crate::render::vfx::start::BoundShape;
@@ -12,7 +14,7 @@ use std::sync::Arc;
 /// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
 pub(crate) const PHASES: [i32; 4] = [500, 502, 501, 503];
 
-pub(crate) use paragon_core::visual_effect::{CAST, CESSATION, DONE, DURATION, IMPACT};
+use paragon_core::visual_effect::{CESSATION, DONE, DURATION};
 
 /// The blend rate a phase's clip fades in at and the duration's fades out at (the float 3.0 at 0x00AE7130: 0x007E995C,
 /// 0x007E99DF): a weight moves by it per second (0x00815130, 0x008151F0; so a whole fade is about a third of a second,
@@ -471,6 +473,7 @@ fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
+    use paragon_core::visual_effect::{CAST, IMPACT};
     use super::*;
     use daolib_sys::{Effect, EffectRow};
 
@@ -981,7 +984,7 @@ mod tests {
             seconds: 2.0,
             channels: channels
                 .iter()
-                .map(|&(item, parameter)| crate::render::vfx::asset::Channel {
+                .map(|&(item, parameter)| paragon_core::visual_effect::Channel {
                     item,
                     parameter,
                     keys: vec![(0.0, [1.0, 2.0, 3.0, 0.0])],

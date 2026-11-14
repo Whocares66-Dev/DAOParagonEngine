@@ -76,9 +76,7 @@
 //! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
-use crate::conversation::participants::{
-    Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects,
-};
+use paragon_core::conversation::participants::{Participants, Released as LetGo, admit, bind_effects, erase, let_go, release_effects};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
@@ -313,7 +311,7 @@ pub struct Playing {
     /// The cut's load has been given to the renderer's state (its shadow range and level frame effects; [`drive_render_state`]).
     render_loaded: bool,
     /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
-    frame_effects: Vec<crate::render::frame::CutEffect>,
+    frame_effects: Vec<paragon_core::frame_effects::lists::CutEffect>,
     /// The line whose subtitle shows (a string reference).
     subtitle: Option<u32>,
     /// The conversation's offset (+0x80) the cut began with (the player's +0x180, which `MakeLineCutscene` copies from it,
@@ -1152,7 +1150,7 @@ impl Playing {
     /// What the actors' state shows at t: the frame effects live (each its own instance, 0x007D4500) and the camera.
     fn derive(&mut self, t: f32) {
         let camera_id = self.camera_id;
-        let mut frame_effects: Vec<crate::render::frame::CutEffect> = Vec::new();
+        let mut frame_effects: Vec<paragon_core::frame_effects::lists::CutEffect> = Vec::new();
         for (actor_at, actor) in self.cut.actors.iter().enumerate() {
             for (action_at, x) in actor.actions.iter().enumerate() {
                 // A frame buffer effect (AFBE) runs from its start to before its stop: the step updates each action
@@ -1166,7 +1164,7 @@ impl Playing {
                 if x.kind_type != FRAME_BUFFER_EFFECT || !rules::player::frame_effect_live(x.start, x.stop, t) {
                     continue;
                 }
-                let mut effect = crate::render::frame::CutEffect {
+                let mut effect = paragon_core::frame_effects::lists::CutEffect {
                     actor: actor_at,
                     action: action_at,
                     effect: x.effect.clone(),
@@ -1530,7 +1528,7 @@ fn bind(
             if let Some(o) = world.0.get_mut(object) {
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
                 o.state
-                    .insert(crate::creature::character::CUT_WORN, i32::from(actor.inventory));
+                    .insert(paragon_core::animation::character::CUT_WORN, i32::from(actor.inventory));
                 // BindObjectToActor (the caller of ApplyHenchmanActions): only while the player has no henchman actor
                 // yet (+0x22C == 0), the cut having a henchman tag (+0x224), and the object's tag is it (the compare at +0x210).
                 if playing.henchman.is_none()

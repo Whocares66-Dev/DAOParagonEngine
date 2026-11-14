@@ -5,8 +5,10 @@
 use crate::vector::{ToCore, ToGlam};
 pub(super) mod effects;
 
-use super::abilities::{MISSING_NODE_MS, cast_events};
-use super::attack::{AttackState, Body, CombatAnimTable, SwingEvents};
+use paragon_core::cast::MISSING_NODE_MS;
+use super::abilities::cast_events;
+use paragon_core::swing::{AttackState, CombatAnimTable, SwingEvents};
+use super::attack::Body;
 use super::install_data::InstallData;
 use super::route::Searching;
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
@@ -177,9 +179,7 @@ pub(super) struct Blow {
     until: f32,
 }
 
-pub use paragon_core::performing::TRANSITIONS;
 
-pub use paragon_core::performing::DRAWS;
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time; and its BlendStart (11), which fades an override layer out (`additive_animations`).
@@ -445,7 +445,7 @@ pub(super) fn hang_weapons(
     }
 }
 
-pub use paragon_core::performing::{EVADE_V1, OVERLAYS, UPPER};
+use paragon_core::performing::EVADE_V1;
 
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
@@ -1117,7 +1117,7 @@ pub struct ReplayRow {
     pub row: i32,
 }
 
-pub(crate) use paragon_core::performing::{row_loops, row_transition};
+use paragon_core::performing::{row_loops, row_transition};
 
 /// The row a creature is placed in as its next animation (`ChooseAmbientIdle` 0x006A26D0's `SetNextAnimation`): played at
 /// once by [`start_rows`] when its performer is there.
@@ -1450,7 +1450,6 @@ pub(super) fn animation_requests(
     }
 }
 
-pub use paragon_core::performing::TWITCHES;
 
 /// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
 /// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
@@ -1518,7 +1517,6 @@ pub struct Stance {
     pub run_clip_speed: f32,
 }
 
-pub(super) use paragon_core::performing::{run_flag, runs};
 
 impl Performer {
     pub fn new(pause: AnimationNodeIndex, clips: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
@@ -2214,7 +2212,7 @@ pub(super) fn fetch_clips(
         if command.kind == paragon_core::INTERACT {
             // An interaction's clips: its table's cells for this creature's side (sub-action 53, 0x007A4BC0), each made as
             // the row is, with no chain after it.
-            for row in super::interact::clip_rows(&world.0, &data, command) {
+            for row in paragon_core::interact::clip_rows(&world.0, &data, command) {
                 if !performer.clips.contains_key(&row) {
                     load_row(
                         &install.0,
@@ -2257,7 +2255,6 @@ pub(super) fn fetch_clips(
 }
 
 use paragon_core::performing::Tree;
-pub use paragon_core::performing::own_clip;
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
 /// searched first (the tree is loaded with `ApplyAnimationTree` kind 1, which moves it to position 0 of the creature's tree list:

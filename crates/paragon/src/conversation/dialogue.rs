@@ -44,8 +44,9 @@
 //! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a
 //! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
 
-use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices, bark_seconds};
-use crate::conversation::participants::{Participants, admit, erase};
+use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices};
+use paragon_core::conversation::bark_seconds;
+use paragon_core::conversation::participants::{Participants, admit, erase};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
@@ -1890,7 +1891,7 @@ fn voice_line(
                 cache: &mut cache,
                 talks: Some(&talks),
             };
-            crate::conversation::participants::enters_dialogue(&mut world.0, &mut scripts, speaker); // 0x0068E7E7
+            paragon_core::conversation::participants::enters_dialogue(&mut world.0, &mut scripts, speaker); // 0x0068E7E7
         }
     }
     // A line's cut has the voice, from its speak-line action (cutscene.rs `advance`), and the line's own isn't played; a Skip

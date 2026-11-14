@@ -13,7 +13,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
-pub use paragon_core::panels::tutorials::{Entry, View};
+use paragon_core::panels::tutorials::{Entry, View};
 
 /// The tree's copy of the world's tutorial control, each frame.
 pub fn refresh(world: Res<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>) {

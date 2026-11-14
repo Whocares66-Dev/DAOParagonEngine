@@ -46,7 +46,7 @@ use std::sync::Mutex;
 // The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
 // graph, the doors) are paragon-core's `room_rules`.
 use paragon_core::room_rules::room_shown;
-pub use paragon_core::room_rules::{IN_VIEW, NEVER_SEEN, ROOM_1, ROOM_2};
+use paragon_core::room_rules::{ROOM_1, ROOM_2};
 
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
@@ -138,8 +138,7 @@ impl DerefMut for RoomVisibility {
     }
 }
 
-pub use paragon_core::room_rules::LAYOUT_CHUNK;
-pub(crate) use paragon_core::room_rules::{Door, pair_blocked};
+use paragon_core::room_rules::Door;
 
 /// The door a placeable is, if registered (0x0068C190; `paragon_core::room_rules::door_of`). `kinds` keeps each
 /// (appearance, state)'s BlockVis.

@@ -8,9 +8,11 @@
 //! never held twice. The in-the-way state lives on the path object (`[creature+0xA40]` is the current path's +0), so it moves
 //! with its slot too (`Performer::blocked` between runs).
 
-use super::attack::{Body, fighting};
+use super::attack::Body;
+use paragon_core::approach::fighting;
 use super::install_data::InstallData;
-use super::performer::{BLEND, MOVE_BLEND, run_flag, runs};
+use super::performer::{BLEND, MOVE_BLEND};
+use paragon_core::performing::{run_flag, runs};
 use super::route::{PathAnswer, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::creature::clipset::PAUSE_ROW;
@@ -220,7 +222,7 @@ impl Host<'_, '_> {
             return 1;
         }
         // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
-        let fighting = crate::scripting::attack::quick_stall(&self.world.0, self.object);
+        let fighting = paragon_core::approach::quick_stall(&self.world.0, self.object);
         let level = paragon_core::ai_level(&self.world.0, self.object);
         if self
             .body

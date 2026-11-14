@@ -27,7 +27,7 @@ use super::performer::{Performer, load_row};
 use super::{ScriptObject, ScriptWorld};
 use crate::creature::clipset::ClipSet;
 use bevy::prelude::*;
-pub use paragon_core::animation::body_overlay::weights;
+use paragon_core::animation::body_overlay::weights;
 use paragon_core::animation::body_overlay::{ChestItem, OverlayAsks, Step};
 
 /// anim_base row 99, the overlay.

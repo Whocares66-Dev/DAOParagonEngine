@@ -34,7 +34,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::mesh::MeshTag;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
-pub use paragon_core::gore::{tag, threshold};
+use paragon_core::gore::{tag, threshold};
 
 /// The mesh tag that carries a creature's gore: the type tells it from the static materials' rows.
 pub fn mesh_tag(threshold: f32) -> MeshTag {

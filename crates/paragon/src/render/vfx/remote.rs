@@ -6,7 +6,7 @@ use crate::render::vfx::asset::EffectAsset;
 use crate::render::vfx::playing::VisualEffect;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-pub(crate) use paragon_core::emitter::decal_file;
+use paragon_core::emitter::decal_file;
 
 /// An owner whose character materials carry an effect's remote material (`remote_materials`).
 #[derive(Component)]

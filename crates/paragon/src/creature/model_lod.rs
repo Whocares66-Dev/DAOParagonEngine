@@ -35,7 +35,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-pub use paragon_core::model_node::{level_bit, lod_of_band, lod_of_band_unavailable};
+use paragon_core::model_node::{level_bit, lod_of_band_unavailable};
 
 pub struct ModelLodPlugin;
 

@@ -7,9 +7,7 @@ use bevy::prelude::*;
 use paragon_core::chargen::{CharGenEnd, CharGenEndStep};
 
 #[allow(unused_imports)] // the interface (feature `ruffle`) names the choices through this path
-pub use paragon_core::chargen::{
-    CHARGEN_BACKGROUND, CHARGEN_CLASS, CHARGEN_GENDER, CHARGEN_RACE, CHARGEN_START, CHOICES, Chargen,
-};
+use paragon_core::chargen::{CHOICES, Chargen};
 
 // A character made as the character creation screen makes one is `paragon_core::chargen::Chargen`: what the choices are
 // and the events they make; these run them on the script world.

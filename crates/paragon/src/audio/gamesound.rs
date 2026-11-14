@@ -8,7 +8,8 @@ use crate::audio::Speak;
 use crate::audio::ambience::AmbiencePlugin;
 use crate::audio::mixer::{Mixer, MixerPlugin, Spatial, VoiceId, VoiceSpec};
 use crate::audio::music::{MusicCommand, MusicPlugin};
-use crate::audio::soundbank::{Repeat, SoundBank, parts};
+use paragon_core::audio::event::Repeat;
+use crate::audio::soundbank::{SoundBank, parts};
 use crate::scripting::ScriptWorld;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
@@ -440,7 +441,7 @@ fn script_requests(
                         min: e.event().min_distance,
                         max,
                         envelope: part.distance_envelope().cloned(),
-                        occludable: crate::audio::occlusion::occludable_category(&spec.category),
+                        occludable: paragon_core::audio::occludable_category(&spec.category),
                         scale: 1.0,
                         custom_rolloff: e.event().mode & MODE_CUSTOM_ROLLOFF != 0,
                         relative: e.event().mode & MODE_HEAD_RELATIVE != 0,

@@ -12,7 +12,9 @@
 //! SM2 techniques of those, HSLMatrix, HSLMatrixFade, CreateDownsampledCoC and ComposeOnScreenDoF: every detail draws the
 //! rows here (noted on #358).
 
-use crate::render::frame::{FrameEffects, FramePlan, PlannedStep, PlannedValue, Surface, Texture, parse_size};
+use crate::render::frame::{FrameEffects, FramePlan};
+use paragon_core::frame_effects::lists::{PlannedStep, PlannedValue, Surface, Texture};
+use paragon_core::frame_effects::parse_size;
 use crate::render::grade::{AreaGrade, matrix};
 use bevy::asset::embedded_asset;
 use bevy::core_pipeline::FullscreenShader;
@@ -555,7 +557,7 @@ fn prepare_frame(
     let main = view.main_texture().size();
     let format = view.main_texture_format();
     // INFERRED (#169): sized by the window now; the game bakes a `.width` at parse, and whether a resize parses again is unread.
-    let sized = |t: &crate::render::frame::TargetSize| {
+    let sized = |t: &paragon_core::frame_effects::lists::TargetSize| {
         (
             parse_size(&t.width, main.width, main.height).max(1),
             parse_size(&t.height, main.width, main.height).max(1),

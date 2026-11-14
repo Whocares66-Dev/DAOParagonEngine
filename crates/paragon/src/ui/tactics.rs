@@ -47,7 +47,7 @@ use paragon_core::{TACTIC_USE_ITEM, TacticsData};
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-pub use paragon_core::panels::tactics::{Lists, TOKEN, Tables, name_of};
+use paragon_core::panels::tactics::{Lists, TOKEN, Tables};
 
 /// The creatures whose `RefreshTacticsData` came (with its flag), run against the world at the next sync: the movie's
 /// message reaches the tree, the items are the world's.

@@ -229,7 +229,7 @@ fn keep_figure(
             &install.0,
             &mut cache,
             Some(&talks),
-            crate::scripting::chargen::CHARGEN_START,
+            paragon_core::chargen::CHARGEN_START,
             vec![0],
             Vec::new(),
         ) {
@@ -263,7 +263,7 @@ fn keep_figure(
     let held: Vec<i64> = world
         .0
         .get(world.0.hero())
-        .map(|h| h.effects.iter().filter_map(crate::render::vfx::visual_of).collect())
+        .map(|h| h.effects.iter().filter_map(paragon_core::visual_of).collect())
         .unwrap_or_default();
     let rows = paragon_core::paperdoll_effect_rows(
         &held,
@@ -393,7 +393,7 @@ fn tell_tree(
     // The backdrop's frame is the paper creature's PortraitTint, which the Background slider (0x38) writes
     // (SetPortraitBackground 0x007FF450, read back by 0x007FE9A0).
     let own = *tint.get_or_insert_with(|| crate::ui::portrait::tint_of(&install.0, "paperdoll"));
-    let moved = crate::ui::portrait::paper_moves(&tree);
+    let moved = paragon_core::portrait::paper_moves(&tree);
     let mut pose = crate::ui::portrait::Pose::DEFAULT;
     pose.tint = own;
     crate::ui::portrait::apply_moves(&mut pose, &moved);

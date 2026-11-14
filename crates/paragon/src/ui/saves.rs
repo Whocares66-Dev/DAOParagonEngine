@@ -215,7 +215,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
     names.extend(
         own_saves(install, talks)
             .into_iter()
-            .map(|e| crate::save::savewrite::hero_folder(&e.hero))
+            .map(|e| paragon_core::panels::saves::hero_folder(&e.hero))
             .filter(|h| !h.is_empty()),
     );
     hero_folders(&mut names);
@@ -319,10 +319,10 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
 /// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write over).
 fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
-    let hero = crate::save::savewrite::hero_folder(hero);
+    let hero = paragon_core::panels::saves::hero_folder(hero);
     let mut out: Vec<SaveEntry> = own_saves(install, talks)
         .into_iter()
-        .filter(|e| e.hero.is_empty() || crate::save::savewrite::hero_folder(&e.hero).eq_ignore_ascii_case(&hero))
+        .filter(|e| e.hero.is_empty() || paragon_core::panels::saves::hero_folder(&e.hero).eq_ignore_ascii_case(&hero))
         .filter(|e| all || e.kind == 0)
         .collect();
     // Paragon's own saves of the original's format are written over like the JSON ones; the profile's only listed.
@@ -337,7 +337,7 @@ fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -
 
 /// The name of the creature being played, as the world holds it.
 fn hero_name(world: &ScriptWorld) -> String {
-    crate::save::savewrite::hero_folder(&hero_raw_name(world))
+    paragon_core::panels::saves::hero_folder(&hero_raw_name(world))
 }
 
 /// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.

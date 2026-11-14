@@ -34,7 +34,7 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Creature;
 
-pub use paragon_core::panels::approval::*;
+use paragon_core::panels::approval::*;
 
 /// Each frame: the approval records as the world holds them, and the notices the scripts queued taken into the alerts.
 pub fn refresh(

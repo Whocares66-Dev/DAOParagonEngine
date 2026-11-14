@@ -310,7 +310,7 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     .unwrap_or_default()
             };
             let slot = param(&params, "slot").and_then(Value::as_u64).unwrap_or(1) as u32;
-            (1, crate::save::capture::autosave_name(&character, slot))
+            (1, paragon_core::panels::saves::autosave_name(&character, slot))
         };
         let what = crate::save::saving::SaveAsk {
             kind: kind_number,
@@ -1692,7 +1692,7 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             })
             .unwrap_or_default()
     };
-    let c = crate::scripting::chargen::Chargen {
+    let c = paragon_core::chargen::Chargen {
         gender: int("gender", 1),
         race: int("race", 3),
         class: int("class", 2),

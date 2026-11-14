@@ -48,8 +48,7 @@ pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] 
     let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
     [first(7), first(9), first(10)]
 }
-pub(super) use paragon_core::cast::MISSING_NODE_MS;
-pub use paragon_core::performing::CASTS;
+use paragon_core::performing::CASTS;
 
 /// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
 /// read).

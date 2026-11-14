@@ -7,7 +7,7 @@
 //! 0x0073C600 is 0), and faces more than 90 degrees (0x00B00618) from the camera's way, it is turned to that way by command
 //! 0x29 (0x006ADE40 → 0x006A22D0).
 
-use crate::input::NumberedInput;
+use paragon_core::input::tables::NumberedInput;
 use crate::vector::{ToCore, ToGlam};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;

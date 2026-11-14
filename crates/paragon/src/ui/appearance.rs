@@ -45,7 +45,7 @@
 
 use daolib_sys::{HeadPreset, Index, Morph, MorphConfig};
 
-pub use paragon_core::panels::appearance::*;
+use paragon_core::panels::appearance::*;
 
 /// The config's lists bound to a race and gender, as core's rules take them ([`Lists`]).
 pub fn lists<'a>(config: &'a MorphConfig, rg: u8) -> impl Fn(&str) -> &'a [String] + 'a {

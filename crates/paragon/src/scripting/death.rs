@@ -13,9 +13,10 @@
 
 use super::abilities::Casting;
 use super::install_data::InstallData;
-use super::performer::{BLEND, Performer, TRANSITION_BLEND, load_row, row_loops, row_transition};
+use super::performer::{BLEND, Performer, TRANSITION_BLEND, load_row};
+use paragon_core::performing::{row_loops, row_transition};
 use super::{ScriptObject, ScriptWorld, creature_clock};
-use crate::creature::anim::{StepRows, animation_step_length};
+use paragon_core::animation::{StepRows, animation_step_length};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
 use paragon_core::DeathPlay;
@@ -64,7 +65,8 @@ pub(crate) fn fade_part(
     alpha: f32,
     characters: &mut Assets<crate::render::material::DaoCharacter>,
 ) {
-    use crate::render::material_fade::{ENDED_MULTIPLIER, ModelOpacity, apply_model_opacity};
+    use crate::render::material_fade::ENDED_MULTIPLIER;
+    use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
     use crate::render::render_path::Vanilla;
     let own = match fading {
         Some(fading) => fading.0,
@@ -91,7 +93,6 @@ pub(crate) fn fade_part(
     }
 }
 
-pub use paragon_core::performing::DEATHS;
 use paragon_core::performing::{DEAD, DIE};
 
 /// A creature whose death is being played or played out. The death's clip hands to the loop it goes on to by the clip set's

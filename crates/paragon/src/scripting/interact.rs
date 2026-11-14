@@ -53,7 +53,6 @@ pub(super) struct Walk {
     pub(super) goal: Vec3,
 }
 
-pub(super) use paragon_core::interact::clip_rows;
 
 /// The start (0x00743690): the command's state and the walk it queues, or the status it ends with at once (a start that
 /// finds no partner data completes with success; a partner gone is the approach's or the animation's -7).

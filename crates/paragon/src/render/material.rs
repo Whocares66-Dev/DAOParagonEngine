@@ -10,11 +10,6 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
-pub use paragon_core::material_instance::{
-    CLOTH_VARIANT, EYE_VARIANT, EYELASH_VARIANT, HAIR_VARIANT, HAIR2_VARIANT, character_ch2, character_emissive,
-    character_variant, family_shader, order_bias, writes_decal_alpha,
-};
-pub use paragon_core::material_instance::{StaticShader, StaticVariant, TerrainModel};
 
 pub struct DaoMaterialPlugin;
 

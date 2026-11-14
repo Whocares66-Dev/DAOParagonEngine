@@ -2,15 +2,15 @@
 //! conversation begun, a placeable used, a command a load put back resumed; and the creature's combat or exploring
 //! stance and its being drawn as active.
 
-use super::attack::{Attacking, Body, TIMEOUT, fighting};
+use super::attack::{Attacking, Body};
+use paragon_core::approach::{TIMEOUT, fighting};
 use super::install_data::InstallData;
 use super::interact;
 use super::move_update;
 use super::multi_move;
 use super::performer::effects::executing_effect;
-use super::performer::{
-    BLEND, MOVE_BLEND, Performer, play_overlay_animation, run_flag, runs, sheathing, step_animation,
-};
+use super::performer::{BLEND, MOVE_BLEND, Performer, play_overlay_animation, sheathing, step_animation};
+use paragon_core::performing::{run_flag, runs};
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, PAUSE_ROW};

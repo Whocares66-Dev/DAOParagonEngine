@@ -23,7 +23,7 @@
 
 use bevy::audio::{AudioSource, Decodable, Source};
 use daolib_sys::{Codec, Fev, FevEntry, FevEnvelope, FevEvent, Fsb};
-pub use paragon_core::audio::event::Repeat;
+use paragon_core::audio::event::Repeat;
 use paragon_core::audio::event::{instance_plays, parameter_fraction, pick_entry};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

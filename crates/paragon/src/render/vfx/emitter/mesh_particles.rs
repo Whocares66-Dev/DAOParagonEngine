@@ -2,7 +2,9 @@
 //! colour the age map's (`InitRoll` 0x005AC9A0; the instance maker 0x005609E0).
 
 use crate::render::material::DaoVfxMesh;
-use crate::render::vfx::emitter::{Emitter, EmitterSim, life_share};
+use paragon_core::emitter::blueprint::Emitter;
+use crate::render::vfx::emitter::EmitterSim;
+use paragon_core::emitter::sim::life_share;
 use crate::render::vfx::playing::PartOf;
 use crate::vector::ToGlam;
 use bevy::camera::visibility::NoFrustumCulling;
