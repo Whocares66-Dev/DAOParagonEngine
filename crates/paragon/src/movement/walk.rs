@@ -1364,10 +1364,11 @@ fn walk(
         let root_clip_held = began || root.as_deref().is_some_and(RootMotion::is_root_motion_clip_held);
         walker.end_turn_when_faced(drawn, root_clip_held);
         // A stop ends once the anim controller has left its stop (mode 8, state 3 to 0), at once for a creature not drawn
-        // (`MovementController::Update` 0x00A64575..0x00A645A1).
+        // (`MovementController::Update` 0x00A64575..0x00A645A1). Its `SetDesiredFacing` (0x00A645A1) makes its own test of the
+        // root-motion clip held (0x00A6397A..0x00A63987): another clip's (a swing's) holds the turn off.
         let transition_held = walker.held.is_some() || began;
         if walker.stop_over(drawn, transition_held) {
-            walker.end_stop(drawn, false);
+            walker.end_stop(drawn, root_clip_held);
             // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the idle,
             // the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature: a
             // follower's follow has no command whose arrival would play the pause.

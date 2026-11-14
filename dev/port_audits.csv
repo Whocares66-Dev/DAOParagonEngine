@@ -928,6 +928,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A3090,SubActions::WithinBand,changed,True,True,b5-1114-104351-26000,1.18,4.0
 0x007A3130,CSSubActionHandler::StoreProgress,changed,False,True,b5-1114-110306-26000,0.49,1.3
 0x007A3190,CSSubActionHandler::FilterMoveResult,changed,True,True,b4-1114-105008-26000,1.06,2.0
+0x007A3400,MovementController::SetMoveTarget,changed,True,,b2-1114-133310-29620,1.99,3.7
 0x007A3440,CSSubActionHandler::AttackPendingTurn,changed,True,False,b4-1112-184847-48028,8.86,11.2
 0x007A50F0,CSSubActionHandler::ApproachGoalMoved,changed,True,True,b5-1114-104351-26000,2.4,4.7
 0x007A51F0,CSSubActionHandler::TurnToward,changed,True,False,b4-1114-105008-26000,5.05,7.7
@@ -1195,9 +1196,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A638B0,MovementController::SetDesiredFacing,changed,True,False,b2-1112-143457-41864,6.59,14.7
 0x00A63AC0,MovementController::RequestStop,changed,False,,b2-1114-124658-26884,0.42,1.0
 0x00A63AF0,MovementController::HardStop,changed,True,,b3-1114-123347-26884,4.05,6.9
+0x00A63B20,MovementController::TurnTowardMovement,changed,False,,b2-1114-133310-29620,0.46,1.2
 0x00A63D10,MovementController::SetAppearanceType,changed,False,,b5-1114-124905-26884,0.29,1.0
 0x00A63F40,MovementController::AdvanceAlongPath,cannot,True,True,b1-1112-215330-10424,17.27,14.6
 0x00A64350,MovementController::FollowPath,changed,True,False,b1-1112-215330-10424,18.19,21.8
+0x00A644E0,MovementController::Update,changed,True,,b2-1114-133310-29620,3.41,5.7
 0x00A66490,Items::MaskToSlot,changed,False,True,b6-1114-105404-26000,1.0,1.3
 0x00A67BE0,AnimModelLods::ModelFileForLevel,changed,True,False,b6-1113-021730-40724,3.28,7.6
 0x00A6A0B0,MovementAnimController::ComputeMoveFlags,changed,True,False,b1-1112-215330-10424,12.14,17.9

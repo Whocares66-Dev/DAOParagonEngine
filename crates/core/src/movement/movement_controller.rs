@@ -1735,6 +1735,36 @@ mod update_tests {
         assert_eq!((faced.motion, faced.turning), (Motion::Idle, None));
     }
 
+    /// State 3's end calls `SetDesiredFacing` (0x00A645A1), which makes its own test of the controller free
+    /// (0x00A63974..0x00A63987): a drawn creature holding a root-motion clip (another clip's than the stop's) is set idle and
+    /// asked no turn, a quarter turn off or not; drawn with none held, or not drawn with one, the turn is asked.
+    #[test]
+    fn update_0x00a644e0_the_stops_end_asks_no_turn_of_a_drawn_creature_with_a_root_clip() {
+        let stopping = || MovementController::<()> {
+            motion: Motion::Stopping,
+            desired_facing: Vec3::X,
+            ..Default::default()
+        };
+        let mut held = stopping();
+        held.end_stop(true, true);
+        assert_eq!((held.motion, held.turning), (Motion::Idle, None));
+        assert_eq!(held.desired_facing, Vec3::X, "+0x8C is written whatever comes of it");
+        let mut free = stopping();
+        free.end_stop(true, false);
+        assert_eq!((free.motion, free.turning), (Motion::Idle, Some(Vec3::X)));
+        let mut not_drawn = stopping();
+        not_drawn.end_stop(false, true);
+        assert_eq!((not_drawn.motion, not_drawn.turning), (Motion::Idle, Some(Vec3::X)));
+        // Faced (the constructor's orientation is +y), none is asked.
+        let mut faced = MovementController::<()> {
+            motion: Motion::Stopping,
+            desired_facing: Vec3::Y,
+            ..Default::default()
+        };
+        faced.end_stop(true, false);
+        assert_eq!((faced.motion, faced.turning), (Motion::Idle, None));
+    }
+
     /// State 4's end (0x00A645B3..0x00A645FD): faced within a degree of +0x8C, or with it zero, and no clip held, state 0 and
     /// the ask dropped; a clip held keeps the turn.
     #[test]
@@ -1791,6 +1821,10 @@ mod update_tests {
         assert_eq!(walker.driving(), Some(Vec2::X));
         walker.driven = false;
         assert_eq!(walker.driving(), None);
+        // Not driven and with no path point (0x00A64553), `FollowPath` is not called: the speed it had is kept.
+        walker.speed = 1.0;
+        walker.step_speed(false, 4.0, FRAME_MS, false);
+        assert_eq!(walker.speed, 1.0);
     }
 
     /// State 3's tail (0x00A64575..0x00A6458D): a creature not drawn (+0x74 clear) ends its stop whatever its anim controller
