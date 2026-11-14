@@ -1265,58 +1265,39 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     }
 }
 
-/// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0), in its order: each a
-/// script event (handler id 10) or a plain engine event (any id, no data: a pending destroy, `DestroyObject`'s event 0xB from
-/// the object to itself, 0x00696A60, among them), due at a day and milliseconds of the world timer, as far on from it as it is
-/// from now. `WriteEventQueue` writes every event of the queue, whatever its type; a destroy the handler refused has no event
-/// left.
+/// The events waiting in the world's queue as the save keeps them: [`World::write_event_queue`]
+/// (`AIMaster::WriteEventQueue` 0x0064A9D0) put in the save's records.
 pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
-    let script = world.pending_events().into_iter().map(|(to, q)| {
-        let e = &q.event;
-        let (day, time) = world.timer_after((q.at - world.now).max(0.0));
-        if e.plain.is_some_and(|id| id != paragon_core::LOCATION_EVENT) {
-            return SavedEvent {
-                // `CAIEvent::GetSaveStructType` (0x0079BDF0): ESCR for event type 10, EBAS for every other.
-                kind: String::from(if e.kind == savegame::SCRIPT_EVENT {
-                    "ESCR"
-                } else {
-                    "EBAS"
-                }),
-                day,
-                time,
-                caller: e.creator,
-                target: to,
-                id: e.kind,
-                script: None,
-            };
-        }
-        SavedEvent {
-            kind: if e.plain.is_some() { "EBAS" } else { "ESCR" }.into(),
-            day,
-            time,
-            caller: e.creator,
-            target: to,
-            // An engine event 24 is written as the id it came with (`CAIEvent::WriteToSave` 0x0079BF10: types 10 and 24 with
-            // their data); its template by `CAIEvent::GetSaveStructType` (0x0079BDF0): ESCR for 10 alone, EBAS for 24.
-            id: e.plain.unwrap_or(savegame::SCRIPT_EVENT),
-            script: Some(SavedScriptEvent {
-                kind: e.kind,
-                creator: e.creator,
-                target: e.target,
-                script: q.script.clone().unwrap_or_default(),
-                data: DataArrays {
-                    ints: e.ints.clone(),
-                    floats: e.floats.clone(),
-                    bools: Vec::new(),
-                    objects: e.objects.clone(),
-                    strings: e.strings.clone(),
-                    vectors: Vec::new(),
-                    quaternions: Vec::new(),
-                },
+    world
+        .write_event_queue()
+        .into_iter()
+        .map(|w| SavedEvent {
+            kind: if w.script_template { "ESCR" } else { "EBAS" }.into(),
+            day: w.day,
+            time: w.time,
+            caller: w.caller,
+            target: w.target,
+            id: w.id,
+            script: w.data.map(|q| {
+                let e = &q.event;
+                SavedScriptEvent {
+                    kind: e.kind,
+                    creator: e.creator,
+                    target: e.target,
+                    script: q.script.clone().unwrap_or_default(),
+                    data: DataArrays {
+                        ints: e.ints.clone(),
+                        floats: e.floats.clone(),
+                        bools: Vec::new(),
+                        objects: e.objects.clone(),
+                        strings: e.strings.clone(),
+                        vectors: Vec::new(),
+                        quaternions: Vec::new(),
+                    },
+                }
             }),
-        }
-    });
-    script.collect()
+        })
+        .collect()
 }
 
 /// Writes a save as JSON.

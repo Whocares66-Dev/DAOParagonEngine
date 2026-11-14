@@ -1199,11 +1199,6 @@ const RACES_TABLE: i32 = 5;
 /// The appearance's +0x54, the races table's index `LoadFromStruct` reads (0x0074A8FC): the value the constructor gives it (0x0074A440).
 const APPEARANCE_RACE_INDEX: i32 = 0;
 
-/// The engine's script event, the id `SignalEvent` and `DelayEvent` queue a script's event with (type 10: `SignalEvent`
-/// 0x00657E40 passes it to `AddEventDeltaTime`) and a save keeps it as (`CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR
-/// for it alone, EBAS for every other): the type `CCObject::EventHandler` (0x00698A50) runs a script for (its compare with 0xA).
-pub(crate) const SCRIPT_EVENT: i32 = 10;
-
 /// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
 /// event queued again for its target, due as far from now as it was from the save's world timer. An
 /// event whose target isn't in the world (in an area not entered) stays queued, and is dropped when it

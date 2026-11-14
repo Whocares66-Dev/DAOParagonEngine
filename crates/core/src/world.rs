@@ -1373,7 +1373,32 @@ pub const SAVED_PLAIN_EVENTS: [i32; 7] = [6, 7, 0xB, 0xC, 0xD, 0x10, 0x1B];
 
 /// The event types a save's queue keeps with their data (`CAIEvent::ReadFromSave` 0x0079C0C0, its cases 10 and 0x18 at the
 /// switch 0x0079C0F0, read by `ReadFromSaveWithData` 0x0079C000): any other record with data is deleted on load.
-pub const SAVED_DATA_EVENTS: [i32; 2] = [10, LOCATION_EVENT];
+pub const SAVED_DATA_EVENTS: [i32; 2] = [SCRIPT_EVENT, LOCATION_EVENT];
+
+/// The engine's script event id: `SignalEvent` (0x00657E40) and `DelayEvent` queue a script's event as type 10 (passed to
+/// `AddEventDeltaTime`), the type `CCObject::EventHandler` (0x00698A50) runs a script for (its compare with 0xA), and
+/// `CAIEvent::GetSaveStructType` (0x0079BDF0, its one case) gives it alone the script template.
+pub const SCRIPT_EVENT: i32 = 10;
+
+/// One queued event as `AIMaster::WriteEventQueue` (0x0064A9D0) writes it, by `CAIEvent::WriteToSave` (0x0079BF10).
+#[derive(Clone, Copy, Debug)]
+pub struct WrittenEvent<'a> {
+    /// Its template (`CAIEvent::GetSaveStructType` 0x0079BDF0): the script one (ESCR) for id 10 alone, the base one (EBAS)
+    /// for every other.
+    pub script_template: bool,
+    /// Its due day and milliseconds of the world timer (the node's +4 and +8, `WriteBaseToSave` 0x0079BE40), as they are,
+    /// one already due included.
+    pub day: i32,
+    pub time: i32,
+    /// Its caller (+0xC) and the object it is delivered to (+0x10).
+    pub caller: u32,
+    pub target: u32,
+    /// The engine's id (+0x14): 10 for a script's event, else the plain event's own.
+    pub id: i32,
+    /// The event with its data, for the ids written with it (`WriteToSaveWithData` 0x0079BED0: 10 and 24); none for the
+    /// rest, which write the five base fields alone.
+    pub data: Option<&'a Queued>,
+}
 
 /// The units of a tag the module's tag index holds (`CCModule::GetObjectsInAreaByTag` 0x00601860: `ECString::Left(tag, 0x40)` at
 /// 0x00601893; `ForScript_GetObjectByTag` 0x005FF450 cuts the same).
@@ -3600,6 +3625,29 @@ impl World {
     /// (`AIMaster::Save`, 0x0064A9D0).
     pub fn pending_events(&self) -> Vec<(u32, &Queued)> {
         self.queue.iter().map(|(to, q, _)| (*to, q)).collect()
+    }
+
+    /// `AIMaster::WriteEventQueue` (0x0064A9D0): every queued event, whatever its id, one record each in the list's order
+    /// from the front (`GetFrontNode` 0x00A3BB80, `StepForward` 0x00A3BB90), each as `CAIEvent::WriteToSave` (0x0079BF10)
+    /// writes it: its template by its id ([`WrittenEvent::script_template`]), its due time as it stands, past or not, its
+    /// caller, the object it goes to and its id, and its data for ids 10 and 24.
+    pub fn write_event_queue(&self) -> Vec<WrittenEvent<'_>> {
+        self.queue
+            .iter()
+            .map(|(to, q, _)| {
+                let id = q.event.plain.unwrap_or(SCRIPT_EVENT);
+                let (day, time) = self.timer_after(q.at - self.now);
+                WrittenEvent {
+                    script_template: id == SCRIPT_EVENT, // 0x0079BDF0
+                    day,
+                    time,
+                    caller: q.event.creator,
+                    target: *to,
+                    id,
+                    data: SAVED_DATA_EVENTS.contains(&id).then_some(q), // 0x0079BF10
+                }
+            })
+            .collect()
     }
 
     /// The events waiting, taken, for a test.
@@ -5967,6 +6015,123 @@ mod tests {
         assert_eq!((q.event.kind, q.event.creator, q.event.target), (1003, 11, 12));
         assert_eq!(q.event.ints, [4, 5]);
         assert_eq!(q.script.as_deref(), Some("u"));
+    }
+
+    /// A save's script-event record (id 24) queued to `to` due `at`, with an int of data.
+    fn location_event(w: &mut World, to: u32, at: f64) {
+        let mut event = EventData::new(1004);
+        event.ints = vec![3];
+        w.restore_location_event(
+            to,
+            Queued {
+                at,
+                event,
+                script: None,
+            },
+        );
+    }
+
+    /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every queued event, whatever its id, one record each in the list's
+    /// order from the front (`GetFrontNode` 0x00A3BB80, `StepForward` 0x00A3BB90), a queue out of time order as it is; an
+    /// empty queue writes none.
+    #[test]
+    fn write_event_queue_0x0064a9d0_writes_every_event_from_the_front() {
+        let mut w = World::default();
+        assert!(w.write_event_queue().is_empty());
+        let to = w.hero();
+        assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[0], to, to, 9.0));
+        location_event(&mut w, to, 4.0);
+        assert!(w.restore_plain_event(destroy::DESTROY_EVENT, to, to, 1.0));
+        assert!(w.add_event_delta_time(to, 0, 500, EventData::new(1001), None));
+        let ids: Vec<i32> = w.write_event_queue().iter().map(|e| e.id).collect();
+        assert_eq!(
+            ids,
+            [
+                SCRIPT_EVENT,
+                SAVED_PLAIN_EVENTS[0],
+                LOCATION_EVENT,
+                destroy::DESTROY_EVENT
+            ]
+        );
+    }
+
+    /// Each record's template is the event's id's (`CAIEvent::GetSaveStructType` 0x0079BDF0, CALL at 0x0064AA5F): the script
+    /// one for id 10 alone, the base one for every other, 24 with its data included.
+    #[test]
+    fn write_event_queue_0x0064a9d0_takes_the_script_template_for_id_10_alone() {
+        let mut w = World::default();
+        let to = w.hero();
+        assert!(w.add_event_delta_time(to, 0, 0, EventData::new(1001), None));
+        assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[1], to, to, 2.0));
+        location_event(&mut w, to, 3.0);
+        let written: Vec<(i32, bool)> = w
+            .write_event_queue()
+            .iter()
+            .map(|e| (e.id, e.script_template))
+            .collect();
+        assert_eq!(
+            written,
+            [
+                (SCRIPT_EVENT, true),
+                (SAVED_PLAIN_EVENTS[1], false),
+                (LOCATION_EVENT, false)
+            ]
+        );
+    }
+
+    /// Each record holds the node's due day and milliseconds as they stand (`WriteBaseToSave` 0x0079BE40, fields 0x40F7 and
+    /// 0x40F8): one already due and not delivered keeps its past time, one days on its day.
+    #[test]
+    fn write_event_queue_0x0064a9d0_writes_the_due_time_as_it_stands() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.set_clocks(3, 1000, 0.0);
+        assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[0], to, to, w.now - 0.5));
+        assert!(w.add_event_delta_time(to, 2, 250, EventData::new(1001), None));
+        let times: Vec<(i32, i32)> = w.write_event_queue().iter().map(|e| (e.day, e.time)).collect();
+        assert_eq!(times, [(3, 500), (5, 1250)]);
+    }
+
+    /// Each record holds the caller (+0xC, field 0x40F9), the object it goes to (+0x10, field 0x40FA) and the id (+0x14,
+    /// field 0x40FB): a script's event's id is 10, whatever its own type, and its object is the one it was queued to, not
+    /// its target field.
+    #[test]
+    fn write_event_queue_0x0064a9d0_writes_caller_object_and_id() {
+        let mut w = World::default();
+        let to = w.hero();
+        assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[2], 7, 8, 1.0));
+        let mut e = EventData::new(1001);
+        e.creator = 5;
+        e.target = 6;
+        assert!(w.add_event_delta_time(to, 0, 2000, e, None));
+        let written: Vec<(u32, u32, i32)> = w
+            .write_event_queue()
+            .iter()
+            .map(|e| (e.caller, e.target, e.id))
+            .collect();
+        assert_eq!(written, [(7, 8, SAVED_PLAIN_EVENTS[2]), (5, to, SCRIPT_EVENT)]);
+    }
+
+    /// Ids 10 and 24 are written with their data (`CAIEvent::WriteToSave` 0x0079BF10 to `WriteToSaveWithData` 0x0079BED0, field
+    /// 0x410A): the event's type, creator, target, script and arrays; every other id the five base fields alone.
+    #[test]
+    fn write_event_queue_0x0064a9d0_writes_data_for_ids_10_and_24_alone() {
+        let mut w = World::default();
+        let to = w.hero();
+        let mut e = EventData::new(1001);
+        e.creator = 5;
+        e.ints = vec![1, 2];
+        assert!(w.add_event_delta_time(to, 0, 0, e, Some("s".into())));
+        assert!(w.restore_plain_event(destroy::DESTROY_EVENT, to, to, 1.0));
+        location_event(&mut w, to, 2.0);
+        let written = w.write_event_queue();
+        let script = written[0].data.expect("id 10 with its data");
+        assert_eq!((script.event.kind, script.event.creator), (1001, 5));
+        assert_eq!(script.event.ints, [1, 2]);
+        assert_eq!(script.script.as_deref(), Some("s"));
+        assert!(written[1].data.is_none(), "a plain event writes its base fields alone");
+        let location = written[2].data.expect("id 24 with its data");
+        assert_eq!((location.event.kind, location.event.ints.as_slice()), (1004, &[3][..]));
     }
 
     /// `Money::UpdateDenominations` (0x007C9F50): gold is the total / 10000 truncated (the reciprocal 0x68DB8BAD
