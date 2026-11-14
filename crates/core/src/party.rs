@@ -2350,6 +2350,59 @@ mod tests {
     };
     use Value::{Int as I, Object as O};
 
+    /// The hero and two more creatures in an area of their own, both made active members.
+    fn hero_and_two(w: &mut World) -> (u32, u32, u32, u32) {
+        use crate::math::Vec3;
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+        crate::world::add_to_object_lists(w, hero, area);
+        let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", area, Vec3::ZERO);
+        set_follower_state(w, a, ACTIVE);
+        set_follower_state(w, b, ACTIVE);
+        (hero, a, b, area)
+    }
+
+    /// `CCPlayer::GetControlledCreature` (0x0069D2E0): the object behind the player's controlled id (+0x5C, read at
+    /// 0x0069D2E0), the selection's first.
+    #[test]
+    fn get_controlled_creature_0x0069d2e0_is_the_selections_first() {
+        let mut w = World::default();
+        let (_, a, b, _) = hero_and_two(&mut w);
+        assert!(crate::party::selection::set_selection_list(&mut w, &[b, a], true));
+        assert_eq!(controlled(&w), b);
+        assert!(crate::party::selection::set_selection_list(&mut w, &[a, b], true));
+        assert_eq!(controlled(&w), a);
+    }
+
+    /// `CCPlayer::GetControlledCreature` (0x0069D2E0): with no controlled id, or one no object answers (`GetGameObjectById`
+    /// null, `JZ` at 0x0069D2F4), there is none; a caller then does nothing for it: `CCArea::RemoveObject` (0x0068B050)
+    /// queues no EXIT (0x0068B0FE).
+    #[test]
+    fn get_controlled_creature_0x0069d2e0_is_none_without_an_object() {
+        let mut w = World::default();
+        let (hero, _, _, area) = hero_and_two(&mut w);
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        w.party_state.selection.push(0x7fff_0000);
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert!(w.get(controlled(&w)).is_none());
+        assert!(!crate::vm::events::queue_exit_of_removed(&mut w, hero, area));
+    }
+
+    /// `CCPlayer::GetControlledCreature` (0x0069D2E0) answers the controlled creature, not the hero: with another member
+    /// selected first, `CCArea::RemoveObject` (0x0068B050) queues EXIT for that member's leaving (the id compared at
+    /// 0x0068B115) and none for the hero's.
+    #[test]
+    fn get_controlled_creature_0x0069d2e0_is_the_controlled_member_not_the_hero() {
+        let mut w = World::default();
+        let (hero, a, _, area) = hero_and_two(&mut w);
+        assert!(crate::party::selection::set_selection_list(&mut w, &[a], true));
+        assert_eq!(controlled(&w), a);
+        assert!(!crate::vm::events::queue_exit_of_removed(&mut w, hero, area));
+        assert!(crate::vm::events::queue_exit_of_removed(&mut w, a, area));
+    }
+
     /// `CCArea::SetCurrent` (0x006880E0) walks the area's list (+0x694): by current x, as every `OnPositionChanged`
     /// (0x00697AE0) re-sorts it with `ResortObjectByX` (0x0067F660), and of equal x the later joiner first, as
     /// `AddToObjectLists` (0x00682450) inserts it by `FindObjectIndexByX` (0x006824AB); the area is not in its own list.
