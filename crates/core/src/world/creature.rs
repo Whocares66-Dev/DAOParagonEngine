@@ -1242,17 +1242,18 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     })
 }
 
-/// `CCCreature::SetIsStatue` (0x0069F4A0, from SetCreatureIsStatue 0x0066BE50): a creature made a statue has everything it was
-/// doing ended, `ClearAllCommands(1, 1)` (the hard clear: what is not static dropped, the command under way ended as cleared).
+/// `CCCreature::SetIsStatue` (0x0069F4A0, from SetCreatureIsStatue 0x0066BE50): the statue byte (+0xC94, the state "statue") is
+/// written first, whichever way (0x0069F4A9). A creature made a statue has everything it was doing ended, `ClearAllCommands(1, 1)` (the hard clear: what is not static dropped, the command under way ended as cleared).
 /// Then its animation is paused (slot 0x4C at 0x0069F4C9), its next animation (`GetNextAnimation` 0x00695700, AnimBase +0x140)
 /// played again from its start (slot 0xB0 `Play(anim, 1.0, -2.0, 1)` at 0x0069F4F1) and its speed set to 0 (slot 0x58 at
 /// 0x0069F500); made a creature again, it is unpaused (0x0069F515) and its speed set back to 1 (0x0069F524). The clips are the
 /// host's: the change is queued for it ([`crate::world::World::statues`]). The update's statue block, which a statue skips, is the turn's
 /// [`crate::world_update::Turn::statue_block`]. Nothing for a thing that is not a creature.
 pub fn set_is_statue(world: &mut crate::world::World, o: u32, statue: bool) {
-    if !world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+    let Some(x) = world.get_mut(o).filter(|x| x.kind == ObjectType::Creature) else {
         return;
-    }
+    };
+    x.state.insert("statue", i32::from(statue)); // MOV byte [ESI + 0xC94], AL at 0x0069F4A9
     if statue {
         // PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3: hard and and_static, a static command under way ended too.
         world.clear_all_commands_with(o, true, true);
@@ -1958,6 +1959,117 @@ mod tests {
             w.get(c).unwrap().current.is_some(),
             "being made a creature again clears nothing"
         );
+    }
+
+    /// A creature with no command, made in a fresh world.
+    fn statue_creature() -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        (w, c)
+    }
+
+    /// A command of `kind`, static (+0xC) or not.
+    fn statue_command(kind: i32, is_static: bool) -> crate::commands::CommandData {
+        crate::commands::CommandData {
+            kind,
+            is_static,
+            ..Default::default()
+        }
+    }
+
+    /// `CCCreature::SetIsStatue` (0x0069F4A0) writes the statue byte +0xC94 first, whichever way (`MOV byte [ESI + 0xC94], AL`
+    /// at 0x0069F4A9): called directly, the state "statue" is 1 for a statue and 0 for a creature made one again.
+    #[test]
+    fn set_is_statue_0x0069f4a0_writes_the_statue_byte_either_way() {
+        let (mut w, c) = statue_creature();
+        super::set_is_statue(&mut w, c, true);
+        assert_eq!(w.get(c).unwrap().state.get("statue"), Some(&1));
+        super::set_is_statue(&mut w, c, false);
+        assert_eq!(w.get(c).unwrap().state.get("statue"), Some(&0));
+    }
+
+    /// Made a statue, `ClearAllCommands(1, 1)` (PUSH 1 / PUSH 1 / CALL 0x0073C930 at 0x0069F4B3): the queued commands that are
+    /// not static are dropped and a static one kept (0x0073C985), and the command under way is ended even when static.
+    #[test]
+    fn set_is_statue_0x0069f4a0_hard_clears_a_new_statue_static_included() {
+        let (mut w, c) = statue_creature();
+        w.add_command(c, statue_command(crate::commands::PLAY_ANIMATION, false));
+        w.add_command(c, statue_command(crate::commands::SHEATHING, true));
+        w.get_mut(c).unwrap().current = Some(statue_command(crate::commands::PLAY_ANIMATION, true));
+        super::set_is_statue(&mut w, c, true);
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none(), "the static command under way is ended");
+        let kept: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kept,
+            [crate::commands::SHEATHING],
+            "only the static queued command is kept"
+        );
+    }
+
+    /// Made a creature again, nothing is cleared: the `JZ 0x0069F508` at 0x0069F4AF skips the `ClearAllCommands` call.
+    #[test]
+    fn set_is_statue_0x0069f4a0_clears_nothing_for_a_creature_again() {
+        let (mut w, c) = statue_creature();
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        w.add_command(c, statue_command(crate::commands::PLAY_ANIMATION, false));
+        w.get_mut(c).unwrap().current = Some(statue_command(crate::commands::PLAY_ANIMATION, false));
+        super::set_is_statue(&mut w, c, false);
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_some());
+        assert_eq!(o.commands.len(), 1);
+    }
+
+    /// A statue's freeze (pause 0x0069F4C9, replay 0x0069F4F1, speed 0 0x0069F500) is queued for the host as (creature, true).
+    #[test]
+    fn set_is_statue_0x0069f4a0_queues_a_statues_freeze() {
+        let (mut w, c) = statue_creature();
+        super::set_is_statue(&mut w, c, true);
+        assert_eq!(w.statues, [(c, true)]);
+    }
+
+    /// A creature made one again has its thaw (unpause 0x0069F515, speed 1 0x0069F524) queued for the host as (creature, false).
+    #[test]
+    fn set_is_statue_0x0069f4a0_queues_a_creatures_thaw() {
+        let (mut w, c) = statue_creature();
+        w.get_mut(c).unwrap().state.insert("statue", 1);
+        super::set_is_statue(&mut w, c, false);
+        assert_eq!(w.statues, [(c, false)]);
+    }
+
+    /// Each call queues its own change, in call order: a freeze then a thaw reach the host as two changes, that order.
+    #[test]
+    fn set_is_statue_0x0069f4a0_queues_each_change_in_order() {
+        let (mut w, c) = statue_creature();
+        super::set_is_statue(&mut w, c, true);
+        super::set_is_statue(&mut w, c, false);
+        assert_eq!(w.statues, [(c, true), (c, false)]);
+    }
+
+    /// The byte's old value is never tested (nothing before the `JZ` at 0x0069F4AF reads +0xC94): a statue made one again
+    /// is cleared again and its freeze queued again.
+    #[test]
+    fn set_is_statue_0x0069f4a0_applies_an_unchanged_value_again() {
+        let (mut w, c) = statue_creature();
+        super::set_is_statue(&mut w, c, true);
+        w.add_command(c, statue_command(crate::commands::PLAY_ANIMATION, false));
+        super::set_is_statue(&mut w, c, true);
+        assert!(w.get(c).unwrap().commands.is_empty(), "the second call clears again");
+        assert_eq!(w.statues, [(c, true), (c, true)]);
+    }
+
+    /// `SetIsStatue` is a `CCCreature` method (its callers 0x0066BE50 and 0x006C04C0 reach it for a creature alone): a
+    /// placeable is given no byte, keeps its commands and queues nothing.
+    #[test]
+    fn set_is_statue_0x0069f4a0_leaves_a_thing_not_a_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        w.add_command(p, statue_command(crate::commands::PLAY_ANIMATION, false));
+        super::set_is_statue(&mut w, p, true);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get("statue"), None);
+        assert_eq!(o.commands.len(), 1);
+        assert!(w.statues.is_empty());
     }
 
     /// Fixture: an id no object in a test world has.
