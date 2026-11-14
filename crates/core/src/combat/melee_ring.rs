@@ -1457,6 +1457,50 @@ mod tests {
         );
     }
 
+    /// Fixture: the cells on a side of the lift test's open grid, 20 m of 0.5 m cells.
+    const LIFT_SIDE: i32 = 40;
+    /// Fixture: an open cell's byte (kind 1).
+    const OPEN_CELL: u8 = 1;
+
+    /// 0x006A8F25..0x006A8F30, 0x006A8F7D..0x006A8F81: an attacker standing on its own place has its stamp lifted
+    /// (`MovementPath::LiftObstacle` 0x00A627D0) for the claim, so the place under it fits, and placed again after
+    /// (`PlaceObstacle` 0x006A3BC0); with the stamp left on the grid that place does not fit. An attacker with no stamp
+    /// (its path's +0x40 clear) has none placed.
+    #[test]
+    fn melee_ring_spot_0x006a8ee0_lifts_the_attackers_own_stamp_for_the_claim_and_places_it_again() {
+        use crate::movement::walkgrid::{CreatureStamp, WalkGrid};
+        let mut world = World::default();
+        let centre = Vec2::new(10.0, 10.0);
+        let target = of_row(&mut world, PLAIN_ROW, centre.extend(0.0));
+        // The middle of place 0, at the stand distance: where an attacker due north is sent.
+        let (s, c) = (STEP / 2.0).to_radians().sin_cos();
+        let want = centre + Vec2::new(s, c) * stand(PLAIN_SPACE, 0.0);
+        let a = of_row(&mut world, PLAIN_ROW, want.extend(0.0));
+        let unstamped = of_row(&mut world, PLAIN_ROW, Vec3::new(15.0, 10.0, 0.0));
+        let mut grid = WalkGrid::test_grid(vec![OPEN_CELL; (LIFT_SIDE * LIFT_SIDE) as usize], LIFT_SIDE);
+        let stamp = CreatureStamp {
+            position: want,
+            personal_space: PLAIN_SPACE,
+            ghost: false,
+            soft: false,
+        };
+        grid.place_creature(a, stamp);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&SpotTables);
+        // The stamp left on the grid: the place under the attacker is not given.
+        let blocked = melee_ring_spot(&mut f, a, target, false, &|p| ring_fits(Some(&grid), p, PLAIN_SPACE));
+        assert!(blocked.is_none_or(|p| apart(p, want) > 1e-3), "{blocked:?}");
+        // The function's own way: lifted for the claim, the place under it fits.
+        let got = melee_place(&mut f, Some(&mut grid), a, target).unwrap();
+        assert!(apart(got, want) < 1e-4, "{got:?} against {want:?}");
+        // Placed again: the stamp is the attacker's, and its cells block as before.
+        assert_eq!(grid.creature_stamp(a), Some(&stamp));
+        assert!(!grid.is_free_with(want, PLAIN_SPACE, true, false));
+        // An attacker with no stamp is given a place and no stamp.
+        assert!(melee_place(&mut f, Some(&mut grid), unstamped, target).is_some());
+        assert_eq!(grid.creature_stamp(unstamped), None);
+    }
+
     /// The stand point's retry (`0x007CBA90`): the radius steps in by max(0.1 * (den - dist), 0.01), a floor, and gives up when
     /// r <= dist.
     #[test]
