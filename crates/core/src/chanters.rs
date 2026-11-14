@@ -238,6 +238,55 @@ mod tests {
         }
     }
 
+    /// Board 3's entries' Accepted, built with `active` as the journal's plots in progress (bears' and far_afield's visible
+    /// flags set).
+    fn accepted_with(active: &[&str]) -> Vec<(String, bool)> {
+        let (mut w, _) = board_world();
+        w.journal.active = active
+            .iter()
+            .map(|&resref| JournalEntry {
+                resref: resref.into(),
+                ..Default::default()
+            })
+            .collect();
+        let mut f = functions(&mut w);
+        f.build_chanter_board(3)
+            .entries
+            .into_iter()
+            .map(|e| (e.plot_res_ref, e.accepted))
+            .collect()
+    }
+
+    fn states(list: &[(&str, bool)]) -> Vec<(String, bool)> {
+        list.iter().map(|&(r, a)| (r.to_owned(), a)).collect()
+    }
+
+    /// `Journal::IsInPlotList` (0x006EBB70): a PlotRef equal to an in-progress entry's resref, anywhere in the list, is Accepted.
+    #[test]
+    fn is_in_plot_list_finds_an_entry_anywhere_in_the_list() {
+        assert_eq!(
+            accepted_with(&["other", "zzz", "wrd100pt_far_afield"]),
+            states(&[("lot100pt_bears", false), ("wrd100pt_far_afield", true)])
+        );
+    }
+
+    /// `std::operator==` (0x004C0DE0, tested at 0x006EBBD3) is exact: an entry under another case is not the plot.
+    #[test]
+    fn is_in_plot_list_compares_case_and_all() {
+        assert_eq!(
+            accepted_with(&["LOT100PT_BEARS", "Wrd100pt_Far_Afield"]),
+            states(&[("lot100pt_bears", false), ("wrd100pt_far_afield", false)])
+        );
+    }
+
+    /// An empty list, or one without the plot, answers false (0x006EBB95, 0x006EBBDF).
+    #[test]
+    fn is_in_plot_list_answers_false_for_an_empty_list_or_no_match() {
+        let none = states(&[("lot100pt_bears", false), ("wrd100pt_far_afield", false)]);
+        assert_eq!(accepted_with(&[]), none);
+        assert_eq!(accepted_with(&["lot100pt", "wrd100pt_far_afield_2"]), none);
+    }
+
     /// 0x006EB8B1: an index at or past the entry count answers false and touches nothing; no board answers false.
     #[test]
     fn accept_past_the_entries_is_refused_and_changes_nothing() {
