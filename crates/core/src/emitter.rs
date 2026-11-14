@@ -454,6 +454,129 @@ impl DistanceFade {
     }
 }
 
+/// `GraphicsStructures::ObjectNodeEmitter::s_infinity` (0x00C31998): +infinity, copied in by the start-up initializer
+/// 0x00ACF710; the seed of an emitter's splat box.
+const S_INFINITY: f32 = f32::INFINITY;
+
+/// A box in the level's space by its least and greatest corners, as an emitter keeps its own (+0x2C0, +0x2D0) and its
+/// splats' (+0x300, +0x2F0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmitterBox {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl EmitterBox {
+    /// The splat box the constructor seeds (0x0054203D-0x00542090): its greatest corner -`S_INFINITY` and its least
+    /// +`S_INFINITY`, so the first point grown into it is the whole box.
+    pub const EMPTY: Self = Self {
+        min: Vec3::new(S_INFINITY, S_INFINITY, S_INFINITY),
+        max: Vec3::new(-S_INFINITY, -S_INFINITY, -S_INFINITY),
+    };
+
+    /// The box grown to hold `p`, as the fills and `SpawnSplat` grow theirs (`MAXPS` and `MINPS` at 0x00550CDD and
+    /// 0x00550CFD): each component the box's own where it is past `p`'s, else `p`'s.
+    pub fn grown(self, p: Vec3) -> Self {
+        let most = |a: f32, b: f32| if a > b { a } else { b };
+        let least = |a: f32, b: f32| if a < b { a } else { b };
+        Self {
+            min: Vec3::new(least(self.min.x, p.x), least(self.min.y, p.y), least(self.min.z, p.z)),
+            max: Vec3::new(most(self.max.x, p.x), most(self.max.y, p.y), most(self.max.z, p.z)),
+        }
+    }
+
+    /// The box widened by `pad` on every side, as a fill writes it (0x00550D34-0x00550D5E in the 32-byte fill).
+    pub fn padded(self, pad: f32) -> Self {
+        Self {
+            min: Vec3::new(self.min.x - pad, self.min.y - pad, self.min.z - pad),
+            max: Vec3::new(self.max.x + pad, self.max.y + pad, self.max.z + pad),
+        }
+    }
+
+    /// `Math::AABB::DistanceSquared` (0x004D2D30): the squared distance from `p` to the box, by its centre and half-sizes
+    /// (each the corners' sum or difference halved, `Vector3::DivideScalar` by 2): on each axis the part of `p`'s offset
+    /// from the centre past the half-size, squared, summed over x, y and z; 0 inside the box.
+    pub fn distance_squared(&self, p: Vec3) -> f32 {
+        let centre = (self.min + self.max).divide_scalar(2.0);
+        let half = (self.max - self.min).divide_scalar(2.0);
+        let d = p - centre;
+        let past = |d: f32, h: f32| {
+            if d <= h {
+                if d < -h { (h + d) * (h + d) } else { 0.0 }
+            } else {
+                (d - h) * (d - h)
+            }
+        };
+        past(d.x, half.x) + past(d.y, half.y) + past(d.z, half.z)
+    }
+}
+
+/// An emitter's box as its distance fade reads it (`Renderer::EclipseUmbraScene::UpdateEmitters` 0x00467380): the box
+/// itself, the splats' box its fills grow from, whether it has a box yet, and the bit of its Umbra object the fade
+/// tests.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmitterBounds {
+    /// The box of every splat it has spawned (+0x300 least, +0x2F0 greatest), never cleared after the constructor's seed.
+    pub splats: EmitterBox,
+    /// Its box (+0x2C0, +0x2D0; the node's AABB at +0x1B0 reads them at its +0x110 and +0x120), as its last fill or splat
+    /// left it.
+    pub bounds: EmitterBox,
+    /// Whether a fill or a splat has given it a box (+0x4EC, cleared by the constructor at 0x00542097; set by the sprite
+    /// fills and `SpawnSplat`, never by a ribbon's fill).
+    pub boxed: bool,
+    /// Bit 7 of its Umbra object (`Umbra::Object::set` at 0x00467583 and 0x004674BB, tested at 0x00467444): set while it
+    /// has no box, cleared once it has one of some size; while set the emitter fades in however far it is. The first
+    /// update sets it (no emitter is boxed before its first fill), so it starts set. Umbra's own use of the bit is left
+    /// out: Paragon has no Umbra.
+    pub umbra_bit_7: bool,
+}
+
+impl Default for EmitterBounds {
+    fn default() -> Self {
+        Self {
+            splats: EmitterBox::EMPTY,
+            bounds: EmitterBox::EMPTY,
+            boxed: false,
+            umbra_bit_7: true,
+        }
+    }
+}
+
+impl EmitterBounds {
+    /// `SpawnSplat` (0x005405E0, 0x0054105A-0x005410F1): every vertex of a splat spawned grows the splat box, which is then
+    /// the emitter's box as it is, unpadded, and the emitter is boxed.
+    pub fn splat_spawned(&mut self, vertices: impl IntoIterator<Item = Vec3>) {
+        self.splats = vertices.into_iter().fold(self.splats, EmitterBox::grown);
+        self.bounds = self.splats;
+        self.boxed = true;
+    }
+
+    /// `Renderer::EclipseUmbraScene::UpdateEmitters` (0x00467380) for one emitter, after its fade has moved by the frame
+    /// (`UpdateDistanceFade` at 0x00467420): with no box yet (+0x4EC clear, 0x00467425) bit 7 is set and the fade is
+    /// left as it was turned. Else, with bit 7 clear, the fade is turned out when the squared distance from `eye` to the
+    /// box (0x00467457) is not under `reach` squared (`FCOMPP` at 0x0046747F, `JNZ` on C0 or C3 at 0x00467486, so a NaN
+    /// turns it out too; `FadeOut` at 0x00467576); otherwise, or with bit 7 set, it is turned in (0x0046748E), and a box
+    /// whose corners differ (`Vector3::NotEquals` 0x004D4EF0 at 0x004674A1) clears bit 7.
+    ///
+    /// Left: the node flag 0x200 and the missing Umbra object that skip an emitter (0x004673F2, 0x0046740A), and the
+    /// object-to-cell matrix Umbra is given from the box (0x004674C0-0x0046756D); Paragon has no Umbra.
+    pub fn turn_fade(&mut self, fade: &mut DistanceFade, eye: Vec3, reach: f32) {
+        if !self.boxed {
+            self.umbra_bit_7 = true;
+            return;
+        }
+        let near = self.bounds.distance_squared(eye) < reach * reach;
+        if !self.umbra_bit_7 && !near {
+            fade.fade_out();
+            return;
+        }
+        fade.fade_in();
+        if self.bounds.max != self.bounds.min {
+            self.umbra_bit_7 = false;
+        }
+    }
+}
+
 /// The reciprocal the box divides its draws by a third with (`MOV EAX, 0xaaaaaaab` at 0x0053E871 and 0x0053E9E5): the high
 /// word of a draw times it is two thirds of the draw.
 pub const BOX_THIRDS: u64 = 0xAAAA_AAAB;
@@ -1470,6 +1593,117 @@ mod tests {
             amount,
             direction,
             hidden: false,
+        }
+    }
+
+    /// A box from its least corner to its greatest.
+    fn box_of(min: [f32; 3], max: [f32; 3]) -> EmitterBox {
+        EmitterBox {
+            min: Vec3::from_array(min),
+            max: Vec3::from_array(max),
+        }
+    }
+
+    /// Bounds with `bounds` as its box, boxed, and bit 7 as given.
+    fn boxed(bounds: EmitterBox, umbra_bit_7: bool) -> EmitterBounds {
+        EmitterBounds {
+            bounds,
+            boxed: true,
+            umbra_bit_7,
+            ..EmitterBounds::default()
+        }
+    }
+
+    /// `Math::AABB::DistanceSquared` 0x004D2D30: 0 inside the box or on it, else the squares of each axis's part past the
+    /// box summed: past one face, one square; past a corner, three.
+    #[test]
+    fn the_distance_to_a_box_is_from_its_nearest_point() {
+        let b = box_of([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);
+        assert_eq!(b.distance_squared(Vec3::new(1.0, 1.0, 1.0)), 0.0);
+        assert_eq!(b.distance_squared(Vec3::new(2.0, 0.0, 1.0)), 0.0);
+        assert_eq!(b.distance_squared(Vec3::new(5.0, 1.0, 1.0)), 9.0);
+        assert_eq!(b.distance_squared(Vec3::new(1.0, -4.0, 1.0)), 16.0);
+        assert_eq!(b.distance_squared(Vec3::new(-1.0, -1.0, 3.0)), 3.0);
+    }
+
+    /// The constructor's seed (0x0054203D-0x00542090, +/- `s_infinity`): the first point grown in is the whole box, and
+    /// each later one only widens it.
+    #[test]
+    fn the_empty_box_grown_by_a_point_is_that_point() {
+        let p = Vec3::new(1.0, -2.0, 3.0);
+        assert_eq!(EmitterBox::EMPTY.grown(p), box_of([1.0, -2.0, 3.0], [1.0, -2.0, 3.0]));
+        let b = EmitterBox::EMPTY.grown(p).grown(Vec3::new(0.0, 4.0, 3.0));
+        assert_eq!(b, box_of([0.0, -2.0, 3.0], [1.0, 4.0, 3.0]));
+        assert_eq!(b.padded(0.5), box_of([-0.5, -2.5, 2.5], [1.5, 4.5, 3.5]));
+    }
+
+    /// `SpawnSplat` 0x005405E0 (0x0054105A-0x005410F1): a splat's vertices grow the splat box, never shrunk, and the
+    /// emitter's box is that box unpadded, boxed.
+    #[test]
+    fn a_splat_spawned_makes_the_splats_box_the_emitters() {
+        let mut bounds = EmitterBounds::default();
+        bounds.splat_spawned([Vec3::new(0.0, 0.0, 1.0), Vec3::new(2.0, 1.0, 1.0)]);
+        assert!(bounds.boxed);
+        assert_eq!(bounds.bounds, box_of([0.0, 0.0, 1.0], [2.0, 1.0, 1.0]));
+        bounds.splat_spawned([Vec3::new(-1.0, 0.5, 1.0)]);
+        assert_eq!(bounds.splats, box_of([-1.0, 0.0, 1.0], [2.0, 1.0, 1.0]));
+        assert_eq!(bounds.bounds, bounds.splats);
+    }
+
+    /// UpdateEmitters 0x00467380, 0x00467425-0x0046742C and 0x0046757D: an emitter with no box yet is neither turned in
+    /// nor out however far it is, so it keeps the fade it has; bit 7 is set.
+    #[test]
+    fn an_emitter_with_no_box_keeps_its_fade_however_far() {
+        let mut bounds = EmitterBounds {
+            umbra_bit_7: false,
+            ..EmitterBounds::default()
+        };
+        let mut fade = fade_at(1.0, 0.0);
+        bounds.turn_fade(&mut fade, Vec3::new(1000.0, 0.0, 0.0), 10.0);
+        fade.update_distance_fade(0.0625);
+        assert_eq!(fade, fade_at(1.0, 0.0));
+        assert!(bounds.umbra_bit_7);
+    }
+
+    /// UpdateEmitters 0x00467380, 0x00467444-0x0046744B: with bit 7 set, a boxed emitter is turned in with no distance
+    /// measured, and a box of some size clears the bit (0x004674A1-0x004674BB), so the next frame measures it.
+    #[test]
+    fn a_newly_boxed_emitter_fades_in_once_and_is_measured_after() {
+        let far = Vec3::new(100.0, 0.0, 0.0);
+        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), true);
+        let mut fade = fade_at(0.5, FADING_OUT);
+        bounds.turn_fade(&mut fade, far, 10.0);
+        assert_eq!(fade, fade_at(0.5, FADING_IN));
+        assert!(!bounds.umbra_bit_7);
+        bounds.turn_fade(&mut fade, far, 10.0);
+        assert_eq!(fade, fade_at(0.5, FADING_OUT));
+    }
+
+    /// UpdateEmitters 0x00467380, 0x00467457: the distance is to the emitter's box, not its place: an eye nearer than
+    /// the reach to the box's near face fades it in though the box's centre is past the reach; at the reach exactly it
+    /// fades out (`FCOMPP`, C3, 0x00467486).
+    #[test]
+    fn the_fade_measures_from_the_eye_to_the_emitters_box() {
+        let b = box_of([10.0, 0.0, 0.0], [20.0, 1.0, 1.0]);
+        let mut bounds = boxed(b, false);
+        let mut fade = fade_at(0.5, 0.0);
+        bounds.turn_fade(&mut fade, Vec3::ZERO, 12.0);
+        assert_eq!(fade, fade_at(0.5, FADING_IN));
+        let mut fade = fade_at(0.5, 0.0);
+        bounds.turn_fade(&mut fade, Vec3::new(0.0, 0.5, 0.5), 10.0);
+        assert_eq!(fade, fade_at(0.5, FADING_OUT));
+    }
+
+    /// UpdateEmitters 0x00467380, 0x004674A1-0x004674AB: a box with its corners equal leaves bit 7 set, so such an
+    /// emitter is turned in however far it is, every frame.
+    #[test]
+    fn an_emitter_whose_box_is_a_point_always_fades_in() {
+        let mut bounds = boxed(box_of([5.0, 5.0, 5.0], [5.0, 5.0, 5.0]), true);
+        for _ in 0..2 {
+            let mut fade = fade_at(0.5, FADING_OUT);
+            bounds.turn_fade(&mut fade, Vec3::new(1000.0, 0.0, 0.0), 10.0);
+            assert_eq!(fade, fade_at(0.5, FADING_IN));
+            assert!(bounds.umbra_bit_7);
         }
     }
 

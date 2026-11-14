@@ -154,6 +154,40 @@ pub fn quads(
     Some(quads)
 }
 
+/// The least a sprite fill pads its box by: each of the four starts the largest half-size at 0.05 (0x00550860, 0x00550D80,
+/// 0x00551450, 0x00551990).
+pub const LEAST_BOX_PAD: f32 = 0.05;
+
+/// The box a sprite fill leaves its emitter (+0x2C0, +0x2D0) and the flag that it has one (+0x4EC), written after its
+/// quads whether or not the pool granted any (0x00550D34-0x00550D65 in the 32-byte fill 0x00550860; the same in the
+/// 68-byte 0x00550D80 and the physics emitters' 0x00551450 and 0x00551990): the splats' box (+0x2F0, +0x300) grown by
+/// the place of each particle the pool granted (`granted`, 0 when it refused), then padded on every side by the largest
+/// of those particles' age-map half-sizes (the larger of its two, times the object's scale once in the 32-byte fills and
+/// not at all in the 68-byte ones), at least [`LEAST_BOX_PAD`]. With no particles a fill does nothing (its count, vtable
+/// +0x9C, is 0), and a ribbon's fill (`ObjectNodeEmitterSpriteLinked::FillQuads` 0x005850E0) leaves no box.
+pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents: bool, granted: usize) {
+    if sim.particles.is_empty() || is_ribbon(emitter) {
+        return;
+    }
+    let live = &sim.live;
+    let object = if tangents { 1.0 } else { scale };
+    let mut pad = LEAST_BOX_PAD;
+    let mut bounds = sim.bounds.splats;
+    for p in sim.particles.iter().take(granted) {
+        let (_, sa, sb) = evaluate_age_map(&emitter.age_map, life_share(p));
+        let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
+        // The larger half-size, A kept only when B is under it, and the pad raised to it when it is not under the pad,
+        // as each fill compares them.
+        let larger = if sb < sa { sa } else { sb };
+        if pad <= larger {
+            pad = larger;
+        }
+        bounds = bounds.grown(p.position);
+    }
+    sim.bounds.bounds = bounds.padded(pad);
+    sim.bounds.boxed = true;
+}
+
 /// A sprite emitter's quads (0x00550860).
 ///
 /// A material with tangents takes the 68-byte fill (0x00550D80): no object's scale, TEXCOORD0.w 1.0 (0x00550EEE), and each
@@ -615,5 +649,103 @@ mod tests {
         assert_eq!(axes_of(&facing(2), &p, &e), (Vec3::X, Vec3::Y));
         assert_eq!(axes_of(&facing(1), &p, &e), (Vec3::X, Vec3::Z));
         assert_eq!(axes_of(&facing(0), &p, &e), (-e.up, e.right));
+    }
+
+    /// A sprite emitter whose age map holds the half-sizes `sx` and `sy` all its life, its multipliers 1.
+    fn sized(sx: f32, sy: f32) -> Emitter {
+        Emitter {
+            life: 1.0,
+            age_map_scale_x_multiplier: 1.0,
+            age_map_scale_y_multiplier: 1.0,
+            age_map: vec![AgeKey {
+                life_elapsed: 0.0,
+                scale_x: sx,
+                scale_y: sy,
+                colour: [1.0; 4],
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// The sim of `emitter` holding newborn particles at `places`.
+    fn holding(emitter: &Emitter, places: &[Vec3]) -> EmitterSim {
+        let mut sim = EmitterSim::bare(emitter);
+        sim.particles = places
+            .iter()
+            .map(|&at| newborn(at, Vec3::ZERO, 0.0, (Vec3::X, Vec3::Y)))
+            .collect();
+        sim
+    }
+
+    /// A box from its least corner to its greatest.
+    fn box_of(min: [f32; 3], max: [f32; 3]) -> crate::emitter::EmitterBox {
+        crate::emitter::EmitterBox {
+            min: Vec3::from_array(min),
+            max: Vec3::from_array(max),
+        }
+    }
+
+    /// The 32-byte fill 0x00550860 (0x00550D34-0x00550D65): the particles' places boxed, padded by the larger of a
+    /// particle's two half-sizes times the object's scale once, and the emitter boxed; the 68-byte fill 0x00550D80 pads
+    /// without the object's scale.
+    #[test]
+    fn a_fill_boxes_its_particles_padded_by_their_larger_half_size() {
+        let emitter = sized(0.5, 2.0);
+        let places = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 1.0, 0.0)];
+        let mut sim = holding(&emitter, &places);
+        fill_bounds(&mut sim, &emitter, 3.0, false, 2);
+        assert!(sim.bounds.boxed);
+        assert_eq!(sim.bounds.bounds, box_of([-6.0, -6.0, -6.0], [10.0, 7.0, 6.0]));
+        let mut sim = holding(&emitter, &places);
+        fill_bounds(&mut sim, &emitter, 3.0, true, 2);
+        assert_eq!(sim.bounds.bounds, box_of([-2.0, -2.0, -2.0], [6.0, 3.0, 2.0]));
+    }
+
+    /// Each fill starts its largest half-size at 0.05 ([`LEAST_BOX_PAD`]): particles smaller than that pad by it.
+    #[test]
+    fn a_fill_pads_its_box_by_at_least_the_least_pad() {
+        let emitter = sized(0.01, 0.01);
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        fill_bounds(&mut sim, &emitter, 1.0, false, 1);
+        let pad = LEAST_BOX_PAD;
+        assert_eq!(sim.bounds.bounds, box_of([-pad, -pad, -pad], [pad, pad, pad]));
+    }
+
+    /// The fill boxes only the particles the pool granted (its count, set by `ParticleVertexPool::Allocate`); refused
+    /// (none granted), it still writes the splats' box padded by the least pad, and the emitter is boxed.
+    #[test]
+    fn a_fill_boxes_the_granted_particles_from_the_splats_box() {
+        let emitter = sized(0.5, 0.5);
+        let mut sim = holding(&emitter, &[Vec3::ZERO, Vec3::new(8.0, 0.0, 0.0)]);
+        fill_bounds(&mut sim, &emitter, 1.0, false, 1);
+        assert_eq!(sim.bounds.bounds, box_of([-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]));
+
+        let mut sim = holding(&emitter, &[Vec3::ZERO]);
+        sim.bounds
+            .splat_spawned([Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 0.0)]);
+        let splats = sim.bounds.splats;
+        fill_bounds(&mut sim, &emitter, 1.0, false, 0);
+        assert!(sim.bounds.boxed);
+        assert_eq!(sim.bounds.bounds, splats.padded(LEAST_BOX_PAD));
+        fill_bounds(&mut sim, &emitter, 1.0, false, 1);
+        assert_eq!(sim.bounds.bounds, box_of([-2.5, -2.5, -0.5], [2.5, 2.5, 0.5]));
+    }
+
+    /// A fill with no particles does nothing (its count is 0), and a ribbon's fill (0x005850E0) leaves no box: neither
+    /// boxes the emitter.
+    #[test]
+    fn no_particles_and_a_ribbon_leave_the_emitter_unboxed() {
+        let emitter = sized(1.0, 1.0);
+        let mut sim = holding(&emitter, &[]);
+        fill_bounds(&mut sim, &emitter, 1.0, false, 0);
+        assert!(!sim.bounds.boxed);
+        let ribbon = Emitter {
+            link_particles_together: true,
+            ..sized(1.0, 1.0)
+        };
+        let mut sim = holding(&ribbon, &[Vec3::ZERO]);
+        fill_bounds(&mut sim, &ribbon, 1.0, false, 1);
+        assert!(!sim.bounds.boxed);
+        assert_eq!(sim.bounds, crate::emitter::EmitterBounds::default());
     }
 }

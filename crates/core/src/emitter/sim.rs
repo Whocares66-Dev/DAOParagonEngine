@@ -6,7 +6,7 @@
 use super::blueprint::{Emitter, ShapeKind};
 use super::splats::SplatRecord;
 use super::step::{step_emitter, step_emitter_over};
-use super::{DistanceFade, tag};
+use super::{DistanceFade, EmitterBounds, tag};
 use crate::math::{Mat4, Quat, Vec3};
 use crate::particle_orientation::{Axes, Eye};
 
@@ -538,6 +538,8 @@ pub struct EmitterSim {
     pub ribbon: Option<Ribbon>,
     /// Its distance fade: a second from shown to gone.
     pub fade: DistanceFade,
+    /// Its box, which the distance fade measures to ([`EmitterBounds::turn_fade`]).
+    pub bounds: EmitterBounds,
     /// The shapes its particles are born on, in the level's space this frame, and each one's carry of the births
     /// not yet whole (0x005420F0's per-record accumulator).
     pub shapes: Vec<WorldShape>,
@@ -573,6 +575,7 @@ impl EmitterSim {
             previous: None,
             ribbon: None,
             fade: DistanceFade::default(),
+            bounds: EmitterBounds::default(),
             shapes: Vec::new(),
             shares: Vec::new(),
             splats: Vec::new(),

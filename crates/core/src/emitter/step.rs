@@ -437,10 +437,15 @@ pub fn step_emitter_over(
         }
     }
 
-    // Those landed become splats (0x00552491, SpawnSplat 0x005405E0).
+    // Those landed become splats (0x00552491, SpawnSplat 0x005405E0); a splat spawned gives the emitter its box
+    // (0x0054105A-0x005410F1).
     if let Some(splat) = splat {
         for at in landed {
+            let spawned = sim.splats.len();
             spawn_splat(&mut sim.splats, splat, at, ground, random);
+            if let Some(record) = sim.splats.get(spawned) {
+                sim.bounds.splat_spawned(record.vertices.iter().map(|&(p, _)| p));
+            }
         }
     }
     // The emit bit (0x005530DC-0x005530EF, 0x005538BD-0x00553C69): clear, neither the spawn count nor the spawns, so a

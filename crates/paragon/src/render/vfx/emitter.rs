@@ -16,7 +16,7 @@ use crate::render::vfx::materials::VfxMaterial;
 use crate::render::vfx::playing::{MOST_STEP, VisualEffect, node_of};
 use crate::render::vfx::start::BoundShape;
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::vector::{ToCore, ToGlam};
+use crate::vector::ToCore;
 use crate::world::level::LevelRoot;
 use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::math::Affine3A;
@@ -24,6 +24,7 @@ use bevy::prelude::*;
 use paragon_core::emitter::blueprint::Emitter;
 use paragon_core::emitter::blueprint::ShapeKind;
 use paragon_core::emitter::emitter_cutoff_opacity;
+use paragon_core::emitter::fill::fill_bounds;
 use paragon_core::emitter::sim::{NodeFrame, ParticleScene, Pose, UpdateInput, WorldShape, attachment_shapes, update};
 use paragon_core::emitter::step;
 use paragon_core::particle_orientation::Eye;
@@ -459,21 +460,18 @@ pub(crate) fn simulate_emitters(
             }
             let at = Vec3::from(now.translation);
             // The distance fade (UpdateEmitters 0x00467380): the fade first moves by the frame's seconds, at most 0.1, the
-            // way the frame before turned it (UpdateDistanceFade 0x0053F070, called at 0x00467420); then it is turned toward
-            // 1 within its LOD's distance of the eye (FadeIn 0x0053DCD0, 0x0046748E) and toward 0 past it (FadeOut
-            // 0x0053DCB0, 0x00467576).
+            // way the frame before turned it (UpdateDistanceFade 0x0053F070, called at 0x00467420); then, once a fill or a
+            // splat has given the emitter a box, it is turned toward 1 within its LOD's distance of the eye, measured to
+            // that box, and toward 0 past it (`EmitterBounds::turn_fade`).
             // The level's distances are set by SetGraphicsDetailLevel, which the start-up and a changed option both call.
             let reach = lod_distances
                 .get(emitter.lod as usize)
                 .or(lod_distances.last())
                 .copied()
                 .unwrap_or_default();
-            sim.fade.update_distance_fade(real_step.min(MOST_STEP));
-            if at.distance_squared(eye.at.glam()) < reach * reach {
-                sim.fade.fade_in();
-            } else {
-                sim.fade.fade_out();
-            }
+            let state = &mut sim.sim;
+            state.fade.update_distance_fade(real_step.min(MOST_STEP));
+            state.bounds.turn_fade(&mut state.fade, eye.at, reach);
             let opacity = effect.opacity * sim.fade.amount * cut;
             draw_splats(sim, emitter, meshes, writes, &mut visibility);
             if let Some(VfxMaterial::Mesh(chunks, base)) = material {
@@ -495,7 +493,7 @@ pub(crate) fn simulate_emitters(
             // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
             // An emitter faded out is hidden until it is turned back in (node flag 0x400, UpdateDistanceFade 0x0053F070).
             let filled = if emit && !sim.fade.hidden && cut > 0.0 {
-                fill(
+                let filled = fill(
                     sim,
                     emitter,
                     at,
@@ -505,7 +503,12 @@ pub(crate) fn simulate_emitters(
                     budget,
                     meshes,
                     writes,
-                )
+                );
+                // The fill's box, over the quads the pool granted (none when it refused), which the next frame's fade
+                // measures to.
+                let granted = filled.as_ref().map_or(0, |(_, quads)| *quads);
+                fill_bounds(&mut sim.sim, emitter, effect.scale, tangents, granted);
+                filled
             } else {
                 None
             };
