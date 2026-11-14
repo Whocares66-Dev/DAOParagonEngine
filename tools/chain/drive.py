@@ -160,6 +160,9 @@ def command(template, **values):
     return [w.format(**values) for w in shlex.split(template)]
 
 
+GATHERS = 8  # items gathered at once: each is a few gh and git calls, waiting on the network and the disk
+
+
 def gather(it, k):
     """The item's input, by its kind's gather command: kept as input.md, with the files it names in the record."""
     rec = load(it["id"])
@@ -493,10 +496,11 @@ def cmd_run(a):
     waiting = []
     for name in dict.fromkeys(it["kind"] for it in items()):
         k = kind(name)
-        todo = []
-        for it in items():
-            if it["kind"] == name and it["id"] not in held and gather(it, k)["state"] == "gathered":
-                todo.append((it["id"], load(it["id"]).get("files", [])))
+        mine = [it for it in items() if it["kind"] == name and it["id"] not in held]
+        # Gathers wait on gh and git, not the machine: 83 issues one by one took ~20 s each before any agent began.
+        with concurrent.futures.ThreadPoolExecutor(GATHERS) as gathering:
+            recs = list(gathering.map(lambda it: gather(it, k), mine))
+        todo = [(it["id"], r.get("files", [])) for it, r in zip(mine, recs) if r["state"] == "gathered"]
         waiting += [{"kind": name, "items": b} for b in batches(todo, int(k.get("batch", 1)))]
 
     def files(b):
