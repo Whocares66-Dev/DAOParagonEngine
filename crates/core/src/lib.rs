@@ -410,9 +410,9 @@ pub use world::rooms::RoomMask;
 pub use world::transition;
 pub use world::{
     CHAR_TYPE, COPPERS_PER_GOLD, COPPERS_PER_SILVER, ConversationGlobals, DAY_MS, DAY_SECONDS, Denominations,
-    EngineData, HolderEffects, Journal, JournalEntry, LEVEL_1_UNAVAILABLE, LOCATION_EVENT, LOD_CLASS_CONSTRUCTED,
-    LOD_CLASS_LEFT, LOD_CLASS_PARTY, LocalKind, Locals, MODEL_LEVELS, Object, ObjectTimer, ObjectType,
-    PLOT_GROUP_UNSET, PlotGroup, SAVED_DATA_EVENTS, SAVED_PLAIN_EVENTS, UNSORTED_QUESTS_NAME, Vars, World,
+    EngineData, HolderEffects, Journal, JournalEntry, JournalWritten, LEVEL_1_UNAVAILABLE, LOCATION_EVENT,
+    LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY, LocalKind, Locals, MODEL_LEVELS, Object, ObjectTimer,
+    ObjectType, PLOT_GROUP_UNSET, PlotGroup, SAVED_DATA_EVENTS, SAVED_PLAIN_EVENTS, UNSORTED_QUESTS_NAME, Vars, World,
     add_to_object_lists, forced_unavailable_levels, seconds_to_day_milliseconds, seconds_to_days, subtract_times,
     update_denominations, world_timer,
 };

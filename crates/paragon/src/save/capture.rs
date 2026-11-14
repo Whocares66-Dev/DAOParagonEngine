@@ -112,7 +112,9 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
         .collect()
 }
 
-fn quest_of(e: &paragon_core::JournalEntry) -> SavedQuest {
+/// A journal entry as `Journal::write_to_save` gives it (0x006ED770): Updated and the offer only where its list writes them.
+fn quest_of(w: &paragon_core::JournalWritten<'_>) -> SavedQuest {
+    let e = w.entry;
     SavedQuest {
         resref: e.resref.clone(),
         parent: e.parent.clone(),
@@ -120,9 +122,9 @@ fn quest_of(e: &paragon_core::JournalEntry) -> SavedQuest {
         completed: e.completed,
         title: e.title,
         text: e.text,
-        updated: Some(e.updated),
+        updated: w.updated,
         area: Some(e.area.clone()).filter(|s| !s.is_empty()),
-        offer_id: Some(e.offer_id.clone()).filter(|s| !s.is_empty()),
+        offer_id: w.offer_id.filter(|s| !s.is_empty()).map(str::to_owned),
     }
 }
 
@@ -846,6 +848,8 @@ pub fn capture(
     }
     let module = world.get(world.module());
     let groups = world.saved_hostility_rows();
+    // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
+    let journal_lists = world.journal.write_to_save();
     let campaign = SavedCampaign {
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
@@ -866,9 +870,9 @@ pub fn capture(
             [t.x, t.y, t.z]
         },
         groups,
-        journal_active: world.journal.active.iter().map(quest_of).collect(),
-        journal_completed: world.journal.completed.iter().map(quest_of).collect(),
-        journal_bare: world.journal.bare.iter().map(quest_of).collect(),
+        journal_active: journal_lists[0].iter().map(quest_of).collect(),
+        journal_completed: journal_lists[1].iter().map(quest_of).collect(),
+        journal_bare: journal_lists[2].iter().map(quest_of).collect(),
         // Every group of the journal's PlotGroups, in its order (the GROU list, 0x408D: `Journal::WriteToSave` 0x006ED770 writes
         // each of +0xA0, the loop at 0x006EE182 to 0x006EE23B, an unset Priority as its 0xFFFF).
         journal_groups: world
@@ -2934,6 +2938,91 @@ mod tests {
         assert_eq!(p.hold_positions, Some(true));
         assert_eq!(p.run_in_drive_mode, Some(true));
         assert_eq!(p.quickbar_expand, 40.0);
+    }
+
+    /// The save's journal lists (`Journal::WriteToSave` 0x006ED770): the active entries keep Updated and the offer, the
+    /// completed and the third list's write neither.
+    #[test]
+    fn only_active_journal_entries_save_updated_and_the_offer() {
+        let (mut world, _) = party_world(&[]);
+        let entry = |resref: &str| paragon_core::JournalEntry {
+            resref: resref.into(),
+            updated: true,
+            offer_id: "offer".into(),
+            ..Default::default()
+        };
+        world.journal.active = vec![entry("a")];
+        world.journal.completed = vec![entry("c")];
+        world.journal.bare = vec![entry("b")];
+        let c = captured(&world).campaign;
+        assert_eq!(c.journal_active[0].updated, Some(true));
+        assert_eq!(c.journal_active[0].offer_id.as_deref(), Some("offer"));
+        for q in [&c.journal_completed[0], &c.journal_bare[0]] {
+            assert_eq!(q.updated, None, "{}", q.resref);
+            assert_eq!(q.offer_id, None, "{}", q.resref);
+        }
+    }
+
+    /// The marked quest (0x407E) is its resref, "" with none marked (0x006EE264-0x006EE2CF).
+    #[test]
+    fn the_marked_quest_is_saved_by_resref_or_empty() {
+        let (mut world, _) = party_world(&[]);
+        assert_eq!(captured(&world).campaign.journal_marked, "");
+        world.journal.marked = "q1".into();
+        assert_eq!(captured(&world).campaign.journal_marked, "q1");
+    }
+
+    /// The story text (0x407F) is the journal's current one (+0x1A4, 0x006EE249).
+    #[test]
+    fn the_story_text_saved_is_the_current_one() {
+        let (mut world, _) = party_world(&[]);
+        world.interface.story_text = 4242;
+        assert_eq!(captured(&world).campaign.journal_story_text, Some(4242));
+    }
+
+    /// The plot groups (0x408D) in their order, each with its resref, its two open flags and its priority, an unset one
+    /// as 0xFFFF.
+    #[test]
+    fn the_plot_groups_are_saved_in_order_with_their_values() {
+        let (mut world, _) = party_world(&[]);
+        world.journal.groups = vec![
+            paragon_core::PlotGroup {
+                resref: "g2".into(),
+                name: 1,
+                priority: 3,
+                open_in_current: false,
+                open_in_completed: true,
+            },
+            paragon_core::PlotGroup {
+                resref: "g1".into(),
+                name: 2,
+                priority: paragon_core::PLOT_GROUP_UNSET,
+                open_in_current: true,
+                open_in_completed: false,
+            },
+        ];
+        let got: Vec<_> = captured(&world)
+            .campaign
+            .journal_groups
+            .iter()
+            .map(|g| (g.resref.clone(), g.priority, g.open_in_current, g.open_in_completed))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("g2".to_owned(), 3, false, true),
+                ("g1".to_owned(), paragon_core::PLOT_GROUP_UNSET, true, false)
+            ]
+        );
+    }
+
+    /// The conversation records (0x4084) in their order, each line its speaker, line and reply.
+    #[test]
+    fn the_conversation_records_are_saved_in_order() {
+        let (mut world, _) = party_world(&[]);
+        let records = vec![vec![[7, 8, 0], [0, 9, 1]], vec![[5, 6, 0]]];
+        world.journal.conversations = records.clone();
+        assert_eq!(captured(&world).campaign.journal_conversations, records);
     }
 
     /// Each approval record: the follower's id, its approval and its description.

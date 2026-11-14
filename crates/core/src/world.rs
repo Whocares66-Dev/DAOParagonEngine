@@ -508,7 +508,43 @@ impl Default for Journal {
 /// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x19C).
 const JOURNAL_CONVERSATIONS: usize = 25;
 
+/// A journal entry as `Journal::WriteToSave` (0x006ED770) writes it: the six fields every list writes (resref 0x407E, title
+/// 0x407B, text 0x407C, parent 0x407D, group 0x4080, and the completed byte 0x408B and area 0x408C where the struct has them),
+/// and the two only the active list (PlotList, +0x58) writes: Updated (0x409C, +0x170, at 0x006ED991) and the offer (0x409D,
+/// +0x180, at 0x006ED905). The completed list's loop (0x006ED9FE to 0x006EDB26) and the third list's (0x006EDBB4 to 0x006EDCE0)
+/// write neither: `None` there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JournalWritten<'a> {
+    pub entry: &'a JournalEntry,
+    pub updated: Option<bool>,
+    pub offer_id: Option<&'a str>,
+}
+
 impl Journal {
+    /// `Journal::WriteToSave` (0x006ED770): the three entry lists as the save writes them, each in its order: the active list
+    /// (0x4079) with each entry's Updated and offer, the completed list (0x407A) and the third list (0x408A) without them.
+    pub fn write_to_save(&self) -> [Vec<JournalWritten<'_>>; 3] {
+        let active = self
+            .active
+            .iter()
+            .map(|entry| JournalWritten {
+                entry,
+                updated: Some(entry.updated),
+                offer_id: Some(entry.offer_id.as_str()),
+            })
+            .collect();
+        fn bare_of(list: &[JournalEntry]) -> Vec<JournalWritten<'_>> {
+            list.iter()
+                .map(|entry| JournalWritten {
+                    entry,
+                    updated: None,
+                    offer_id: None,
+                })
+                .collect()
+        }
+        [active, bare_of(&self.completed), bare_of(&self.bare)]
+    }
+
     /// Whether a name is one of the groups (`Journal::IsInPlotGroups` 0x006EBAC0, ignoring case).
     pub fn has_group(&self, name: &str) -> bool {
         self.groups.iter().any(|g| g.resref.eq_ignore_ascii_case(name))
@@ -6612,6 +6648,97 @@ mod tests {
         let mut f = crate::Functions::new(&mut w);
         crate::read_journal_from_save(&mut f, Vec::new(), Vec::new(), Vec::new(), STORY, "");
         assert_eq!(w.interface.story_text, STORY);
+    }
+
+    /// An entry with every field set, Updated and an offer included.
+    fn written_entry(resref: &str) -> JournalEntry {
+        JournalEntry {
+            resref: resref.into(),
+            parent: "parent".into(),
+            group: "group".into(),
+            completed: true,
+            title: Some(11),
+            text: Some(12),
+            updated: true,
+            area: "area".into(),
+            offer_id: "offer".into(),
+        }
+    }
+
+    fn written_journal() -> Journal {
+        Journal {
+            active: vec![written_entry("a1"), written_entry("a2")],
+            completed: vec![written_entry("c1"), written_entry("c2")],
+            bare: vec![written_entry("b1"), written_entry("b2")],
+            ..Default::default()
+        }
+    }
+
+    /// `Journal::WriteToSave` (0x006ED770): the active list (0x4079) whole and in its order, each entry with its Updated
+    /// (0x409C, 0x006ED991) and its offer (0x409D, 0x006ED905).
+    #[test]
+    fn journal_write_to_save_writes_the_active_list_with_updated_and_offer() {
+        let j = written_journal();
+        let [active, _, _] = j.write_to_save();
+        let resrefs: Vec<&str> = active.iter().map(|w| w.entry.resref.as_str()).collect();
+        assert_eq!(resrefs, ["a1", "a2"]);
+        for w in &active {
+            assert_eq!(w.updated, Some(true));
+            assert_eq!(w.offer_id, Some("offer"));
+        }
+        // An entry not updated writes false, not nothing.
+        let mut j = written_journal();
+        j.active[0].updated = false;
+        assert_eq!(j.write_to_save()[0][0].updated, Some(false));
+    }
+
+    /// The completed list (0x407A) whole and in its order, without Updated or the offer (no 0x409C/0x409D write in the
+    /// loop 0x006ED9FE-0x006EDB26).
+    #[test]
+    fn journal_write_to_save_writes_the_completed_list_without_updated_or_offer() {
+        let j = written_journal();
+        let [_, completed, _] = j.write_to_save();
+        let resrefs: Vec<&str> = completed.iter().map(|w| w.entry.resref.as_str()).collect();
+        assert_eq!(resrefs, ["c1", "c2"]);
+        for w in &completed {
+            assert_eq!(w.updated, None);
+            assert_eq!(w.offer_id, None);
+        }
+    }
+
+    /// The third list (0x408A, AddEntry's) whole and in its order, without Updated or the offer (0x006EDBB4-0x006EDCE0).
+    #[test]
+    fn journal_write_to_save_writes_the_third_list_without_updated_or_offer() {
+        let j = written_journal();
+        let [_, _, bare] = j.write_to_save();
+        let resrefs: Vec<&str> = bare.iter().map(|w| w.entry.resref.as_str()).collect();
+        assert_eq!(resrefs, ["b1", "b2"]);
+        for w in &bare {
+            assert_eq!(w.updated, None);
+            assert_eq!(w.offer_id, None);
+        }
+    }
+
+    /// Every list writes each entry's resref, title, text, parent, group, completed byte and area as they are.
+    #[test]
+    fn journal_write_to_save_keeps_every_entrys_own_fields() {
+        let j = written_journal();
+        for list in j.write_to_save() {
+            for w in list {
+                let e = w.entry;
+                assert_eq!(
+                    (
+                        e.parent.as_str(),
+                        e.group.as_str(),
+                        e.completed,
+                        e.title,
+                        e.text,
+                        e.area.as_str()
+                    ),
+                    ("parent", "group", true, Some(11), Some(12), "area")
+                );
+            }
+        }
     }
 
     /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte (+0x10) is set: a
