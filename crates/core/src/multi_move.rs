@@ -1438,9 +1438,9 @@ mod tests {
         assert!(walker.search.is_none());
     }
 
-    /// No alternate: a new controller's, or one freed, is not had.
+    /// `HasAlternatePath` (0x007A23A0) with +0x18 null is false (0x007A23AA): a new controller's, or one freed, is not had.
     #[test]
-    fn no_alternate_path_is_not_had() {
+    fn has_alternate_path_0x007a23a0_is_false_with_no_alternate() {
         let mut slots = PathSlots::new(vec![1]);
         assert!(!slots.has_alternate_path());
         slots.create_alternate_path();
@@ -1448,9 +1448,29 @@ mod tests {
         assert!(!slots.has_alternate_path());
     }
 
-    /// Asking changes nothing: the current path and the primary are as they were.
+    /// `HasAlternatePath` (0x007A23A0) with an alternate there (+0x18 not null) and its in-use byte (+0x1C) set is true.
     #[test]
-    fn asking_for_the_alternate_path_changes_nothing() {
+    fn has_alternate_path_0x007a23a0_is_true_with_an_alternate_in_use() {
+        let mut slots = PathSlots::new(vec![1]);
+        slots.create_alternate_path();
+        assert!(slots.has_alternate_path());
+    }
+
+    /// `HasAlternatePath` (0x007A23A0) with the in-use byte (+0x1C) clear is false though an alternate is there (+0x18 not
+    /// null): `AdoptAlternatePath` (0x00A63210) leaves a fresh alternate in the slot with the byte clear.
+    #[test]
+    fn has_alternate_path_0x007a23a0_is_false_with_an_alternate_not_in_use() {
+        let mut slots = PathSlots::new(vec![1]);
+        slots.create_alternate_path();
+        slots.adopt_alternate_path();
+        assert!(!slots.has_alternate_path());
+        slots.create_alternate_path();
+        assert!(slots.has_alternate_path(), "the slot's alternate is put in use again");
+    }
+
+    /// `HasAlternatePath` (0x007A23A0) only reads: the current path and the primary are as they were.
+    #[test]
+    fn has_alternate_path_0x007a23a0_changes_nothing() {
         let mut slots = PathSlots::new(vec![1]);
         slots.create_alternate_path();
         slots.current().push(7);
