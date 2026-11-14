@@ -849,7 +849,7 @@ pub(super) fn bound_to_cut(
 
 /// The movement controller to idle at once, with no clip left: `MovementController::HardStop` 0x00A63AF0 (`SetState(0)`, then
 /// `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips stopped). Here: the path
-/// dropped, the motion idle, the start or stop clip let go (`held`, `stop_row`) and the clip's root motion ended: `SetMode(1, 0)`
+/// dropped, the motion idle, the start, stop or turn clip let go (`held`) and the clip's root motion ended: `SetMode(1, 0)`
 /// enters idle, `OnEnterIdleMode` (0x00A6B6C0) calls `ClearTransition` (0x00A6B6ED), which resets the root motion
 /// (`RootMotion::Reset` 0x00A65CF0, at 0x00A6A2D2) where its held clip is the controller's transition clip. A creature's death
 /// does the same: `SEffectsHolder_OnDeath` (0x006B3620) calls `MovementController::HardStop` at 0x006B363B.

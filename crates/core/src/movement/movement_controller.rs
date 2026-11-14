@@ -318,18 +318,25 @@ impl<N> MovementController<N> {
 
     /// `MovementController::HardStop` (0x00A63AF0): the controller idle at once, with no clip of its own left. `SetState(0)`
     /// where the state is not 0 already (0x00A63AF3; [`Self::set_state`], which also clears the drive, the move target and
-    /// the speeds), its run flag +0xF2 cleared with it; then the animation controller's `HardStop` (0x00A6BE10, the tail jump
-    /// at 0x00A63B0B): `SetMode(1, 0)` (idle, whose `ClearTransition` 0x00A6A2B0 lets the held start, stop or turn clip go),
-    /// `ZeroTreeWeights` (0x00A69CF0) and `StopLeafClips` (0x00A69AA0). No stop clip is asked, and a standing turn asked is
-    /// dropped with the state. The path is not touched (`MovementPath` is not the controller's), nor the stop row named
-    /// (+0x60) or the desired facing (+0x8C). The app ends the held clip's root motion (`RootMotion::Reset`, 0x00A6A2D2).
+    /// the speeds); then the animation controller's `HardStop` (0x00A6BE10, the tail jump at 0x00A63B0B): `SetMode(1, 0)`
+    /// where its mode is not 1 already (0x00A6BE13: idle, whose `OnEnterIdleMode` 0x00A6B6C0 resets the lean, `EnterIdle`
+    /// 0x00A6ABF0 -> `LeanController::Reset` 0x00A6E200, and lets the held start, stop or turn clip go, `ClearTransition`
+    /// 0x00A6A2B0), `ZeroTreeWeights` (0x00A69CF0) and `StopLeafClips` (0x00A69AA0). No stop clip is asked, and a standing
+    /// turn asked is dropped with the state. The run is over with the state: the exe's run is its state 2 (the byte +0xF6,
+    /// 1 in that state alone, 0x00A63883), which [`Motion::Moving`] holds with [`Self::running`]. The path is not touched
+    /// (`MovementPath` is not the controller's), nor the stop row named (+0x60), the start's lock (+0x6E) or the desired
+    /// facing (+0x8C). The app ends the held clip's root motion (`RootMotion::Reset`, 0x00A6A2D2). Left to the app, not
+    /// done: `EnterIdle`'s pause over the movement tree (0x00A6AC81), which needs the animation player; each caller plays
+    /// its own animation after (the dialogue's pause, the death, the cut's tracks). The leaf clips' byte +0x6D and the
+    /// animation controller's absence (+0x70 null, 0x00A63B06) have nothing here to stand for them.
     pub fn hard_stop(&mut self) {
-        if self.set_state(Motion::Idle) {
-            // `SetState`'s case 0 zeroes +0xF2, the flag its case 2 (the run) sets.
-            self.running = false;
-        }
+        self.set_state(Motion::Idle);
+        // No state but 2 runs (+0xF6, 0x00A63848).
+        self.running = false;
         self.stop_pending = false;
         self.turning = None;
+        // `EnterIdle` (0x00A6ABF0, CALL 0x00A6AC1D): the lean controller reset. An idle mode already entered has reset it.
+        self.lean.reset();
         // `ClearTransition` (0x00A6A2B0): +0x5C, the clip held, zeroed.
         self.held = None;
         // `ZeroTreeWeights` (0x00A69CF0).
@@ -1680,12 +1687,31 @@ mod hard_stop_tests {
         assert_eq!(c.move_target, Some(TARGET));
     }
 
-    /// `SetState(0)` (0x00A63800, case 0): the run flag +0xF2 is cleared with the state.
+    /// The run is the state 2 (the byte +0xF6 is 1 in that state alone, 0x00A63883, and zeroed by `SetState`'s case 0,
+    /// 0x00A63848): at state 0 nothing runs, whichever state the controller was in.
     #[test]
-    fn hard_stop_0x00a63af0_clears_the_run_flag() {
+    fn hard_stop_0x00a63af0_ends_the_run() {
         let mut c = running();
         c.hard_stop();
         assert!(!c.running);
+        let mut idle = MovementController::<()> {
+            running: true,
+            ..Default::default()
+        };
+        idle.hard_stop();
+        assert!(!idle.running);
+    }
+
+    /// 0x00A6BE1D: `SetMode(1, 0)` from the motion mode runs `EnterIdle` (0x00A6ABF0), whose call at 0x00A6AC1D resets the
+    /// lean controller (`LeanController::Reset` 0x00A6E200).
+    #[test]
+    fn hard_stop_0x00a63af0_resets_the_lean() {
+        let mut c = running();
+        c.lean.update(0.1, Vec2::X);
+        c.lean.update(0.1, Vec2::Y);
+        assert_ne!(c.lean, Lean::default());
+        c.hard_stop();
+        assert_eq!(c.lean, Lean::default());
     }
 
     /// 0x00A6BE1D: `SetMode(1, 0)` enters idle, whose `ClearTransition` (0x00A6A2B0) lets the held clip go, whatever its kind.
@@ -1733,15 +1759,17 @@ mod hard_stop_tests {
         assert_eq!(c.turning, None);
     }
 
-    /// Neither `SetState`, `ClearTransition`, `ZeroTreeWeights` nor `StopLeafClips` writes the stop row named (+0x60) or the
-    /// desired facing (+0x8C).
+    /// Neither `SetState`, `EnterIdle`, `ClearTransition`, `ZeroTreeWeights` nor `StopLeafClips` writes the stop row named
+    /// (+0x60), the start's lock (+0x6E) or the desired facing (+0x8C).
     #[test]
-    fn hard_stop_0x00a63af0_keeps_the_stop_row_and_the_desired_facing() {
+    fn hard_stop_0x00a63af0_keeps_the_stop_row_the_lock_and_the_desired_facing() {
         let mut c = running();
         c.stop_row = 74;
+        c.start_locked = true;
         c.desired_facing = Vec3::X;
         c.hard_stop();
         assert_eq!(c.stop_row, 74);
+        assert!(c.start_locked);
         assert_eq!(c.desired_facing, Vec3::X);
     }
 

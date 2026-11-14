@@ -2601,7 +2601,8 @@ mod tests {
     }
 
     /// #6 (`BeginConversation` 0x006913E0): the controlled creature's entry step is `MovementController::SetState(0)`, which leaves the
-    /// stop clip to the animation controller; the owner's is a `HardStop` (0x00A63AF0), which lets every clip go.
+    /// stop clip to the animation controller; the owner's is a `HardStop` (0x00A63AF0), which zeroes the movement tree's weights
+    /// (`ZeroTreeWeights` 0x00A69CF0) and leaves the stop row named (+0x60) as `SetState` does.
     #[test]
     fn the_controlled_creature_is_set_to_state_zero_and_the_owner_hard_stopped() {
         use crate::scripting::performer::{Performer, PlayRowNow};
@@ -2618,6 +2619,7 @@ mod tests {
                 speed: 1.0,
                 stop_row: 4,
                 running: true,
+                weights: Some(paragon_core::movement::MoveTweens::default()),
                 ..Default::default()
             },
             ..Default::default()
@@ -2643,17 +2645,17 @@ mod tests {
         app.update();
         let walker = |app: &App, e: Entity| {
             let w = app.world().get::<Walker>(e).unwrap();
-            (w.motion, w.speed, w.stop_row)
+            (w.motion, w.speed, w.stop_row, w.weights.is_some())
         };
         assert_eq!(
             walker(&app, controlled),
-            (Motion::Idle, 0.0, 4),
+            (Motion::Idle, 0.0, 4, true),
             "state 0, its stop clip left"
         );
         assert_eq!(
             walker(&app, owner),
-            (Motion::Idle, 0.0, 0),
-            "a hard stop lets the clips go"
+            (Motion::Idle, 0.0, 4, false),
+            "a hard stop zeroes the tree's weights"
         );
     }
 
