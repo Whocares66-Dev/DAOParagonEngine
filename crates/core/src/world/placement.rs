@@ -27,7 +27,8 @@
 //!   scene or conversation, and its movement state +0xF0 not 0: walking, running, stopping, turning in place), else
 //!   GetSafeLocation. `World::moving` is kept by walk.rs; `World::frozen` is the scene bind.
 //!
-//! INFERRED here: NearestFree's direction (the way from where it was to where it is put, else its facing); the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other
+//! NearestFree's direction is minus the creature's normalised movement direction (0x006B1850, `Functions::toward`).
+//! INFERRED here: the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other
 //! creatures' controllers are tested as capsules of the same size at their positions (dead ones not: a corpse's
 //! controller is taken as gone).
 
@@ -530,8 +531,14 @@ impl Functions<'_> {
     /// `CCCreature::SnapToGround` (0x006B1790) with its `forced` flag: nothing for a creature with no physics controller
     /// (+0x770, the JZ at 0x006B17A4: `at` as given); else the ground's z (`RefreshGroundCache` 0x006954C0, +0x1C0), and the
     /// search (NearestFree for a moving creature, else GetSafeLocation) where the flag is set or the capsule overlaps there
-    /// (ControllerOverlaps 0x006B1600) and the creature is in an area (slot 0xA0 `GetArea`, the JZ at 0x006B1801); the spot it
-    /// finds, else the ground point.
+    /// (ControllerOverlaps 0x006B1600); the spot it finds, else the ground point. The exe's test of the area before the
+    /// search (slot 0xA0 `GetArea`, the JZ at 0x006B1801) has no case here: [`Self::has_controller`] already answers false
+    /// for a creature in no area, as CreatePhysicsController (0x006B1ED0) builds no controller for one.
+    ///
+    /// Not kept, each being the PhysX controller's own state: the +0x774 "in snap" byte about the exe's SetPosition
+    /// (0x006B18F6, this answers the spot and calls none); the radius and height cached at +0x77C and +0x780 with the
+    /// controller's slots 0x68 and 0x70 (0x006B1902, [`Self::controller_of`] computes them each time); the controller's
+    /// own place at the ground point plus +0x784 (slot 0x1C, 0x006B1979: Paragon keeps one position, the feet's).
     fn snap_to_ground(&self, object: u32, at: Vec3, forced: bool) -> Vec3 {
         if !self.has_controller(object) {
             return at;
@@ -541,7 +548,6 @@ impl Functions<'_> {
             ground.z = z;
         }
         if (forced || self.placement_overlaps(object, ground))
-            && self.world.area(object).is_some()
             && let Some(Some(spot)) = self.data.and_then(|d| {
                 let toward = self.toward(object);
                 let reach = if toward.is_some() {
