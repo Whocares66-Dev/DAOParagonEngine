@@ -3406,6 +3406,142 @@ mod tests {
         assert_eq!(swing_results(5, 0, 2), Some((5, 0)));
     }
 
+    /// 0x006A40F1-0x006A40F7: both hands 0 answer false (0x006A418A `XOR AL, AL`), whatever the weapon style.
+    #[test]
+    fn get_swing_results_0x006a40d0_fails_with_both_hands_empty() {
+        for style in [0, 1, 2, 3] {
+            assert_eq!(swing_results(0, 0, style), None, "style {style}");
+        }
+    }
+
+    /// 0x006A40FD and 0x006A4106 `CMP ESI|EDI, 0x4; JZ 0x006a418a`: a deathblow in either hand fails, whatever the other is.
+    #[test]
+    fn get_swing_results_0x006a40d0_fails_with_a_deathblow_in_either_hand() {
+        for other in [0, 1, 2, RESULT_MISS, RESULT_DEATHBLOW, RESULT_BLOCKED, 9] {
+            for style in [0, 2] {
+                assert_eq!(
+                    swing_results(RESULT_DEATHBLOW, other, style),
+                    None,
+                    "main 4, off {other}"
+                );
+                assert_eq!(
+                    swing_results(other, RESULT_DEATHBLOW, style),
+                    None,
+                    "main {other}, off 4"
+                );
+            }
+        }
+    }
+
+    /// 0x006A4177 `CALL MergeAttackResults` (0x0069F530), stored at 0x006A4182: the answer's result is the hands' merge, a lone
+    /// hand's standing (a backstab 9 with no off hand stays 9).
+    #[test]
+    fn get_swing_results_0x006a40d0_answers_the_merged_result() {
+        for (main, off) in [
+            (1, 0),
+            (9, 0),
+            (0, 9),
+            (0, RESULT_MISS),
+            (1, RESULT_MISS),
+            (RESULT_MISS, RESULT_MISS),
+            (1, 9),
+            (RESULT_BLOCKED, 0),
+        ] {
+            assert_eq!(
+                swing_results(main, off, 0).map(|(result, _)| result),
+                Some(merge_attack_results(main, off)),
+                "{main} {off}"
+            );
+        }
+        assert_eq!(swing_results(9, 0, 0), Some((9, 3)));
+        assert_eq!(swing_results(RESULT_MISS, RESULT_MISS, 0), Some((RESULT_MISS, 3)));
+        assert_eq!(
+            swing_results(1, 9, 0),
+            Some((0, 3)),
+            "a hit beside a backstab merges to 0"
+        );
+    }
+
+    /// 0x006A410B and 0x006A4115: a 2 (a critical) counts as 1 before the merge and the hand bits.
+    #[test]
+    fn get_swing_results_0x006a40d0_counts_a_critical_as_a_hit() {
+        assert_eq!(swing_results(2, 0, 0), Some((1, 3)));
+        assert_eq!(swing_results(2, RESULT_MISS, 0), swing_results(1, RESULT_MISS, 0));
+        assert_eq!(swing_results(2, 2, 2), Some((1, 3)));
+        assert_eq!(
+            swing_results(RESULT_BLOCKED, 2, 2),
+            Some((0, 2)),
+            "the off hand's 2 sets bit 1"
+        );
+    }
+
+    /// 0x006A4125 `MOV [EDX], 0x3` and 0x006A4133 `JNZ 0x006a4173`: a creature whose weapon style is not 2 has mask 3, every
+    /// hand, whatever its hands' results.
+    #[test]
+    fn get_swing_results_0x006a40d0_mask_is_every_hand_but_for_dual_weapons() {
+        for style in [0, 1, 3, 4] {
+            for (main, off) in [(1, 0), (0, 1), (RESULT_BLOCKED, 0), (0, RESULT_BLOCKED), (9, 9)] {
+                assert_eq!(
+                    swing_results(main, off, style).map(|(_, mask)| mask),
+                    Some(3),
+                    "style {style}: {main} {off}"
+                );
+            }
+        }
+    }
+
+    /// 0x006A4135-0x006A4171, weapon style 2: bit 0 for a main hand of 1, 2, 3 or 9, bit 1 for an off hand so; any other
+    /// result sets no bit, and the mask can be 0.
+    #[test]
+    fn get_swing_results_0x006a40d0_dual_weapons_mask_names_the_hands_that_landed() {
+        let mask = |main: i32, off: i32| swing_results(main, off, 2).map(|(_, mask)| mask);
+        for landed in [1, 2, RESULT_MISS, 9] {
+            assert_eq!(mask(landed, 0), Some(1), "main {landed}");
+            assert_eq!(mask(0, landed), Some(2), "off {landed}");
+            assert_eq!(mask(landed, RESULT_MISS), Some(3), "main {landed}, off 3");
+            assert_eq!(mask(RESULT_BLOCKED, landed), Some(2), "main 5, off {landed}");
+        }
+        assert_eq!(mask(RESULT_BLOCKED, 0), Some(0));
+        assert_eq!(mask(RESULT_BLOCKED, 7), Some(0));
+        assert_eq!(mask(6, RESULT_BLOCKED), Some(0));
+    }
+
+    /// `GetWeaponStyle` (0x006A3C30, at 0x006A412B) reads the combat block's +0x5C when asked: the swing's key follows the
+    /// creature's weapon style as it is now, so a creature whose set changed to two weapons gets the per-hand mask.
+    #[test]
+    fn get_swing_results_0x006a40d0_reads_the_weapon_style_as_it_is_now() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let mut swing = swing_of(1);
+        swing.hands[1].result = RESULT_BLOCKED;
+        let key = |world: &World| swing_key(&swing, 0, crate::weapon_style(world.get(attacker).unwrap()));
+        assert_eq!(key(&world), (1, 3));
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::WEAPON_STYLE, 2);
+        assert_eq!(key(&world), (1, 1));
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::WEAPON_STYLE, 3);
+        assert_eq!(key(&world), (1, 3));
+    }
+
+    /// A false answer writes neither result nor mask (0x006A418A returns before 0x006A4125): the swing's key is result 0
+    /// over mask 3, which plays nothing, even for a dual wielder.
+    #[test]
+    fn get_swing_results_0x006a40d0_a_failure_leaves_the_key_empty() {
+        let mut swing = swing_of(RESULT_DEATHBLOW);
+        swing.hands[1].result = 1;
+        assert_eq!(swing_key(&swing, 0, 2), (0, 3));
+        let mut empty = swing_of(0);
+        empty.hands[1].result = 0;
+        assert_eq!(swing_key(&empty, 0, 2), (0, 3));
+        assert_eq!(swing_key(&empty, 0, 0), (0, 3));
+    }
+
     /// A forced result (CommandAttack's nForcedResult) plays that result and runs no COMMAND_PENDING, so no roll is made and the
     /// records stay empty: the swing deals no damage (`Swing` 0x007A893E `JNZ 0x007a8980`, 0x007A8984 the mask 3). A shot's
     /// forced result is its main hand's (`ShotPending` 0x007A6554 `JNZ 0x007a663a`, 0x007A6641).
