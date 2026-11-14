@@ -906,6 +906,96 @@ mod tests {
         assert!(w.sync_align(loose).is_none());
     }
 
+    /// `OnAttachPointEvent` (0x0069E5B0): a creature whose sync-align is bound to none (+0x744 is -1, the JZ at 0x0069E5F0) neither
+    /// attaches nor sets a rate, though it has a sync-align of its own.
+    #[test]
+    fn an_attach_point_event_on_a_creature_bound_to_none_does_nothing() {
+        let (mut w, _, partner) = pair(HOOK);
+        let loose = w.add(crate::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
+        w.sync_align_mut(loose);
+        w.sync_requests.clear();
+        on_attach_point_event(&mut w, loose, ATTACKER_ATTACH_EVENT, &text(RATE));
+        on_attach_point_event(&mut w, loose, VICTIM_ATTACH_EVENT, &text(-RATE));
+        assert!(w.sync_align(loose).unwrap().record().is_none(), "no record made");
+        assert!(w.sync_requests.is_empty(), "no rate set");
+        assert!(w.sync_align(partner).is_none_or(|s| s.partner.is_none()));
+    }
+
+    /// `OnAttachPointEvent` (0x0069E5B0): the event's text is read by `ForScript_StringToFloat` (0x004C09D0, `wcstod`): blanks skipped, the
+    /// number it starts with taken and what follows it ignored; text with no number is 0, which attaches nothing.
+    #[test]
+    fn an_attach_point_events_text_is_read_as_wcstod_reads_it() {
+        let (mut w, owner, partner) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, "  2.5e0 metres");
+        let record = w.sync_align(owner).unwrap().record().unwrap();
+        assert_eq!(record.rate, FRACTION_RATE);
+        assert_eq!(record.creature, Some(partner));
+        let (mut w, owner, partner) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, "fast");
+        assert!(
+            w.sync_align(owner).unwrap().record().is_none(),
+            "no number is 0: nothing attached"
+        );
+        assert!(w.sync_align(partner).is_none_or(|s| s.partner.is_none()));
+    }
+
+    /// `OnAttachPointEvent` (0x0069E5B0): the record's attacker byte is the event's kind compared with 0x25 (SETZ at 0x0069E601), set
+    /// again by each attaching event.
+    #[test]
+    fn the_attacker_byte_follows_the_events_kind() {
+        let (mut w, owner, _) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(RATE));
+        assert!(!w.sync_align(owner).unwrap().record().unwrap().attacker);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+        assert!(w.sync_align(owner).unwrap().record().unwrap().attacker);
+        on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(SLOW_RATE));
+        assert!(!w.sync_align(owner).unwrap().record().unwrap().attacker);
+    }
+
+    /// `OnAttachPointEvent` (0x0069E5B0): a rate of 0 or below skips `AttachRecord` (the JP at 0x0069E632): the record is bound to no
+    /// creature and the partner is not linked back.
+    #[test]
+    fn a_rate_of_zero_or_below_attaches_no_record() {
+        for rate in [0.0, -RATE] {
+            let (mut w, owner, partner) = pair(HOOK);
+            on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(rate));
+            assert!(
+                w.sync_align(owner)
+                    .unwrap()
+                    .record()
+                    .is_none_or(|r| r.creature.is_none() && r.rate == 0.0),
+                "{rate}: not attached, no rate taken"
+            );
+            assert!(w.sync_align(partner).is_none_or(|s| s.partner.is_none()), "{rate}");
+            assert!(!w.sync_rate_runs(owner));
+        }
+    }
+
+    /// `OnAttachPointEvent` (0x0069E5B0): `SetRate` (0x007C1690, CALL at 0x0069E64A) takes every bound creature's rate, attached or not:
+    /// after an attaching event, a negative one reverses from here (the root motion rebased) on the record already attached, and a 0
+    /// lets go of the partner (its link unset, the root motion's flags cleared).
+    #[test]
+    fn every_rate_is_set_whether_or_not_the_record_is_attached() {
+        let (mut w, owner, partner) = pair(HOOK);
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+        w.sync_requests.clear();
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(REVERSE_RATE));
+        let s = w.sync_align(owner).unwrap();
+        assert!(s.is_rate_negative());
+        assert_eq!(s.record().unwrap().creature, Some(partner), "still attached");
+        assert_eq!(w.sync_requests, [SyncRequest::RebaseRootMotion(owner)]);
+        w.sync_requests.clear();
+        on_attach_point_event(&mut w, owner, VICTIM_ATTACH_EVENT, &text(0.0));
+        let record = w.sync_align(owner).unwrap().record().unwrap();
+        assert!(record.creature.is_none() && record.rate == 0.0);
+        assert_eq!(
+            w.sync_align(partner).unwrap().partner,
+            None,
+            "the partner's link let go"
+        );
+        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(owner)]);
+    }
+
     /// `SetRate` (0x007C1690) takes no rate for a record that lacks the bound creature's hook or the owner's "root" node
     /// (`UpdateRecord` found none).
     #[test]
