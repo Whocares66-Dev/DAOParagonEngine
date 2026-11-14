@@ -1678,9 +1678,11 @@ pub struct World {
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
     /// are the host's (its ambient manager), which ends each one a request takes, in order, and takes the list.
     pub bark_clears: Vec<crate::conversation::BarkClear>,
-    /// The objects whose visual effects the host stops gracefully, the cessation played (`VfxManager::RemoveEffectsOfObject(id,
-    /// true)` 0x0079EC20, called by `~CCObject` 0x0069A140 at 0x0069A440), taken by the host that draws them.
-    pub vfx_removals: Vec<u32>,
+    /// The objects destroyed whose visual effects the host removes (`VfxManager::RemoveEffectsOfObject` 0x0079EC20), each with
+    /// the call's `stopGracefully`: true has each effect stopped, its cessation played (`~CCObject` 0x0069A140 at 0x0069A440);
+    /// false has it destroyed at once, no cessation (`DestroyEffect` 0x0079DF10), which is a creature's (`~CCCreature`
+    /// 0x006BAFE0 at 0x006BB37C, before its `~CCObject` finds none left). Taken by the host that draws them.
+    pub vfx_removals: Vec<(u32, bool)>,
 
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
@@ -3823,8 +3825,9 @@ impl World {
             self.bark_clears.push(clear);
         }
         // Its floaties go with it (`RemoveFloatiesOfOwner` 0x0063DD70, the floaty layer's `markers` for an object gone), and its
-        // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20).
-        self.vfx_removals.push(id);
+        // visual effects are stopped gracefully (`RemoveEffectsOfObject(id, true)` 0x0079EC20, ~CCObject's at 0x0069A440). A
+        // creature's are destroyed at once before that (`~CCCreature` passes false, `PUSH EBX` at 0x006BB373, CALL 0x006BB37C).
+        self.vfx_removals.push((id, o.kind != ObjectType::Creature));
         self.visible_order.retain(|&v| v != id);
         // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)
         // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the

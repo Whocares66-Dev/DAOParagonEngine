@@ -492,7 +492,7 @@ pub(crate) fn start_effects(
     let applied: Vec<(u32, i32, i32)> = std::mem::take(&mut world.0.applied_visuals);
     let stops: Vec<(u32, i32)> = std::mem::take(&mut world.0.pictures.stops);
     let actives: Vec<(u32, bool)> = std::mem::take(&mut world.0.pictures.activity);
-    let removals: Vec<u32> = std::mem::take(&mut world.0.vfx_removals);
+    let removals: Vec<(u32, bool)> = std::mem::take(&mut world.0.vfx_removals);
     let asked: Vec<_> = std::mem::take(&mut world.0.instant_visuals);
     let engine_placed: Vec<(u32, i32)> = std::mem::take(&mut world.0.vfx_places);
     let placed: Vec<u32> = seen.placed.iter().map(|o| o.0).collect();
@@ -542,11 +542,15 @@ pub(crate) fn start_effects(
     }
     let now = world.0.now;
     // Stops first: an object destroyed has its effects stopped, their cessation played (`RemoveEffectsOfObject(id, true)`
-    // 0x0079EC20, called by `~CCObject` 0x0069A440); an effect's picture stopped plays its cessation (0x007A0150); an object made
+    // 0x0079EC20, called by `~CCObject` 0x0069A440), a creature's taken off at once (`~CCCreature` 0x006BB37C passes false:
+    // `World::vfx_removals`); an effect's picture stopped plays its cessation (0x007A0150); an object made
     // inactive has its pictures taken off at once, no cessation (slot +0x8C); the area left takes its located effects with it.
     // A stop for a picture spawned this very frame (applied and taken off before it was drawn: a conjure's effect of 0 s, an
     // Instant ability's, issue #137) waits a frame for the entity, then plays its cessation as the engine's effect object does.
-    let removed_owners: Vec<Entity> = removals.iter().filter_map(|id| drawn.get(id).copied()).collect();
+    let removed_owners: Vec<(Entity, bool)> = removals
+        .iter()
+        .filter_map(|&(id, gracefully)| drawn.get(&id).map(|&owner| (owner, gracefully)))
+        .collect();
     let deactivated: std::collections::HashSet<u32> = actives.iter().filter(|a| !a.1).map(|a| a.0).collect();
     let mut stop_keys: std::collections::HashSet<(u32, i32)> =
         stops.iter().copied().chain(seen.carried.drain(..)).collect();
@@ -562,8 +566,16 @@ pub(crate) fn start_effects(
         // effect with its wearer as with the item (`model_object_id`). An effect no game object placed is matched by the
         // entity it is drawn on.
         let held_by = effect.objects;
-        let destroyed = removed_owners.contains(&effect.owner) || removals.iter().any(|&id| held_by.is_of(id));
-        if destroyed && !effect.stopping {
+        let owner = effect.owner;
+        let destroyed = |gracefully: bool| {
+            removed_owners.contains(&(owner, gracefully))
+                || removals.iter().any(|&(id, g)| g == gracefully && held_by.is_of(id))
+        };
+        if destroyed(false) {
+            end(&mut commands, entity); // 0x0079EC8F: `DestroyEffect`, its cessation not played
+            continue;
+        }
+        if destroyed(true) && !effect.stopping {
             effect.removed = true;
             stop(&mut commands, entity, &mut effect); // 0x0079EC20: the stop RemoveEffectsOfObject asks
             continue;

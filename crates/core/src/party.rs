@@ -1410,9 +1410,9 @@ fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
 /// `Remove`, for a creature in the active list (+0x234, 0x006377F1): it leaves the list (0x00637828), its level-up mark
 /// with it (`SetLevelUp(id, 0)`, 0x0063783A); where it was the controlled creature the active party's first is made the
 /// selection, or none with the list empty (`SetSelection(first, 0, 1)` 0x00637882), else it is taken out of the selection
-/// (0x00637980, as [`left_active_party`]); it is filed under class 1 with no unavailable levels (0x0063791A, 0x00637913), and
-/// the party's tracking is worked out again without it (0x00637990). Its AI level given again (slot 0x154, 0x006378F8) is
-/// taken back by the destructor's own `ClearAILevel` (0x006BB20F), so not given here.
+/// (0x00637980), and its AI level is given again (slot 0x154, 0x006378F8), which the destructor's own `ClearAILevel` then
+/// takes back (0x006BB20F): all [`left_active_party`]'s. It is filed under class 1 with no unavailable levels (0x0063791A,
+/// 0x00637913), and the party's tracking is worked out again without it (0x00637990).
 ///
 /// `RemoveFromPartyPool`, for a creature in the pool (+0x244, 0x0063B8CB): it leaves the pool's order (0x0063B92E), its
 /// follower-map entry erased (0x0063B93E) and its party data dropped ([`item_abilities::on_leave_pool`]; `UnregisterAttributes`
@@ -1425,21 +1425,17 @@ pub(crate) fn remove_destroyed(world: &mut World, o: u32) {
     let was_in_pool = in_pool(world, o);
     if members(world).contains(&o) {
         let was_controlled = o == controlled(world);
-        world.party_state.joined.retain(|&j| j != o);
-        world.interface.level_up_notices.push((o, false));
-        if was_controlled {
-            let first = members(world).into_iter().find(|&m| m != o).unwrap_or(OBJECT_INVALID);
-            set_selection(world, first, false);
-        } else {
-            world.party_state.selection.retain(|&p| p != o);
-            world.party_state.selection_changed = true;
-        }
         // Out of the active list is out of the party here (membership is the follower state, [`in_party`]): INVALID, which
-        // the pool's erase below leaves as it is for a creature that goes, so the tracking counts the members left.
+        // the pool's erase below leaves as it is for a creature that goes, so the first member and the tracking are of the
+        // members left.
+        world.party_state.joined.retain(|&j| j != o);
+        if let Some(c) = world.get_mut(o) {
+            c.state.insert("follower_state", 0);
+        }
+        left_active_party(world, o, was_controlled);
         if let Some(c) = world.get_mut(o) {
             c.lod_class = crate::world::LOD_CLASS_LEFT;
             c.unavailable_levels = 0;
-            c.state.insert("follower_state", 0);
         }
         crate::combat::perception::refresh_survival(world, None);
     }
@@ -3414,6 +3410,18 @@ mod tests {
         w.destroy(a);
         assert_eq!(controlled(&w), OBJECT_INVALID);
         assert!(w.interface.level_up_notices.is_empty());
+    }
+
+    /// `Remove` gives the leaving member an AI level again (slot 0x154, 0x006378F8), and the destructor's `ClearAILevel`
+    /// (0x0064B240, CALL 0x006BB20F) comes after it: the destroyed member holds no level (-1, slot 0x150 at 0x0064B27B) and
+    /// is in none of the five level lists.
+    #[test]
+    fn creature_destructor_0x006bafe0_leaves_a_member_no_ai_level_after_its_removal() {
+        let (mut w, _, a, _) = hero_a_b();
+        assert!(ai_level(&w, a) >= 0, "fixture: levelled");
+        let gone = w.destroy(a).unwrap();
+        assert_eq!(gone.state.get("ai_level"), Some(&-1));
+        assert!((0..=4).all(|level| !w.slice.list(level).contains(&a)));
     }
 
     /// `CCParty::Remove` 0x006377E0 on a creature not in the active list does nothing and answers true (`006377f8 JZ

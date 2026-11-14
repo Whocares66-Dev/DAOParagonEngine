@@ -1939,19 +1939,44 @@ fn creature_destructor_0x006bafe0_destroys_the_items_it_holds() {
     assert!(world.get(item).is_none());
 }
 
-/// `~CCCreature` (0x006BAFE0) ends the creature's barks (`CAmbientDialogManager::Clear(id, 0, 1)`, 0x006BB0F8) and
-/// removes its visual effects (`RemoveEffectsOfObject`, 0x006BB37C), each asked once.
+/// `~CCCreature` (0x006BAFE0) ends the creature's barks (`CAmbientDialogManager::Clear(id, 0, 1)`, 0x006BB0F8),
+/// the voice's fade cut, asked once.
 #[test]
-fn creature_destructor_0x006bafe0_ends_its_barks_and_effects() {
+fn creature_destructor_0x006bafe0_ends_its_barks() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.bark_clears.clear();
-    world.vfx_removals.clear();
     world.destroy(c);
     let clear = crate::conversation::BarkClear::of(c, true);
     assert_eq!(world.bark_clears.iter().filter(|b| **b == clear).count(), 1);
-    assert_eq!(world.vfx_removals.iter().filter(|&&v| v == c).count(), 1);
+}
+
+/// `~CCCreature` (0x006BAFE0) removes the creature's visual effects with `stopGracefully` false (`PUSH EBX`, zero, at
+/// 0x006BB373; `RemoveEffectsOfObject` 0x0079EC20, CALL 0x006BB37C): each is destroyed at once (`DestroyEffect`, 0x0079EC8F),
+/// no cessation played, and `~CCObject`'s graceful call after it finds none. Asked once.
+#[test]
+fn creature_destructor_0x006bafe0_destroys_its_visual_effects_at_once() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.vfx_removals.clear();
+    world.destroy(c);
+    assert_eq!(world.vfx_removals, [(c, false)]);
+}
+
+/// The body bag (+0x790) is left where it is no longer a body bag (+0x600 zero: `JZ` at 0x006BB185 skips its delete), as
+/// the decay's step leaves it.
+#[test]
+fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    crate::set_is_body_bag(&mut world, bag, 0);
+    world.destroy(c);
+    assert!(world.get(bag).is_some());
 }
 
 /// SetTag and GetObjectByTag (objects.md): an empty tag and an area refused, "player" kept by
@@ -4007,15 +4032,16 @@ fn begin_conversation_answers_whether_the_file_opens() {
 }
 
 /// `~CCObject` (0x0069A140): a destroyed object has its visual effects removed gracefully (`RemoveEffectsOfObject(id, true)`
-/// 0x0079EC20, at 0x0069A440) and its floaties cleared by the host's layer.
+/// 0x0079EC20, at 0x0069A440) and its floaties cleared by the host's layer. A placeable here: a creature's own destructor
+/// has destroyed its effects before (0x006BB37C).
 #[test]
 fn a_destroyed_object_asks_for_its_visual_effects_to_stop_gracefully() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert!(world.vfx_removals.is_empty());
-    world.destroy(c);
-    assert_eq!(world.vfx_removals, [c]);
+    world.destroy(p);
+    assert_eq!(world.vfx_removals, [(p, true)]);
 }
 
 /// apr_base's Height and Height_F of appearance 1, and placeable_types' Height of appearance 7.
