@@ -4101,3 +4101,29 @@ fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
     let order: Vec<&str> = by_id.into_iter().map(|(_, n)| n).collect();
     assert_eq!(order, ["charlie", "echo", "alpha", "bravo", "delta"]);
 }
+
+/// `CCCreature::GetHeight` (0x006A1A30) with an appearance object (+0x7B0, 0x006A1A61) and the argument 0 (0x006A1A65):
+/// the appearance's height ([+0x7B0]+0x64, 0x006A1A6B), the head node not looked at.
+#[test]
+fn creature_get_height_0x006a1a30_zero_answers_the_appearance() {
+    assert_eq!(creature_get_height(Some(1.55), false, Some(1.6)), 1.55);
+    assert_eq!(creature_get_height(Some(3.03), false, None), 3.03);
+}
+
+/// `CCCreature::GetHeight` (0x006A1A30): the argument 1 (0x006A1A69), or no appearance object (+0x7B0 null, 0x006A1A63),
+/// answers the `head` node's z over the model's (0x006A1B3C), whatever the appearance's height.
+#[test]
+fn creature_get_height_0x006a1a30_one_or_no_appearance_answers_the_head() {
+    assert_eq!(creature_get_height(Some(1.55), true, Some(1.6)), 1.6);
+    assert_eq!(creature_get_height(None, false, Some(2.9)), 2.9);
+    assert_eq!(creature_get_height(None, true, Some(2.9)), 2.9);
+}
+
+/// `CCCreature::GetHeight` (0x006A1A30): on the head path with no model, animation base or `head` node (0x006A1A8F,
+/// 0x006A1A9D, 0x006A1AAE, 0x006A1AF6), 1.75 (0x00B0F44C), even with an appearance asked past.
+#[test]
+fn creature_get_height_0x006a1a30_no_head_is_one_seventy_five() {
+    assert_eq!(crate::DEFAULT_HEAD, 1.75);
+    assert_eq!(creature_get_height(Some(1.55), true, None), crate::DEFAULT_HEAD);
+    assert_eq!(creature_get_height(None, false, None), crate::DEFAULT_HEAD);
+}

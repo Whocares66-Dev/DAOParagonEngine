@@ -292,15 +292,19 @@ pub(crate) fn place(
                 })
             })
         });
-    let tall = match o.filter(|o| o.appearance > 0) {
-        Some(o) if !followed => {
-            let (appearance, gender) = tree.map_or((o.appearance, 0), |t| (t.appearance, t.gender));
-            *heights
-                .entry((appearance, gender))
-                .or_insert_with(|| crate::world::level::appearance_height(&install.0, appearance, gender))
-        }
-        _ => bone_under(walker, "head", &children, &bones).map_or(1.75, |head| head.z - feet),
+    // `paragon_core::creature_get_height` chooses; the appearance's height is read only where it is asked.
+    let appearance = o.filter(|o| o.appearance > 0 && !followed).map(|o| {
+        let (appearance, gender) = tree.map_or((o.appearance, 0), |t| (t.appearance, t.gender));
+        *heights
+            .entry((appearance, gender))
+            .or_insert_with(|| crate::world::level::appearance_height(&install.0, appearance, gender))
+    });
+    let head = if appearance.is_some() {
+        None
+    } else {
+        bone_under(walker, "head", &children, &bones).map(|head| head.z - feet)
     };
+    let tall = paragon_core::creature_get_height(appearance, followed, head);
     // `GameModeExplore::RetargetCamera` (0x0070BDF0, slot 24, called by `Explore::Enter` 0x0070E820 and so by combat's 0x0076E5B0)
     // is `SetTarget(controlled)`, `SyncZoomToScene` (0x0076FD70), then `FlagSteeringReset` (0x0070AB00). The first is `mark_controlled`'s
     // message below (it follows the controlled creature every frame, so an enter finds the camera on it, as a `SetTarget` of the

@@ -107,3 +107,16 @@ pub fn get_height(
         _ => 0.0,
     }
 }
+
+/// `CCCreature::GetHeight` (0x006A1A30, slot 0x1B0) whole, for a host that has the parts at hand: the appearance object's
+/// height (`[+0x7B0]+0x64`, 0x006A1A6B; `appearance` none where +0x7B0 is null) where it has one and `use_appearance` is
+/// false (0x006A1A63, 0x006A1A69); else the `head` node's z over the model's own (`head`: the node's world place, slot 8 at
+/// 0x006A1B21, less the model's, slot 0x34's +8 at 0x006A1B39), or [`crate::DEFAULT_HEAD`] where there is no model, no
+/// animation base or no such node (0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). [`get_height`] is the argument 0 with
+/// the appearance always made, [`crate::head_height`] the argument 1.
+pub fn creature_get_height(appearance: Option<f32>, use_appearance: bool, head: Option<f32>) -> f32 {
+    match appearance {
+        Some(height) if !use_appearance => height,
+        _ => head.unwrap_or(crate::DEFAULT_HEAD),
+    }
+}
