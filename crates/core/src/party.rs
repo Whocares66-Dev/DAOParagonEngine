@@ -39,7 +39,7 @@ const APPROVAL: i32 = 100;
 /// and the follow's state (follow.rs).
 #[derive(Clone, Debug)]
 pub struct PartyData {
-    /// The approval records a load found no creature for (a follower of an area not entered yet): kept as saved and written
+    /// The approval records a load found no creature for (a follower of an area not entered yet): kept as loaded and written
     /// again while still none has one (`restore_approval`, `approval_records`).
     pub approval_unplaced: Vec<(i32, (i32, i32, Option<u32>))>,
     /// #34: the selection (party +0x184), in the order selected; the controlled creature is its
@@ -1556,23 +1556,16 @@ fn modify_follower_approval(world: &mut World, follower: u32, amount: i32) {
 /// makes them: each record's follower has SetFollowerApprovalEnabled(id, 1) (0x0063835C: a record, approval 0, made
 /// where it has none), then `ModifyFollowerApproval(id, saved)` (0x00638365: the saved approval added to it, held to
 /// -100..100), then its description (0x00638375). A record for an id no creature has is kept unplaced, as the exe's list
-/// would hold it.
+/// would hold it; the list holds one record an id (SetFollowerApprovalEnabled makes none where one is, 0x006359EC), so a
+/// save has no second record of an unplaced id to add to the first.
 pub fn restore_approval(world: &mut World, records: &[(i32, i32, Option<u32>)]) {
     for &(id, level, desc) in records {
         let o = id as u32;
         if !is_creature(world, o) {
-            let unplaced = &world.party_state.approval_unplaced;
-            if let Some(at) = unplaced.iter().position(|(_, r)| r.0 == id) {
-                let r = &mut world.party_state.approval_unplaced[at].1;
-                r.1 = approval_after(r.1, level); // 0x00638365
-                r.2 = desc;
-            } else {
-                let seq = next_approval_seq(world);
-                world
-                    .party_state
-                    .approval_unplaced
-                    .push((seq, (id, approval_after(0, level), desc)));
-            }
+            // The new record's 0 changed by the saved approval (0x00638365).
+            let seq = next_approval_seq(world);
+            let record = (id, approval_after(0, level), desc);
+            world.party_state.approval_unplaced.push((seq, record));
             continue;
         }
         let had = world
@@ -3459,10 +3452,10 @@ mod tests {
             approval_records(&w),
             [(f as i32, APPROVAL, None), (g as i32, 50, Some(7))]
         );
-        // An id no creature has yet: the same rule on the record kept for it.
+        // An id no creature has yet: the same rule on the record kept for it, a new record's 0 changed by the saved value.
         let none = 9999;
-        restore_approval(&mut w, &[(none, -150, None), (none, 30, None)]);
-        assert!(approval_records(&w).contains(&(none, -70, None)));
+        restore_approval(&mut w, &[(none, -150, None)]);
+        assert!(approval_records(&w).contains(&(none, -APPROVAL, None)));
     }
 
     /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0 (0x00718210); with no
