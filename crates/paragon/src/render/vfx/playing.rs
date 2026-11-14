@@ -518,6 +518,7 @@ mod tests {
             priority: 0,
             tint: None,
             effect: Effect::default(),
+            emitters: Vec::new(),
             phases,
             materials: Vec::new(),
             splat_materials: Vec::new(),
@@ -641,7 +642,9 @@ mod tests {
             spawn_visual(&mut commands, (), effect)
         };
         queue.apply(&mut ecs);
-        effect(&mut ecs, entity).emitters.push(EmitterSim::bare(&emitter));
+        effect(&mut ecs, entity)
+            .emitters
+            .push(EmitterSim::bare(&crate::render::vfx::emitter::blueprint(&emitter)));
         (ecs, entity)
     }
 

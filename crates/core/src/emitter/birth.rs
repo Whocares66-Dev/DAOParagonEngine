@@ -1,50 +1,41 @@
 //! A particle's birth (0x00552AF0, 0x0057C520, a ribbon's joint 0x00584A90, through 0x0053F980): where it is born, on the
 //! emitter's move, in a spawn volume or on the owner's shapes, and the direction and speed it leaves with.
 
-use crate::render::vfx::emitter::{Lcg, Live, Particle, WorldShape};
-use crate::vector::{ToCore, ToGlam};
-use bevy::math::Affine3A;
-use bevy::prelude::*;
-use daolib_sys::Emitter;
-use paragon_core::emitter::{box_axis_of, box_face_of};
-use paragon_core::particle_orientation::{Axes, Eye};
+use super::blueprint::{Emitter, ShapeKind, SpawnVolume};
+use super::sim::{Lcg, Live, NodeFrame, Particle, SIGNED_SCALE, WorldShape};
+use super::{box_axis_of, box_face_of};
+use crate::math::{Quat, Vec3};
+use crate::particle_orientation::{Axes, Eye};
 
 /// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (lib-agent-2's emat2 note): on
 /// the surface `Physics::GetRandomPointAndNormalInShape`'s (0x0081D190), inside `Physics::GetRandomPointInShape`'s
 /// (0x0081CE60), with no normal. Both draw on the emitters' stream; the direction is a draw of the engine's 162-vertex
 /// table (GeodesicSphere::GetRandomVertex 0x00A3C9E0, its own generator shared by all samplers), not the emitter's stream.
-pub(crate) fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
-    use paragon_core::physics_actor::{
-        WorldShape as Inside, get_random_point_and_normal_in_shape, get_random_point_in_shape,
-    };
+pub fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
+    use crate::physics_actor::{WorldShape as Inside, get_random_point_and_normal_in_shape, get_random_point_in_shape};
     let inside = match shape.kind {
-        daolib_sys::ShapeKind::Capsule => Inside::Capsule {
-            p0: shape.a.core(),
-            p1: shape.b.core(),
+        ShapeKind::Capsule => Inside::Capsule {
+            p0: shape.a,
+            p1: shape.b,
             radius: shape.radius,
         },
-        daolib_sys::ShapeKind::Sphere => Inside::Sphere {
-            centre: shape.a.core(),
+        ShapeKind::Sphere => Inside::Sphere {
+            centre: shape.a,
             radius: shape.radius,
         },
-        daolib_sys::ShapeKind::Box => Inside::Box {
-            centre: shape.a.core(),
-            half: shape.half.core(),
-            axes: [
-                shape.axes.x_axis.core(),
-                shape.axes.y_axis.core(),
-                shape.axes.z_axis.core(),
-            ],
+        ShapeKind::Box => Inside::Box {
+            centre: shape.a,
+            half: shape.half,
+            axes: shape.axes,
         },
-        daolib_sys::ShapeKind::Other => Inside::Other,
+        ShapeKind::Other => Inside::Other,
     };
     if !surface {
-        let p = get_random_point_in_shape(&inside, || random.raw(), paragon_core::geodesic::random_direction);
-        return (p.glam(), Vec3::ZERO);
+        let p = get_random_point_in_shape(&inside, || random.raw(), crate::geodesic::random_direction);
+        return (p, Vec3::ZERO);
     }
-    let (p, n) =
-        get_random_point_and_normal_in_shape(&inside, || random.raw(), paragon_core::geodesic::random_direction);
-    (p.glam(), n.glam())
+    let (p, n) = get_random_point_and_normal_in_shape(&inside, || random.raw(), crate::geodesic::random_direction);
+    (p, n)
 }
 
 /// The sphere's yaw span in degrees (the double at 0x00AF2658, `FMUL` at 0x0053E420).
@@ -57,26 +48,18 @@ const SPHERE_PITCH_SPAN: f64 = 180.0;
 /// turn unit z (`Quaternion::FromYawPitchRoll` 0x004EE200 with no roll, `RotateVector` 0x004CB6D0, `Vector3::Normalized`
 /// 0x00451A30). The point is that unit vector times the radius; the normal is it, its negation when inverted, or unit z
 /// without NormalsAsDirection.
-fn spawn_volume_sphere_sample(
-    v: &daolib_sys::SpawnVolume,
-    random: &mut Lcg,
-    as_direction: impl Fn(Vec3) -> Vec3,
-) -> (Vec3, Vec3) {
+fn spawn_volume_sphere_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: impl Fn(Vec3) -> Vec3) -> (Vec3, Vec3) {
     let mut r = v.radius;
     if v.within {
         r *= random.u();
     }
     let yaw = (f64::from(random.u()) * SPHERE_YAW_SPAN) as f32;
     let pitch = (f64::from(random.u()) * SPHERE_PITCH_SPAN) as f32;
-    let turn = paragon_core::math::Quat::from_yaw_pitch_roll(yaw, pitch, 0.0);
-    let n = turn.rotate(paragon_core::math::Vec3::Z).normalized().glam();
+    let turn = Quat::from_yaw_pitch_roll(yaw, pitch, 0.0);
+    let n = turn.rotate(Vec3::Z).normalized();
     (n * r, as_direction(n))
 }
 
-/// The draw's scale to [0, 2] before the cylinder's height is centred (the double at 0x00AF7EB8, `FMUL` at 0x0053E580): it
-/// holds 2/32767 as a float, widened, a little under the double 2/32767. The birth's spreads and speed are scaled by it
-/// too (`FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77).
-const SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 /// What the height's draw is centred by (the double 1.0 at 0x00ADE218, `FSUB` at 0x0053E586), and the birth's draws
 /// (`FSUB` at 0x0053FB4C, 0x0053FC04 and 0x0053FC7D); the sprite's spawn draws by the same 1 (`FLD1` at 0x00552B6C);
 /// the sprite's angle draw (`FSUB` at 0x0057C564).
@@ -96,7 +79,7 @@ const CYLINDER_PI: f64 = 3.141_592_741_012_573_2;
 /// side's normal n. The point is axis * h + n * r; the normal is n, its negation when inverted, or unit z without
 /// NormalsAsDirection.
 fn spawn_volume_cylinder_sample(
-    v: &daolib_sys::SpawnVolume,
+    v: &SpawnVolume,
     random: &mut Lcg,
     as_direction: impl Fn(Vec3) -> Vec3,
 ) -> (Vec3, Vec3) {
@@ -110,11 +93,9 @@ fn spawn_volume_cylinder_sample(
     let u = (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
     // `FADD ST0, ST0` (0x0053E608): the draw doubled, then times pi.
     let theta = (f64::from(u + u) * CYLINDER_PI) as f32;
-    let across = paragon_core::math::Vec3::Z
-        .cross(paragon_core::math::Vec3::from_array(axis))
-        .normalized();
-    let turn = paragon_core::math::Quat::from_axis_angle(paragon_core::math::Vec3::from_array(axis), theta);
-    let n = turn.rotate(across).normalized().glam();
+    let across = Vec3::Z.cross(Vec3::from_array(axis)).normalized();
+    let turn = Quat::from_axis_angle(Vec3::from_array(axis), theta);
+    let n = turn.rotate(across).normalized();
     (Vec3::from_array(axis) * h + n * r, as_direction(n))
 }
 
@@ -127,13 +108,14 @@ const BOX_UNIT_SCALE: f64 = 1.0 / 32767.0;
 /// outward unit (`Vector3::UnitX` 0x00451960, `UnitY` 0x004EDE20, `UnitZ` 0x0057C4F0); the invert is ignored there. Within,
 /// the fifth picks an axis rand % 3, and the normal is that axis's unit toward its nearer face (+ when max - p <= p - min,
 /// or unordered), negated when inverted. Without NormalsAsDirection the normal is unit z.
-fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
-    let (min, max) = (Vec3::from_array(v.box_min), Vec3::from_array(v.box_max));
-    let mut p = Vec3::ZERO;
-    for axis in 0..3 {
+fn spawn_volume_box_sample(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
+    let mut drawn = [0.0f32; 3];
+    for ((p, min), max) in drawn.iter_mut().zip(v.box_min).zip(v.box_max) {
         let u = (f64::from(random.raw()) * BOX_UNIT_SCALE) as f32;
-        p[axis] = ((f64::from(max[axis]) - f64::from(min[axis])) * f64::from(u) + f64::from(min[axis])) as f32;
+        *p = ((f64::from(max) - f64::from(min)) * f64::from(u) + f64::from(min)) as f32;
     }
+    let (min, max) = (Vec3::from_array(v.box_min), Vec3::from_array(v.box_max));
+    let mut p = Vec3::from_array(drawn);
     let face = box_face_of(random.raw());
     let mut normal = Vec3::Z;
     if !v.within {
@@ -141,7 +123,7 @@ fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Ve
         normal = match face {
             0 => {
                 p.x = min.x;
-                Vec3::NEG_X
+                -Vec3::X
             }
             1 => {
                 p.x = max.x;
@@ -150,7 +132,7 @@ fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Ve
             // 0x0053E8E2, case 2 of 0x0053E88B
             2 => {
                 p.y = min.y;
-                Vec3::NEG_Y
+                -Vec3::Y
             }
             // 0x0053E919, case 3 of 0x0053E88B
             3 => {
@@ -160,7 +142,7 @@ fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Ve
             // 0x0053E934, case 4 of 0x0053E88B
             4 => {
                 p.z = min.z;
-                Vec3::NEG_Z
+                -Vec3::Z
             }
             _ => {
                 p.z = max.z;
@@ -194,7 +176,7 @@ fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Ve
 /// sampler draws them (slot 2, called from 0x00560010; lib-agent-2's reading): none of them is
 /// uniform over its volume or surface, and the formulas are kept so. u is in [0, 1], s in
 /// [-1, 1]; without NormalsAsDirection the normal is (0, 0, 1).
-fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
+fn sample_volume(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
     let as_direction = |n: Vec3| match (v.normals_as_direction, v.invert_normals) {
         (false, _) => Vec3::Z,
         (true, false) => n,
@@ -232,11 +214,7 @@ const MESH_UNIT_SCALE: f64 = 1.0 / 32767.0;
 ///   the point is the weighed corners, and the normal the weighed vertex normals (+0x10), not normalised.
 ///
 /// Without NormalsAsDirection the normal is unit z; inverted, it is negated.
-fn spawn_volume_mesh_sample(
-    v: &daolib_sys::SpawnVolume,
-    random: &mut Lcg,
-    as_direction: impl Fn(Vec3) -> Vec3,
-) -> (Vec3, Vec3) {
+fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: impl Fn(Vec3) -> Vec3) -> (Vec3, Vec3) {
     let unit = |random: &mut Lcg| (f64::from(random.raw()) * MESH_UNIT_SCALE) as f32;
     let points = &v.points;
     let n = points.len();
@@ -245,7 +223,7 @@ fn spawn_volume_mesh_sample(
         let j = (random.raw() as usize) % (n - 1);
         let t = unit(random);
         let (a, b) = (Vec3::from_array(points[j]), Vec3::from_array(points[i]));
-        let direction = ((a - b).core().normalized()).glam();
+        let direction = (a - b).normalized();
         return (b * t + a * (1.0 - t), as_direction(direction));
     }
     // Whole triples only (the byte span over 6, `IMUL` by 0x2AAAAAAB at 0x0053F5C7).
@@ -268,25 +246,27 @@ fn spawn_volume_mesh_sample(
 }
 
 /// A mesh volume's vertex normal, as the blueprint's post-load fills them (0x00561E30).
-fn vertex_normal(v: &daolib_sys::SpawnVolume, vertex: usize) -> Vec3 {
+fn vertex_normal(v: &SpawnVolume, vertex: usize) -> Vec3 {
     let point = |i: u16| {
         v.points
             .get(usize::from(i))
             .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
     };
-    let sum: Vec3 = v
-        .indices
+    // Each triangle's normal is made unit by `Vector3::Normalized` (0x00451A30, the call at 0x005620EE), and their sum
+    // by it again (0x005621E8): a triangle with no area gives (1, 0, 0), as a vertex with no normal does.
+    let [first, second, third] = [0, 1, 2usize];
+    v.indices
         .as_chunks::<3>()
         .0
         .iter()
         .filter(|t| t.iter().any(|&i| usize::from(i) == vertex))
         .map(|t| {
-            (point(t[1]) - point(t[0]))
-                .cross(point(t[2]) - point(t[0]))
-                .normalize_or_zero()
+            (point(t[second]) - point(t[first]))
+                .cross(point(t[third]) - point(t[first]))
+                .normalized()
         })
-        .sum();
-    sum.normalize_or(Vec3::X)
+        .fold(Vec3::ZERO, |sum, normal| sum + normal)
+        .normalized()
 }
 
 /// A draw in [-1, 1] as the birth makes it (0x0053FB37-0x0053FB52, 0x0053FBEF-0x0053FC0A, 0x0053FC73-0x0053FC83): rand
@@ -305,45 +285,46 @@ fn birth_signed(random: &mut Lcg) -> f32 {
 ///   (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for one at the place).
 /// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a draw s,
 ///   the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis` 0x0053DFA0,
-///   `paragon_core::math::angle::rotate_about_axis`).
-/// - Left as Paragon has them: the node's orientation (+0x490) is the turn of its matrix `now`, and its turned unit x and y
-///   the matrix's normalised columns, the same turn for a matrix of rotation and scale; the draws are the emitters' own
+///   [`Vec3::rotate_about_axis`]).
+/// - Left as Paragon has them: the node's orientation (+0x490) is [`NodeFrame::orientation`], which the caller gives beside
+///   the matrix, and its turned unit x and y that orientation's (`GetXAxis` 0x004CBCE0, `GetYAxis` 0x004CBD30); the draws
+///   are the emitters' own
 ///   `Lcg`, not the exe's shared stream (0x00C31994), in the same order and number; the vectors' w lanes are not kept.
 /// - The speed, a draw always: the float s * SpeedRange (+0x350) + Speed (+0x34C), the direction times it.
 /// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move times the step's float reciprocal
-///   (`DivideScalar` 0x004D47E0, `paragon_core::math::angle::divide_scalar`), the caller's `inherited`.
+///   (`DivideScalar` 0x004D47E0, [`Vec3::divide_scalar`]), the caller's `inherited`.
 #[allow(clippy::too_many_arguments)]
 fn object_node_emitter_birth(
     emitter: &Emitter,
     live: &Live,
     at: Vec3,
     placed: Option<(Vec3, Vec3)>,
-    now: Affine3A,
+    now: NodeFrame,
     (x_axis, y_axis): (Vec3, Vec3),
     aim: Option<Vec3>,
     inherited: Vec3,
     random: &mut Lcg,
 ) -> (Vec3, Vec3) {
-    let rotation = now.to_scale_rotation_translation().1;
     let (position, direction) = match (&emitter.spawn_volume, placed) {
         (Some(volume), _) => {
             let (p, n) = sample_volume(volume, random);
-            (now.transform_point3(p), rotation * n)
+            (now.matrix.transform_point(p), now.orientation.rotate(n))
         }
         // On an owner's shape: a point and the direction, both in the level's space.
         (None, Some((p, d))) => (p, d),
-        (None, None) => (at, now.transform_vector3(Vec3::Z)),
+        (None, None) => (at, now.matrix.transform_vector(Vec3::Z)),
     };
-    let mut direction = aim.map_or(direction, |target| (target - position).core().normalized().glam());
+    let mut direction = aim.map_or(direction, |target| (target - position).normalized());
     let mut spread = |direction: Vec3, axis: Vec3, by: f32| {
         let angle = birth_signed(random) * by;
-        direction.core().rotate_about_axis(axis.core(), angle).glam()
+        direction.rotate_about_axis(axis, angle)
     };
-    if live.spawn_spread.x != 0.0 {
-        direction = spread(direction, x_axis, live.spawn_spread.x);
+    let [spread_x, spread_y] = live.spawn_spread;
+    if spread_x != 0.0 {
+        direction = spread(direction, x_axis, spread_x);
     }
-    if live.spawn_spread.y != 0.0 {
-        direction = spread(direction, y_axis, live.spawn_spread.y);
+    if spread_y != 0.0 {
+        direction = spread(direction, y_axis, spread_y);
     }
     // `FMUL` then `FADD` on the x87 stack, stored once (0x0053FC87-0x0053FC97).
     let speed = (f64::from(birth_signed(random)) * f64::from(live.speed_range) + f64::from(live.speed)) as f32;
@@ -354,12 +335,12 @@ fn object_node_emitter_birth(
 /// both through 0x0053F980): at `at` on the emitter's move, or with a spawn volume at its sample
 /// in the emitter's space; its direction the emitter's +z or the volume's normal, spread.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn birth(
+pub fn birth(
     emitter: &Emitter,
     live: &Live,
     at: Vec3,
     placed: Option<(Vec3, Vec3)>,
-    now: Affine3A,
+    now: NodeFrame,
     x_axis: Vec3,
     y_axis: Vec3,
     linked: bool,
@@ -415,7 +396,7 @@ fn object_node_emitter_sprite_linked_spawn_particle(
     live: &Live,
     at: Vec3,
     placed: Option<(Vec3, Vec3)>,
-    now: Affine3A,
+    now: NodeFrame,
     axes: (Vec3, Vec3),
     aim: Option<Vec3>,
     inherited: Vec3,
@@ -462,7 +443,7 @@ fn object_node_emitter_sprite_spawn_particle(
     live: &Live,
     at: Vec3,
     placed: Option<(Vec3, Vec3)>,
-    now: Affine3A,
+    now: NodeFrame,
     (x_axis, y_axis): (Vec3, Vec3),
     aim: Option<Vec3>,
     inherited: Vec3,
@@ -489,14 +470,14 @@ fn object_node_emitter_sprite_spawn_particle(
     let angle = sprite_particle_init_orientation(emitter, random);
     // InitOrientation's axes; facing 1's are the node's turned x, y and z (GetXAxis, GetYAxis, GetZAxis of +0x490), the
     // node's matrix `now` turning each, made unit, as the birth's x and y are.
-    let z_axis = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
+    let z_axis = now.orientation.z_axis();
     let mut axes = Axes::default();
-    paragon_core::particle_orientation::sprite_particle_init_orientation(
+    crate::particle_orientation::sprite_particle_init_orientation(
         emitter.orientation_behavior,
         eye,
-        position.core(),
-        velocity.core(),
-        [x_axis.core(), y_axis.core(), z_axis.core()],
+        position,
+        velocity,
+        [x_axis, y_axis, z_axis],
         angle,
         &mut axes,
     );
@@ -520,7 +501,7 @@ fn object_node_emitter_sprite_spawn_particle(
 /// (0x0057C550-0x0057C578). The blueprint's, not the live values: the caller pushes +0x310's floats (0x00552CAB-0x00552CD7).
 ///
 /// Its axes A (+0x40), B (+0x50) and normal (+0x60) by the facing (+0x334, OrientationBehavior), turned about the normal by
-/// the angle unless it is exactly 0, are [`paragon_core::particle_orientation::sprite_particle_init_orientation`]'s, which
+/// the angle unless it is exactly 0, are [`crate::particle_orientation::sprite_particle_init_orientation`]'s, which
 /// the spawn calls with this angle.
 fn sprite_particle_init_orientation(emitter: &Emitter, random: &mut Lcg) -> f32 {
     (f64::from(birth_signed(random)) * f64::from(emitter.initial_rotation_range) + f64::from(emitter.initial_rotation))
@@ -530,16 +511,24 @@ fn sprite_particle_init_orientation(emitter: &Emitter, random: &mut Lcg) -> f32 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::emitter::sim::*;
+    #[allow(unused_imports)]
+    use crate::emitter::test_frames::*;
+    #[allow(unused_imports)]
+    use crate::math::{Quat, Vec2, Vec3};
 
     #[test]
     fn a_capsules_surface_points_lie_on_it() {
         let shape = WorldShape {
-            kind: daolib_sys::ShapeKind::Capsule,
+            kind: ShapeKind::Capsule,
             a: Vec3::new(0.0, 0.0, 0.0),
             b: Vec3::new(0.0, 0.0, 1.0),
             radius: 0.25,
             half: Vec3::ZERO,
-            axes: Mat3::IDENTITY,
+            axes: [Vec3::X, Vec3::Y, Vec3::Z],
             volume: 1.0,
         };
         let mut random = Lcg::default();
@@ -561,8 +550,8 @@ mod tests {
         s.wrapping_sub(0x269EC3).wrapping_mul(inverse)
     }
 
-    fn sphere(within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
-        daolib_sys::SpawnVolume {
+    fn sphere(within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
+        SpawnVolume {
             kind: 1,
             within,
             normals_as_direction: as_direction,
@@ -592,8 +581,8 @@ mod tests {
             let (p, n) = sample_volume(&v, &mut random);
             assert_eq!(random.0, expected.0, "two draws, no more");
             let d = turned_z(yaw, pitch);
-            assert!((n - d).length() < 1e-5, "{n} against {d}");
-            assert!((p - d * 2.5).length() < 1e-4, "{p}");
+            assert!((n - d).length() < 1e-5, "{n:?} against {d:?}");
+            assert!((p - d * 2.5).length() < 1e-4, "{p:?}");
             assert!((p.length() - 2.5).abs() < 1e-4);
         }
     }
@@ -612,7 +601,7 @@ mod tests {
             assert_eq!(random.0, expected.0, "three draws");
             let d = turned_z(yaw, pitch);
             assert!((n - d).length() < 1e-5);
-            assert!((p - d * r).length() < 1e-4, "{p} against {}", d * r);
+            assert!((p - d * r).length() < 1e-4, "{p:?} against {:?}", d * r);
         }
     }
 
@@ -632,7 +621,7 @@ mod tests {
         let mut random = Lcg(31337);
         let (p, n) = sample_volume(&sphere(false, true, false), &mut random);
         assert!((n.length() - 1.0).abs() < 1e-5);
-        assert!((p / 2.5 - n).length() < 1e-5);
+        assert!((p * (1.0 / 2.5) - n).length() < 1e-5);
     }
 
     /// 0x0053E4DF-0x0053E4FE: inverted, the normal is the direction negated, toward the centre.
@@ -643,7 +632,7 @@ mod tests {
         let (q, m) = sample_volume(&sphere(false, true, false), &mut b);
         assert_eq!(p, q, "the point does not depend on the invert");
         assert_eq!(n, -m);
-        assert!((p / 2.5 + n).length() < 1e-5);
+        assert!((p * (1.0 / 2.5) + n).length() < 1e-5);
     }
 
     /// FromYawPitchRoll (0x004EE200) turns by yaw about z after pitch about x: a pitch draw of 0 leaves unit z whatever the
@@ -659,7 +648,7 @@ mod tests {
         // The pitch's draw is 32767.
         let mut random = Lcg(before(before(0x7FFF_0000)));
         let (_, n) = sample_volume(&v, &mut random);
-        assert!((n - Vec3::NEG_Z).length() < 1e-5, "{n}");
+        assert!((n - (-Vec3::Z)).length() < 1e-5, "{n:?}");
         // A pitch draw of 16383 (about 90 degrees): the yaw turns the tipped direction about z, leaving its height.
         let pitch_state = 0x3FFF_0000u32;
         let yaw_state = before(pitch_state);
@@ -667,12 +656,12 @@ mod tests {
         let yaw = (f64::from(((yaw_state >> 16) & 0x7FFF) as f32 / 32767.0) * SPHERE_YAW_SPAN) as f32;
         let (_, n) = sample_volume(&v, &mut random);
         let pitch = (f64::from(16383.0f32 / 32767.0) * SPHERE_PITCH_SPAN) as f32;
-        assert!((n - turned_z(yaw, pitch)).length() < 1e-5, "{n}");
+        assert!((n - turned_z(yaw, pitch)).length() < 1e-5, "{n:?}");
         assert!((n.z - pitch.to_radians().cos()).abs() < 1e-5, "the yaw leaves z alone");
     }
 
-    fn cylinder(axis: [f32; 3], within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
-        daolib_sys::SpawnVolume {
+    fn cylinder(axis: [f32; 3], within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
+        SpawnVolume {
             kind: 2,
             within,
             normals_as_direction: as_direction,
@@ -706,15 +695,15 @@ mod tests {
             expected.raw();
             let theta = cylinder_angle(expected.raw());
             let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut Lcg(seed));
-            assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n}");
+            assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n:?}");
             let theta = cylinder_angle(expected.raw());
             let (_, n) = sample_volume(&cylinder(z, true, true, false), &mut Lcg(seed));
-            assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n}");
+            assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n:?}");
         }
         // The greatest draw is a whole turn of pi's float, back at the start.
         assert_eq!(cylinder_angle(32767), std::f32::consts::TAU);
         let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut Lcg(before(before(0x7FFF_0000))));
-        assert!((n - Vec3::X).length() < 1e-5, "{n}");
+        assert!((n - Vec3::X).length() < 1e-5, "{n:?}");
     }
 
     /// 0x0053E549-0x0053E5E4: the height and the angle are two draws; within, the radius's draw comes between them.
@@ -767,19 +756,19 @@ mod tests {
         const { assert!(CYLINDER_UNIT_SCALE < 1.0 / 32767.0, "under the double 1/32767") };
         for seed in [5u32, 600, 0x1357_9BDF] {
             let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
-            assert!((p.truncate().length() - 2.0).abs() < 1e-5, "{p}");
+            assert!((p.xy().length() - 2.0).abs() < 1e-5, "{p:?}");
             let mut expected = Lcg(seed);
             expected.raw();
             let r = 2.0 * (f64::from(expected.raw()) * CYLINDER_UNIT_SCALE) as f32;
             let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], true, true, false), &mut Lcg(seed));
-            assert!((p.truncate().length() - r).abs() < 1e-5, "{p} against {r}");
+            assert!((p.xy().length() - r).abs() < 1e-5, "{p:?} against {r}");
         }
         // A radius draw of 0 puts the point on the axis.
         let (p, _) = sample_volume(
             &cylinder([0.0, 0.0, 1.0], true, true, false),
             &mut Lcg(before(before(0x0000_0042))),
         );
-        assert_eq!(p.truncate(), Vec2::ZERO);
+        assert_eq!(p.xy(), Vec2::ZERO);
     }
 
     /// 0x0053E637-0x0053E68A: unturned (an angle draw of 0), the normal is unit z x axis normalised, and (1, 0, 0) for an
@@ -791,11 +780,11 @@ mod tests {
             ([0.0, 0.0, 1.0], Vec3::X),
             ([0.0, 0.0, -3.0], Vec3::X),
             ([1.0, 0.0, 0.0], Vec3::Y),
-            ([0.0, 3.0, 0.0], Vec3::NEG_X),
+            ([0.0, 3.0, 0.0], (-Vec3::X)),
             ([3.0, 4.0, 7.0], Vec3::new(-0.8, 0.6, 0.0)),
         ] {
             let (_, got) = sample_volume(&cylinder(axis, false, true, false), &mut unturned());
-            assert!((got - n).length() < 1e-6, "{axis:?}: {got}");
+            assert!((got - n).length() < 1e-6, "{axis:?}: {got:?}");
         }
     }
 
@@ -808,12 +797,12 @@ mod tests {
         let theta = cylinder_angle(raw);
         let (s, c) = (theta * 0.5).sin_cos();
         // About (0, 0, 2) the quaternion is (0, 0, 2s, c): (1, 0, 0) goes to (1 - 8s^2, 4sc, 0), then normalised.
-        let long = Vec3::new(1.0 - 8.0 * s * s, 4.0 * s * c, 0.0).normalize();
+        let long = Vec3::new(1.0 - 8.0 * s * s, 4.0 * s * c, 0.0).normalized();
         let (_, n) = sample_volume(
             &cylinder([0.0, 0.0, 2.0], false, true, false),
             &mut Lcg(before(before(raw << 16))),
         );
-        assert!((n - long).length() < 1e-5, "{n} against {long}");
+        assert!((n - long).length() < 1e-5, "{n:?} against {long:?}");
         assert!(
             (n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() > 0.5,
             "not the unit axis's turn"
@@ -823,17 +812,17 @@ mod tests {
             &cylinder([0.0, 0.0, 1.0], false, true, false),
             &mut Lcg(before(before(raw << 16))),
         );
-        assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n}");
+        assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n:?}");
         // A slanted unit axis: the turned across, unit and square to the axis.
-        let axis = Vec3::new(1.0, 2.0, 2.0) / 3.0;
+        let axis = Vec3::new(1.0, 2.0, 2.0) * (1.0 / 3.0);
         for seed in [9u32, 1000, 0x2468_ACE0] {
             let mut expected = Lcg(seed);
             expected.raw();
             let theta = cylinder_angle(expected.raw());
-            let across = Vec3::Z.cross(axis).normalize();
-            let turned = Quat::from_axis_angle(axis, theta) * across;
+            let across = Vec3::Z.cross(axis).normalized();
+            let turned = Quat::from_axis_angle(axis, theta).rotate(across);
             let (_, n) = sample_volume(&cylinder(axis.to_array(), false, true, false), &mut Lcg(seed));
-            assert!((n - turned).length() < 1e-5, "{n} against {turned}");
+            assert!((n - turned).length() < 1e-5, "{n:?} against {turned:?}");
             assert!((n.length() - 1.0).abs() < 1e-5 && n.dot(axis).abs() < 1e-5);
         }
     }
@@ -846,7 +835,7 @@ mod tests {
             &cylinder([0.0, 0.0, 3.0], false, true, false),
             &mut Lcg(before(0x7FFF_0000)),
         );
-        assert!((p.z - 6.0).abs() < 1e-6, "{p}");
+        assert!((p.z - 6.0).abs() < 1e-6, "{p:?}");
         let axis = [0.5, -1.0, 2.0];
         for seed in [11u32, 222, 0x0F0F_F0F0] {
             for within in [false, true] {
@@ -860,7 +849,7 @@ mod tests {
                 };
                 let (p, n) = sample_volume(&cylinder(axis, within, true, false), &mut Lcg(seed));
                 let want = Vec3::from_array(axis) * h + n * r;
-                assert!((p - want).length() < 1e-5, "{p} against {want}");
+                assert!((p - want).length() < 1e-5, "{p:?} against {want:?}");
             }
         }
     }
@@ -889,9 +878,9 @@ mod tests {
     fn with_normals_as_direction_the_cylinders_normal_points_out_from_the_axis() {
         for seed in [21u32, 909, 0x1111_2222] {
             let (p, n) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
-            assert!((n.length() - 1.0).abs() < 1e-5, "{n}");
+            assert!((n.length() - 1.0).abs() < 1e-5, "{n:?}");
             assert_eq!(n.z, 0.0);
-            assert!((p.truncate() / 2.0 - n.truncate()).length() < 1e-5, "{p} {n}");
+            assert!((p.xy() * 0.5 - n.xy()).length() < 1e-5, "{p:?} {n:?}");
         }
     }
 
@@ -908,8 +897,8 @@ mod tests {
         }
     }
 
-    fn boxed(within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
-        daolib_sys::SpawnVolume {
+    fn boxed(within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
+        SpawnVolume {
             kind: 3,
             within,
             normals_as_direction: as_direction,
@@ -926,14 +915,12 @@ mod tests {
     }
 
     /// The point the box's first three draws give: min + (max - min) * u, u = rand / 32767 as a float (0x0053E7CF-0x0053E866).
-    fn box_point(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> Vec3 {
-        let mut p = Vec3::ZERO;
-        for axis in 0..3 {
+    fn box_point(v: &SpawnVolume, random: &mut Lcg) -> Vec3 {
+        Vec3::from_array(std::array::from_fn(|axis| {
             let u = (f64::from(random.raw()) * BOX_UNIT_SCALE) as f32;
             let (lo, hi) = (f64::from(v.box_min[axis]), f64::from(v.box_max[axis]));
-            p[axis] = ((hi - lo) * f64::from(u) + lo) as f32;
-        }
-        p
+            ((hi - lo) * f64::from(u) + lo) as f32
+        }))
     }
 
     fn flag_sets() -> impl Iterator<Item = (bool, bool, bool)> {
@@ -968,7 +955,10 @@ mod tests {
             let (p, _) = sample_volume(&v, &mut Lcg(seed));
             assert_eq!(p, want);
             for axis in 0..3 {
-                assert!(v.box_min[axis] <= p[axis] && p[axis] <= v.box_max[axis], "{p}");
+                assert!(
+                    v.box_min[axis] <= p.to_array()[axis] && p.to_array()[axis] <= v.box_max[axis],
+                    "{p:?}"
+                );
             }
         }
         let (p, _) = sample_volume(&v, &mut rewound(0x0000_1234, 1));
@@ -988,11 +978,11 @@ mod tests {
     fn on_the_boxs_surface_the_fourth_draw_picks_the_face_in_order() {
         let v = boxed(false, true, false);
         let faces = [
-            (0, -1.0, Vec3::NEG_X),
+            (0, -1.0, (-Vec3::X)),
             (0, 1.0, Vec3::X),
-            (1, -2.0, Vec3::NEG_Y),
+            (1, -2.0, (-Vec3::Y)),
             (1, 4.0, Vec3::Y),
-            (2, -3.0, Vec3::NEG_Z),
+            (2, -3.0, (-Vec3::Z)),
             (2, 3.0, Vec3::Z),
         ];
         for draw in [0u32, 1, 2, 3, 4, 5, 6, 11, 32767] {
@@ -1003,7 +993,11 @@ mod tests {
             let (p, n) = sample_volume(&v, &mut drawn);
             assert_eq!(n, normal, "draw {draw}");
             for k in 0..3 {
-                assert_eq!(p[k], if k == axis { bound } else { inside[k] }, "draw {draw}, axis {k}");
+                assert_eq!(
+                    p.to_array()[k],
+                    if k == axis { bound } else { inside.to_array()[k] },
+                    "draw {draw}, axis {k}"
+                );
             }
         }
     }
@@ -1039,13 +1033,14 @@ mod tests {
             for low in [0x0000_0000u32, 0x0000_ABCD, 0x0000_FFFF] {
                 let axis = (draw % 3) as usize;
                 let (p, n) = sample_volume(&v, &mut rewound((draw << 16) | low, 5));
-                let mut want = Vec3::ZERO;
-                want[axis] = if v.box_max[axis] - p[axis] <= p[axis] - v.box_min[axis] {
+                let mut want = [0.0f32; 3];
+                want[axis] = if v.box_max[axis] - p.to_array()[axis] <= p.to_array()[axis] - v.box_min[axis] {
                     1.0
                 } else {
                     -1.0
                 };
-                assert_eq!(n, want, "draw {draw}, point {p}");
+                let want = Vec3::from_array(want);
+                assert_eq!(n, want, "draw {draw}, point {p:?}");
             }
         }
         let mut v_low = boxed(true, true, false);
@@ -1089,14 +1084,8 @@ mod tests {
         }
     }
 
-    fn mesh(
-        points: &[[f32; 3]],
-        indices: &[u16],
-        within: bool,
-        as_direction: bool,
-        invert: bool,
-    ) -> daolib_sys::SpawnVolume {
-        daolib_sys::SpawnVolume {
+    fn mesh(points: &[[f32; 3]], indices: &[u16], within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
+        SpawnVolume {
             kind: 0,
             within,
             normals_as_direction: as_direction,
@@ -1144,7 +1133,7 @@ mod tests {
             let (p, _) = sample_volume(&v, &mut random);
             assert_eq!(random.0, expected.0, "three draws");
             let want = Vec3::from_array(SPREAD[i]) * t + Vec3::from_array(SPREAD[j]) * (1.0 - t);
-            assert!((p - want).length() < 1e-5, "{p} against {want}");
+            assert!((p - want).length() < 1e-5, "{p:?} against {want:?}");
             assert!(p.max_element() <= 10.0, "the last point is never picked");
         }
     }
@@ -1159,17 +1148,17 @@ mod tests {
             let i = expected.raw() as usize % 3;
             let j = expected.raw() as usize % 3;
             let d = Vec3::from_array(SPREAD[j]) - Vec3::from_array(SPREAD[i]);
-            let want = if d == Vec3::ZERO { Vec3::X } else { d.normalize() };
+            let want = if d == Vec3::ZERO { Vec3::X } else { d.normalized() };
             let (_, n) = sample_volume(&v, &mut Lcg(seed));
-            assert!((n - want).length() < 1e-6, "{n} against {want}");
+            assert!((n - want).length() < 1e-6, "{n:?} against {want:?}");
             let (_, m) = sample_volume(&mesh(&SPREAD, &[], true, true, true), &mut Lcg(seed));
             assert_eq!(m, -n);
         }
         // Points 0 and 1 drawn (j is the second draw, 1): the normal is +x.
         let (_, n) = sample_volume(&v, &mut rewound(1 << 16, 2));
         let first = draw_of(before(1 << 16)) as usize % 3;
-        let want = (Vec3::from_array(SPREAD[1]) - Vec3::from_array(SPREAD[first])).normalize_or(Vec3::X);
-        assert!((n - want).length() < 1e-6, "{n}");
+        let want = (Vec3::from_array(SPREAD[1]) - Vec3::from_array(SPREAD[first])).normalized();
+        assert!((n - want).length() < 1e-6, "{n:?}");
         // Coincident points have no direction: (1, 0, 0).
         let same = [[1.0, 2.0, 3.0]; 3];
         for seed in [3u32, 33] {
@@ -1209,7 +1198,7 @@ mod tests {
             let (p, _) = sample_volume(&v, &mut drawn);
             assert_eq!(drawn.0, expected.0, "four draws");
             let want = corner(0) * w1 + corner(1) * w2 + corner(2) * w3;
-            assert!((p - want).length() < 1e-6, "draw {draw}: {p} against {want}");
+            assert!((p - want).length() < 1e-6, "draw {draw:?}: {p:?} against {want:?}");
             if tri == 0 {
                 assert_eq!(p.z, 0.0, "the first triangle lies in z = 0");
             } else {
@@ -1233,7 +1222,7 @@ mod tests {
             let want =
                 Vec3::from_array(points[0]) * w1 + Vec3::from_array(points[1]) * w2 + Vec3::from_array(points[2]) * w3;
             assert_eq!(p, want);
-            assert!(p.x >= 0.0 && p.y >= 0.0 && p.x / 4.0 + p.y / 8.0 <= 1.0 + 1e-5, "{p}");
+            assert!(p.x >= 0.0 && p.y >= 0.0 && p.x / 4.0 + p.y / 8.0 <= 1.0 + 1e-5, "{p:?}");
         }
     }
 
@@ -1257,7 +1246,7 @@ mod tests {
             };
             let want = normals[0] * w1 + normals[1] * w2 + normals[2] * w3;
             let (_, n) = sample_volume(&mesh(&TENT, &TENT_INDICES, false, true, false), &mut Lcg(start));
-            assert!((n - want).length() < 1e-5, "{n} against {want}");
+            assert!((n - want).length() < 1e-5, "{n:?} against {want:?}");
             shorter |= n.length() < 0.99;
             let (_, m) = sample_volume(&mesh(&TENT, &TENT_INDICES, false, true, true), &mut Lcg(start));
             assert_eq!(m, -n);
@@ -1283,7 +1272,7 @@ mod tests {
     }
 
     /// An emitter of speed `speed` +- `range`, with no spread, and a volume if given.
-    fn emitting(speed: f32, range: f32, volume: Option<daolib_sys::SpawnVolume>) -> (Emitter, Live) {
+    fn emitting(speed: f32, range: f32, volume: Option<SpawnVolume>) -> (Emitter, Live) {
         let emitter = Emitter {
             life: 1.0,
             initial_speed: speed,
@@ -1296,9 +1285,9 @@ mod tests {
     }
 
     /// A node scaled by 2, turned a quarter about +x (so its z is -y), at (1, 2, 3).
-    fn turned_node() -> Affine3A {
-        Affine3A::from_scale_rotation_translation(
-            Vec3::splat(2.0),
+    fn turned_node() -> NodeFrame {
+        from_scale_rotation_translation(
+            Vec3::new(2.0, 2.0, 2.0),
             Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
             Vec3::new(1.0, 2.0, 3.0),
         )
@@ -1307,14 +1296,14 @@ mod tests {
     fn born(
         (emitter, live): &(Emitter, Live),
         placed: Option<(Vec3, Vec3)>,
-        now: Affine3A,
+        now: NodeFrame,
         aim: Option<Vec3>,
         inherited: Vec3,
         random: &mut Lcg,
     ) -> (Vec3, Vec3) {
         let axes = (
-            now.transform_vector3(Vec3::X).normalize(),
-            now.transform_vector3(Vec3::Y).normalize(),
+            now.matrix.transform_vector(Vec3::X).normalized(),
+            now.matrix.transform_vector(Vec3::Y).normalized(),
         );
         object_node_emitter_birth(
             emitter,
@@ -1339,7 +1328,7 @@ mod tests {
     #[test]
     fn a_volumes_sample_goes_through_the_nodes_matrix_and_its_normal_through_its_turn() {
         // A box of one point, (1, 0, 0), within, its normal as direction along the nearer face: + x (a tie).
-        let volume = daolib_sys::SpawnVolume {
+        let volume = SpawnVolume {
             kind: 3,
             within: true,
             normals_as_direction: true,
@@ -1356,14 +1345,17 @@ mod tests {
                 (n, r.0)
             };
             let mut random = Lcg(seed);
-            let given = Some((Vec3::splat(9.0), Vec3::Y));
+            let given = Some((Vec3::new(9.0, 9.0, 9.0), Vec3::Y));
             let (p, v) = born(&e, given, turned_node(), None, Vec3::ZERO, &mut random);
             assert!(
                 (p - Vec3::new(3.0, 2.0, 3.0)).length() < 1e-5,
-                "(1, 0, 0) scaled by 2 and moved: {p}"
+                "(1, 0, 0) scaled by 2 and moved: {p:?}"
             );
-            let turned = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2) * n;
-            assert!((v - turned).length() < 1e-5, "{v} against {turned}: turned, not scaled");
+            let turned = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2).rotate(n);
+            assert!(
+                (v - turned).length() < 1e-5,
+                "{v:?} against {turned:?}: turned, not scaled"
+            );
             assert_eq!(random.0, expected_draws, "the volume's draws, then the speed's");
         }
     }
@@ -1393,7 +1385,7 @@ mod tests {
         assert_eq!(p, Vec3::new(-5.0, 0.0, 5.0), "the place on the move");
         assert!(
             (v - Vec3::new(0.0, -2.0, 0.0) * 1.5).length() < 1e-5,
-            "z turned to -y, twice as long: {v}"
+            "z turned to -y, twice as long: {v:?}"
         );
     }
 
@@ -1406,23 +1398,23 @@ mod tests {
         let (_, v) = born(
             &e,
             Some((place, Vec3::Y)),
-            Affine3A::IDENTITY,
+            Default::default(),
             Some(Vec3::new(1.0, 1.0, 5.0)),
             Vec3::ZERO,
             &mut Lcg(3),
         );
-        assert!((v - Vec3::Z).length() < 1e-6, "{v}");
+        assert!((v - Vec3::Z).length() < 1e-6, "{v:?}");
         let (_, v) = born(
             &e,
             Some((place, Vec3::Y)),
-            Affine3A::IDENTITY,
+            Default::default(),
             Some(place),
             Vec3::ZERO,
             &mut Lcg(3),
         );
         assert_eq!(v, Vec3::X);
         // With an empty mesh volume (the origin, no draw) on a moved node: toward the target from the moved place.
-        let volume = daolib_sys::SpawnVolume {
+        let volume = SpawnVolume {
             kind: 0,
             ..Default::default()
         };
@@ -1430,13 +1422,13 @@ mod tests {
         let (p, v) = born(
             &e,
             None,
-            Affine3A::from_translation(Vec3::new(0.0, 4.0, 0.0)),
+            from_translation(Vec3::new(0.0, 4.0, 0.0)),
             Some(Vec3::ZERO),
             Vec3::ZERO,
             &mut Lcg(3),
         );
         assert_eq!(p, Vec3::new(0.0, 4.0, 0.0));
-        assert!((v - Vec3::NEG_Y).length() < 1e-6, "{v}");
+        assert!((v - (-Vec3::Y)).length() < 1e-6, "{v:?}");
     }
 
     /// 0x0053FADA-0x0053FB92: an X spread other than 0 draws s and turns the direction by s * spread about the node's x; a
@@ -1444,7 +1436,7 @@ mod tests {
     #[test]
     fn the_x_spread_turns_about_the_nodes_x_by_a_draw() {
         let mut e = emitting(1.0, 0.0, None);
-        e.1.spawn_spread = Vec2::new(0.5, 0.0);
+        e.1.spawn_spread = (Vec2::new(0.5, 0.0)).to_array();
         for seed in [2u32, 2000, 0x2222_0000] {
             let mut expected = Lcg(seed);
             let a = signed_of(&mut expected) * 0.5;
@@ -1453,16 +1445,16 @@ mod tests {
             let (_, v) = born(
                 &e,
                 Some((Vec3::ZERO, Vec3::Z)),
-                Affine3A::IDENTITY,
+                Default::default(),
                 None,
                 Vec3::ZERO,
                 &mut random,
             );
             assert_eq!(random.0, expected.0, "the spread's draw and the speed's");
             let want = Vec3::new(0.0, -a.sin(), a.cos());
-            assert!((v - want).length() < 1e-5, "{v} against {want}");
-            let exact = paragon_core::math::Vec3::Z.rotate_about_axis(paragon_core::math::Vec3::X, a);
-            assert_eq!(v.core(), exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
+            assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
+            let exact = Vec3::Z.rotate_about_axis(Vec3::X, a);
+            assert_eq!(v, exact, "by RotateAboutAxis (0x0053DFA0), the speed 1");
         }
     }
 
@@ -1474,7 +1466,7 @@ mod tests {
         let (_, v) = born(
             &e,
             Some((Vec3::ZERO, Vec3::Z)),
-            Affine3A::IDENTITY,
+            Default::default(),
             None,
             Vec3::ZERO,
             &mut random,
@@ -1483,23 +1475,23 @@ mod tests {
         let mut once = Lcg(2);
         once.raw();
         assert_eq!(random.0, once.0, "the speed's draw alone");
-        e.1.spawn_spread = Vec2::new(0.0, -0.0);
+        e.1.spawn_spread = (Vec2::new(0.0, -0.0)).to_array();
         let mut random = Lcg(2);
         born(
             &e,
             Some((Vec3::ZERO, Vec3::Z)),
-            Affine3A::IDENTITY,
+            Default::default(),
             None,
             Vec3::ZERO,
             &mut random,
         );
         assert_eq!(random.0, once.0, "a spread of -0 is 0 too");
-        e.1.spawn_spread = Vec2::new(f32::NAN, 0.0);
+        e.1.spawn_spread = (Vec2::new(f32::NAN, 0.0)).to_array();
         let mut random = Lcg(2);
         born(
             &e,
             Some((Vec3::ZERO, Vec3::Z)),
-            Affine3A::IDENTITY,
+            Default::default(),
             None,
             Vec3::ZERO,
             &mut random,
@@ -1512,7 +1504,7 @@ mod tests {
     #[test]
     fn the_y_spread_turns_after_the_x() {
         let mut e = emitting(1.0, 0.0, None);
-        e.1.spawn_spread = Vec2::new(0.4, 0.7);
+        e.1.spawn_spread = (Vec2::new(0.4, 0.7)).to_array();
         for seed in [4u32, 44, 0x4444_4444] {
             let mut expected = Lcg(seed);
             let a = signed_of(&mut expected) * 0.4;
@@ -1522,7 +1514,7 @@ mod tests {
             let (_, v) = born(
                 &e,
                 Some((Vec3::ZERO, Vec3::Z)),
-                Affine3A::IDENTITY,
+                Default::default(),
                 None,
                 Vec3::ZERO,
                 &mut random,
@@ -1530,10 +1522,10 @@ mod tests {
             assert_eq!(random.0, expected.0, "three draws");
             // About y by b of (0, -sin a, cos a).
             let want = Vec3::new(a.cos() * b.sin(), -a.sin(), a.cos() * b.cos());
-            assert!((v - want).length() < 1e-5, "{v} against {want}");
+            assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
         }
         // Only the Y: about the node's y, here a turned node's (its y is +z).
-        e.1.spawn_spread = Vec2::new(0.0, 0.7);
+        e.1.spawn_spread = (Vec2::new(0.0, 0.7)).to_array();
         let mut expected = Lcg(9);
         let b = signed_of(&mut expected) * 0.7;
         let (_, v) = born(
@@ -1545,7 +1537,7 @@ mod tests {
             &mut Lcg(9),
         );
         let want = Vec3::new(b.cos(), b.sin(), 0.0);
-        assert!((v - want).length() < 1e-5, "{v} against {want}");
+        assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
     }
 
     /// 0x0053FC73-0x0053FC83: a signed draw is rand times the double at 0x00AF7EB8 less 1, as a float: -1 for a draw of 0, 1
@@ -1555,7 +1547,7 @@ mod tests {
         let e = emitting(0.0, 1.0, None);
         let speed_at = |state: u32| {
             let given = Some((Vec3::ZERO, Vec3::Z));
-            born(&e, given, Affine3A::IDENTITY, None, Vec3::ZERO, &mut Lcg(before(state)))
+            born(&e, given, Default::default(), None, Vec3::ZERO, &mut Lcg(before(state)))
                 .1
                 .z
         };
@@ -1572,14 +1564,14 @@ mod tests {
     #[test]
     fn the_place_is_kept_through_the_direction_rules() {
         let mut e = emitting(2.0, 1.0, None);
-        e.1.spawn_spread = Vec2::new(0.5, 0.25);
+        e.1.spawn_spread = (Vec2::new(0.5, 0.25)).to_array();
         let place = Vec3::new(-1.0, 4.0, 2.0);
         let (p, _) = born(
             &e,
             Some((place, Vec3::Y)),
             turned_node(),
-            Some(Vec3::splat(9.0)),
-            Vec3::ONE,
+            Some(Vec3::new(9.0, 9.0, 9.0)),
+            Vec3::new(1.0, 1.0, 1.0),
             &mut Lcg(7),
         );
         assert_eq!(p, place);
@@ -1597,7 +1589,7 @@ mod tests {
             let (_, v) = born(
                 &e,
                 Some((Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8))),
-                Affine3A::IDENTITY,
+                Default::default(),
                 None,
                 Vec3::ZERO,
                 &mut random,
@@ -1611,7 +1603,7 @@ mod tests {
         let (_, v) = born(
             &e,
             Some((Vec3::ZERO, Vec3::Z)),
-            Affine3A::IDENTITY,
+            Default::default(),
             None,
             Vec3::ZERO,
             &mut random,
@@ -1630,7 +1622,7 @@ mod tests {
         let (p, v) = born(
             &e,
             given,
-            Affine3A::IDENTITY,
+            Default::default(),
             None,
             Vec3::new(10.0, 0.0, 1.0),
             &mut Lcg(8),
@@ -1641,21 +1633,21 @@ mod tests {
             Vec3::new(10.0, 0.0, 3.0),
             "z * 2, plus the move, not scaled by the speed"
         );
-        let (q, w) = born(&e, given, Affine3A::IDENTITY, None, Vec3::ZERO, &mut Lcg(8));
+        let (q, w) = born(&e, given, Default::default(), None, Vec3::ZERO, &mut Lcg(8));
         assert_eq!((q, w), (p, Vec3::Z * 2.0));
     }
 
     #[test]
     fn the_spawn_volumes_shapes() {
         let mut random = Lcg::default();
-        let cylinder = daolib_sys::SpawnVolume {
+        let cylinder = SpawnVolume {
             kind: 2,
             radius: 2.0,
             cylinder_length: 4.0,
             cylinder_axis: [0.0, 0.0, 1.0],
             ..Default::default()
         };
-        let boxed = daolib_sys::SpawnVolume {
+        let boxed = SpawnVolume {
             kind: 3,
             normals_as_direction: true,
             box_min: [-1.0, -2.0, -3.0],
@@ -1665,10 +1657,7 @@ mod tests {
         for _ in 0..100 {
             // On the side: at the radius, within half the length.
             let (p, n) = sample_volume(&cylinder, &mut random);
-            assert!(
-                (p.truncate().length() - 2.0).abs() < 1e-4 && p.z.abs() <= 2.0 + 1e-4,
-                "{p}"
-            );
+            assert!((p.xy().length() - 2.0).abs() < 1e-4 && p.z.abs() <= 2.0 + 1e-4, "{p:?}");
             assert_eq!(n, Vec3::Z);
             // On a face, its normal that face's.
             let (p, n) = sample_volume(&boxed, &mut random);
@@ -1681,12 +1670,12 @@ mod tests {
             } else {
                 2
             };
-            let bound = if n[axis] > 0.0 {
+            let bound = if n.to_array()[axis] > 0.0 {
                 boxed.box_max[axis]
             } else {
                 boxed.box_min[axis]
             };
-            assert_eq!(p[axis], bound);
+            assert_eq!(p.to_array()[axis], bound);
         }
     }
 
@@ -1698,7 +1687,7 @@ mod tests {
             ..Default::default()
         };
         let mut live = Live::of(&emitter);
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut random = Lcg::default();
         birth(
             &emitter,
@@ -1715,7 +1704,7 @@ mod tests {
             &mut random,
         );
         let plain = random.0;
-        live.spawn_spread = Vec2::new(0.1, 0.1);
+        live.spawn_spread = (Vec2::new(0.1, 0.1)).to_array();
         let mut random = Lcg::default();
         birth(
             &emitter,
@@ -1746,7 +1735,7 @@ mod tests {
             ..Default::default()
         };
         let live = Live::of(&emitter);
-        let a = Affine3A::from_scale(Vec3::splat(3.0));
+        let a = from_scale(Vec3::new(3.0, 3.0, 3.0));
         let mut random = Lcg::default();
         let p = birth(
             &emitter,
@@ -1779,7 +1768,7 @@ mod tests {
             &live,
             Vec3::ZERO,
             None,
-            Affine3A::IDENTITY,
+            Default::default(),
             Vec3::X,
             Vec3::Y,
             false,
@@ -1843,7 +1832,7 @@ mod tests {
             live,
             Vec3::ZERO,
             None,
-            Affine3A::IDENTITY,
+            Default::default(),
             Vec3::X,
             Vec3::Y,
             false,
@@ -1940,8 +1929,8 @@ mod tests {
     }
 
     /// A volume with every shape's fields set, of type `kind`.
-    fn any_volume(kind: u8, within: bool, as_direction: bool, invert: bool) -> daolib_sys::SpawnVolume {
-        daolib_sys::SpawnVolume {
+    fn any_volume(kind: u8, within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
+        SpawnVolume {
             kind,
             within,
             normals_as_direction: as_direction,
@@ -1996,8 +1985,8 @@ mod tests {
         two.raw();
         two.raw();
         assert_eq!((on.0, off.0), (three.0, two.0));
-        assert!((q.truncate().length() - 2.0).abs() < 1e-4, "on the side: {q}");
-        assert!(p.truncate().length() <= 2.0 + 1e-4, "within: {p}");
+        assert!((q.xy().length() - 2.0).abs() < 1e-4, "on the side: {q:?}");
+        assert!(p.xy().length() <= 2.0 + 1e-4, "within: {p:?}");
     }
 
     /// InvertVolumeNormals reaches the sampler's `invertNormals` (0x0056002A, pushed at 0x00560036): with NormalsAsDirection
@@ -2028,7 +2017,7 @@ mod tests {
             }
         }
         let (p, n) = sample_volume(&any_volume(1, false, true, false), &mut Lcg(41));
-        assert!((n - p / 2.0).length() < 1e-5, "{n} against {p}");
+        assert!((n - p * 0.5).length() < 1e-5, "{n:?} against {p:?}");
     }
 
     /// The sample comes back as the sampler wrote it, in the volume's space: on an identity node Birth (0x0053F980) is born
@@ -2039,9 +2028,9 @@ mod tests {
         let e = emitting(1.0, 0.0, Some(volume.clone()));
         let seed = 0x0F0F_0F0F;
         let (p, n) = sample_volume(&volume, &mut Lcg(seed));
-        let (q, v) = born(&e, None, Affine3A::IDENTITY, None, Vec3::ZERO, &mut Lcg(seed));
+        let (q, v) = born(&e, None, Default::default(), None, Vec3::ZERO, &mut Lcg(seed));
         assert_eq!(q, p);
-        assert!((v - n).length() < 1e-6, "{v} against {n}");
+        assert!((v - n).length() < 1e-6, "{v:?} against {n:?}");
     }
 
     /// A sprite's birth (0x00552AF0) with no volume, no spread, no aim, on the identity.
@@ -2051,7 +2040,7 @@ mod tests {
             live,
             Vec3::ZERO,
             None,
-            Affine3A::IDENTITY,
+            Default::default(),
             Vec3::X,
             Vec3::Y,
             false,
@@ -2298,7 +2287,7 @@ mod tests {
             &Live::of(emitter),
             Vec3::ZERO,
             placed,
-            Affine3A::IDENTITY,
+            Default::default(),
             Vec3::X,
             Vec3::Y,
             true,

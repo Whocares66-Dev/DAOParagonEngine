@@ -6,7 +6,7 @@ use crate::creature::model_parts::{CrustHook, PhysicsPart};
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
-use crate::render::vfx::emitter::{DistanceFade, EmitterSim, Live};
+use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::lights::LightSim;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{
@@ -997,7 +997,7 @@ pub(crate) fn spawn_effect(
     }
     let mut emitters = Vec::new();
     for (i, item) in asset.effect.items.iter().enumerate() {
-        let Some(emitter) = item.emitter.as_ref() else { continue };
+        let Some(emitter) = asset.emitter(i) else { continue };
         let Some(Some(material)) = asset.materials.get(i) else {
             continue;
         };
@@ -1040,20 +1040,8 @@ pub(crate) fn spawn_effect(
                 (entity, mesh)
             });
             emitters.push(EmitterSim {
-                item: i,
-                copy,
-                live: Live::of(emitter),
-                rest: Live::of(emitter),
-                particles: Vec::new(),
-                carry: 0.0,
-                armed: false,
-                previous: None,
-                ribbon: None,
-                fade: DistanceFade::default(),
-                shapes: Vec::new(),
-                shares: Vec::new(),
+                sim: paragon_core::emitter::sim::EmitterSim::new(i, copy, emitter),
                 chunky: Vec::new(),
-                splats: Vec::new(),
                 splat_mesh,
                 mesh_entity,
                 mesh,
@@ -1167,6 +1155,7 @@ mod tests {
             row: daolib_sys::EffectRow::default(),
             priority: 0,
             tint: None,
+            emitters: crate::render::vfx::emitter::blueprints(&effect),
             effect,
             phases: Default::default(),
             materials: Vec::new(),
@@ -1447,6 +1436,7 @@ mod tests {
             row,
             priority: 0,
             tint: None,
+            emitters: crate::render::vfx::emitter::blueprints(&effect),
             effect,
             phases: Default::default(),
             materials: Vec::new(),

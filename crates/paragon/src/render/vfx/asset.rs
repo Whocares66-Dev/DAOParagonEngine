@@ -87,6 +87,8 @@ pub struct EffectAsset {
     /// Its row's Tint, on its nodes with UseVariationTint (0x00546700).
     pub(crate) tint: Option<Vec4>,
     pub(crate) effect: Effect,
+    /// By item: an emitter's blueprint as core's simulation reads it, made from the model's once here.
+    pub(crate) emitters: Vec<Option<crate::render::vfx::emitter::Emitter>>,
     pub(crate) phases: [Option<PhaseClip>; 4],
     /// By item: an emitter's material, where its family is drawn.
     pub(crate) materials: Vec<Option<VfxMaterial>>,
@@ -94,6 +96,13 @@ pub struct EffectAsset {
     pub(crate) splat_materials: Vec<Option<Handle<DaoVfx>>>,
     /// Its model's mesh nodes (`mshh`) whose material's family is drawn ([`EffectLibrary::effect_meshes`]).
     pub(crate) meshes: Vec<EffectMesh>,
+}
+
+impl EffectAsset {
+    /// Item `item`'s emitter blueprint, where it is an emitter.
+    pub(crate) fn emitter(&self, item: usize) -> Option<&crate::render::vfx::emitter::Emitter> {
+        self.emitters.get(item).and_then(Option::as_ref)
+    }
 }
 
 /// An effect model's mesh node: the item it hangs from, its chunk and its material.
@@ -269,12 +278,17 @@ impl EffectLibrary {
                 .ok()
         });
         let tint = tint_override.or_else(|| tint_of(&row.tint)); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
+        let emitters = crate::render::vfx::emitter::blueprints(&effect);
         let materials = effect
             .items
             .iter()
-            .map(|item| {
+            .zip(&emitters)
+            .map(|(item, blueprint)| {
                 let emitter = item.emitter.as_ref()?;
-                self.material(install, definitions, assets, look, emitter, tint)
+                let mesh = blueprint
+                    .as_ref()
+                    .is_some_and(crate::render::vfx::emitter::is_mesh_emitter);
+                self.material(install, definitions, assets, look, emitter, mesh, tint)
             })
             .collect();
         let splat_materials = effect
@@ -319,6 +333,7 @@ impl EffectLibrary {
             row,
             priority,
             tint,
+            emitters,
             effect,
             phases,
             materials,

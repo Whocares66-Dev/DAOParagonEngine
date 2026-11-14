@@ -1,6 +1,15 @@
 //! An emitter's births a step (`GraphicsStructures::ObjectNodeEmitter::ComputeSpawnCount`, 0x0053EC80), as a pure rule:
 //! how many particles it spawns, from its kind, its birth rate and range, its carry and its burst's arming.
 
+pub mod birth;
+pub mod blueprint;
+pub mod fill;
+pub mod sim;
+pub mod splats;
+pub mod step;
+#[cfg(test)]
+mod test_frames;
+
 use crate::math::Vec3;
 /// The draws the spawn count makes, on the emitter's stream (0x00C31994).
 pub trait SpawnDraws {

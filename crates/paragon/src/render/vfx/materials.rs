@@ -59,9 +59,10 @@ impl EffectLibrary {
         assets: &mut VfxAssets,
         look: &AreaLook,
         emitter: &Emitter,
+        mesh_emitter: bool,
         tint: Option<Vec4>,
     ) -> Option<VfxMaterial> {
-        if crate::render::vfx::emitter::is_mesh_emitter(emitter) {
+        if mesh_emitter {
             return self.mesh_particle(install, definitions, assets, look, emitter);
         }
         self.material_object(

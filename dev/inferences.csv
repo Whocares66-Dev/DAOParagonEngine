@@ -135,14 +135,13 @@ unknown,crates/paragon/src/render/material.rs,for the water pair's specular,seed
 0x0055D770,crates/paragon/src/render/vfx/asset.rs,"name, by which 0x0055D770 knows it: inferred.",seed
 0x0054B760,crates/paragon/src/render/vfx/emitter.rs,"`bones`, start.rs); a bone with no spawn shape binds nothing and the emitter emits at its node (hooks",seed
 0x00550030,crates/paragon/src/render/vfx/emitter.rs,"over a sphere about each emitter's node reaching its particles and a metre more (the node's bounds,",seed
-unknown,crates/paragon/src/render/vfx/emitter.rs,The splat's colour multiplier (+0x260; that clip tag 37 drives it is inferred).,seed
 0x00547940,crates/paragon/src/render/vfx/emitter.rs,their first step; that a script's SetPosition places by this and not by `SetPlace` is inferred.,seed
-0x0055E9D0,crates/paragon/src/render/vfx/emitter/birth.rs,0x0055E9D0 makes,seed
-0x00561E30,crates/paragon/src/render/vfx/emitter/birth.rs,"Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take this.",seed
+0x0055E9D0,crates/core/src/emitter/birth.rs,0x0055E9D0 makes,seed
+0x00561E30,crates/core/src/emitter/birth.rs,"Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take the branch that reads them",seed
 0x005AC9A0,crates/paragon/src/render/vfx/emitter/mesh_particles.rs,"DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:",seed
-0x00554220,crates/paragon/src/render/vfx/emitter/step.rs,"and its place taken from the pose; radius max(scale A, B)",seed
-0x00561EA4,crates/paragon/src/render/vfx/emitter/step.rs,"flag with no inheritance, 0x00561EA4). That the divisor, the graphics singleton's +0x3C, is the step is inferred.",seed
-0x00554280,crates/paragon/src/render/vfx/emitter/step.rs,this scene does not simulate. One that can splat,seed
+0x00554220,crates/core/src/emitter/step.rs,"and its place taken from the pose; radius max(scale A, B)",seed
+0x00561EA4,crates/core/src/emitter/step.rs,"InheritVelocityInsteadOfPos divides the node's move by the float at the graphics singleton's +0x3C (0x00C31650); the rule passes the step h for it",what writes the graphics singleton's +0x3C (the frame's step or another time)
+0x00554280,crates/core/src/emitter/step.rs,this scene does not simulate. One that can splat,seed
 0x0053C880,crates/paragon/src/render/vfx/lights.rs,1.0 until then (the colour already holds the blueprint's).,seed
 0x0053CE10,crates/paragon/src/render/vfx/lights.rs,"a radius channel bound by a clip keeps the clip's value, as its next key overwrites the cutscene's.",seed
 0x0046B482,crates/paragon/src/render/vfx/lights.rs,as for the layout's lamps).,seed

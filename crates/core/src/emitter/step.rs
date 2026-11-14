@@ -2,21 +2,21 @@
 //! with its inheritance frame, moved, aged and killed, and the step's births. A physics emitter's particles are swept
 //! spheres here (0x00554080, 0x00554220).
 
-use crate::render::vfx::emitter::birth::{birth, sample_shape};
-use crate::render::vfx::emitter::fill::evaluate_age_map;
-use crate::render::vfx::emitter::splats::{spawn_splat, update_splats};
-use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, life_share};
-use crate::vector::{ToCore, ToGlam};
-use bevy::math::Affine3A;
-use bevy::prelude::*;
-use daolib_sys::Emitter;
-use paragon_core::emitter::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
-use paragon_core::mesh_particle::{
+use super::birth::{birth, sample_shape};
+use super::blueprint::{AgeKey, Emitter};
+use super::fill::evaluate_age_map;
+use super::sim::{
+    EmitterSim, Lcg, Live, NodeFrame, Particle, ParticleScene, Pose, Ribbon, is_mesh_emitter, is_ribbon, life_share,
+};
+use super::splats::{spawn_splat, update_splats};
+use super::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
+use crate::math::{Quat, Vec3};
+use crate::mesh_particle::{
     MeshParticleTarget, mesh_particle_update, mesh_particle_update_carries,
     mesh_particle_update_spin_and_movement_spread,
 };
-use paragon_core::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
-use paragon_core::particle_pull::target_pull_direction;
+use crate::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
+use crate::particle_pull::target_pull_direction;
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
 /// The fall a physics particle is given: the magnitude `SpriteParticle::Update` (0x0057BF30) applies to its particles
@@ -33,12 +33,7 @@ const MOST_LINKED: usize = 255;
 /// times the live scale X and Y and its size, with the object's scale once (the fill's corners take it twice); a tangent
 /// material's fill (`FillQuadsTangentVertex` 0x00551990, at 0x00551EFE) takes no object's scale (`actor_radius_scale`). The
 /// next step's sweep uses it, so it is read here at the age the fill saw.
-pub(crate) fn set_actor_radius(
-    age_map: &[daolib_sys::AgeKey],
-    live: &crate::render::vfx::emitter::Live,
-    p: &Particle,
-    scale: f32,
-) -> f32 {
+pub fn set_actor_radius(age_map: &[AgeKey], live: &Live, p: &Particle, scale: f32) -> f32 {
     let (_, sa, sb) = evaluate_age_map(age_map, life_share(p));
     (sa.abs() * live.scale_x.abs()).max(sb.abs() * live.scale_y.abs()) * p.size.abs() * scale
 }
@@ -46,9 +41,13 @@ pub(crate) fn set_actor_radius(
 /// The object's scale a physics particle's sphere takes, by its emitter's fill: once from `FillQuadsStandardVertex`
 /// (0x00551908), not at all from `FillQuadsTangentVertex` (0x00551990), whose radius is the larger of the age map's two
 /// scales alone (0x00551E98-0x00551EFE).
-pub(crate) fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
+pub fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
     if tangents { 1.0 } else { scale }
 }
+
+/// The step a sprite's carry with its inheritance frame must be over: the float 1e-6 at 0x00AFA63C, which
+/// `SpriteParticle::Update` (0x0057BF30) compares its `dt` with first (`FCOMP` at 0x0057BF55).
+pub const SPRITE_CARRY_STEP: f32 = 1e-6;
 
 /// One step of an emitter (`Sprite<SpriteParticle>`'s update, 0x00552CF0, which the ribbon shares):
 /// its particles carried with its inheritance frame, moved, aged and killed (0x005528E0,
@@ -74,18 +73,18 @@ pub(crate) fn actor_radius_scale(tangents: bool, scale: f32) -> f32 {
 /// That is left: a ribbon holds no splat to age. Only 0x005523E0 and 0x005528E0 call `SpawnSplat` 0x005405E0, and the
 /// ribbon's class comes from the standard maker alone (0x005609E0, through 0x005600E0), never the physics one.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn step_emitter(
+pub fn step_emitter(
     sim: &mut EmitterSim,
     emitter: &Emitter,
     h: f32,
-    previous: Affine3A,
-    now: Affine3A,
-    previous_frame: Affine3A,
-    frame: Affine3A,
+    previous: NodeFrame,
+    now: NodeFrame,
+    previous_frame: Pose,
+    frame: Pose,
     orientation: Quat,
     target: Option<Vec3>,
     emit: bool,
-    ground: Option<&crate::movement::ground::Ground>,
+    ground: Option<&dyn ParticleScene>,
     scale: f32,
     random: &mut Lcg,
     eye: &Eye,
@@ -116,18 +115,18 @@ pub(crate) fn step_emitter(
 /// in the call or not, which is then updated in its place (0x00584375-0x005843C9). Without it every particle is updated,
 /// as in a call of one step. Not a ribbon's (a mesh emitter is none, [`is_ribbon`]).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn step_emitter_over(
+pub fn step_emitter_over(
     sim: &mut EmitterSim,
     emitter: &Emitter,
     h: f32,
-    previous: Affine3A,
-    now: Affine3A,
-    previous_frame: Affine3A,
-    frame: Affine3A,
+    previous: NodeFrame,
+    now: NodeFrame,
+    previous_frame: Pose,
+    frame: Pose,
     orientation: Quat,
     target: Option<Vec3>,
     emit: bool,
-    ground: Option<&crate::movement::ground::Ground>,
+    ground: Option<&dyn ParticleScene>,
     scale: f32,
     random: &mut Lcg,
     updated: Option<&mut usize>,
@@ -153,20 +152,28 @@ pub(crate) fn step_emitter_over(
     let sprite = emitter.mesh_particle_model.is_empty();
     let inherits = emitter.particle_inheritance != 0 && !emitter.inherit_velocity_instead_of_pos;
     let carries = if sprite {
-        inherits
+        // `SpriteParticle::Update` (0x0057BF30) carries only with the context's inheritance byte (+0x40, 0x0057BF42) and a
+        // step over [`SPRITE_CARRY_STEP`] (`FCOMP` at 0x0057BF55): at or under it, none.
+        inherits && h > SPRITE_CARRY_STEP
     } else {
         mesh_particle_update_carries(inherits, h)
     };
     if carries {
-        let carry = frame * previous_frame.inverse();
+        // `SpriteParticle::Update` (0x0057BF30) takes the frame's place the step before off the particle's, turns that and
+        // the velocity by the conjugate of the orientation the step before and then by this step's
+        // (`Quaternion::RotateTwoVectors` twice, the context's +0x80 and +0x70), and adds this step's place (+0x50): no scale.
+        let back = previous_frame.orientation.conjugate();
+        let turned = |v: Vec3| frame.orientation.rotate(back.rotate(v));
         for p in &mut sim.particles {
-            p.position = carry.transform_point3(p.position);
-            p.velocity = carry.transform_vector3(p.velocity);
-            p.body = carry.transform_vector3(p.body);
+            p.position = turned(p.position - previous_frame.position) + frame.position;
+            p.velocity = turned(p.velocity);
+            p.body = turned(p.body);
         }
     }
-    let x_axis = now.transform_vector3(Vec3::X).normalize_or(Vec3::X);
-    let y_axis = now.transform_vector3(Vec3::Y).normalize_or(Vec3::Y);
+    // The node's turned unit x and y, which the birth's spreads turn about: `Quaternion::GetXAxis` (0x004CBCE0) and
+    // `GetYAxis` (0x004CBD30) of its orientation (+0x490).
+    let x_axis = now.orientation.x_axis();
+    let y_axis = now.orientation.y_axis();
     // An object-space acceleration (+0x3C0, the flag +0x331 bit 0x20) is turned each step by the object's orientation alone,
     // no scale, into +0x3D0 (0x00553074-0x005530BE: `Object::GetOrientation` 0x0054F720, `Quaternion::RotateVector`
     // 0x004CB6D0).
@@ -174,11 +181,11 @@ pub(crate) fn step_emitter_over(
     // update reads it (`MeshParticle::Update` 0x005AC5E0, params +0xA0 with the params at +0x330, 0x005843DB) as the node's
     // constructor left it, 0 (`EmitterParameters` 0x0053E280, 0x0053E2C0), the maker copying the blueprint's into +0x3C0
     // alone (0x00560AEC); only the sprite's update fills +0x3D0 from +0x3C0 (0x00553074-0x005530BE).
-    let mesh = crate::render::vfx::emitter::is_mesh_emitter(emitter);
+    let mesh = is_mesh_emitter(emitter);
     let acceleration = if mesh {
         Vec3::ZERO
     } else if emitter.object_space_acceleration {
-        orientation * live.world_acceleration
+        orientation.rotate(live.world_acceleration)
     } else {
         live.world_acceleration
     };
@@ -210,15 +217,15 @@ pub(crate) fn step_emitter_over(
                 spin_acceleration,
                 h,
                 eye,
-                p.position.core(),
-                p.velocity.core(),
+                p.position,
+                p.velocity,
                 &mut p.spin,
                 &mut p.angle,
                 &mut p.axes,
             );
         } else {
             // A physics particle's: its spin without a spread (UpdateSpinAndMovementSpread 0x005ACCE0).
-            let mut velocity = p.velocity.core();
+            let mut velocity = p.velocity;
             mesh_particle_update_spin_and_movement_spread(
                 &mut velocity,
                 &mut p.spin,
@@ -258,22 +265,18 @@ pub(crate) fn step_emitter_over(
                 let radius = set_actor_radius(&emitter.age_map, &live, p, scale);
                 // 0.1 at its creation (0x00554080), its fill's after.
                 let radius = if p.age <= h { 0.1 } else { radius.max(1e-3) };
-                if emitter.can_particles_splat
-                    && ground.is_some_and(|g| g.particle_touches(p.position.to_array(), radius))
-                {
+                if emitter.can_particles_splat && ground.is_some_and(|g| g.particle_touches(p.position, radius)) {
                     // Touching where it starts: its normal up (as `Ground::particle_sweep` takes a touch at the start).
                     landed.push(landing(p.position, Vec3::Z, radius));
                     p.age = -1.0;
                     break 'body;
                 }
-                let touch = ground.and_then(|g| g.particle_sweep(p.position.to_array(), to.to_array(), radius));
-                let Some((centre, normal)) = touch else {
+                let touch = ground.and_then(|g| g.particle_sweep(p.position, to, radius));
+                let Some((centre, n)) = touch else {
                     p.position = to;
                     p.body = v;
                     break 'body;
                 };
-                let n = Vec3::from_array(normal);
-                let centre = Vec3::from_array(centre);
                 if emitter.can_particles_splat {
                     landed.push(landing(centre, n, radius));
                     p.age = -1.0;
@@ -291,24 +294,24 @@ pub(crate) fn step_emitter_over(
         if !sprite {
             // A mesh particle's motion, fall, pull toward the target and hit (MeshParticle::Update 0x005AC5E0, after its
             // carry above).
-            let mut position = p.position.core();
-            let mut velocity = p.velocity.core();
+            let mut position = p.position;
+            let mut velocity = p.velocity;
             mesh_particle_update(
                 &mut position,
                 &mut velocity,
                 &mut p.age,
                 live.acceleration,
-                acceleration.core(),
+                acceleration,
                 live.gravity,
                 target.map(|t| MeshParticleTarget {
-                    position: t.core(),
+                    position: t,
                     attraction: live.attraction,
                     radius: live.radius,
                     kill_when_hit: emitter.kill_particle_when_target_hit,
                 }),
                 h,
             );
-            p.position = position.glam();
+            p.position = position;
             // The velocity turned now and then by the movement spread, only with a spread in x or y
             // (UpdateSpinAndMovementSpread 0x005ACCF4-0x005ACD06), about the camera's forward x v and v x that
             // (ApplyMovementSpread 0x005ACB00); the spin and angle step after it, in the same call.
@@ -317,21 +320,21 @@ pub(crate) fn step_emitter_over(
                 &mut p.spin,
                 &mut p.angle,
                 eye.forward,
-                live.movement_spread.to_array(),
+                live.movement_spread,
                 live.movement_delay,
                 spin_acceleration,
                 h,
                 &mut || random.raw(),
             );
-            p.velocity = velocity.glam();
+            p.velocity = velocity;
             return;
         }
         // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
         // gravity never enters the velocity.
         let t = p.age;
-        let dv = live.acceleration * h * p.velocity + acceleration * h;
+        let dv = p.velocity * (live.acceleration * h) + acceleration * h;
         let v = p.velocity + dv;
-        p.position += h * (v + 0.5 * h * dv);
+        p.position += (v + dv * (0.5 * h)) * h;
         p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
         p.velocity = v;
         // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
@@ -350,7 +353,7 @@ pub(crate) fn step_emitter_over(
                 0.0
             };
             // Within 1e-6 of the target the pull goes along the particle's velocity (0x0057C19C, 0x0057C1A8).
-            let direction = target_pull_direction(d.core(), p.velocity.core()).glam();
+            let direction = target_pull_direction(d, p.velocity);
             p.position += direction * s * h;
             if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
                 p.age = -1.0;
@@ -360,24 +363,24 @@ pub(crate) fn step_emitter_over(
         // work, before the spin, and only with a spread in x or y (0x0057C7CC-0x0057C7E8), about the particle's axes as
         // its last orientation left them (+0x40, +0x50, +0x60): A then B; for a facing along its velocity or the world's
         // Z, its normal then B; for any other, zero axes (0x0057C3C4).
-        let spreads = live.movement_spread.x != 0.0 || live.movement_spread.y != 0.0;
+        let [spread_x, spread_y] = live.movement_spread;
+        let spreads = spread_x != 0.0 || spread_y != 0.0;
         if spreads {
             let Axes { a, b, normal } = p.axes;
             let (first, second) = match SPREAD_FIRST_AXIS.get(emitter.orientation_behavior as usize) {
                 Some(SpreadAxis::A) => (a, b),
                 Some(SpreadAxis::Facing) => (normal, b),
-                None => (paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::ZERO),
+                None => (Vec3::ZERO, Vec3::ZERO),
             };
             p.velocity = apply_movement_spread(
-                p.velocity.core(),
+                p.velocity,
                 first,
                 second,
                 live.movement_delay,
-                live.movement_spread.to_array(),
+                live.movement_spread,
                 h,
                 random,
-            )
-            .glam();
+            );
         }
         orient(p);
     };
@@ -448,8 +451,8 @@ pub(crate) fn step_emitter_over(
         return;
     }
     // The spawn count (0x0053EC80).
-    let from = Vec3::from(previous.translation);
-    let to = Vec3::from(now.translation);
+    let from = previous.matrix.translation();
+    let to = now.matrix.translation();
     // A negative count spawns none here. The exe's loops read it unsigned (`TEST; JBE` and `JC`: the sprite's at
     // 0x00553472, the physics emitter's at 0x00553B15 and 0x00553C44), so about 2^32 spawns, each drawing its place and
     // refused once full; only a negative birth rate in the data gives one.
@@ -462,7 +465,7 @@ pub(crate) fn step_emitter_over(
         },
         &mut sim.carry,
         &mut sim.armed,
-        (to - from).core(),
+        to - from,
         h,
         random,
     )
@@ -479,7 +482,7 @@ pub(crate) fn step_emitter_over(
             for (i, shape) in sim.shapes.iter().enumerate() {
                 // A carry of exactly 1 waits for the next step (Update 0x00552CF0, 0x00553253).
                 let (carry, whole) =
-                    paragon_core::emitter_update::shape_share(sim.shares[i], count as u32, shape.volume, total);
+                    crate::emitter_update::shape_share(sim.shares[i], count as u32, shape.volume, total);
                 sim.shares[i] = carry;
                 sources.extend(std::iter::repeat_n(Some(i), whole as usize));
             }
@@ -497,13 +500,14 @@ pub(crate) fn step_emitter_over(
         let at = if source.is_some() {
             to
         } else if linked && emitter.birth_rate_per_meter {
-            from + (to - from) * (i + 1) as f32 / count as f32
+            from + (to - from) * ((i + 1) as f32 / count as f32)
         } else {
             from + (to - from) * random.u()
         };
         let placed = source.zip(attach).map(|(at, a)| {
             let (p, n) = sample_shape(&sim.shapes[at], a.surface, random);
-            let along_z = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
+            // The node's turned unit z (`Quaternion::GetZAxis` 0x004CBD80 of its orientation).
+            let along_z = now.orientation.z_axis();
             (p, if a.use_normal { n } else { along_z })
         });
         if linked {
@@ -524,8 +528,7 @@ pub(crate) fn step_emitter_over(
         // post-load clears the flag with no inheritance, 0x00561EA4). `Vector3::DivideScalar` (0x004D47E0) multiplies by
         // the divisor's reciprocal rounded to a float.
         let inherited = if emitter.inherit_velocity_instead_of_pos && emitter.particle_inheritance != 0 {
-            let moved = Vec3::from(frame.translation) - Vec3::from(previous_frame.translation);
-            moved.core().divide_scalar(h).glam()
+            (frame.position - previous_frame.position).divide_scalar(h)
         } else {
             Vec3::ZERO
         };
@@ -545,8 +548,7 @@ pub(crate) fn step_emitter_over(
         );
         // A mesh particle's roll axis, turned by the emitter's rotation at its birth (`InitRoll` 0x005AC9A0).
         if mesh {
-            let rotation = now.to_scale_rotation_translation().1;
-            p.axes.a = (rotation * Vec3::from_array(emitter.mesh_roll_axis)).core();
+            p.axes.a = now.orientation.rotate(Vec3::from_array(emitter.mesh_roll_axis));
         }
         sim.particles.push(p);
     }
@@ -558,9 +560,9 @@ pub(crate) fn step_emitter_over(
 /// scene's contact list (slot +0x84 at 0x0046E082), which this scene, simulating nothing, has not: the sweep's touch
 /// (`Ground::particle_sweep`) stands for the record here, its point on the surface and its normal the touch's own
 /// reversed, so the particle lands 0.01 clear of the surface.
-pub(crate) fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
+pub fn landing(centre: Vec3, outward: Vec3, radius: f32) -> Vec3 {
     let contact = centre - outward * radius;
-    on_contact(contact.core(), (-outward).core()).glam()
+    on_contact(contact, -outward)
 }
 
 /// The axis a movement spread turns about first, then B (+0x50).
@@ -585,6 +587,14 @@ const SPREAD_FIRST_AXIS: &[SpreadAxis] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::emitter::sim::*;
+    #[allow(unused_imports)]
+    use crate::emitter::test_frames::*;
+    #[allow(unused_imports)]
+    use crate::math::{Quat, Vec2, Vec3};
 
     /// FillQuadsStandardVertex 0x00551450, SetActorRadius at 0x00551908: the sphere's radius is the larger half-extent
     /// with the object's scale once, though the quad's corners take it twice.
@@ -594,7 +604,7 @@ mod tests {
             is_physics_emitter: true,
             age_map_scale_x_multiplier: 1.0,
             age_map_scale_y_multiplier: 1.0,
-            age_map: vec![daolib_sys::AgeKey {
+            age_map: vec![AgeKey {
                 life_elapsed: 0.0,
                 scale_x: 2.0,
                 scale_y: 3.0,
@@ -602,7 +612,7 @@ mod tests {
             }],
             ..Emitter::default()
         };
-        let live = crate::render::vfx::emitter::Live::of(&emitter);
+        let live = Live::of(&emitter);
         let p = Particle {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
@@ -613,7 +623,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: paragon_core::particle_orientation::WORLD_AXES,
+            axes: crate::particle_orientation::WORLD_AXES,
         };
         // max(2, 3) x 0.5 x 2: the scale once, not 3 x 0.5 x 4.
         assert_eq!(set_actor_radius(&emitter.age_map, &live, &p, 2.0), 3.0);
@@ -627,7 +637,7 @@ mod tests {
             is_physics_emitter: true,
             age_map_scale_x_multiplier: 3.0,
             age_map_scale_y_multiplier: 1.0,
-            age_map: vec![daolib_sys::AgeKey {
+            age_map: vec![AgeKey {
                 life_elapsed: 0.0,
                 scale_x: 2.0,
                 scale_y: 4.0,
@@ -635,7 +645,7 @@ mod tests {
             }],
             ..Emitter::default()
         };
-        let live = crate::render::vfx::emitter::Live::of(&emitter);
+        let live = Live::of(&emitter);
         let p = Particle {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
@@ -646,7 +656,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: paragon_core::particle_orientation::WORLD_AXES,
+            axes: crate::particle_orientation::WORLD_AXES,
         };
         // max(2 x 3, 4 x 1), the object's scale of 5 not taken.
         assert_eq!(actor_radius_scale(true, 5.0), 1.0);
@@ -660,10 +670,10 @@ mod tests {
 
     /// Fixture: a camera at the origin looking along -y, z up.
     const EYE: Eye = Eye {
-        at: paragon_core::math::Vec3::new(0.0, 0.0, 0.0),
-        forward: paragon_core::math::Vec3::new(0.0, -1.0, 0.0),
-        up: paragon_core::math::Vec3::new(0.0, 0.0, 1.0),
-        right: paragon_core::math::Vec3::new(1.0, 0.0, 0.0),
+        at: Vec3::new(0.0, 0.0, 0.0),
+        forward: Vec3::new(0.0, -1.0, 0.0),
+        up: Vec3::new(0.0, 0.0, 1.0),
+        right: Vec3::new(1.0, 0.0, 0.0),
     };
 
     #[test]
@@ -688,15 +698,15 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         // The middle one dies (0.6 of a 0.5 s life); the oldest, alive, goes with it.
         sim.particles = vec![joint(0.5, 1.0), joint(0.5, 2.0), joint(0.2, 1.0)];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -714,8 +724,8 @@ mod tests {
         sim: &mut EmitterSim,
         emitter: &Emitter,
         emit: bool,
-        from: Affine3A,
-        to: Affine3A,
+        from: NodeFrame,
+        to: NodeFrame,
         random: &mut Lcg,
     ) {
         step_emitter(
@@ -724,8 +734,8 @@ mod tests {
             0.1,
             from,
             to,
-            from,
-            to,
+            from.pose(),
+            to.pose(),
             Quat::IDENTITY,
             None,
             emit,
@@ -750,7 +760,7 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_starts_its_uv_counter_at_minus_one() {
         let emitter = linked(false);
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         ribbon_step(&mut sim, &emitter, false, a, a, &mut Lcg::default());
         assert_eq!(sim.ribbon.unwrap().uv_count, -1);
@@ -762,7 +772,7 @@ mod tests {
             ..linked(false)
         };
         let mut sim = EmitterSim::bare(&emitter);
-        let to = Affine3A::from_translation(Vec3::new(1.0, 0.0, 0.0));
+        let to = from_translation(Vec3::new(1.0, 0.0, 0.0));
         ribbon_step(&mut sim, &emitter, true, a, to, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.ribbon.unwrap().uv_count, 0);
@@ -773,7 +783,7 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_starts_at_frame_zero_without_a_random_start() {
         let emitter = linked(false);
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg::default();
         ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
@@ -786,7 +796,7 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_draws_its_start_frame_over_32767() {
         let emitter = linked(true);
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg(7);
         ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
@@ -802,7 +812,7 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_draws_its_start_frame_once() {
         let emitter = linked(true);
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg(7);
         ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
@@ -819,7 +829,7 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_starts_with_no_joints() {
         let emitter = linked(true);
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         ribbon_step(&mut sim, &emitter, false, a, a, &mut Lcg::default());
         assert!(sim.ribbon.is_some());
@@ -851,15 +861,15 @@ mod tests {
         // 2 m from the target: pulled at 2 x (1 - 2/4) = 1 m/s; 5 m off: out of reach; 0.05 m off and moving
         // at 1 m/s toward it: a hit within the step.
         sim.particles = vec![particle(2.0, 0.0), particle(5.0, 0.0), particle(0.05, -1.0)];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             Some(Vec3::ZERO),
             true,
@@ -885,7 +895,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: paragon_core::particle_orientation::WORLD_AXES,
+            axes: crate::particle_orientation::WORLD_AXES,
         }
     }
 
@@ -899,15 +909,15 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles.push(resting(0.5));
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.25,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -930,15 +940,15 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles.push(resting(0.0));
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -966,15 +976,15 @@ mod tests {
         // A spawn count taken would add the step to this carry and drop it at the birth.
         sim.carry = 0.05;
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -1001,16 +1011,16 @@ mod tests {
             ..Emitter::default()
         };
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Affine3A::IDENTITY;
-        let to = Affine3A::from_translation(Vec3::new(4.0, 0.0, 0.0));
+        let from = Default::default();
+        let to = from_translation(Vec3::new(4.0, 0.0, 0.0));
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             from,
             to,
-            from,
-            to,
+            from.pose(),
+            to.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1033,9 +1043,9 @@ mod tests {
             ..Emitter::default()
         };
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Affine3A::IDENTITY;
-        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
-        let a = Affine3A::IDENTITY;
+        let from = Default::default();
+        let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
@@ -1063,7 +1073,7 @@ mod tests {
         let emitter = Emitter {
             birth_rate: 40.0,
             life: 100.0,
-            attachment: Some(daolib_sys::Attachment {
+            attachment: Some(Attachment {
                 kind: 1,
                 surface: false,
                 use_normal: false,
@@ -1073,13 +1083,13 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         sim.shapes = volumes
             .iter()
-            .map(|&volume| crate::render::vfx::emitter::WorldShape {
-                kind: daolib_sys::ShapeKind::Sphere,
+            .map(|&volume| WorldShape {
+                kind: ShapeKind::Sphere,
                 a: Vec3::new(5.0, 5.0, 5.0),
                 b: Vec3::new(5.0, 5.0, 5.0),
                 radius: 0.0,
                 half: Vec3::ZERO,
-                axes: Mat3::IDENTITY,
+                axes: [Vec3::X, Vec3::Y, Vec3::Z],
                 volume,
             })
             .collect();
@@ -1093,15 +1103,15 @@ mod tests {
     fn a_shapes_carry_of_exactly_one_waits_a_step() {
         let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1118,8 +1128,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1139,9 +1149,9 @@ mod tests {
     fn a_birth_on_a_shape_is_placed_by_it_and_draws_no_point_of_the_move() {
         let (emitter, mut sim) = on_shapes(&[1.0]);
         let mut random = Lcg::default();
-        let from = Affine3A::IDENTITY;
-        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
-        let a = Affine3A::IDENTITY;
+        let from = Default::default();
+        let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        let a = Default::default();
         // 4 births of volume 1 over 1: a carry of 4, all born.
         step_emitter(
             &mut sim,
@@ -1181,7 +1191,7 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles.push(resting(0.0));
-        let scaled = Affine3A::from_scale(Vec3::splat(2.0));
+        let scaled = from_scale(Vec3::new(2.0, 2.0, 2.0));
         let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         step_emitter(
             &mut sim,
@@ -1189,8 +1199,8 @@ mod tests {
             0.5,
             scaled,
             scaled,
-            scaled,
-            scaled,
+            scaled.pose(),
+            scaled.pose(),
             turned,
             None,
             true,
@@ -1200,7 +1210,7 @@ mod tests {
             &EYE,
         );
         let v = sim.particles[0].velocity;
-        assert!((v - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-5, "{v}");
+        assert!((v - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-5, "{v:?}");
     }
 
     /// Update 0x00552CF0: the place along the move is drawn (0x005533DA) before the spawn's own full test (`SpawnParticle`
@@ -1216,15 +1226,15 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles = vec![resting(0.0); MOST_PARTICLES];
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.5,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1250,8 +1260,8 @@ mod tests {
         }
     }
 
-    fn mesh_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: Affine3A, to: Affine3A, random: &mut Lcg) {
-        let a = Affine3A::IDENTITY;
+    fn mesh_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: NodeFrame, to: NodeFrame, random: &mut Lcg) {
+        let a = Default::default();
         step_emitter(
             sim,
             emitter,
@@ -1277,7 +1287,7 @@ mod tests {
         let emitter = mesh(Emitter::default());
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles = vec![resting(0.0), resting(-1.0)];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         mesh_step(&mut sim, &emitter, 0.25, a, a, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, 0.25);
@@ -1294,7 +1304,7 @@ mod tests {
         let mut kept = resting(0.2);
         kept.size = 2.0;
         sim.particles = vec![dying, resting(0.1), kept];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert_eq!(sim.particles[0].size, 2.0);
@@ -1315,7 +1325,7 @@ mod tests {
                 ..Emitter::default()
             };
             let meshed = mesh(sprite.clone());
-            let a = Affine3A::IDENTITY;
+            let a = Default::default();
             let mut sim = EmitterSim::bare(&meshed);
             sim.particles.push(resting(0.0));
             mesh_step(&mut sim, &meshed, 0.5, a, a, &mut Lcg::default());
@@ -1341,7 +1351,7 @@ mod tests {
             });
             let mut sim = EmitterSim::bare(&emitter);
             sim.particles.push(resting(0.0));
-            let a = Affine3A::IDENTITY;
+            let a = Default::default();
             mesh_step(&mut sim, &emitter, 0.5, a, a, &mut Lcg::default());
             sim.particles[0].frame
         };
@@ -1359,7 +1369,7 @@ mod tests {
         });
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles.push(resting(0.0));
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
@@ -1375,8 +1385,8 @@ mod tests {
             ..Emitter::default()
         });
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Affine3A::from_translation(Vec3::new(10.0, 0.0, 0.0));
-        let to = Affine3A::from_translation(Vec3::new(1010.0, 0.0, 0.0));
+        let from = from_translation(Vec3::new(10.0, 0.0, 0.0));
+        let to = from_translation(Vec3::new(1010.0, 0.0, 0.0));
         mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
         // The first draw of a state of 1: 41.
         assert_eq!(sim.particles.len(), 1);
@@ -1390,7 +1400,7 @@ mod tests {
         let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
         let emitter = mesh(emitter);
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         mesh_step(&mut sim, &emitter, 0.1, a, a, &mut random);
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, [1.0, 0.0]);
@@ -1414,7 +1424,7 @@ mod tests {
         let emitter = mesh(Emitter::default());
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles = vec![living(0.5, 1.0), living(0.5, -1.0), living(0.25, 1.0)];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         mesh_step(&mut sim, &emitter, 0.5, a, a, &mut Lcg::default());
         let mut lives: Vec<(f32, f32)> = sim.particles.iter().map(|p| (p.inv_life, p.age)).collect();
         lives.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1431,15 +1441,15 @@ mod tests {
         // Two to update of three: the first dies, the third (beyond the count) takes its slot.
         sim.particles = vec![living(0.95, 1.0), living(0.0, 0.01), living(0.0, 0.02)];
         let mut updated = 2;
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter_over(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1467,8 +1477,8 @@ mod tests {
             ..Emitter::default()
         });
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Affine3A::IDENTITY;
-        let to = Affine3A::from_translation(Vec3::new(4.0, 0.0, 0.0));
+        let from = Default::default();
+        let to = from_translation(Vec3::new(4.0, 0.0, 0.0));
         mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 4);
     }
@@ -1485,8 +1495,8 @@ mod tests {
             ..Emitter::default()
         });
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Affine3A::IDENTITY;
-        let to = Affine3A::from_translation(Vec3::new(1.0, 0.0, 0.0));
+        let from = Default::default();
+        let to = from_translation(Vec3::new(1.0, 0.0, 0.0));
         mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
         // The spawn count's signed draw, then the place's.
         let mut expected = Lcg::default();
@@ -1502,8 +1512,8 @@ mod tests {
     fn object_node_emitter_mesh_update_places_a_bound_birth_by_its_shape() {
         let (emitter, mut sim) = on_shapes(&[1.0]);
         let emitter = mesh(emitter);
-        let from = Affine3A::IDENTITY;
-        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        let from = Default::default();
+        let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
         // 4 births of volume 1 over 1: a share of 4, all born.
         mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 4);
@@ -1518,7 +1528,7 @@ mod tests {
         let emitter = mesh(emitter);
         sim.live.birth_rate = 0.0;
         sim.shares = vec![0.5, 0.25];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
         assert!(sim.particles.is_empty());
         assert_eq!(sim.shares, [0.5, 0.25]);
@@ -1531,8 +1541,8 @@ mod tests {
     fn object_node_emitter_mesh_update_births_on_its_move_bound_to_no_shape() {
         let (emitter, mut sim) = on_shapes(&[]);
         let emitter = mesh(emitter);
-        let from = Affine3A::IDENTITY;
-        let to = Affine3A::from_translation(Vec3::new(1000.0, 0.0, 0.0));
+        let from = Default::default();
+        let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
         mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 4);
         assert_eq!(sim.particles[0].position.x, 1000.0 * (41.0 / 32767.0));
@@ -1548,7 +1558,7 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut born = Vec::new();
         for _ in 0..10 {
             step_emitter(
@@ -1557,8 +1567,8 @@ mod tests {
                 0.1,
                 a,
                 a,
-                a,
-                a,
+                a.pose(),
+                a.pose(),
                 Quat::IDENTITY,
                 None,
                 true,
@@ -1583,15 +1593,15 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         sim.armed = true;
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.05,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1606,8 +1616,8 @@ mod tests {
             0.05,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1632,15 +1642,15 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         sim.armed = true;
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1656,8 +1666,8 @@ mod tests {
                 0.1,
                 a,
                 a,
-                a,
-                a,
+                a.pose(),
+                a.pose(),
                 Quat::IDENTITY,
                 None,
                 true,
@@ -1700,7 +1710,7 @@ mod tests {
             let mut sim = EmitterSim::bare(&emitter);
             sim.armed = true;
             let mut random = Lcg::default();
-            let a = Affine3A::IDENTITY;
+            let a = Default::default();
             for _ in 0..=STEPS {
                 step_emitter(
                     &mut sim,
@@ -1708,8 +1718,8 @@ mod tests {
                     STEP,
                     a,
                     a,
-                    a,
-                    a,
+                    a.pose(),
+                    a.pose(),
                     Quat::IDENTITY,
                     None,
                     true,
@@ -1728,7 +1738,7 @@ mod tests {
     }
 
     /// One burst particle of an emitter turned by `now`, and the stream after its birth.
-    fn born_once(roll_axis: [f32; 3], model: &str, now: Affine3A) -> (Particle, u32) {
+    fn born_once(roll_axis: [f32; 3], model: &str, now: NodeFrame) -> (Particle, u32) {
         let emitter = Emitter {
             kind: 1,
             birth_rate: 1.0,
@@ -1746,8 +1756,8 @@ mod tests {
             STEP,
             now,
             now,
-            now,
-            now,
+            now.pose(),
+            now.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -1763,24 +1773,20 @@ mod tests {
     /// (`Quaternion::RotateVector` 0x004CB6D0), not normalised; an unturned emitter leaves it as authored.
     #[test]
     fn init_roll_turns_the_roll_axis_by_the_emitters_rotation() {
-        let (p, _) = born_once([1.0, 0.0, 0.0], "spark", Affine3A::IDENTITY);
-        assert_eq!(p.axes.a.glam(), Vec3::X);
-        let quarter = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let (p, _) = born_once([1.0, 0.0, 0.0], "spark", Default::default());
+        assert_eq!(p.axes.a, Vec3::X);
+        let quarter = from_rotation_z(std::f32::consts::FRAC_PI_2);
         let (p, _) = born_once([1.0, 0.0, 0.0], "spark", quarter);
-        assert!((p.axes.a.glam() - Vec3::Y).length() < 1e-5, "{:?}", p.axes.a);
+        assert!((p.axes.a - Vec3::Y).length() < 1e-5, "{:?}", p.axes.a);
         let (p, _) = born_once([2.0, 0.0, 0.0], "spark", quarter);
-        assert!(
-            (p.axes.a.glam() - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5,
-            "{:?}",
-            p.axes.a
-        );
+        assert!((p.axes.a - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5, "{:?}", p.axes.a);
     }
 
     /// `MeshParticle::InitRoll` 0x005AC9A0: turning the axis draws nothing; a mesh particle's birth takes the same draws
     /// as any other's.
     #[test]
     fn init_roll_turning_the_axis_draws_nothing() {
-        let quarter = Affine3A::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let quarter = from_rotation_z(std::f32::consts::FRAC_PI_2);
         let (_, mesh) = born_once([1.0, 0.0, 0.0], "spark", quarter);
         let (_, sprite) = born_once([1.0, 0.0, 0.0], "", quarter);
         assert_eq!(mesh, sprite);
@@ -1798,7 +1804,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: paragon_core::particle_orientation::Axes::default(),
+            axes: crate::particle_orientation::Axes::default(),
         }
     }
 
@@ -1811,15 +1817,15 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles = particles;
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             STEP,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -1870,15 +1876,15 @@ mod tests {
     fn physics_step(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
         let mut sim = EmitterSim::bare(emitter);
         sim.particles = particles;
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             emitter,
             h,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -1913,15 +1919,15 @@ mod tests {
             let mut sim = EmitterSim::bare(&emitter);
             sim.armed = true;
             sim.particles = vec![tagged(0.01, false); held];
-            let a = Affine3A::IDENTITY;
+            let a = Default::default();
             step_emitter(
                 &mut sim,
                 &emitter,
                 STEP,
                 a,
                 a,
-                a,
-                a,
+                a.pose(),
+                a.pose(),
                 Quat::IDENTITY,
                 None,
                 true,
@@ -1942,13 +1948,13 @@ mod tests {
     #[test]
     fn update_particles_ages_the_splats() {
         let emitter = Emitter {
-            splat: Some(daolib_sys::Splat {
+            splat: Some(Splat {
                 width: 1.0,
                 height: 1.0,
                 samples_width: 2,
                 samples_height: 2,
                 life: 0.15,
-                ..daolib_sys::Splat::default()
+                ..Splat::default()
             }),
             ..physics_emitter()
         };
@@ -1961,7 +1967,7 @@ mod tests {
             &mut Lcg::default(),
         );
         assert_eq!(sim.splats.len(), 1);
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut random = Lcg::default();
         step_emitter(
             &mut sim,
@@ -1969,8 +1975,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -1986,8 +1992,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -2087,9 +2093,9 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: paragon_core::particle_orientation::Axes::default(),
+            axes: crate::particle_orientation::Axes::default(),
         };
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let run = |alive_count: usize| {
             let mut sim = EmitterSim::bare(&emitter);
             sim.armed = true;
@@ -2101,8 +2107,8 @@ mod tests {
                 0.1,
                 a,
                 a,
-                a,
-                a,
+                a.pose(),
+                a.pose(),
                 Quat::IDENTITY,
                 None,
                 true,
@@ -2145,12 +2151,12 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: paragon_core::particle_orientation::Axes::default(),
+            axes: crate::particle_orientation::Axes::default(),
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.armed = true;
         sim.particles = vec![joint; alive];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut random = Lcg::default();
         step_emitter(
             &mut sim,
@@ -2158,8 +2164,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -2229,15 +2235,15 @@ mod tests {
     fn sprite_step(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
         let mut sim = EmitterSim::bare(emitter);
         sim.particles = particles;
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             emitter,
             h,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -2254,13 +2260,13 @@ mod tests {
     #[test]
     fn sprite_update_particles_ages_the_splats_first() {
         let emitter = Emitter {
-            splat: Some(daolib_sys::Splat {
+            splat: Some(Splat {
                 width: 1.0,
                 height: 1.0,
                 samples_width: 2,
                 samples_height: 2,
                 life: 0.15,
-                ..daolib_sys::Splat::default()
+                ..Splat::default()
             }),
             ..sprite_emitter()
         };
@@ -2272,7 +2278,7 @@ mod tests {
             None,
             &mut Lcg::default(),
         );
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut random = Lcg::default();
         step_emitter(
             &mut sim,
@@ -2280,8 +2286,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -2297,8 +2303,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -2484,7 +2490,7 @@ mod tests {
         let mut p = sprite(0.01, 0.0, -1.0);
         p.position = Vec3::new(0.05, 0.0, 0.0);
         sim.particles = vec![p];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut random = Lcg::default();
         step_emitter(
             &mut sim,
@@ -2492,8 +2498,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             Some(Vec3::ZERO),
             false,
@@ -2510,8 +2516,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             Some(Vec3::ZERO),
             false,
@@ -2524,8 +2530,8 @@ mod tests {
     }
 
     /// Fixture: an emitter's place, `x` along the level's x.
-    fn at_x(x: f32) -> Affine3A {
-        Affine3A::from_translation(Vec3::new(x, 0.0, 0.0))
+    fn at_x(x: f32) -> NodeFrame {
+        from_translation(Vec3::new(x, 0.0, 0.0))
     }
 
     /// Fixture: a burst of `count` (kind 1, no range: the count is the rate, truncated).
@@ -2539,8 +2545,15 @@ mod tests {
     }
 
     /// Fixture: one emitting step of `h` from `from` to `to`, with the stream `random`.
-    fn emitting_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: Affine3A, to: Affine3A, random: &mut Lcg) {
-        let a = Affine3A::IDENTITY;
+    fn emitting_step(
+        sim: &mut EmitterSim,
+        emitter: &Emitter,
+        h: f32,
+        from: NodeFrame,
+        to: NodeFrame,
+        random: &mut Lcg,
+    ) {
+        let a = Default::default();
         step_emitter(
             sim,
             emitter,
@@ -2559,17 +2572,17 @@ mod tests {
         );
     }
 
-    use crate::render::vfx::emitter::WorldShape;
+    use WorldShape;
 
     /// Fixture: a sphere of no radius at `x` along the level's x, of `volume`: a birth on it lands on that point.
     fn point_shape(x: f32, volume: f32) -> WorldShape {
         WorldShape {
-            kind: daolib_sys::ShapeKind::Sphere,
+            kind: ShapeKind::Sphere,
             a: Vec3::new(x, 0.0, 0.0),
             b: Vec3::new(x, 0.0, 0.0),
             radius: 0.0,
             half: Vec3::ZERO,
-            axes: Mat3::IDENTITY,
+            axes: [Vec3::X, Vec3::Y, Vec3::Z],
             volume,
         }
     }
@@ -2578,7 +2591,7 @@ mod tests {
     /// starting at `shares`.
     fn on_bound_shapes(count: f32, shapes: Vec<WorldShape>, shares: Vec<f32>) -> (EmitterSim, Emitter) {
         let emitter = Emitter {
-            attachment: Some(daolib_sys::Attachment {
+            attachment: Some(Attachment {
                 kind: 1,
                 surface: false,
                 use_normal: false,
@@ -2614,15 +2627,15 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         sim.armed = true;
         sim.particles = vec![sprite(0.01, 0.5, 0.0)];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.25,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -2647,7 +2660,7 @@ mod tests {
         expected.raw();
         let bits = expected.raw();
         emitting_step(&mut sim, &emitter, 0.1, at_x(1.0), at_x(4.0), &mut Lcg::default());
-        let u = paragon_core::emitter::random_unit_float(bits);
+        let u = crate::emitter::random_unit_float(bits);
         assert_eq!(sim.particles[0].position.x, 1.0 + 3.0 * u);
     }
 
@@ -2758,10 +2771,7 @@ mod tests {
     #[test]
     fn on_contact_a_start_touch_lands_off_the_touch_below_the_centre() {
         let at = landing(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 0.5);
-        assert_eq!(
-            at,
-            on_contact(Vec3::new(1.0, 2.0, 2.5).core(), Vec3::new(0.0, 0.0, -1.0).core()).glam()
-        );
+        assert_eq!(at, on_contact(Vec3::new(1.0, 2.0, 2.5), Vec3::new(0.0, 0.0, -1.0)));
         assert!((at.z - 2.51).abs() < 1e-6, "{}", at.z);
         assert_eq!((at.x, at.y), (1.0, 2.0));
     }
@@ -2770,10 +2780,7 @@ mod tests {
     #[test]
     fn on_contact_a_swept_touch_lands_off_the_touch_along_its_normal() {
         let at = landing(Vec3::new(2.0, 0.0, 0.0), Vec3::X, 0.25);
-        assert_eq!(
-            at,
-            on_contact(Vec3::new(1.75, 0.0, 0.0).core(), Vec3::new(-1.0, 0.0, 0.0).core()).glam()
-        );
+        assert_eq!(at, on_contact(Vec3::new(1.75, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0)));
         assert!((at.x - 1.76).abs() < 1e-6, "{}", at.x);
         assert_eq!((at.y, at.z), (0.0, 0.0));
     }
@@ -2796,15 +2803,15 @@ mod tests {
         let sim = sprite_step(emitter, vec![p], STEP);
         let live = &sim.live;
         let expected = apply_movement_spread(
-            p.velocity.core(),
-            first.core(),
-            second.core(),
+            p.velocity,
+            first,
+            second,
             live.movement_delay,
-            live.movement_spread.to_array(),
+            live.movement_spread,
             STEP,
             &mut Lcg::default(),
         );
-        (sim.particles[0].velocity, expected.glam())
+        (sim.particles[0].velocity, expected)
     }
 
     /// `ApplyMovementSpread` 0x0057C340 (0x0057C3A6-0x0057C3E0): the velocity turns about the particle's stored axes
@@ -2820,11 +2827,7 @@ mod tests {
             Vec3::new(0.0, 0.6, 0.8),
             Vec3::new(0.8, 0.0, 0.6),
         );
-        p.axes = paragon_core::particle_orientation::Axes {
-            a: a.core(),
-            b: b.core(),
-            normal: normal.core(),
-        };
+        p.axes = crate::particle_orientation::Axes { a, b, normal };
         for facing in [0, 1, 2] {
             let (got, expected) = spread_against(&spreading(facing), p, a, b);
             assert_eq!(got, expected, "facing {facing}");
@@ -2845,7 +2848,7 @@ mod tests {
     fn update_orientation_spreads_only_with_a_spread_and_before_the_spin() {
         let mut p = sprite(0.01, 0.0, 0.0);
         p.velocity = Vec3::new(0.0, 0.0, 1.0);
-        p.axes = paragon_core::particle_orientation::WORLD_AXES;
+        p.axes = crate::particle_orientation::WORLD_AXES;
         let still = Emitter {
             movement_spread_x: 0.0,
             movement_spread_y: 0.0,
@@ -2854,15 +2857,15 @@ mod tests {
         let mut sim = EmitterSim::bare(&still);
         sim.particles = vec![p];
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &still,
             STEP,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -3017,7 +3020,7 @@ mod tests {
         };
         let mut older = sprite(0.01, 0.0, 0.0);
         older.velocity = Vec3::new(0.0, 0.0, 1.0);
-        older.axes = paragon_core::particle_orientation::WORLD_AXES;
+        older.axes = crate::particle_orientation::WORLD_AXES;
         let mut younger = older;
         younger.inv_life = 0.02;
         younger.velocity = Vec3::new(1.0, 0.0, 0.0);
@@ -3028,15 +3031,14 @@ mod tests {
             .iter()
             .map(|p| {
                 apply_movement_spread(
-                    p.velocity.core(),
-                    Vec3::X.core(),
-                    Vec3::Y.core(),
+                    p.velocity,
+                    Vec3::X,
+                    Vec3::Y,
                     live.movement_delay,
-                    live.movement_spread.to_array(),
+                    live.movement_spread,
                     STEP,
                     &mut random,
                 )
-                .glam()
             })
             .collect();
         let got: Vec<Vec3> = sim.particles.iter().map(|p| p.velocity).collect();
@@ -3057,7 +3059,7 @@ mod tests {
         let mut p = sprite(0.01, 0.0, -1.0);
         p.position = Vec3::new(0.05, 0.0, 0.0);
         sim.particles = vec![p];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let mut random = Lcg::default();
         for _ in 0..2 {
             assert_eq!(sim.particles.len(), 1);
@@ -3067,8 +3069,8 @@ mod tests {
                 0.1,
                 a,
                 a,
-                a,
-                a,
+                a.pose(),
+                a.pose(),
                 Quat::IDENTITY,
                 Some(Vec3::ZERO),
                 false,
@@ -3093,15 +3095,15 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg::default();
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             STEP,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             false,
@@ -3127,9 +3129,9 @@ mod tests {
             angle: 0.0,
             frame: 0.0,
             axes: Axes {
-                a: Vec3::new(1.0, 0.0, 0.0).core(),
-                b: Vec3::new(0.0, 1.0, 0.0).core(),
-                normal: Vec3::new(0.0, 0.0, 1.0).core(),
+                a: Vec3::new(1.0, 0.0, 0.0),
+                b: Vec3::new(0.0, 1.0, 0.0),
+                normal: Vec3::new(0.0, 0.0, 1.0),
             },
         }
     }
@@ -3138,12 +3140,12 @@ mod tests {
     fn one_step(emitter: &Emitter, p: Particle) -> (Particle, Lcg) {
         let mut sim = EmitterSim::bare(emitter);
         sim.particles = vec![p];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let eye = Eye {
-            at: Vec3::new(1.0, -5.0, 2.0).core(),
-            forward: Vec3::new(0.0, 1.0, 0.0).core(),
-            up: Vec3::new(0.0, 0.0, 1.0).core(),
-            right: Vec3::new(1.0, 0.0, 0.0).core(),
+            at: Vec3::new(1.0, -5.0, 2.0),
+            forward: Vec3::new(0.0, 1.0, 0.0),
+            up: Vec3::new(0.0, 0.0, 1.0),
+            right: Vec3::new(1.0, 0.0, 0.0),
         };
         let mut random = Lcg::default();
         step_emitter(
@@ -3152,8 +3154,8 @@ mod tests {
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,
@@ -3196,9 +3198,13 @@ mod tests {
             ..Emitter::default()
         };
         let (p, _) = one_step(&emitter, spinner(0.0));
-        assert!(p.velocity.distance(Vec3::Z) > 1e-3, "turned: {}", p.velocity);
-        let a = p.axes.a.glam();
-        assert!(a.distance(-p.velocity.normalize()) < 1e-5, "{a} against {}", p.velocity);
+        assert!(p.velocity.distance(Vec3::Z) > 1e-3, "turned: {:?}", p.velocity);
+        let a = p.axes.a;
+        assert!(
+            a.distance(-p.velocity.normalized()) < 1e-5,
+            "{a:?} against {:?}",
+            p.velocity
+        );
     }
 
     /// The spin grows by RotationalAcceleration * dt (0x0057C7FC-0x0057C80E), and the angle by 2 pi * the new spin * dt
@@ -3242,9 +3248,9 @@ mod tests {
         };
         let (p, _) = one_step(&emitter, spinner(0.5));
         let turn = 0.5 * 0.1 * std::f32::consts::TAU;
-        let a = p.axes.a.glam();
-        assert!(a.distance(Vec3::new(turn.cos(), turn.sin(), 0.0)) < 1e-5, "{a}");
-        assert_eq!(p.axes.normal, Vec3::new(0.0, 0.0, 1.0).core());
+        let a = p.axes.a;
+        assert!(a.distance(Vec3::new(turn.cos(), turn.sin(), 0.0)) < 1e-5, "{a:?}");
+        assert_eq!(p.axes.normal, Vec3::new(0.0, 0.0, 1.0));
     }
 
     /// A live mesh particle at `position` moving at `velocity`, aged `age`.
@@ -3275,8 +3281,8 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
-        let a = Affine3A::IDENTITY;
-        let frame = Affine3A::from_rotation_translation(
+        let a = Default::default();
+        let frame = from_rotation_translation(
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
             Vec3::new(5.0, 0.0, 0.0),
         );
@@ -3286,7 +3292,7 @@ mod tests {
             0.5,
             a,
             a,
-            a,
+            a.pose(),
             frame,
             Quat::IDENTITY,
             None,
@@ -3297,8 +3303,8 @@ mod tests {
             &Eye::default(),
         );
         let p = sim.particles[0];
-        assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{}", p.velocity);
-        assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{}", p.position);
+        assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{:?}", p.velocity);
+        assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{:?}", p.position);
     }
 
     /// MeshParticle::Update 0x005AC5FF-0x005AC612: no carry without inheritance, nor on a step of 1e-6 s or less; the
@@ -3314,8 +3320,8 @@ mod tests {
             };
             let mut sim = EmitterSim::bare(&emitter);
             sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
-            let a = Affine3A::IDENTITY;
-            let frame = Affine3A::from_rotation_translation(
+            let a = Default::default();
+            let frame = from_rotation_translation(
                 Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
                 Vec3::new(5.0, 0.0, 0.0),
             );
@@ -3325,7 +3331,7 @@ mod tests {
                 h,
                 a,
                 a,
-                a,
+                a.pose(),
                 frame,
                 Quat::IDENTITY,
                 None,
@@ -3339,10 +3345,59 @@ mod tests {
         };
         let p = carried(0, 0.5);
         assert_eq!(p.velocity, Vec3::X);
-        assert!(p.position.distance(Vec3::new(1.5, 0.0, 0.0)) < 1e-5, "{}", p.position);
-        let p = carried(1, paragon_core::mesh_particle::MESH_PARTICLE_CARRY_STEP);
+        assert!(p.position.distance(Vec3::new(1.5, 0.0, 0.0)) < 1e-5, "{:?}", p.position);
+        let p = carried(1, crate::mesh_particle::MESH_PARTICLE_CARRY_STEP);
         assert_eq!(p.velocity, Vec3::X);
-        assert!(p.position.distance(Vec3::X) < 1e-5, "{}", p.position);
+        assert!(p.position.distance(Vec3::X) < 1e-5, "{:?}", p.position);
+    }
+
+    /// SpriteParticle::Update 0x0057BF30's first test (0x0057BF42 to 0x0057BF55): a sprite is carried with its frame only
+    /// with inheritance and on a step over 1e-6 s; at that step or without inheritance it keeps its own velocity.
+    #[test]
+    fn a_sprite_is_carried_with_its_frame_only_on_a_step_over_the_least() {
+        let carried = |inheritance: u32, h: f32| {
+            let emitter = Emitter {
+                life: 10.0,
+                particle_inheritance: inheritance,
+                ..Emitter::default()
+            };
+            let mut sim = EmitterSim::bare(&emitter);
+            sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
+            let a = Default::default();
+            let frame = from_rotation_translation(
+                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                Vec3::new(5.0, 0.0, 0.0),
+            );
+            step_emitter(
+                &mut sim,
+                &emitter,
+                h,
+                a,
+                a,
+                a.pose(),
+                frame,
+                Quat::IDENTITY,
+                None,
+                false,
+                None,
+                1.0,
+                &mut Lcg::default(),
+                &Eye::default(),
+            );
+            sim.particles[0]
+        };
+        let turned = carried(1, 0.5);
+        assert!(
+            turned.velocity.distance(Vec3::Y) < 1e-5,
+            "carried: {:?}",
+            turned.velocity
+        );
+        assert_eq!(carried(0, 0.5).velocity, Vec3::X, "no inheritance");
+        assert_eq!(
+            carried(1, SPRITE_CARRY_STEP).velocity,
+            Vec3::X,
+            "a step at the least is not over it"
+        );
     }
 
     /// UpdateSpinAndMovementSpread 0x005ACCE0 calls ApplyMovementSpread only with a spread in x or y (0x005ACCF4-0x005ACD06):
@@ -3355,9 +3410,9 @@ mod tests {
             inv_movement_spread_update_delay: 1000.0,
             ..Emitter::default()
         };
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         let eye = Eye {
-            forward: Vec3::new(0.0, 1.0, 0.0).core(),
+            forward: Vec3::new(0.0, 1.0, 0.0),
             ..Eye::default()
         };
         let run = |emitter: &Emitter| {
@@ -3370,8 +3425,8 @@ mod tests {
                 0.1,
                 a,
                 a,
-                a,
-                a,
+                a.pose(),
+                a.pose(),
                 Quat::IDENTITY,
                 None,
                 true,
@@ -3403,15 +3458,15 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.particles = vec![mesh_particle(Vec3::ZERO, Vec3::ZERO, 0.0)];
-        let a = Affine3A::IDENTITY;
+        let a = Default::default();
         step_emitter(
             &mut sim,
             &emitter,
             0.1,
             a,
             a,
-            a,
-            a,
+            a.pose(),
+            a.pose(),
             Quat::IDENTITY,
             None,
             true,

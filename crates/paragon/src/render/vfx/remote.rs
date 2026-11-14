@@ -248,6 +248,7 @@ mod tests {
     /// An effect asset of a row whose CrustEffect is `crust`, its model with one node of crust hook `hook`.
     fn asset(crust: bool, hook: Option<u8>) -> EffectAsset {
         EffectAsset {
+            emitters: Vec::new(),
             row: daolib_sys::EffectRow {
                 crust,
                 ..Default::default()

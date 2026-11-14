@@ -61,6 +61,28 @@ impl ToGlam for rules::Quat {
     }
 }
 
+/// Bevy's affine transform as the rules' matrix (the exe's rows applied to a column): its three axes are the columns,
+/// its translation each row's fourth float, the last row (0, 0, 0, 1).
+impl ToCore for bevy::math::Affine3A {
+    type Core = rules::Mat4;
+    fn core(self) -> rules::Mat4 {
+        let (x, y, z, t) = (
+            self.matrix3.x_axis,
+            self.matrix3.y_axis,
+            self.matrix3.z_axis,
+            self.translation,
+        );
+        rules::Mat4 {
+            rows: [
+                [x.x, y.x, z.x, t.x],
+                [x.y, y.y, z.y, t.y],
+                [x.z, y.z, z.z, t.z],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        }
+    }
+}
+
 /// A value that may be absent converts when it is there.
 impl<T: ToCore> ToCore for Option<T> {
     type Core = Option<T::Core>;
@@ -124,5 +146,19 @@ mod tests {
         assert_eq!(None::<Vec3>.core(), None);
         assert_eq!(vec![v, v].core().glam(), vec![v, v]);
         assert_eq!([p, p].core().glam(), [p, p]);
+    }
+
+    /// The matrix moves a point and turns a direction as Bevy's transform does.
+    #[test]
+    fn an_affine_transform_crosses_as_the_same_map() {
+        let a = bevy::math::Affine3A::from_scale_rotation_translation(
+            Vec3::new(2.0, 3.0, 4.0),
+            Quat::from_rotation_z(0.7) * Quat::from_rotation_x(-0.4),
+            Vec3::new(10.0, -20.0, 30.0),
+        );
+        let p = Vec3::new(0.5, -1.5, 2.5);
+        assert!((a.core().transform_point(p.core()).glam() - a.transform_point3(p)).length() < 1e-4);
+        assert!((a.core().transform_vector(p.core()).glam() - a.transform_vector3(p)).length() < 1e-4);
+        assert_eq!(a.core().translation().glam(), Vec3::from(a.translation));
     }
 }

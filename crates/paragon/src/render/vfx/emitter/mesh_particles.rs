@@ -2,13 +2,12 @@
 //! colour the age map's (`InitRoll` 0x005AC9A0; the instance maker 0x005609E0).
 
 use crate::render::material::DaoVfxMesh;
-use crate::render::vfx::emitter::fill::evaluate_age_map;
-use crate::render::vfx::emitter::{EmitterSim, life_share};
+use crate::render::vfx::emitter::{Emitter, EmitterSim, life_share};
 use crate::render::vfx::playing::PartOf;
-use crate::vector::{ToCore, ToGlam};
+use crate::vector::ToGlam;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
-use daolib_sys::Emitter;
+use paragon_core::emitter::fill::evaluate_age_map;
 use paragon_core::mesh_particle::get_orientation;
 
 /// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
@@ -33,7 +32,6 @@ pub(crate) fn draw_mesh_particles(
     materials: &mut Assets<DaoVfxMesh>,
 ) {
     let up = emitter.mesh_up_axis;
-    let live = &sim.live;
     let shown = if opacity > 0.0 { sim.particles.len() } else { 0 };
     while sim.chunky.len() < shown {
         let Some(material) = materials.get(base).cloned().map(|m| materials.add(m)) else {
@@ -59,30 +57,26 @@ pub(crate) fn draw_mesh_particles(
         }
         sim.chunky.push((slot, material));
     }
-    for (i, (slot, material)) in sim.chunky.iter().enumerate() {
-        let Some(p) = sim.particles.get(i).filter(|_| i < shown) else {
+    let EmitterSim { sim: rules, chunky, .. } = &*sim;
+    let live = &rules.live;
+    for (i, (slot, material)) in chunky.iter().enumerate() {
+        let Some(p) = rules.particles.get(i).filter(|_| i < shown) else {
             commands.entity(*slot).try_insert(Visibility::Hidden);
             continue;
         };
         // The call at 0x00583802; the mesh emitter's RenderPasses also calls it, and its readings do not agree.
         let (colour, scale_x, _) = evaluate_age_map(&emitter.age_map, life_share(p));
         // Not saturated (0x00583807); the owner's colour only with UseVariationTint.
-        let mut colour = colour * live.colour * tint.unwrap_or(Vec4::ONE);
+        let mut colour = Vec4::from_array(colour) * Vec4::from_array(live.colour) * tint.unwrap_or(Vec4::ONE);
         colour.w *= opacity;
         if let Some(mut m) = materials.get_mut(material) {
             m.params.external_colour = colour;
         }
-        let turn = get_orientation(
-            p.velocity.core(),
-            paragon_core::math::Vec3::from_array(up),
-            p.axes.a,
-            p.angle,
-        )
-        .glam();
+        let turn = get_orientation(p.velocity, paragon_core::math::Vec3::from_array(up), p.axes.a, p.angle).glam();
         commands.entity(*slot).try_insert((
             Visibility::Inherited,
             Transform {
-                translation: p.position,
+                translation: p.position.glam(),
                 rotation: turn,
                 scale: Vec3::splat(scale_x * live.scale_x * p.size),
             },
