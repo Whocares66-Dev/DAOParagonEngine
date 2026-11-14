@@ -238,7 +238,7 @@ def gather(it, k):
 def batches(todo, size):
     """`todo`'s items [(id, files)] in batches of at most `size`: items that name a file in common go together (an item
     that names none counts as naming UNKNOWN, so they batch together too), each group in the queue's order and cut where
-    it is full, and the batches then filled up with the next groups."""
+    it is full: the pieces take() fills batches from."""
     groups = []  # [(files, ids)], each item in one
     for i, files in todo:
         fs = set(files) or {UNKNOWN}
@@ -250,15 +250,7 @@ def batches(todo, size):
     for _, ids in sorted(groups, key=lambda g: min(order[j] for j in g[1])):
         ids.sort(key=order.get)
         pieces += [ids[n:n + size] for n in range(0, len(ids), size)]
-    # Filled: a piece too small for a batch takes the next pieces, in the queue's order, while they fit. Disjoint items
-    # then share a batch's one check (18 of 25 checked batches had held one fixed item; the overseer, 2026-11-14).
-    out = []
-    for p in pieces:
-        if out and len(out[-1]) + len(p) <= size:
-            out[-1] = out[-1] + p
-        else:
-            out.append(list(p))
-    return out
+    return pieces
 
 
 def batch_files(b):
@@ -266,13 +258,24 @@ def batch_files(b):
     return {f for i in b["items"] for f in load(i).get("files") or [UNKNOWN + i]}
 
 
-def take(waiting, working, files):
-    """The first waiting batch that shares no file with a batch at work, taken off `waiting`; None when there is none."""
-    for b in waiting:
-        if not files(b) & working:
-            waiting.remove(b)
-            return b
-    return None
+def take(waiting, working, files, size=1):
+    """A batch made when a slot is free: the first waiting piece that shares no file with a batch at work, filled with
+    the next such pieces of its kind while they fit in `size`, all taken off `waiting`; None when no piece is free.
+    Disjoint items share a batch's one check (18 of 25 checked batches had held one fixed item), and the fill is made
+    here, against what is at work, so one shared file holds back only its own piece, not the batch it was filled into
+    (the issue rerun's two idle slots, 2026-11-14; the overseer)."""
+    taken = None
+    for b in list(waiting):
+        if files(b) & working:
+            continue
+        if taken is None:
+            taken = {**b, "items": list(b["items"])}
+        elif b["kind"] == taken["kind"] and len(taken["items"]) + len(b["items"]) <= size:
+            taken["items"] += b["items"]
+        else:
+            continue
+        waiting.remove(b)
+    return taken
 
 
 # One item through its agent stages.
@@ -664,7 +667,8 @@ def cmd_run(a):
                 if b:
                     resumed.remove(b)
                 elif not any(r["slot"] in free for r in resumed):
-                    b = take(waiting, set().union(*(batch_files(x) for x in running.values())), batch_files)
+                    b = take(waiting, set().union(*(batch_files(x) for x in running.values())), batch_files,
+                             int(kind(waiting[0]["kind"]).get("batch", 1)) if waiting else 1)
                     if not b:
                         break
                     b.update(name="%s-%s-%d" % (b["kind"], time.strftime("%m%d-%H%M%S"), n), slot=n, state="working")

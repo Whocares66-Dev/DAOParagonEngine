@@ -130,13 +130,28 @@ class Batching(Records):
         todo = [("a", ["x.rs"]), ("b", []), ("c", ["y.rs"]), ("d", ["x.rs", "y.rs"]), ("e", [])]
         self.assertEqual(drive.batches(todo, 2), [["a", "c"], ["d"], ["b", "e"]])
 
-    def test_items_with_no_file_in_common_fill_one_batch(self):
-        """Disjoint items share a batch's one check: 18 of 25 checked batches had held one fixed item."""
-        self.assertEqual(drive.batches([("a", ["x.rs"]), ("b", ["y.rs"])], 4), [["a", "b"]])
+    @staticmethod
+    def pieces(*names_and_files):
+        files = {n: set(f) for n, f in names_and_files}
+        return [{"kind": "issue", "items": [n]} for n, _ in names_and_files], lambda b: set().union(*(files[i] for i in b["items"]))
 
-    def test_a_group_cut_at_the_batch_size_fills_its_last_batch_with_the_next(self):
-        todo = [("a", ["x.rs"]), ("b", ["x.rs"]), ("c", ["x.rs"]), ("d", ["y.rs"]), ("e", ["z.rs"]), ("f", ["w.rs"])]
-        self.assertEqual(drive.batches(todo, 2), [["a", "b"], ["c", "d"], ["e", "f"]])
+    def test_disjoint_pieces_fill_one_batch_when_taken(self):
+        """Disjoint items share a batch's one check: 18 of 25 checked batches had held one fixed item."""
+        waiting, files = self.pieces(("a", ["x.rs"]), ("b", ["y.rs"]))
+        self.assertEqual(drive.take(waiting, set(), files, 4)["items"], ["a", "b"])
+        self.assertEqual(waiting, [])
+
+    def test_a_piece_that_meets_the_work_waits_alone_and_the_free_ones_go(self):
+        """The rerun's case: four lone items filled into one batch waited whole on one shared file."""
+        waiting, files = self.pieces(("a", ["tree.rs"]), ("b", ["anim.rs"]), ("c", ["world.rs"]), ("d", ["vfx.rs"]))
+        taken = drive.take(waiting, {"tree.rs", "world.rs"}, files, 4)
+        self.assertEqual(taken["items"], ["b", "d"])
+        self.assertEqual([w["items"] for w in waiting], [["a"], ["c"]])
+
+    def test_a_fill_stops_at_the_batch_size(self):
+        waiting, files = self.pieces(("a", ["x.rs"]), ("b", ["y.rs"]), ("c", ["z.rs"]))
+        self.assertEqual(drive.take(waiting, set(), files, 2)["items"], ["a", "b"])
+        self.assertEqual([w["items"] for w in waiting], [["c"]])
 
     def test_a_long_report_keeps_its_head_and_its_tail(self):
         report = "FAIL lint\n" + "x" * (drive.port.FINDINGS * 2) + "\ntest a::b ... FAILED"
@@ -155,11 +170,10 @@ class Batching(Records):
         self.assertIn("x.rs", two)
 
     def test_a_batch_waits_while_a_running_batch_has_one_of_its_files(self):
-        waiting = [["a"], ["b"]]
-        files = {"a": {"x.rs"}, "b": {"y.rs"}}
-        self.assertEqual(drive.take(waiting, {"x.rs"}, lambda b: files[b[0]]), ["b"])
-        self.assertEqual(waiting, [["a"]])
-        self.assertIsNone(drive.take(waiting, {"x.rs"}, lambda b: files[b[0]]))
+        waiting, files = self.pieces(("a", ["x.rs"]), ("b", ["y.rs"]))
+        self.assertEqual(drive.take(waiting, {"x.rs"}, files)["items"], ["b"])
+        self.assertEqual([w["items"] for w in waiting], [["a"]])
+        self.assertIsNone(drive.take(waiting, {"x.rs"}, files))
 
 
 class Verdicts(Records):
