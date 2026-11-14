@@ -178,10 +178,16 @@ pub fn exit_command() -> CommandData {
 /// 0x006ABD8C: `QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)` with `SetInteger(0, row)` and `SetInteger(3, 1)`): a PlayAnimation
 /// put in front, static, with no add behaviour of its own (override -1), which holds it a clip's length before its first
 /// attack (the wolf's 0.75 s in vanilla). A humanoid's draw is the Sheathing below.
+///
+/// The exe's data holds nothing else: its nLoops (int 2, as `COMMANDPLAYANIMATION` 0x0066FC20 sets it) and bBlendIn (int 7,
+/// 2 for FALSE) stay 0 and flag 4 (play next) clear, so no loops, blending in, no play next. The int 3 set to 1 is one
+/// `Commands::PlayAnimationStart` (0x00744870) neither copies to the play's sub-action (ints 0, 2, 4, 5, 7) nor reads, so it
+/// has no slot here. As [`crate::commands::animation::PlayingAnimation::new`] reads them: `[row, nLoops 0, play next 0,
+/// blend in 1]`.
 fn play_row_command(row: i32) -> CommandData {
     CommandData {
         kind: PLAY_ANIMATION,
-        ints: vec![row, 1, 0, 1],
+        ints: vec![row, 0, 0, 1],
         is_static: true,
         ..CommandData::default()
     }
@@ -1588,15 +1594,23 @@ mod subaction_tests {
         assert_eq!(enter_combat(drawn, none).draw, Draw::Animation(ENTER));
     }
 
-    /// 0x006ABB9C..0x006ABBC9: SetInteger(0, 100), SetInteger(3, 1), QueueNewCommand(0xE, data, front 1, static 1, player 0, -1).
+    /// 0x006ABB9C..0x006ABBC9: the data's only writes are SetInteger(0, 100) and SetInteger(3, 1), which `PlayAnimationStart`
+    /// (0x00744870) never reads: nLoops (the exe's int 2) and bBlendIn (int 7) stay 0, flag 4 clear. No loops, no play next,
+    /// blending in; static, not the player's (QueueNewCommand's 1, 0).
     #[test]
-    fn enter_command_is_a_static_play_animation_of_row_100() {
+    fn enter_command_is_row_100_with_no_loops_blending_in_static() {
         let c = enter_command();
         assert_eq!(c.kind, PLAY_ANIMATION);
-        assert_eq!(c.ints, vec![ENTER, 1, 0, 1]);
+        assert_eq!(ENTER, 100);
+        assert_eq!(c.ints, vec![ENTER, 0, 0, 1]);
         assert!(c.is_static);
         assert!(!c.player_issued);
-        // In front with commands.gda's add behaviour (override -1): queued through queue_new_command, which puts it first.
+    }
+
+    /// 0x006ABBC9: QueueNewCommand(0xE, data, front 1, static 1, player 0, override -1): in front of what is queued, the add
+    /// behaviour commands.gda's.
+    #[test]
+    fn enter_command_queues_in_front() {
         let mut w = World::default();
         let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1801,7 +1815,8 @@ mod subaction_tests {
         assert_eq!(EXIT, 0x65);
         let c = exit_command();
         assert_eq!(c.kind, PLAY_ANIMATION);
-        assert_eq!(c.ints, vec![EXIT, 1, 0, 1]);
+        // The data's only writes are int 0 and the unread int 3 (0x00744870): no loops.
+        assert_eq!(c.ints, vec![EXIT, 0, 0, 1]);
         assert!(c.is_static);
         assert!(!c.player_issued);
         let mut w = World::default();
