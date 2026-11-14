@@ -154,7 +154,6 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
     struct Walk<'a> {
         rows: &'a [Row],
     }
-    #[allow(clippy::too_many_arguments)]
     fn visit(
         w: &Walk<'_>,
         node: Option<&Row>,

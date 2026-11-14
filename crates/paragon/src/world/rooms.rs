@@ -168,7 +168,6 @@ fn doors_of(
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_rooms(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
@@ -270,7 +269,6 @@ struct RoomLook {
     level: String,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_rooms(
     mut commands: Commands,
     vis: Res<RoomVisibility>,

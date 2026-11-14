@@ -318,7 +318,6 @@ fn motion_frames(
 /// step and updates only the particles it had before its first step (`ObjectNodeEmitterMesh<MeshParticle>::Update`
 /// 0x00583F80, the count read at 0x005841D8), so what its steps bear is born and not aged by them; an emitter updated only
 /// when seen is not run (not yet seen then). The steps' count is `presimulate_steps`.
-#[allow(clippy::too_many_arguments)]
 pub fn presimulate_emitter(
     sim: &mut EmitterSim,
     emitter: &Emitter,

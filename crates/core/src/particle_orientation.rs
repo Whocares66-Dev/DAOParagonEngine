@@ -126,7 +126,6 @@ pub const TWO_PI: f32 = std::f32::consts::TAU;
 /// (0x0057C7CC), is written by no spawn (0x00552AF0, 0x005525B0, 0x00584A90) and is not kept. The reciprocal square
 /// roots of `Normalized` and `NormalizedPair` (`RSQRTSS` 0x0057BEF1, `RSQRTPS` 0x0057BE58) are the processor's 12-bit
 /// estimates there, exact here.
-#[allow(clippy::too_many_arguments)]
 pub fn sprite_particle_update_orientation(
     facing: u32,
     spin_acceleration: f32,

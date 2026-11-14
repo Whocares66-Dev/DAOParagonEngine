@@ -72,7 +72,6 @@ pub const SPRITE_CARRY_STEP: f32 = 1e-6;
 /// A ribbon's `UpdateParticles` 0x00584C20 never calls `UpdateSplats` 0x005411B0, and this step calls it for every emitter.
 /// That is left: a ribbon holds no splat to age. Only 0x005523E0 and 0x005528E0 call `SpawnSplat` 0x005405E0, and the
 /// ribbon's class comes from the standard maker alone (0x005609E0, through 0x005600E0), never the physics one.
-#[allow(clippy::too_many_arguments)]
 pub fn step_emitter(
     sim: &mut EmitterSim,
     emitter: &Emitter,
@@ -114,7 +113,6 @@ pub fn step_emitter(
 /// steps a particle born in one is not updated by the later ones. A dead one's slot takes the array's last particle, born
 /// in the call or not, which is then updated in its place (0x00584375-0x005843C9). Without it every particle is updated,
 /// as in a call of one step. Not a ribbon's (a mesh emitter is none, [`is_ribbon`]).
-#[allow(clippy::too_many_arguments)]
 pub fn step_emitter_over(
     sim: &mut EmitterSim,
     emitter: &Emitter,

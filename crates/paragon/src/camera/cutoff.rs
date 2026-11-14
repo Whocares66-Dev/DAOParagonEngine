@@ -122,7 +122,6 @@ pub(crate) struct RoofFade(paragon_core::camera::RoofFade);
 /// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes. The fade
 /// runs on the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame +0xB4),
 /// not the world timer.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn fade_roofs(
     mut commands: Commands,
     time: Res<Time<Real>>,

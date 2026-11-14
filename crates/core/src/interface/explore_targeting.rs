@@ -66,7 +66,6 @@ impl ScriptTarget {
 impl super::Interface {
     /// `ScriptCommand::REQUESTTARGET`'s call of `BeginScriptTargeting` (0x00664840): the request is taken only in the explore and
     /// combat modes (the command's own test, 0x00664933); the host begins the aim from it.
-    #[allow(clippy::too_many_arguments)]
     pub fn request_target(
         &mut self,
         caller: u32,

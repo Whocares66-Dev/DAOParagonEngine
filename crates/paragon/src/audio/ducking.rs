@@ -83,7 +83,6 @@ impl Plugin for DuckingPlugin {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn duck(
     time: Res<Time<Real>>,
     virtual_time: Res<Time<Virtual>>,

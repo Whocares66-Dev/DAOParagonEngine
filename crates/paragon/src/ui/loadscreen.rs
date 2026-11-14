@@ -148,7 +148,6 @@ fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, W
 
 /// The load screen's frame. The load's kind chooses the world map as its screen where `SetLoadKind` (0x006C63F0) calls
 /// `UseWorldMapAsScreen`: CALLs 0x006C647A, 0x006C64AC and 0x006C64CF.
-#[allow(clippy::too_many_arguments)]
 fn run(
     mut screen: ResMut<LoadScreen>,
     mut script: ResMut<ScriptWorld>,

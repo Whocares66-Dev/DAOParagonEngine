@@ -215,7 +215,6 @@ impl Pannable {
     /// kept, the event goes to the outline's nearest point ([`get_nearest_point_on_outline`]) at the listener's height,
     /// facing the listener ([`Vec3::normalized`]), and the timer is set to 0.06. Otherwise the event stays where it
     /// was.
-    #[allow(clippy::too_many_arguments)]
     pub fn ai_update(
         &mut self,
         seconds: f32,

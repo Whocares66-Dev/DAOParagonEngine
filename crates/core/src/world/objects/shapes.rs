@@ -194,7 +194,6 @@ impl Functions<'_> {
     /// (`IsOfTypeMask` 0x006710DE), with `exclude_dead` not dead (`ForScript_IsDead` 0x00695300, any object whose health
     /// is at or below 0: [`crate::world::World::is_dead`]), and in the shape ([`in_shape`], the object's personal space its
     /// slot 39, 0x9C).
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn filter_or_get_objects_in_shape(
         &self,
         among: Option<Vec<u32>>,

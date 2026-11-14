@@ -241,7 +241,6 @@ struct Place {
 
 /// The lights, sun share and probe of each figure mesh, chosen as ChooseForMoving chooses them, into its
 /// material's registers.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn light_figures(
     mut commands: Commands,
     lights: Option<Res<LevelLights>>,

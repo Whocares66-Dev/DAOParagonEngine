@@ -49,7 +49,6 @@ fn stop_drive(walker: &mut crate::world::level::Walker) {
 
 // `GameModeExplore::UpdatePlayerSteering` (0x0070BE60, from the mode's update at 0x00713161): `PlayerSteering::Update` for the controlled
 // creature, nothing without one.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn drive_leader(
     (mouse, inputs, buttons): (
         Res<ButtonInput<MouseButton>>,

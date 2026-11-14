@@ -2613,7 +2613,6 @@ struct Shares<'w> {
     pillarbox: Res<'w, crate::render::pillarbox::Pillarbox>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn drive(
     mut movies: NonSendMut<Movies>,
     time: Res<Time<Real>>,
@@ -4643,7 +4642,6 @@ fn screen_message(
 /// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
 /// learn) and served under `CharGenCreature.Stats`. The handlers' `GetCreatureById` (0x005D58C0) is called at 0x007180A0
 /// (`GameModeGUI::HandleMessage_FindAbilityChainsMessage` 0x00718090) and at 0x0071945F (`GameModeCharGen`'s 0x00719450).
-#[allow(clippy::too_many_arguments)]
 fn make_chains(
     tree: &SharedTree,
     world: &mut ScriptWorld,
@@ -4744,7 +4742,6 @@ fn abilities_chains(
 /// message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot do): made again
 /// when the creature's abilities, level or attributes change. The skills' and the spells' screen likewise, for the creature
 /// selected, in the book's mode (gui_abilities.rs).
-#[allow(clippy::too_many_arguments)]
 fn levelup_chains(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
@@ -5096,7 +5093,6 @@ fn screen_pause(
 /// mode 0, at the intro's end: sp_module_start's `GEN_START_CHARGEN`, DAOLib dev/CHARGEN.md), and the hero list the menu's
 /// Load Game and Resume are enabled by. (The screens the menu pushes show its buttons again themselves as they close:
 /// SaveLoad.as:295, the options' likewise.)
-#[allow(clippy::too_many_arguments)]
 fn front_end(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,

@@ -130,7 +130,6 @@ impl EffectLibrary {
     /// them (an emitter's, [`paragon_core::emitter_update::create_standard_emitter`]; a trail's is 1 by 1), and its
     /// material's own (1 by 1 where it has none) where `sheet` is None; its object given `tint` and its node's
     /// UseVariationTint as `use_variation_tint` ([`set_variation_tint`]).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn material_object(
         &mut self,
         install: &daolib_sys::Index,
@@ -304,7 +303,6 @@ impl EffectLibrary {
 
     /// The mesh nodes (`mshh`) of an effect's model, as any model's are read (its `.mmh`'s nodes and the chunks of its
     /// `.msh`), each hung from the effect's item of its name; those whose material's family is not drawn are left out.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn effect_meshes(
         &mut self,
         install: &daolib_sys::Index,
@@ -386,7 +384,6 @@ impl EffectLibrary {
     /// with `use_variation_tint`: SetVariationTint (0x00546700, [`set_variation_tint`]) writes the tint into
     /// mml_vUserColorMultiplier of a mesh node (kind 1) whose blueprint byte +0x1AA (slot 10, 0x0057CF00) is set, as an
     /// emitter's +0x2BC; the caller gives the node's `MeshRef::use_variation_tint` of core.
-    #[allow(clippy::too_many_arguments)]
     fn mesh_material(
         &mut self,
         install: &daolib_sys::Index,

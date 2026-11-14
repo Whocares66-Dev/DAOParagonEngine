@@ -25,7 +25,6 @@ impl Functions<'_> {
     /// clamped onto the target point, or removed at the launch when it cannot reach it (DAOLib dev/EFFECTS.md, "Flight integration"). With no tables at hand it lands at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
     /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) takes none; its flight's wall
     /// sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn fire_projectile(
         &mut self,
         kind: i32,

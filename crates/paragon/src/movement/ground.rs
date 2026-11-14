@@ -1090,7 +1090,6 @@ fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> RoomLis
 
 /// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene
 /// is new (an area entered).
-#[allow(clippy::type_complexity)]
 pub(crate) fn placeable_shapes(
     install: Res<crate::world::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
@@ -1228,7 +1227,6 @@ pub(crate) fn placeable_shapes(
 /// those names, posed by its state's clips (doors.rs `placeable_looks`), give their pose in the model (relative to the
 /// placeable's own place, as the shim composes it), sent when it moves: an open door's leaf no longer stands across its
 /// doorway for the cursor's ray.
-#[allow(clippy::type_complexity)]
 pub(crate) fn kinematic_shapes(
     ground: Option<Res<Ground>>,
     only: Option<Res<PlaceablesOnly>>,

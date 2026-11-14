@@ -107,7 +107,6 @@ fn clip_of(
 
 /// Each drawn placeable shown in its state: the state's idle at once when drawn, the transition then
 /// the idle when its state changes.
-#[allow(clippy::type_complexity)]
 fn placeable_looks(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -309,7 +308,6 @@ fn trap_counts(
 /// deactivates (0x0074DBA0 with remove = !active; DAOLib dev/PARTY.md, "Active"). So Ostagar's tower gate,
 /// swapped by the beacon plot for its open model (SetObjectActive on both), no longer bars the way. Only an appearance
 /// that [`stamps`] is put on the grid at all (0x0074DBA0's +0x6D8 test).
-#[allow(clippy::type_complexity)]
 fn placeable_patches(
     install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
@@ -511,7 +509,6 @@ pub fn use_spot(
 /// `CCPlaceable::UpdateDoorCollision` (0x0074E850), the door's open alpha through slot 0x5C (`SetFadeScale`, the object's one fade
 /// scale): stored where its inputs change (a state change 0x0074FB3D, activation 0x0074F8F0, a conversation or cutscene beginning or
 /// ending 0x006403F0), so an alpha effect applied since is kept until the next of them.
-#[allow(clippy::type_complexity)]
 pub(crate) fn update_door_collision(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
@@ -543,7 +540,6 @@ pub(crate) fn update_door_collision(
     }
 }
 
-#[allow(clippy::type_complexity)]
 pub(crate) fn fade_placeables(
     mut commands: Commands,
     scene: crate::camera::Scene,

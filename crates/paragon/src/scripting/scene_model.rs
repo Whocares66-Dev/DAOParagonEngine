@@ -49,7 +49,6 @@ fn release(player: &mut AnimationPlayer, held: &HashSet<AnimationNodeIndex>) {
     }
 }
 
-#[allow(clippy::type_complexity)]
 pub(super) fn scene_model(
     mut commands: Commands,
     world: Res<ScriptWorld>,

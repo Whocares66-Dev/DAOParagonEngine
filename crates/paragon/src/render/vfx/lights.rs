@@ -64,7 +64,6 @@ impl Lamp {
 /// bounding radius, none past its reach. The shaders read the one ([9]/[11]). The light's
 /// colour is the live one times the flicker factor (`flicker * intensity * fade`, 0x0046B482-0x0046B4E2; the choice reads
 /// the intensity alone, so does not flicker). Not yet: the 0.25 s fade in and out, CanBeOccluded's room test.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn light_meshes(
     mut commands: Commands,
     time: Res<Time>,
@@ -138,7 +137,6 @@ pub(crate) fn best_light(lamps: &[Lamp], centre: Vec3, size: f32) -> Option<[Vec
 }
 
 /// The best lamp of `lamps` for each mesh of a material, given as its dynamic light.
-#[allow(clippy::type_complexity)]
 fn light_kind<M: crate::render::material::TakesDynamicLight>(
     commands: &mut Commands,
     meshes: &Query<(

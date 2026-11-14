@@ -228,7 +228,6 @@ fn set_tint_color(tint: Vec4, colour: Vec3) -> Vec4 {
 }
 
 /// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
-#[allow(clippy::too_many_arguments)]
 fn draw(
     mut commands: Commands,
     glow: Res<ObjectGlow>,

@@ -222,7 +222,6 @@ impl Collision {
     /// The box shapes of a placeable (a `.phy` box whose own groups mask has a bit of `mask_bit`) whose trigger twin a
     /// creature's capsule at `feet` overlaps, each box grown by `margin` on every half-extent (the engine's 0.2:
     /// `PhysicsActor::CreateTriggerShapes` 0x00820120). The shapes' numbers in the prop; a prop with no such box gives none.
-    #[allow(clippy::too_many_arguments)]
     pub fn prop_trigger_overlaps(
         &self,
         prop: u32,

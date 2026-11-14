@@ -270,7 +270,6 @@ struct Names {
 
 /// The frame's floaties: the scripts' requests, the markers, the barks, then the layer's pass and its lists to the tree for
 /// the movie (gui.rs `drive`).
-#[allow(clippy::too_many_arguments)]
 fn update(
     time: Res<Time>,
     mut layer: ResMut<Layer>,

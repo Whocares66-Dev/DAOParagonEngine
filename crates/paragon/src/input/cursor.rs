@@ -230,7 +230,6 @@ enum Request {
 }
 
 /// The frame's cursor (0x0070F600) set on the window when it changes (0x00415490 sets it only then too).
-#[allow(clippy::too_many_arguments)]
 fn choose(
     mut commands: Commands,
     mut cursors: ResMut<Cursors>,

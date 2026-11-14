@@ -434,7 +434,6 @@ fn stop(commands: &mut Commands, done: Active) -> String {
     done.request.name
 }
 
-#[allow(clippy::too_many_arguments)]
 fn play(
     mut commands: Commands,
     install: Res<Install>,
@@ -601,7 +600,6 @@ fn play(
 }
 
 /// The picture of the movie's clock, and the sound started with it; the picture fitted to the window.
-#[allow(clippy::too_many_arguments)]
 fn present(
     mut commands: Commands,
     time: Res<Time<Real>>,

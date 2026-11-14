@@ -515,7 +515,6 @@ struct Figures<'w, 's> {
 }
 
 /// The studio: one portrait at a time, a camera until the figure is drawn, then the readback.
-#[allow(clippy::too_many_arguments)]
 fn make(
     mut commands: Commands,
     mut studio: ResMut<Studio>,

@@ -355,7 +355,6 @@ pub fn line_at<L>(lines: &[Option<L>], i: u32) -> Option<&L> {
 /// The first of `candidates` of the kind wanted (a reply or an NPC line) that may be offered and whose condition holds
 /// (`FirstAvailable` 0x007F1100 over a children list, `FirstAvailableStart` 0x007F14D0 over the starting list 12000: it gathers
 /// the list's indices and calls the same). The conditions are run in the list's order up to the first that holds.
-#[allow(clippy::too_many_arguments)]
 pub fn first_available<L: Line>(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -384,7 +383,6 @@ pub fn first_available<L: Line>(
 ///    answer is Advance's).
 ///
 /// The reply's own switches are never applied: Advance calls `ApplyLineActiveSwitches` for `cur` (+0x38) alone.
-#[allow(clippy::too_many_arguments)]
 pub fn advance<L: Line>(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -825,7 +823,6 @@ pub enum StartProbe {
 /// probe goes on with. Its own switches at the start (phase 0) are not applied: that branch of `PlayLine` is the played
 /// one's; `Advance` applies its phase 1. `empty` tells whether a string reference's text is empty. `passed` is +0x90, 0 once
 /// an opening is found that is not ambient.
-#[allow(clippy::too_many_arguments)]
 pub fn probe_start<L: Line>(
     world: &mut World,
     scripts: &mut dyn Scripts,

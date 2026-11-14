@@ -190,7 +190,6 @@ impl Plugin for ControlsPlugin {
 /// 0x00B16148), or at every frame while an ability is aimed (0x0071302D..0x0071306A; lib-agent-2). Between runs the last answer
 /// stands, and so do the cursor shape's and the look-at hover's (their own dt is the frame's: INFERRED, that `UpdateCursorShape`
 /// is called every frame).
-#[allow(clippy::too_many_arguments)]
 pub fn update_cursor(
     time: Res<Time>,
     targeting: Res<crate::input::aim::AbilityTargeting>,
@@ -287,7 +286,6 @@ const CLICK_SOUND_INDEX: i32 = 3;
 
 /// The act button: its press arms, its travel latches the orbit, its release acts on what is under the cursor
 /// ([`UnderCursor`], this frame's pick).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn act_button(
     buttons: Res<MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -406,7 +404,6 @@ pub fn pick_at(world: &mut World, from: PickFrom) -> Result<(&'static str, Optio
 
 /// The pick's cast, from the cursor as `CastCursorRay` (0x0070B590) makes it.
 #[cfg(feature = "remote")]
-#[allow(clippy::type_complexity)]
 fn pick_system(
     In(from): In<PickFrom>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
@@ -715,7 +712,6 @@ fn creature_bodies<'a>(
 /// group, nearest the camera first by `World::CompareHitsByCameraDistance` 0x0070B1A0), the creatures' bodies merged in
 /// by distance, and the pick (0x0070EAA0) walks them ([`pick`]). What is drawn plays no part: an invisible area exit
 /// (a `.phy` and no mesh) is met, and a ray between an open gate's wings meets the ground behind.
-#[allow(clippy::too_many_arguments)]
 fn cursor_pick(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
@@ -730,7 +726,6 @@ fn cursor_pick(
 
 /// [`cursor_pick`], each hit it walks (distance, kind, groups, owner) also written to `trace` when given: the remote
 /// control's `paragon/pick` shows them, for comparing a pick with the game's.
-#[allow(clippy::too_many_arguments)]
 fn cursor_pick_traced(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
@@ -1021,7 +1016,6 @@ fn spawn_drag_outline(mut commands: Commands) {
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn drag_box(
     buttons: Res<MouseButtons>,
     inputs: Res<crate::input::Inputs>,

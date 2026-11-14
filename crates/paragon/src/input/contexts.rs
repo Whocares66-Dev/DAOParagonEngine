@@ -181,7 +181,6 @@ pub fn effect_groups(
 ///
 /// A creature's byte (+0x4E8)+0xC is read as its hostility to the controlled creature, and the interface's slot 0x11C as the
 /// pointer being over it.
-#[allow(clippy::too_many_arguments)]
 pub fn cursor(
     world: Res<ScriptWorld>,
     under: Res<UnderCursor>,

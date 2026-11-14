@@ -204,7 +204,6 @@ impl Plugin for RootMotionPlugin {
 /// Each creature placed and turned by its clip's root motion; at the clip's end the component removed. A dead creature without
 /// a capsule is placed plainly (`plain_placed`): `MoveTo` calls `UpdateController` (CALL 0x006B6880 at 0x006BBC93), which moves a
 /// creature `CreatePhysicsController` (CALL 0x006B1ED0 at 0x006B5ECD, `SetActive`) gave no controller by `SetPosition`.
-#[allow(clippy::type_complexity)]
 fn apply(
     mut commands: Commands,
     time: Res<Time>,
@@ -375,7 +374,6 @@ fn apply(
 /// or plainly where its manual placement is set (`SetPosition`, 0x006A34CA: a deathblow's attacker), and turned (`SetOrientation`, 0x006A34F9);
 /// a reverse is then stepped again and ends at the place (0x006A35AB, 0x006A35EF). The model's own place stands for the creature's (one
 /// drawn place; the exe sets the model apart with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1).
-#[allow(clippy::type_complexity)]
 fn apply_sync(
     time: Res<Time>,
     mut script: ResMut<crate::scripting::ScriptWorld>,

@@ -85,7 +85,6 @@ const THREE_QUARTERS: f64 = 0.75;
 
 /// `CutsceneShake_MakeOctaveNoise` (0x00A3C1E0): `octaves + 1` octaves summed over `n` samples. The smoothing and the fraction
 /// between coarse samples are x87 sums of floats rounded once to a float, exact in doubles.
-#[allow(clippy::too_many_arguments)]
 fn fractal(
     rand: &mut Rand,
     duration: f32,
@@ -128,7 +127,6 @@ fn fractal(
 }
 
 /// The noise of a shake before the curves, for `n` samples of a run of `duration` seconds. None for a type the engine makes none of.
-#[allow(clippy::too_many_arguments)]
 pub fn noise(
     duration: f32,
     seed: u32,

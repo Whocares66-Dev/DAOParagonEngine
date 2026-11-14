@@ -220,7 +220,6 @@ fn party_after_talk(
 
 /// The party's update (`CCParty::Update` 0x00630F60), run by the controlled creature's at its turn in the world pass, with
 /// the walkers as they stand then.
-#[allow(clippy::too_many_arguments)]
 fn follow_party(
     time: Res<Time>,
     grid: Option<Res<crate::movement::walk::Grid>>,

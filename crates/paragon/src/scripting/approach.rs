@@ -26,7 +26,6 @@ pub(super) fn clip_tree_of(world: &paragon_core::World, object: u32) -> Option<c
 /// The stop clip's travel still to come for the creature (`MovementController::StopClipTravelLeft` 0x00A636B0, which the
 /// approach's goal tests take, `ApproachGoalMoved` 0x007A50F0 and the ranged band): from its walker's state and its player's
 /// ([`crate::movement::transition::stop_travel_left`]); `tree` is its body's where it has one, else the world's.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn stop_left(
     install: &daolib_sys::Index,
     world: &paragon_core::World,
@@ -49,7 +48,6 @@ pub(super) fn stop_left(
 /// A ranged approach's goal (SetApproachGoal 0x007A6CA0 into PlainApproachGoal 0x007A31C0: `paragon_core::move_update::plain_goal`):
 /// the target's `place` with the least distance toward the walker, made safe where the level has a walk grid; for a rule of
 /// core's asking its host, the script functions in hand.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn ranged_goal_in(
     f: &mut paragon_core::Functions<'_>,
     install: &daolib_sys::Index,

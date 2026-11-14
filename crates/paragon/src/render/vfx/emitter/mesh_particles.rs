@@ -20,7 +20,6 @@ use paragon_core::mesh_particle::get_orientation;
 /// inferred, DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:
 /// 0x005AC9EE-0x005ACA09), as [`birth`] draws an angle; its own streams (0x00C32230, 0x00C323A4) are this one's here.
 /// The frame (ctx+0xE0) is left: no reader of it is read.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_mesh_particles(
     commands: &mut Commands,
     sim: &mut EmitterSim,

@@ -464,7 +464,6 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
 /// 0x007A3810 (a ghost walker minds no one) then, on 1, 0x007A3A20; in combat 0x007A8FF0, with no ghost test of its own,
 /// the list straight to the reaction (whose own tests leave a ghost alone). `in_combat` is 0x006A2580 of any creature;
 /// `view` whether a creature's room is seen from another's (and, of itself, that it is in a room).
-#[allow(clippy::too_many_arguments)]
 pub fn step(
     f: &mut Functions<'_>,
     mover: u32,

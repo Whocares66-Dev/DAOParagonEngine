@@ -1028,7 +1028,6 @@ pub fn cast_impact(
 
 /// [`cast_impact`] with the combat result given: a projectile's arrival (`0x007E71C0`), whose record is the copy the
 /// launch took ([`launch_record`]), the caster's own reset since; always queued with no delay.
-#[allow(clippy::too_many_arguments)]
 pub fn cast_impact_with(
     world: &mut World,
     caster: u32,
@@ -1044,7 +1043,6 @@ pub fn cast_impact_with(
 }
 
 /// The CAST_IMPACT event [`cast_impact`] and [`cast_impact_with`] send.
-#[allow(clippy::too_many_arguments)]
 fn impact_event(
     world: &World,
     caster: u32,

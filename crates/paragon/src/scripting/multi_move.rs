@@ -40,7 +40,6 @@ impl Points {
 /// One run of the walk through places of the creature's command under way (0x007A9BD0, once an update): the sub-action's answer,
 /// 0 going on, 1 done (the last place passed), or a failure (-4, -8, -9); none where the creature has no such walk for its
 /// command. `met` is the in-the-way pass's meeting the controlled creature this update.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn step(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,

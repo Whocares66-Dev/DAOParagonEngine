@@ -283,7 +283,6 @@ fn birth_signed(random: &mut Lcg) -> f32 {
 /// - The speed, a draw always: the float s * SpeedRange (+0x350) + Speed (+0x34C), the direction times it.
 /// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move times the step's float reciprocal
 ///   (`DivideScalar` 0x004D47E0, [`Vec3::divide_scalar`]), the caller's `inherited`.
-#[allow(clippy::too_many_arguments)]
 fn object_node_emitter_birth(
     emitter: &Emitter,
     live: &Live,
@@ -324,7 +323,6 @@ fn object_node_emitter_birth(
 /// A particle's birth (0x00552AF0 and 0x0057C520 for a sprite, 0x00584A90 for a ribbon's joint,
 /// both through 0x0053F980): at `at` on the emitter's move, or with a spawn volume at its sample
 /// in the emitter's space; its direction the emitter's +z or the volume's normal, spread.
-#[allow(clippy::too_many_arguments)]
 pub fn birth(
     emitter: &Emitter,
     live: &Live,
@@ -380,7 +378,6 @@ pub fn birth(
 ///
 /// No angle, frame or axes are written: a joint has no InitOrientation. The node matrix's quaternion it makes
 /// (`ToQuaternion` 0x004D33F0 at 0x00584BB8) goes to a local nothing reads.
-#[allow(clippy::too_many_arguments)]
 fn object_node_emitter_sprite_linked_spawn_particle(
     emitter: &Emitter,
     live: &Live,
@@ -427,7 +424,6 @@ fn object_node_emitter_sprite_linked_spawn_particle(
 /// axes). A physics emitter's actor (`CreatePhysicsActor` 0x00554080, blueprint +0x130 bit 1) is `step_emitter`'s body.
 /// The exe's three streams (0x00C31A6C here, 0x00C31994 for `Birth`, 0x00C31FC4 for `InitOrientation`) are the emitter's one
 /// `Lcg`, drawn in the exe's order.
-#[allow(clippy::too_many_arguments)]
 fn object_node_emitter_sprite_spawn_particle(
     emitter: &Emitter,
     live: &Live,

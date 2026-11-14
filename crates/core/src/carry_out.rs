@@ -396,7 +396,6 @@ pub const FLY_NOT_A_CREATURE: i32 = -1;
 ///   position to the point;
 /// - `personal_space`, the creature's slot 0x9C (`CCCreature::PersonalSpace` 0x006A21A0), and the clips (`has_clip`,
 ///   `clip_events`), the host's.
-#[allow(clippy::too_many_arguments)]
 pub fn fly_at(
     world: &World,
     creature: u32,

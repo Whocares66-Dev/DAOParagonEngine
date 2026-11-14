@@ -636,7 +636,6 @@ pub fn melee_ring_place(
 
 /// One ring's claim (`0x007CC2B0`): the place under the attacker, then -1, +1, -2, +2, ..., the first with a
 /// free run that fits. On a claim the ring is marked, otherwise left as it is.
-#[allow(clippy::too_many_arguments)]
 fn claim_in_ring(
     ring: &mut Ring,
     g: &Geom,

@@ -162,7 +162,6 @@ pub fn play_event(
 /// until the caller stops the voices returned. `cutscene_scale` is `SoundEventInstance::Start`'s second argument (0x005BAC80):
 /// asked, a sound started in a conversation or a cutscene has its custom rolloff widened and its `cutscene` parameter at 1
 /// ([`paragon_core::audio::cutscene_start`]).
-#[allow(clippy::too_many_arguments)]
 pub fn start_event(
     mixer: &mut Mixer,
     listener: &Listener,
@@ -428,7 +427,6 @@ fn game_at(g: &GlobalTransform) -> Vec3 {
 /// `UpdateSoundEmitters`, so for every creature at every update with no test of speed or distance to the listener):
 /// a one-shot where the creature is past its threshold from its last rustle (`paragon_core::Rustle`) and the ground's high
 /// nibble is above 0.
-#[allow(clippy::too_many_arguments)]
 fn gait_and_vegetation(
     time: Res<Time>,
     install: Res<Install>,
@@ -541,7 +539,6 @@ fn release_clip_sounds(
 }
 
 /// The creature's sounds for each sound event its clips raised (0x006B6290).
-#[allow(clippy::too_many_arguments)]
 fn clip_sounds(
     mut events: MessageReader<ClipSound>,
     real: Res<Time<Real>>,
@@ -759,7 +756,6 @@ const FLIGHT_GRACE: f32 = 1.0;
 
 /// The projectiles' sounds (`ProjectileSound`): the flying loop started at the launch and moved along the flight each
 /// frame, stopped at the arrival, and the impact on the target.
-#[allow(clippy::too_many_arguments)]
 fn projectile_sounds(
     mut events: MessageReader<ProjectileSound>,
     time: Res<Time>,

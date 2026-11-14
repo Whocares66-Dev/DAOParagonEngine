@@ -207,7 +207,6 @@ fn number(install: &daolib_sys::Index, worksheet: i32, row: i32, column: &str) -
 /// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility; `force_self` whether input 0x2F `ForceSelfTarget` is
 /// held now (`Input::IsDown`, 0x00711B50); `selected` the target the cycling messages selected (`g_selectedTarget`,
 /// target_cycle.rs `SelectedTarget`).
-#[allow(clippy::too_many_arguments)]
 pub fn perform_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -375,7 +374,6 @@ fn take_script_request(mut world: ResMut<ScriptWorld>, mut targeting: ResMut<Abi
 
 /// `DeliverTargetEvent` (0x0070D8D0) and `EndTargeting` (0x007113F0): the script's event for a pick of `target` (none for the
 /// ground) at `point`, run at once on its receiver, and the aim ended.
-#[allow(clippy::too_many_arguments)]
 fn deliver_target_event(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -397,7 +395,6 @@ fn deliver_target_event(
 }
 
 /// A pick of `target` at `point` for the aim: its ability used (`UseAbility` 0x00711680), or its script's event delivered.
-#[allow(clippy::too_many_arguments)]
 fn pick_for_aim(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -442,7 +439,6 @@ fn pick_for_aim(
 /// (0x00711A00, `g_selectedTarget`): the aim picks the object where `ValidTarget` takes it for the aim's target type
 /// (`GetAimTargetType`), as the click on it does (0x007116C0): the ability used on it (its point the zero vector), or the
 /// script's event delivered with the object's position. Nothing where no aim is up, or the object is not there or not taken.
-#[allow(clippy::too_many_arguments)]
 pub fn perform_on_object(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -481,7 +477,6 @@ fn perform_on_selected(
 
 /// `GameModeExplore::UseAbility` (0x00711680): the order given (`Orders::UseAbility` 0x007F6690: hud.rs
 /// `order_ability`, or an item's use), on `target` or at `point`, and the aim ended.
-#[allow(clippy::too_many_arguments)]
 fn use_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -609,7 +604,6 @@ impl PickPoint<'_> {
 }
 
 /// The select button's release while aiming (`PerformAbilityOnTargetUnderCursorMessage` 0x007116C0).
-#[allow(clippy::too_many_arguments)]
 fn click(
     mouse: Res<ButtonInput<MouseButton>>,
     buttons: Res<crate::input::controls::MouseButtons>,

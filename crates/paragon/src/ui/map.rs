@@ -170,7 +170,6 @@ pub struct Batch {
 }
 
 /// The map views, made each frame while a map movie is up (and the area's map when the level changes).
-#[allow(clippy::too_many_arguments)]
 pub fn map_view(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,

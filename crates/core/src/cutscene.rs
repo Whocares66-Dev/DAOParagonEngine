@@ -1246,7 +1246,6 @@ pub enum PoseStep {
 /// The pose rule. `blend` (+0x4E4) is the share of the pose taken by other animation (its weights are `1 - blend`); `start`
 /// (+0x4D8), `length` (+0x4D0), `rate` (+0x4D4) and `offset` (+0x4CC) the pose's timing; `has_enter` (+0x4A8) whether an
 /// entering clip is set, which also zeroes `offset`; `has_clip` (+0x4C4) whether the pose has its clip. Weights are clamped at 0.
-#[allow(clippy::too_many_arguments)]
 pub fn follower_pose_step(
     t: f32,
     start: f32,

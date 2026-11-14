@@ -65,7 +65,6 @@ pub(super) fn attach(mut commands: Commands, creatures: Query<Entity, (With<Perf
 }
 
 /// Works out each creature's slots, asks when they change, and plays the overlay clip at the weight they give.
-#[allow(clippy::type_complexity)]
 pub(super) fn overlay(
     time: Res<Time>,
     install: Res<crate::world::level::Install>,

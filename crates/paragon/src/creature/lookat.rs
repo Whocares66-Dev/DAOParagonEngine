@@ -90,7 +90,6 @@ impl Plugin for LookAtPlugin {
 /// creature's at 0 (`CCParty::SetSelection` 0x00636A74 and `Leave` 0x00711598 reset the one that loses it), and slot 2's two
 /// writers: the cursor's hover (`UpdateCursorShape` 0x0070F600, [`CursorHover`]) and `SelectTarget`'s selected target
 /// ([`SelectedTarget`], the global 0x00C06794: a change of it is a call), the last winning. The mode's leave clears the hover.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn controlled_look(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
@@ -405,7 +404,6 @@ fn talk_pair(dialogue: Option<&Dialogue>, world: &ScriptWorld, controlled: u32) 
 }
 
 /// The look-at of each creature, a frame at a time: `LookAt::Update` (0x006CAD80), whose CALL of `LookAt::Apply` is at 0x006CB30A.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn look_at(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,

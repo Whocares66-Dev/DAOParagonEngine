@@ -133,7 +133,6 @@ fn picker_order(install: &daolib_sys::Index) -> Vec<String> {
 
 /// The followers' names and portraits for the movie, and the one under the pointer (the area's own figures: the engine's
 /// stage is not made, #152); a left click the movie did not take chooses or unchooses it, as the scene's click does.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn pointer(
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,

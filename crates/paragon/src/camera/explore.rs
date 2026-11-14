@@ -30,7 +30,6 @@ use paragon_core::input::tables::NumberedInput;
 /// `PanCamera*` actions'), `ControlCameraZoomIn`/`Out` held (23, 24: Page Down, Page Up), `ControlCameraIncreasePitch`
 /// and `DecreasePitch` (9, 10: Home and End, bound in code); the wheel's `CameraZoomInMessage` and
 /// `CameraZoomOutMessage` (the `ZoomIn` and `ZoomOut` actions' scroll).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
     time: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -234,7 +233,6 @@ fn debug_camera() -> bool {
 
 /// The camera about its pivot over the walked creature, from its own transform this frame: the pose it works out goes to
 /// [`CameraPose`], which the active rig shows or covers.
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn place(
     time: Res<Time<Real>>,
     install: Res<crate::world::level::Install>,

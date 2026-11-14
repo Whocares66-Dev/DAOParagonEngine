@@ -117,7 +117,6 @@ pub fn overlap_sphere<'a, O>(
 }
 
 /// 0x006C4130: the creatures within 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn fade_near(
     mut commands: Commands,
     time: Res<Time<Real>>,

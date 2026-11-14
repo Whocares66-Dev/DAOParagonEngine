@@ -56,7 +56,6 @@ pub(crate) struct SelectionRing {
 /// re-chooses only when a caller asks (below), and `SetLocation` places the held row again after a move (0x006B6DE3, core's
 /// `selection_ring::set_location`, asked by `World::located`). The slot 0x1D0 is `CCCreature::IsDead` (0x006A3660: no stats, or
 /// the health at slot 0x120 below 1).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn selection_rings(
     mut commands: Commands,
     mut world: ResMut<ScriptWorld>,
@@ -192,7 +191,6 @@ pub(crate) fn selection_rings(
 /// owner's size changes nothing. The direction is the location's orientation (from the point back to the caster): the
 /// model's +y laid along it, so that the cone (fxg_cone_p, opening along its -y) opens toward the point. INFERRED: the
 /// slot 0x1C0's turn is not read; the cone was seen opening toward the cursor in vanilla, as here.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn aim_ring(
     mut commands: Commands,
     area: Res<crate::input::aim::AimArea>,

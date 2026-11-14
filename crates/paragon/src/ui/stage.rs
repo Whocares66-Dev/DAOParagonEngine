@@ -193,7 +193,6 @@ pub(crate) fn dress_as_default_player(world: &mut paragon_core::World, install: 
 }
 
 /// The figure as the hero's looks stand: made when they first are, made again when they change.
-#[allow(clippy::too_many_arguments)]
 fn keep_figure(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
@@ -402,7 +401,6 @@ fn tell_tree(
 
 /// The camera over the stage: `UpdateCamera`'s targets when due, then the paperdoll's blend, given to the rig and the rig's
 /// place to the game camera.
-#[allow(clippy::too_many_arguments)]
 fn camera(
     time: Res<Time>,
     tree: Res<SharedTree>,

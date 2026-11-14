@@ -3347,7 +3347,6 @@ impl World {
     /// hour), the two passed as they come, the milliseconds not reduced to a day. A frozen timer keeps that pair as its
     /// reading. `SetWorldTime`'s flag to `Advance` (0x00A35A10) the running total first is the host's clock here, which
     /// `now` already is.
-    #[allow(clippy::too_many_arguments)]
     pub fn set_date_time(&mut self, year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) {
         let of_day = milliseconds_of_day(hour, minute, second, ms);
         self.set_timer(day_number(year, month, day), of_day);

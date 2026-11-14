@@ -106,7 +106,6 @@ fn node_named(entity: Entity, name: &str, children: &Query<&Children>, names: &Q
 }
 
 /// Each arrow's frame: made in the hand, moved in flight, and at its arrival put into what it ends on and left to `Landed`.
-#[allow(clippy::too_many_arguments)]
 fn draw_arrows(
     mut commands: Commands,
     mut seen: MessageReader<ArrowSeen>,

@@ -159,7 +159,6 @@ pub(super) fn death_hooks(
     }
 }
 
-#[allow(clippy::type_complexity)]
 pub(super) fn die(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,

@@ -144,7 +144,6 @@ fn target(
     )
 }
 
-#[allow(clippy::type_complexity)]
 fn tilt(
     time: Res<Time>,
     install: Option<Res<Install>>,

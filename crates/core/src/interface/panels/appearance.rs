@@ -684,7 +684,6 @@ pub fn preset(lists: &Lists, at: f32) -> Option<String> {
 /// The sliders the engine builds for a race and gender (0x0080ADA0), their first values read back from the head preset
 /// (`preset` composed, `models` its targets; 0x00805F20) at value `at` of the Preset slider (+0x298, which its getter
 /// `GetHeadPreset` 0x007FDBF0 returns as kept).
-#[allow(clippy::too_many_arguments)] // the engine's inputs, one each
 pub fn sliders(
     lists: &Lists,
     race: i32,

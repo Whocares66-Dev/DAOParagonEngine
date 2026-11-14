@@ -45,7 +45,6 @@ pub fn chargen_event(
 
 /// The same for the creature the screen works on: the hero in creation, the creature levelling up in the level-up screen
 /// (the engine's events carry the message's creature as object 0).
-#[allow(clippy::too_many_arguments)]
 pub fn chargen_event_on(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -103,7 +102,6 @@ pub fn finish_character(
 
 /// Creation's end (`CharGenEnd` in mode 0, 0x007FCA90, [`char_gen_end`]), and with its CHARGEN_END the hero joined to the
 /// party. `host` as [`char_gen_end`]'s.
-#[allow(clippy::too_many_arguments)]
 pub fn end_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -136,7 +134,6 @@ pub fn end_character(
 /// so nothing a host does: the online telemetry (the online service's), the story so far (`RecordStorySoFarLevelUp`
 /// 0x00646740), the paperdoll's portrait (0x007B2AF0) and the hero's stats file (0x007B8ED0). An event whose script fails
 /// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
-#[allow(clippy::too_many_arguments)]
 pub fn char_gen_end(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,

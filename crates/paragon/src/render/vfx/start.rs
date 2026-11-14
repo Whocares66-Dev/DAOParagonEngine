@@ -328,7 +328,6 @@ fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8)
 
 /// Starts each visual effect the script world keeps on an object drawn, and the instant ones it
 /// handed over; stops each whose effect is gone from its holder (death takes a crust: effects.rs).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn start_effects(
     mut commands: Commands,
     mut world: ResMut<ScriptWorld>,
@@ -803,7 +802,6 @@ const PAPERDOLL_PRESIMULATE: f32 = 2.0;
 /// them to the figure as they play on the hero). The copies' emitters born on the owner's physics shapes
 /// (attachment 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the other emitters
 /// are presimulated for 2 s (slot +0x88 with (1, 2.0), 0x007B8CCF).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn start_paperdoll_effects(
     mut commands: Commands,
     install: Res<Install>,
@@ -889,7 +887,6 @@ pub(crate) fn start_paperdoll_effects(
 /// ([`hooks_pair`]) no copy is given a dependency (0x0056302C skips them all), and each stays in the effect where
 /// `Instantiate` (0x005B3080) made it: under its item's parent, below the crust node that holds the copies, which
 /// carries the item's transform as each copy does (`InitNode` 0x00572230 at 0x005B30E0 and 0x005B31BF), so twice.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_effect(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,

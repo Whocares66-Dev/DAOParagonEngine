@@ -108,7 +108,6 @@ fn creatures_trails(
 }
 
 /// Each trail's update and its ribbon, in the level's space, after the nodes are placed.
-#[allow(clippy::too_many_arguments)]
 fn update_trails(
     mut commands: Commands,
     time: Res<Time<Virtual>>,

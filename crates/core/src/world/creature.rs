@@ -634,7 +634,6 @@ impl Functions<'_> {
     ///
     /// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
     /// area's list sorted by x walked outward from the source (0x006849C0, as `area_by_x` holds it).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_nearest_objects(
         &self,
         area: u32,

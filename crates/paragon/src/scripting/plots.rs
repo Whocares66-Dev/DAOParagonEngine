@@ -100,7 +100,6 @@ pub fn plot_flag(
 
 /// A plot's flag set as the engine sets it for a conversation's action (0x007F0560): the plot's
 /// script told first, then a stored flag kept.
-#[allow(clippy::too_many_arguments)]
 pub fn set_plot_flag(
     world: &mut paragon_core::World,
     install: &daolib_sys::Index,

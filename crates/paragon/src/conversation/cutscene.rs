@@ -1494,7 +1494,6 @@ fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
 /// told, its commands cleared, held from its update), any other that moves or plays to a figure of
 /// its own. Each mapped actor's bind is `CutscenePlayer::BindObject`'s (its call of `BindLookAt` at 0x007CF3B8).
-#[allow(clippy::too_many_arguments)]
 fn bind(
     commands: &mut Commands,
     playing: &mut Playing,
@@ -1847,7 +1846,6 @@ fn take_asked(world: &mut ScriptWorld, install: &daolib_sys::Index, area_shown: 
 /// and a cut that fails to load (its state 6) is torn down and gives no data, so no mode is asked for
 /// (`World::ask_cutscene`); `GameModeCutscene::AcceptData` (0x00691D20) takes the data's player as the mode's (+0x50) and refuses
 /// data with none (`World::take_mode_request`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn load(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -1979,7 +1977,6 @@ pub fn let_go_line(mut commands: Commands, mut cutscenes: ResMut<Cutscenes>, mut
 /// A conversation line's cut: started as its line is shown, let go as the conversation goes on to
 /// another line or ends; the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is
 /// finished).
-#[allow(clippy::too_many_arguments)]
 fn follow_dialogue(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -2228,7 +2225,6 @@ const WEAPON_PARTS: i32 = 91;
 /// The engine's state-5 branch, which writes the node's pose into the actor's own place and orientation (0x007D3EAA..0x007D3F90,
 /// its test at 0x007D3EEF), never runs: the player enters state 5 only behind +0x99 bit 4 (0x007E3FA3), which none of its
 /// writers sets.
-#[allow(clippy::type_complexity)]
 fn drive_links(
     cutscenes: Res<Cutscenes>,
     install: Res<crate::world::level::Install>,
@@ -2415,7 +2411,6 @@ pub(crate) fn hold_replies(
 
 /// Each actor's clips made ready once it is drawn: its animations' clips from the cut's own blend
 /// tree, and its pose's, added to its graph; what it was playing stopped, its walk stopped.
-#[allow(clippy::type_complexity)]
 fn prepare(
     install: Res<crate::world::level::Install>,
     mut cutscenes: ResMut<Cutscenes>,
@@ -2660,7 +2655,6 @@ fn skip(
 /// (0x00691F40); else the focus room of the camera rig's place for the scene (light.rs, the host's room tracking) and a tick of the
 /// area's sound objects (`AIUpdate`, slot 0x160, over the area's vector at +0x408: audio/ambience.rs, which runs in every
 /// mode but loading); the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `World::scene_bound`.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update(
     mut commands: Commands,
     time: Res<Time>,
@@ -2938,7 +2932,6 @@ fn update(
 /// participants) what its release asked ([`release_rows`]): its current row applied again at once
 /// (`AnimBase::ReapplyCurrentAnimation` 0x00A5FDA0: `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set
 /// at once; looping, its last argument 1), then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
-#[allow(clippy::type_complexity)]
 pub(crate) fn settle(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,

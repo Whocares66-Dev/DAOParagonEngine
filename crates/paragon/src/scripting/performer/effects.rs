@@ -60,7 +60,6 @@ pub(in crate::scripting) fn end_replaced_motion(commands: &mut Commands, entity:
 /// an effect is applied (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
 /// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own start; the
 /// removal of the replaced motion here ends a lunge's with it.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::scripting) fn start_motion(
     commands: &mut Commands,
     entity: Entity,
@@ -191,7 +190,6 @@ use paragon_core::performing::PAUSE_ROW;
 /// The exe's calls it follows: the release of the lent tree by `ApplyAnimationTree` kind 2 (0x006B93B1), whose replay plays at
 /// blend -2.0 (0x006B5C70); a one-shot's timing by `AnimationStepLength` (0x007A4D5F) in `PlayClipTimed`, which the effect's
 /// sub-action reaches from `PlayEffectOneShotPlaced` (0x007A72E8).
-#[allow(clippy::type_complexity)]
 pub(in crate::scripting) fn effect_poses(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,

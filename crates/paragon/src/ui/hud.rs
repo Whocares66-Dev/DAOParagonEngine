@@ -256,7 +256,6 @@ pub fn quickbar(
 
 /// A left click on a creature selects it (the creature the ray meets, as the right button's action finds its target; the ray is
 /// `CastCursorRay`'s, 0x0070B590).
-#[allow(clippy::too_many_arguments)]
 pub fn pick(
     gui: Res<GuiTaken>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -338,7 +337,6 @@ pub fn pick(
 /// party member or a portrait) selects the creature the cursor is over (`CCParty::Select(id, 0)`, the hover +0xCC that
 /// `UpdateCursor` 0x0070F270 takes from the pick, [`pick_skips`]) and snaps the camera to it
 /// (`CameraControllerExplore::SnapToTarget` 0x0076FCE0: the focus on the target, the pan zeroed by 0x0076EC00, no ease).
-#[allow(clippy::too_many_arguments)]
 fn double_click(
     gui: Res<GuiTaken>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -419,7 +417,6 @@ const DOUBLE_CLICK: f64 = 0.2;
 /// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
 /// the slot does: aim.rs `perform_ability`. Let through by the explore and combat modes (`RegisterInputMessages`
 /// 0x006DC900).
-#[allow(clippy::too_many_arguments)]
 fn quickbar_keys(
     mut messages: MessageReader<crate::input::KeyMessage>,
     install: Res<crate::world::level::Install>,
@@ -468,7 +465,6 @@ fn quickbar_keys(
 /// 0x00711680; ORDER_RECEIVED and the `ProcessWithEvent` event are `paragon_core::ability_order_head`; its branch for a mode switched on is not here, as before): USE_ABILITY with int 0 the ability, object 0 the target (`OBJECT_INVALID` for a point) and vector 0 the
 /// point, queued as the player's (`QueuePlayerCommand` 0x0073D060, FLAG_PLAYER) after commands.gda's add behaviour (hard
 /// behind anything else, soft behind another ability).
-#[allow(clippy::too_many_arguments)]
 pub fn order_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -518,7 +514,6 @@ pub fn order_ability(
     crate::scripting::queue_player_order(world, install, cache, talks, caster, order);
 }
 
-#[allow(clippy::type_complexity)]
 fn update(
     world: Res<ScriptWorld>,
     install: Res<crate::world::level::Install>,

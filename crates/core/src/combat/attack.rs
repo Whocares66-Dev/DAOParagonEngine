@@ -265,7 +265,6 @@ impl Flying {
     /// row never skips (0x007E6A10); the sweep runs only for a row with `StaticCollisions`. Answers where it stopped and what it
     /// stuck in, and whether the flight has ended (a stop does not say so itself: the engine ends it there). A paused frame
     /// (`dt` 0) does nothing once launched: the engine does not update a held world's projectiles.
-    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         flight: &Flight,
@@ -353,7 +352,6 @@ impl Flying {
     /// The position moved to `to`, the step's old to new position swept once the distance flown before it has reached the
     /// skip (0x007E8C10, the ray under [`ARROW_MASK`]); a stop that counts ([`arrow_stopped_by`]) leaves it at the hit point
     /// moved forward by [`stuck_depth`] of the model's `length` (0x007E9474). Answers the stop and the length moved.
-    #[allow(clippy::too_many_arguments)]
     fn travel(
         &mut self,
         to: Vec3,
@@ -1494,7 +1492,6 @@ pub struct DeathblowChoice {
 ///     at a Position).
 /// - `target_look` is the host's apr_base row for a target the world has none for; `standin` the host's (piercing, style) for a
 ///   creature whose weapons the script world does not hold.
-#[allow(clippy::too_many_arguments)]
 pub fn deathblow_choice(
     f: &Functions<'_>,
     attacker: u32,

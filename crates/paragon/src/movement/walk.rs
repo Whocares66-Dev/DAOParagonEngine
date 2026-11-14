@@ -733,7 +733,6 @@ fn set_offsets(mut reached: MessageReader<SetOffset>, mut walkers: Query<&mut Wa
 ///   turn is not moved, its z kept (#177);
 /// - no creature moves while the world is held (a cutscene): the mover is the creature update's
 ///   (0x006BB9CA), which the held world does not run (`World::update_held`); a cut's actors move by its tracks.
-#[allow(clippy::too_many_arguments)]
 fn walk(
     mut commands: Commands,
     time: Res<Time>,
@@ -1570,7 +1569,6 @@ pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) ->
 /// PATHFINDING.md, "How a walking creature gets its z"): walls, placeables and the other creatures stop it or turn it
 /// along them, and its place is the capsule's, its z the floor the capsule stands on. The walk's step is this, and so is a
 /// root motion's for a victim (creature/root_motion.rs, `ApplyRootMotion` 0x006A3150's vtable 0x11c).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn controller_move(
     ground: &crate::movement::ground::Ground,
     script: &mut crate::scripting::ScriptWorld,

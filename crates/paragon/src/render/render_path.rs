@@ -92,7 +92,6 @@ impl AreaLook {
 /// (mml_vFogParams: colour and the intensity squared, one less the cap, the flag), the sky dome's its colour, cap and
 /// zenith, a character's only where it was made fogged (a portrait's scene has none: portrait.rs), the VFX materials' as
 /// `fog_to_materials` has them. Materials made while an override stands have the area's own until the next change.
-#[allow(clippy::too_many_arguments)]
 fn update_sky(
     mut asked: MessageReader<SetFogOverride>,
     mut over: ResMut<FogOverride>,

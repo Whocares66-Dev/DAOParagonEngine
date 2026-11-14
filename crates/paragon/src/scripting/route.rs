@@ -139,7 +139,6 @@ pub(super) struct Searching {
 /// the creature's PathBlocker (0x007A92F8), the scripts' to answer (AI_DeterminePathBlockedAction's use of the door
 /// and the command put back, DAOLib dev/PLACEABLES.md (b)); a 5 or 8 fails it with -4. The search reads the live grid at
 /// each call, so a door opened by its USE before the call that would have barred it is open (#259, #263).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn step_search(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,

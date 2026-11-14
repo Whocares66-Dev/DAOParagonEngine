@@ -782,7 +782,6 @@ impl WalkGrid {
     /// (0x0073DE70 step 2, called at 0x0073E1B4 and 0x0073E2A1, with the candidate at the start's grid height, 0x0073E022), and then `line`, the segment ray from the start to it
     /// (`IsSegmentClearExceptMover` with its flag set, called at 0x0073E1DC and 0x0073E2C9, both ends at their grid heights, 0x0073E1C4 and 0x0073E2B1: a wall or a shut door between
     /// the start and the candidate refuses it). The jitter is drawn inline from the engine's stream at 0x00C36C10 (`Randoms::symmetric_stream_below`), the one stream `RandomSymmetric` and the jump's landing angle share.
-    #[allow(clippy::too_many_arguments)]
     pub fn fan_search_with(
         &self,
         start: Vec2,
@@ -879,7 +878,6 @@ impl WalkGrid {
     /// that finds nothing too (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5). IsLocationSafe is IsFree here, as in
     /// [`WalkGrid::get_safe_location`], the distances are in the plane (the engine's are in space), and the
     /// radius argument of ForScript_GetSafeLocation is its largest.
-    #[allow(clippy::too_many_arguments)]
     pub fn use_spot(
         &self,
         patch: &WalkPatch,
@@ -1983,7 +1981,6 @@ impl WalkGrid {
     /// A start within 0.01 m of the goal answers a path of one point, which Paragon's callers read as the sub-actions' own
     /// answer 1 for a creature in reach before they call the move update (sub-actions 4, 14 and 15: slot 33 or the band
     /// 0x007A3090, DAOLib dev/PATHFINDING.md "Every walk's search").
-    #[allow(clippy::too_many_arguments)]
     pub fn request(
         &self,
         search: &mut Option<PathSearch>,
@@ -2001,7 +1998,6 @@ impl WalkGrid {
 
     /// [`WalkGrid::request`], with the engine's smoothing or, off, the search's cells as they are (the survey's raw
     /// measure in doors.rs).
-    #[allow(clippy::too_many_arguments)]
     fn request_with(
         &self,
         search: &mut Option<PathSearch>,

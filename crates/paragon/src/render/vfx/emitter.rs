@@ -257,7 +257,6 @@ pub(crate) struct EmitterDraw<'w, 's> {
 
 /// Each emitter's step and its quads, after the frame's transforms are propagated: particles in
 /// the level's space, the emitter's place read from its node.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn simulate_emitters(
     mut commands: Commands,
     mut effects: Query<(Entity, &mut VisualEffect)>,

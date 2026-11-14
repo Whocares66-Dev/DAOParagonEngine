@@ -3636,7 +3636,6 @@ pub(crate) struct StageSet {
 /// the area's globals (its sun, fog, ambient, sky, trees, bounds and the probes' volume), lit by this level's lamps alone.
 /// A one-shot system: `commands.run_system_cached_with(spawn_stage_set, (root, level, offset))`.
 #[cfg(feature = "gui")]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_stage_set(
     In((root, level, offset)): In<(Entity, String, Vec3)>,
     mut commands: Commands,
@@ -5503,7 +5502,6 @@ pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::Object) ->
 
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
 /// a body bag): each drawn where the script world has it, with its clips, once.
-#[allow(clippy::too_many_arguments)]
 pub fn draw_made(
     mut commands: Commands,
     install: Res<Install>,
@@ -5704,7 +5702,6 @@ pub struct DrawModel {
 }
 
 /// Each `DrawModel` added: its model's tree spawned under it, as a placeable's is.
-#[allow(clippy::too_many_arguments)]
 pub fn draw_models(
     mut commands: Commands,
     install: Res<Install>,
@@ -5775,7 +5772,6 @@ pub fn draw_models(
 /// A cutscene's figures (cutscene.rs's `Figure`: an actor with no creature of the area's) drawn into
 /// their own entities, each from its template assembled and animated as an area's creature is, or as
 /// its model alone; no object of the script world's.
-#[allow(clippy::too_many_arguments)]
 pub fn draw_figures(
     mut commands: Commands,
     install: Res<Install>,
@@ -5995,7 +5991,6 @@ pub struct Sitter {
 
 /// Each sitter not yet drawn: its figure under it, lit by no lamp and its probe's cube alone (the studio sets its
 /// materials' lights), its rest translations kept for the pose the studio gives its bones.
-#[allow(clippy::too_many_arguments)]
 pub fn draw_sitters(
     mut commands: Commands,
     install: Res<Install>,
@@ -6486,7 +6481,6 @@ pub struct DrawAssets<'w> {
 /// The area is one of an area list (`CSAreaList`, module +0x2CC): a list's load builds every area of it (the swap's step 9,
 /// `CSAreaList::LoadAreas` called at 0x006C8D5F; each area made at 0x006FAD72 and loaded at 0x006FAD84, its struct in the save
 /// tree found at 0x006FACBB and an area already made found at 0x006FACDF), the one shown drawn and the others made alone.
-#[allow(clippy::too_many_arguments)]
 pub fn spawn_area(
     mut commands: Commands,
     install: Res<Install>,
@@ -6826,7 +6820,6 @@ fn keep_area(
 /// waypoints, placeables, triggers, creatures, stores, then the areas of effect the save tree kept. Drawn with `d` where the area
 /// is the one shown; an area of the list in memory not shown has its objects made alone, as the engine builds every area of a
 /// list at its load (`CSAreaList::LoadAreas` 0x006FABB0), and `draw_made` draws them when the party enters it.
-#[allow(clippy::too_many_arguments)]
 fn make_area_contents(
     world: &mut crate::scripting::ScriptWorld,
     install: &Install,

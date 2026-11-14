@@ -127,7 +127,6 @@ impl UpdateGate {
     }
 }
 
-#[allow(clippy::type_complexity)]
 pub(crate) fn gate(
     mut commands: Commands,
     mut client: ResMut<ClientAiMaster>,

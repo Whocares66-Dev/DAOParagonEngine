@@ -202,7 +202,6 @@ struct Figures<'w, 's> {
     install: Res<'w, crate::world::level::Install>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paperdoll(
     mut commands: Commands,
     tree: Res<SharedTree>,

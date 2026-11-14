@@ -515,7 +515,6 @@ impl std::ops::DerefMut for Playing {
 impl Playing {
     /// A conversation taken by the mode (`GameModeDialog::AcceptData` 0x0068FDA0), at its opening line, before its enter plays
     /// it.
-    #[allow(clippy::too_many_arguments)]
     fn new(
         owner: u32,
         owner_tag: &str,
@@ -1009,7 +1008,6 @@ fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32, barks: &mut dyn
     with_run(run, |run| state.arrive(run, &lines, npc, barks))
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Its ambient clears are what ClearAmbientDialogs (0x006510F0) asked: `Clear` 0x006FF8E0 ends each bark the creature is in.
 fn start(
     mut commands: Commands,
@@ -1279,7 +1277,6 @@ fn end_entry(commands: &mut Commands, voice: &mut BarkVoice<'_>, entity: Entity,
 
 /// The barks the test picks ended (`EndEntry` 0x006FF020, from `Clear` 0x006FF8E0): each one's conversation deleted
 /// (`EndEntry` deletes the entry's conversation, `~Conversation` 0x007F0F50), so its end action run, ambient.
-#[allow(clippy::too_many_arguments)]
 fn clear_barks(
     commands: &mut Commands,
     voice: &mut BarkVoice<'_>,
@@ -1301,7 +1298,6 @@ fn clear_barks(
 /// out of its area, a cut's first bind of a participant), each request in order through `Clear` (0x006FF8E0: every one at
 /// 0x006FF997, else those of the id, 0x006FF99F and 0x006FF9B4), paused or not: `Clear` is its callers', not the manager's
 /// update's. Taken in the frame they were asked in, after the scripts and the cuts.
-#[allow(clippy::too_many_arguments)]
 fn clear_asked_barks(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -1380,7 +1376,6 @@ enum BarkLine {
 /// never bound), then a line with text asked of the manager (`RequestLine` 0x006FFAA0 -> `Arm` 0x006FF190,
 /// [`rules::request_line`] against `others`, the live entries), then the tail: marked seen (0x007F215D, 0x007F2165) and its
 /// action run, DialogIsAmbient 1 (0x007F2170). The entries `Arm` ended are put in `stopped`.
-#[allow(clippy::too_many_arguments)]
 fn bark_line(
     run: &mut Runner<'_>,
     owner: u32,
@@ -1828,7 +1823,6 @@ fn choose(
 
 /// The voice of the conversation's line shown, asked for once as the line comes; stopped when the
 /// conversation ends. With it the rest of a no-cut line's `ShowLine` (0x0068E250): its animation, the revert and event 86.
-#[allow(clippy::too_many_arguments)]
 fn voice_line(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
@@ -2254,7 +2248,6 @@ pub(crate) fn saved_barks(world: &bevy::ecs::world::World) -> Vec<daolib_sys::sa
 /// owner, started at the line of the saved text (`Start` with the start strref, then `PlayStartLine`), as a bark. A load
 /// lets the barks under way go (the world they ran in is gone). INFERRED (#169): the line is the conversation's first NPC
 /// line of that text, and the speaker is the line's own (the saved one is not given to the line).
-#[allow(clippy::too_many_arguments)]
 fn restore_barks(
     mut commands: Commands,
     loaded: Option<Res<crate::save::savegame::LoadedGame>>,

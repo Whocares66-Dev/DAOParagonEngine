@@ -86,7 +86,6 @@ pub const MESH_PARTICLE_TWO_PI: f32 = std::f32::consts::TAU;
 ///   and sum on the x87 and stored once (0x005ACD1F-0x005ACD31);
 /// - the angle (+0x50) gains `dt` x the stored spin x [`MESH_PARTICLE_TWO_PI`], on the x87 and stored once
 ///   (0x005ACD34-0x005ACD41).
-#[allow(clippy::too_many_arguments)]
 pub fn mesh_particle_update_spin_and_movement_spread(
     velocity: &mut Vec3,
     spin: &mut f32,
@@ -425,7 +424,6 @@ mod tests {
     }
 
     /// One step: the position, velocity and age after.
-    #[allow(clippy::too_many_arguments)]
     fn step(
         position: Vec3,
         velocity: Vec3,
@@ -534,7 +532,6 @@ mod tests {
 
     /// One `UpdateSpinAndMovementSpread` of a particle moving at `velocity` with `spin` and `angle`, under the camera's
     /// forward +z, the draws given in turn: the velocity, spin and angle after, and how many were drawn.
-    #[allow(clippy::too_many_arguments)]
     fn spin_step(
         velocity: Vec3,
         spin: f32,

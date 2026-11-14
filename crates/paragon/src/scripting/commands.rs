@@ -267,7 +267,6 @@ pub(crate) fn show_active(
 /// a shot's arrows in flight (their own objects' update, `CProjectile` 0x007E9170), and the living's movement tick, the
 /// client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's `UpdateMovement` 0x006BB890), which
 /// `GameModeController::Update` (0x00641F90) runs before `World_Update`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_out_frame(
     time: Res<Time>,
     mut grid: Option<ResMut<crate::movement::walk::Grid>>,
@@ -366,7 +365,6 @@ pub(crate) fn carry_out_frame(
 /// out: its update's command step (`CCObject::StepCommands` 0x0073D320, the last call of `CCCreature::Update`), after the
 /// step's head has ended a finished success (`paragon_core::end_finished_command`, in the turn); a failure ends at once.
 /// Begun when there is one and nothing under way or finished.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_out(
     mut commands: Commands,
     time: Res<Time>,

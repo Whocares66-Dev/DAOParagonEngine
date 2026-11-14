@@ -35,7 +35,6 @@ pub struct ShotHidden;
 /// meanwhile. That party is the controlled creature, or the hero when the controlled creature owns the conversation
 /// (GetCameraPartner 0x0068D270, GetHeroCreature 0x0068CFA0). A placeable speaker's eyes are 1 m up (not a creature: the
 /// cast, slot 4).
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn dialogue_view(
     mut commands: Commands,
     world: Res<crate::scripting::ScriptWorld>,

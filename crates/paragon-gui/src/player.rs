@@ -503,7 +503,6 @@ impl Gui {
 
     /// Plays `swf` on `device`, `size` pixels: into a texture of its own (`texture`), or over the game's frame with the
     /// other movies while `layers` says so, in `place` among them.
-    #[expect(clippy::too_many_arguments)]
     pub fn on_device(
         device: Device,
         swf: &[u8],

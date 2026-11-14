@@ -399,7 +399,6 @@ struct PreparedDraw {
 #[derive(Resource, Default)]
 struct MaskViews(HashMap<Entity, ViewMask>);
 
-#[allow(clippy::too_many_arguments)]
 fn prepare_masks(
     mut masks: ResMut<MaskViews>,
     mut composites: ResMut<CompositePipelines>,
@@ -608,7 +607,6 @@ fn make_view_mask(
 }
 
 /// StaticGeomEnd to DistortionMaskEnd: the mask cleared and drawn, then the composite over the frame.
-#[allow(clippy::too_many_arguments)]
 fn distortion_mask(
     view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedCamera), With<PathCamera>>,
     masks: Res<MaskViews>,

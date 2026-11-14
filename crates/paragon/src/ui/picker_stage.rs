@@ -144,7 +144,6 @@ fn row(install: &daolib_sys::Index, tag: &str) -> Row {
 
 /// The clones made when the picker opens (the pool's creatures: the hero, the chosen, the offered) and destroyed when it
 /// closes (Leave, 0x0076BEC0).
-#[allow(clippy::too_many_arguments)]
 fn clones(
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
@@ -496,7 +495,6 @@ impl PickerPose {
 /// The clones' clips and the opening poses (FUN_00766AB0): a chosen or locked entry rests in the TransitionTo of its
 /// AddAnimation (673, so 674), any other in the RemoveAnimation's (675, so 676), the player's row (1) in the pause; the
 /// clips of the row's `pp_<name>.anb` and the creature's own pause. Played at once (blend -1.0).
-#[allow(clippy::too_many_arguments)]
 fn animate(
     install: Res<Install>,
     world: Res<ScriptWorld>,
@@ -688,7 +686,6 @@ fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
 /// 3043) place their crust effect on the clone while it is picked or locked, held unstarted until the pose's event 8
 /// starts it at its cast; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row draws on an owner
 /// with hooks only, as `start_effects` has it).
-#[allow(clippy::too_many_arguments)]
 fn crust(
     mut commands: Commands,
     world: Res<ScriptWorld>,

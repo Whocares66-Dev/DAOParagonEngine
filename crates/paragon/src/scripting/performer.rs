@@ -203,7 +203,6 @@ pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)>
 /// the combat state is set, 177 or 178, its weapons moving at the clip's events (`move_weapons`) and
 /// the command done when it ends (`carry_out`'s `until`). A creature with no such clip changes at once, and plays its unarmed
 /// row 110 or 111 where it has one (`paragon_core::performing::draw_or_sheathe_step`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn sheathing(
     world: &mut paragon_core::World,
     performer: &mut Performer,
@@ -249,7 +248,6 @@ pub(super) fn sheathing(
 
 /// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon style
 /// begun, its length answered; none for a creature with no such clip.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn play_stance(
     world: &mut paragon_core::World,
     performer: &mut Performer,
@@ -642,7 +640,6 @@ use paragon_core::performing::DEATHBLOW_DEFAULT_CAST;
 /// (`Functions::deathblow_bind`: the large creatures' own spots, tables 118 to 122, or the stand-off from the victim), and the
 /// cast's clip, where it has a gob track, slides it there (`start_motion`); the clips' attach-point events then walk its root
 /// (`creature/root_motion.rs`'s `apply_sync`).
-#[allow(clippy::type_complexity)]
 pub(super) fn deathblow(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
@@ -1046,7 +1043,6 @@ fn apply_tree(
 /// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with an
 /// instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the creature for
 /// 80 % of the clip, and a Wait plays nothing over it.
-#[allow(clippy::type_complexity)]
 pub(super) fn appear_clips(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
@@ -1213,7 +1209,6 @@ pub(super) fn effect_animation_replays(mut world: ResMut<ScriptWorld>, mut rows:
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
 /// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot.
-#[allow(clippy::type_complexity)]
 pub(super) fn play_rows(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
@@ -1390,7 +1385,6 @@ pub(super) fn play_rows(
 /// The animation requests queued on creatures (`CCObject::Play` of a row whose Type has bit 2) as `CCObject::UpdateMovement`
 /// (0x00697C90) runs them: a request not yet started is played on the creature's base at its speed and weight 1.0 (the base's
 /// slot 0x58), a held one's end taken off it (slot 0x60; `paragon_core::animation::play::Requests::update`).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn animation_requests(
     time: Res<Time>,
     install: Res<crate::world::level::Install>,
@@ -1714,7 +1708,6 @@ pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 /// 0x00698CD0): its distance is the same 3-D one to its model, a door's x0.5 (the placeable's BaseType +0x638 is 1,
 /// 0x00617240), and the pass only shows or hides it (`paragon_core::shown_at`); the band an object is put in is used for a
 /// creature alone here. Not modelled: the bands' cost cap.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn lod_bands(
     time: Res<Time>,
     real: Res<Time<Real>>,
@@ -2150,7 +2143,6 @@ pub(super) const TABLE_APPEARANCE_ROWS: i32 = 2;
 /// set by a script at run time (Lily's, 32, by bhm000ar_generic_area's Ambient_Start) is played as
 /// one in the template is; Paragon once loaded the template's pattern's clips with the creature and
 /// so played none of the other.
-#[allow(clippy::type_complexity)]
 pub(super) fn fetch_clips(
     install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
@@ -2311,7 +2303,6 @@ pub(crate) fn tree_clip(
     trees.ask("", |name| install.anim_clip_in_tree(&format!("{name}.anb"), row))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn load_row(
     install: &daolib_sys::Index,
     graphs: &mut Assets<AnimationGraph>,

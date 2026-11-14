@@ -86,7 +86,6 @@ impl EffectLibrary {
     /// vector 3 with w = 1, when engine int 4 is set): `LoadFromRow` (0x007EA550) hands the params' tint to `VfxObject::SetTint`
     /// (CALL 0x007EAA6E) where it has one, else the row's own (CALL 0x007EAA84). The tint reaches the nodes with UseVariationTint
     /// as the row's does, so it is the asset's tint; an asset is made for each tint.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn effect_tinted(
         &mut self,
         install: &daolib_sys::Index,

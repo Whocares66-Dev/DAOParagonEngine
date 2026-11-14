@@ -674,7 +674,6 @@ fn own_cast_timing(
 /// clips for (`CASTS`, its own nodes in its trees and its weapon style's, the pause fallback dropped: level.rs);
 /// any other row is looked up in its apr_base trees. An object that is no creature of the world has no model, and its
 /// step is the 0 `AnimationStepLength` answers with none (the test at 0x006957A6).
-#[allow(clippy::too_many_arguments)]
 fn cast_command_seconds_of(
     install: &daolib_sys::Index,
     talks: Option<&crate::conversation::dialogue::Talks>,
@@ -743,7 +742,6 @@ fn cast_command_seconds_of(
 /// The parts of `use_abilities` that are not a creature's update, each frame before the creatures' updates: the melee
 /// rings' sweep (Paragon's catch of the releases its own command ends miss) and the projectiles' flight, their own objects'
 /// update (0x007E9170).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn abilities_frame(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,
@@ -897,7 +895,6 @@ pub(super) fn abilities_frame(
 }
 
 /// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn use_abilities(
     time: Res<Time>,
     ground: Option<Res<crate::movement::ground::Ground>>,

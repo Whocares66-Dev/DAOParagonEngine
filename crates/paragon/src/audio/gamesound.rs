@@ -387,7 +387,6 @@ fn cutscene_sounds(
 
 /// What the scripts asked of the sound since the last frame. A sound set's line is `ForScript_PlaySoundSet`'s (0x006B5740), as
 /// `ScriptCommand::PLAYSOUNDSET` calls it (0x006625D3) and the party picker's select does (0x007660F2).
-#[allow(clippy::too_many_arguments)]
 fn script_requests(
     mut world: ResMut<ScriptWorld>,
     mut mixer: ResMut<Mixer>,

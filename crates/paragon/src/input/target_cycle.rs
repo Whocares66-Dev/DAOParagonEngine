@@ -121,7 +121,6 @@ fn request(text: &str) -> Option<(TargetRule, i32)> {
 
 /// A selected target gone from the world is dropped, as the engine's object id would stop resolving.
 /// The candidates are collected as `StepSortedTarget` does through its iterator's collector (the call at 0x007C5308, `AreaObjectsIterator::CollectCandidates` 0x007C5430).
-#[allow(clippy::too_many_arguments)]
 pub fn cycle(
     mut messages: MessageReader<KeyMessage>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
