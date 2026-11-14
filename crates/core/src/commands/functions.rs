@@ -1019,11 +1019,25 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
     }
     // With no area given nothing more of `CCObject::SetLocation` is done (0x00696FC3 `JZ` to the return).
     if to_area {
-        // `SetPosition(position, 1)` (0x00696FD0), then for an object taken out its area and `CCArea::AddObject`
-        // (0x0068BF90, CALL at 0x00697001; its flag `mode != 1`, the controlled creature's ENTER).
-        if let Some(o) = f.world.get_mut(object) {
-            o.position = position;
+        // `SetPosition(position, 1)` (CALL 0x00696FD4), forced, so its OnPositionChanged (slot 0x7C, 0x006955A7) runs even
+        // for the place the object holds. An object left in its area takes all of it ([`Functions::set_position`]: a
+        // creature's snap and regions, the linked areas of effect). One taken out is in no area by now, and for a creature
+        // `CCCreature::RemoveFromArea` (0x006B6E60) has destroyed its physics controller and taken its areas of effect out
+        // of their area: no snap (0x006B5F06), no scan of theirs (0x007E5977), no regions (0x006B2FA6), and their place is
+        // `carry_attached`'s below. Another kind's linked areas of effect stay in their area and follow it there
+        // (`MoveLinkedObjects` 0x006969F0, CALL at 0x00697AE3).
+        if !removed {
+            f.set_position(object, position, true);
+        } else {
+            if let Some(o) = f.world.get_mut(object) {
+                o.position = position;
+            }
+            if !creature {
+                crate::combat::aoe::move_linked_objects(f.world, object);
+            }
         }
+        // Then for an object taken out its area and `CCArea::AddObject` (0x0068BF90, CALL at 0x00697001; its flag
+        // `mode != 1`, the controlled creature's ENTER).
         if removed {
             crate::world::add_to_object_lists(f.world, object, area);
             if mode != SET_LOCATION_MODE_READD {

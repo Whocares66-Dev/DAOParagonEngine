@@ -991,6 +991,70 @@ fn set_location_0x00696f90_puts_an_active_visible_object_in_the_new_areas_scene(
     assert!(!w.scene_creatures.of(there).contains(&hidden));
 }
 
+/// `CCObject::SetLocation` (0x00696F90) with mode 0 in the area the creature is in: the forced `SetPosition` (CALL 0x00696FD4)
+/// runs its OnPositionChanged (0x006955A7), which refreshes the creature's regions at the new place
+/// (`RefreshTriggerMembership`, CALL 0x006B610A): it is listed in the trigger it now stands in.
+#[test]
+fn set_location_0x00696f90_refreshes_the_regions_of_a_creature_moved_within_its_area() {
+    use crate::math::Vec2;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_dead_for_test(c, false);
+    let here = w.get(c).unwrap().area;
+    let trigger = w.add(ObjectType::Trigger, "t", "t", here, Vec3::new(5.0, 0.0, 0.0));
+    w.triggers = vec![(
+        trigger,
+        vec![
+            Vec2::new(4.0, -1.0),
+            Vec2::new(6.0, -1.0),
+            Vec2::new(6.0, 1.0),
+            Vec2::new(4.0, 1.0),
+        ],
+    )];
+    assert!(!crate::combat::aoe::listed(&w, c, trigger));
+    crate::commands::functions::set_location(
+        &mut Functions::new(&mut w),
+        c,
+        here,
+        Vec3::new(5.0, 0.0, 0.0),
+        SET_LOCATION_MODE_MOVE,
+    );
+    assert!(crate::combat::aoe::listed(&w, c, trigger));
+}
+
+/// `CCObject::SetLocation` (0x00696F90): the forced `SetPosition` (CALL 0x00696FD4) takes the areas of effect linked to the
+/// object to its new place (`MoveLinkedObjects` 0x006969F0, CALL at 0x00697AE3) even as the object goes to another area: a
+/// placeable's area of effect is where the placeable was put.
+#[test]
+fn set_location_0x00696f90_takes_a_placeables_linked_area_of_effect_to_its_new_place() {
+    let mut w = World::default();
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let plate = w.add(ObjectType::Placeable, "p", "p", here, Vec3::ZERO);
+    let aoe = w.add(ObjectType::AreaOfEffect, "", "", here, Vec3::ZERO);
+    w.get_mut(aoe).unwrap().aoe = Some(crate::combat::aoe::AoeData {
+        owner: plate,
+        ..Default::default()
+    });
+    let at = Vec3::new(10.0, 2.0, 0.0);
+    crate::commands::functions::set_location(&mut Functions::new(&mut w), plate, there, at, SET_LOCATION_MODE_MOVE);
+    assert_eq!(w.get(plate).unwrap().area, there);
+    assert_eq!(w.get(aoe).unwrap().position, at);
+}
+
+/// `CCObject::SetLocation` (0x00696F90) with an area runs the object's UpdateAILevel (slot 0x154, CALL at 0x0069704A): a
+/// creature holding no level, put in the controlled creature's area, holds one.
+#[test]
+fn set_location_0x00696f90_works_out_the_ai_level_of_a_creature_placed() {
+    let mut w = World::default();
+    let (_, here, there) = controlled_in_area(&mut w);
+    let d = w.add(ObjectType::Creature, "d", "d", there, Vec3::ZERO);
+    crate::party::clear_ai_level(&mut w, d);
+    assert_eq!(crate::party::ai_level(&w, d), -1);
+    crate::commands::functions::set_location(&mut Functions::new(&mut w), d, here, Vec3::ZERO, SET_LOCATION_MODE_MOVE);
+    assert!(crate::party::ai_level(&w, d) >= 0);
+}
+
 /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
 /// set one is normalized with its z kept, SetLocationFacing drops the z.
 #[test]
