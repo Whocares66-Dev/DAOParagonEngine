@@ -2803,6 +2803,40 @@ mod tests {
         assert_eq!(pool(&w), [hero, first, second]);
     }
 
+    /// `CCParty::GetPartyPoolCount` (0x0062F9B0) counts the members of the pool (+0x244), (end - begin) >> 2 at
+    /// 0x0062F9C5: the hero and every follower with a state, ACTIVE or not, each once however often its state changes;
+    /// a creature with no state, or set back to INVALID, is not counted.
+    #[test]
+    fn get_party_pool_count_0x0062f9b0_counts_each_pool_member_once() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        let _outsider = w.add(ObjectType::Creature, "d", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, a, ACTIVE);
+        set_follower_state(&mut w, b, UNAVAILABLE);
+        set_follower_state(&mut w, c, SUSPENDED);
+        assert_eq!(pool(&w).len(), 4);
+        set_follower_state(&mut w, a, AVAILABLE);
+        set_follower_state(&mut w, a, ACTIVE);
+        assert_eq!(pool(&w).len(), 4);
+        set_follower_state(&mut w, c, 0);
+        assert_eq!(pool(&w).len(), 3);
+        assert_eq!(pool(&w), [hero, a, b]);
+    }
+
+    /// 0x0062F9B0 on a pool with no members gives 0 (0x0062F9C2: the list never filled; an empty one's end - begin is 0):
+    /// here the hero holds no pool state (INVALID, as before 0x0063A020 adds it) and no follower has one.
+    #[test]
+    fn get_party_pool_count_0x0062f9b0_an_empty_pool_counts_zero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let _stranger = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        w.get_mut(hero).expect("the hero").state.insert("follower_state", 0);
+        assert_eq!(pool(&w).len(), 0);
+    }
+
     /// A world whose active party is the hero and one follower `f`, made ACTIVE by `SetFollowerState` (0x0063B9A0).
     fn hero_and_follower() -> (World, u32, u32) {
         let mut w = World::default();
