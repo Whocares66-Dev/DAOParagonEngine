@@ -6,10 +6,10 @@
 //! the fixed close-up of its speaker for a line with no cut ([`dialogue_shot`], recomputed every frame) and the line's cut's
 //! own camera; and the only body turn of a conversation is the owner's, at its start ([`entry_steps`]).
 //!
-//! The close-up's figures are `PlaceDialogueCamera`'s (0x0068D4B0) constants, read: 15 degrees (its cos and sin, 0.9659258 and
-//! 0.25881904), the 0.9 m, a field of view of 40 degrees over the aspect, 0.06 m, and 2 degrees (`s_nudgeScale`, 1 - cos 2
-//! degrees = 0.00060915947 and sin 2 degrees = 0.034899496) ([`SHOT_SWING`], [`SHOT_DISTANCE`], [`SHOT_FOV`], [`SHOT_DROP`],
-//! [`SHOT_AIM`]). Checked against the running game (2026-11-05, Redcliffe, Ladder/Slot_11, a no-cut line of Murdock's
+//! The close-up's figures are `PlaceDialogueCamera`'s (0x0068D4B0) constants, read: a swing's cosine and sine (15 degrees'),
+//! the 0.9 m, a field of view of 40 degrees over the aspect, 0.06 m, and the look target's nudge (`s_nudgeScale`, 1 - cos 2
+//! degrees, and sin 2 degrees) ([`SHOT_SWING_COS`], [`SHOT_SWING_SIN`], [`SHOT_DISTANCE`], [`SHOT_FOV`], [`SHOT_DROP`],
+//! [`SHOT_NUDGE_SCALE`], [`SHOT_NUDGE_SIN`]). The exe holds no angle for either turn, only these. Checked against the running game (2026-11-05, Redcliffe, Ladder/Slot_11, a no-cut line of Murdock's
 //! through `BeginConversation`, 1280x720): the camera within 0.4 mm of the rig's pose, its direction to four places, its field
 //! of view 22.5 exactly (the test `a_line_is_shot_as_the_running_game_shot_it`). The pause at the start is the owner's slot
 //! 0xB0 called as (1, 1.0, -1.0, 1) (`BeginConversation` 0x006913E0: 0x0069177E `fld [0x00ae2e00]`, 0x00691797 `fld1`,
@@ -26,17 +26,25 @@ pub const NO_VOICE_SECONDS: f32 = 1.0;
 /// 0x0068DEA4 of `GameModeDialog::Update` 0x0068DDD0).
 pub const SKIP_LOCKOUT: f32 = 1.0;
 
-/// The close-up's distance from the speaker's eyes, metres (`PlaceDialogueCamera` 0x0068D4B0; the factor 0.9).
+/// The close-up's distance from the speaker's eyes, metres (`PlaceDialogueCamera` 0x0068D4B0: the double at 0x00B0E1F8, a
+/// float's 0.9, `FLD` at 0x0068D525 and 0x0068D662; the float at 0x00AF91D0 for `Scale3`, 0x0068D62E).
 pub const SHOT_DISTANCE: f32 = 0.9;
-/// The close-up is swung this far about z from the line to the partner, degrees (0x0068D4B0: the rotation's cos 0.9659258 and
-/// sin 0.25881904).
-pub const SHOT_SWING: f32 = 15.0;
-/// The camera looks back at the eyes turned this much, degrees (0x0068D4B0: the look target nudged by (1 - cos 2 degrees) and
-/// sin 2 degrees of the swung offset, 0.00060915947 and 0.034899496, so the way back turned 2 degrees).
-pub const SHOT_AIM: f32 = 2.0;
-/// The camera looks this far below the eyes, metres (0x0068D4B0: the look target's z, eyes - 0.06).
+/// The close-up is swung about z from the line to the partner by a turn of this cosine (0x0068D4B0: the double at
+/// 0x00B0E1E8, `FLD` at 0x0068D6CA; 15 degrees').
+pub const SHOT_SWING_COS: f32 = 0.965_925_8;
+/// The swing's sine (the double at 0x00B0E1E0, `FLD` at 0x0068D6D8).
+pub const SHOT_SWING_SIN: f32 = 0.258_819_04;
+/// The look target is nudged from the eyes by this much of the swung offset (`s_nudgeScale` 0x00C34DB0, set once from the
+/// float at 0x00B0E1D8, 0x0068D7A3; 1 - cos 2 degrees) and by [`SHOT_NUDGE_SIN`] of it turned a quarter: the way back
+/// from the camera turned 2 degrees.
+pub const SHOT_NUDGE_SCALE: f32 = 0.000_609_159_47;
+/// The nudge's sine (the double at 0x00B0E1D0, `FLD` at 0x0068D7D5; sin 2 degrees).
+pub const SHOT_NUDGE_SIN: f32 = 0.034_899_496;
+/// The camera looks this far below the eyes, metres (0x0068D4B0: the double at 0x00B0E1F0 taken off the look target's z,
+/// `FSUB` at 0x0068D6AE).
 pub const SHOT_DROP: f32 = 0.06;
-/// The close-up's vertical field of view over the aspect, degrees (0x0068D4B0: 40 / the renderer's aspect; 22.5 at 16:9).
+/// The close-up's vertical field of view over the aspect, degrees (0x0068D4B0: the double 40 at 0x00AF70C8 over the
+/// renderer's aspect, `FDIVR` at 0x0068D750; 22.5 at 16:9).
 pub const SHOT_FOV: f32 = 40.0;
 
 /// A line with no cut whose speaker exists: 1.0 for a NoVOIngame line (0x0068E944), else the speaker's voice length as
@@ -124,9 +132,11 @@ impl LineTimer {
 /// `partner` the camera partner's feet ([`partner_is`]), `None` for no partner.
 ///
 /// With a partner: from the eyes, 0.9 m toward the partner's feet on the flat (xy, the eyes' offset taken off), a creature's
-/// along the normalised line, anything else's 90% of the way unnormalised, swung [`SHOT_SWING`] degrees about z. With none: the
-/// eyes taken as `(0, 0)` offset and the camera 0.9 m along the speaker's facing (`v = 0.9 * facing`, 0x0068D4B0), swung the
-/// same. The look is the way back to the eyes, turned [`SHOT_AIM`] degrees, [`SHOT_DROP`] low.
+/// along the normalised line, anything else's 90% of the way unnormalised, swung about z by [`SHOT_SWING_COS`] and
+/// [`SHOT_SWING_SIN`]. With none: the eyes taken as `(0, 0)` offset and the camera 0.9 m along the speaker's facing
+/// (`v = 0.9 * facing`, 0x0068D4B0), swung the same. The exe gives the rig a look target (`CameraRig::StartLookAt`, the call
+/// after 0x0068D7F5): the eyes, [`SHOT_DROP`] low, nudged by [`SHOT_NUDGE_SCALE`] of the swung offset and
+/// [`SHOT_NUDGE_SIN`] of it turned a quarter. The look answered here is the way from the camera to that target.
 pub fn dialogue_shot(at: Vec3, facing: Vec3, eyes: Option<Vec3>, partner: Option<Vec3>) -> (Vec3, Vec3) {
     let creature = eyes.is_some();
     let (off, v) = match partner {
@@ -143,16 +153,20 @@ pub fn dialogue_shot(at: Vec3, facing: Vec3, eyes: Option<Vec3>, partner: Option
         }
         None => (Vec3::ZERO, facing * SHOT_DISTANCE),
     };
-    let turn = |v: Vec3, degrees: f32| {
-        let (s, c) = degrees.to_radians().sin_cos();
-        Vec3::new(v.x * c - v.y * s, v.x * s + v.y * c, v.z)
-    };
-    let swung = turn(v, SHOT_SWING);
-    let aim = turn(swung, SHOT_AIM);
-    (
-        Vec3::new(at.x + off.x + swung.x, at.y + off.y + swung.y, at.z + off.z + swung.z),
-        Vec3::new(-aim.x, -aim.y, -aim.z - SHOT_DROP),
-    )
+    // 0x0068D6CA to 0x0068D6F0: the swing, its z kept.
+    let swung = Vec3::new(
+        v.x * SHOT_SWING_COS - v.y * SHOT_SWING_SIN,
+        v.x * SHOT_SWING_SIN + v.y * SHOT_SWING_COS,
+        v.z,
+    );
+    let camera = off + swung;
+    // 0x0068D7B5 to 0x0068D7F5: the look target from the speaker's feet.
+    let target = Vec3::new(
+        SHOT_NUDGE_SCALE * swung.x + swung.y * SHOT_NUDGE_SIN + off.x,
+        swung.y * SHOT_NUDGE_SCALE - swung.x * SHOT_NUDGE_SIN + off.y,
+        off.z - SHOT_DROP,
+    );
+    (at + camera, target - camera)
 }
 
 /// The nodes `CCCreature::EyesLocal` (0x006A1BF0) looks up in the creature's model, by name in lower case, in the order it asks:
@@ -408,6 +422,22 @@ mod tests {
             Some(Vec3::new(10.0, 0.0, 0.0)),
         );
         assert!(close(from, Vec3::new(9.0 * turned.cos(), 9.0 * turned.sin(), 1.0)));
+    }
+
+    /// 0x0068D7B5 to 0x0068D7F5: the rig's look target is the eyes, 6 cm low, nudged by `s_nudgeScale` of the swung offset
+    /// and by the nudge's sine of it turned a quarter.
+    #[test]
+    fn the_look_target_is_the_eyes_nudged_by_the_swung_offset() {
+        let eyes = Vec3::new(0.0, 0.0, 1.7);
+        let (from, look) = dialogue_shot(Vec3::ZERO, Vec3::Y, Some(eyes), Some(Vec3::new(5.0, 0.0, 0.0)));
+        let swung = from - eyes;
+        let nudge = Vec3::new(
+            SHOT_NUDGE_SCALE * swung.x + SHOT_NUDGE_SIN * swung.y,
+            SHOT_NUDGE_SCALE * swung.y - SHOT_NUDGE_SIN * swung.x,
+            -SHOT_DROP,
+        );
+        assert!(close(from + look, eyes + nudge));
+        assert!(nudge.x.hypot(nudge.y) < 0.04, "a nudge of centimetres: {nudge:?}");
     }
 
     /// 0x0068D4B0 with no partner: 0.9 m along the speaker's facing, no eyes' offset, swung the same.

@@ -249,7 +249,7 @@ pub fn command_turn(facing: f32) -> CommandData {
 }
 
 /// A facing as the exe reads one back from a location's orientation (`GetFacingFromLocation`,
-/// `Vector::ToAngle` 0x004EE570: atan2(-x, -y) in degrees, DAOLib dev/script_commands/
+/// `Vector::ToAngle` 0x004EE570: atan2(-x, y) in degrees, DAOLib dev/script_commands/
 /// locations.md): from -180 to 180, 180 itself kept.
 pub(crate) fn facing_from(facing: f32) -> f32 {
     let f = facing.rem_euclid(360.0);
