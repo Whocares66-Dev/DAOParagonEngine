@@ -502,4 +502,48 @@ mod tests {
         assert_eq!(w.get(a).unwrap().progress.value, 0.5);
         assert_eq!(w.get(b).unwrap().progress, SubActionProgress::default());
     }
+
+    /// A creature that has never had a bar has the constructor's record (`GetOrCreateSubActionProgress` 0x006AB440 makes it
+    /// with `SubActionProgress::SubActionProgress` 0x006A9640): kind 0, value 0, not held; so it wants no action bar.
+    #[test]
+    fn a_new_creatures_progress_is_the_constructors_zeroed_record() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        let progress = w.get(c).unwrap().progress;
+        assert_eq!(
+            progress,
+            SubActionProgress {
+                kind: 0,
+                value: 0.0,
+                held: false
+            }
+        );
+        assert!(!wants_action_bar(&progress));
+        // A record of kind 0 is "none": any sub-action takes it, even one that keeps no bar.
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 0);
+        let taken = w.get(c).unwrap().progress;
+        assert_eq!(taken.kind, crate::commands::SUBACTION_ANIMATION);
+        assert!(!taken.held);
+    }
+
+    /// Once made, the record is the one every later use reads (0x006AB46B: +0xB64 set, no new one): what a step left on it,
+    /// kind, value and held byte, stays from one sub-action to the next.
+    #[test]
+    fn a_creatures_progress_record_persists_between_uses() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_CONJURE, 0);
+        sub_action_end(&mut w, c, crate::commands::SUBACTION_CONJURE, 300, 1000, 0);
+        let left = w.get(c).unwrap().progress;
+        assert_eq!(left.kind, crate::commands::SUBACTION_CONJURE);
+        assert!((left.value - 0.3).abs() < 1e-6);
+        // A step that has spent time leaves it alone; the next sub-action finds the same partway bar and holds it.
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 5);
+        assert_eq!(w.get(c).unwrap().progress, left);
+        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 0);
+        let held = w.get(c).unwrap().progress;
+        assert_eq!((held.kind, held.value, held.held), (left.kind, left.value, true));
+    }
 }
