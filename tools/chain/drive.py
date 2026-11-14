@@ -36,6 +36,9 @@ QUEUE = os.environ.get("DRIVE_QUEUE") or r"C:\project\scratch-tools\work_queue.j
 RECORDS = os.environ.get("DRIVE_RECORDS") or os.path.join(pk.CACHE, "drive")
 WARM = os.environ.get("DRIVE_WARM") or r"C:\project\build-porters"
 SLOTS = os.path.join(os.path.dirname(REPO), "drive-slot-")
+# A shipped script's disassembly, read-only and already built in the warm folder (crates/data/examples/disasm.rs): an
+# agent builds nothing, and #226's investigation stopped for want of one.
+DISASM = os.path.join(WARM, "debug", "examples", "disasm.exe").replace("\\", "/")
 RUNNER_LOG = os.environ.get("DRIVE_RUNNER_LOG") or os.path.join(os.path.dirname(port.GATE_QUEUE), "gate_runner.log")
 CHECK_RUNS = 3  # the batch's checks at most: principle 6, rerun until it compiles clean, three runs in all
 POLL = 120  # seconds between looks at origin/master while gated batches wait for their train
@@ -54,7 +57,7 @@ SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required"
 # The agents read, edit, and look at the history and at the exe's code; they build nothing (principle 5).
 TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(python tools/chain/packet.py:*)", "Bash(%s:*)" % port.CODE,
          "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
-         "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)"]
+         "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)", "Bash(%s:*)" % DISASM]
 ANSWER = """
 Answer with `verdict`: `next` to go on to the next stage, or the item's end: `close` (the reason in `summary`), `keep` (left open,
 nothing to do now: the reason in `summary`), `user`
