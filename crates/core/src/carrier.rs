@@ -311,4 +311,120 @@ mod tests {
         assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning), TurnRun::Done);
         assert_eq!(host.asked, ["turn_toward", "turn_toward", "turn_done"]);
     }
+
+    /// A creature whose effects disable its movement (`GetEffectsFlags` bit 2, tested at 0x007A52FA).
+    fn disabled(world: &mut World, c: u32) {
+        world.get_mut(c).unwrap().effects.push(crate::EffectData {
+            flags: crate::combat::attack::FLAG_TURN_DISABLED,
+            ..crate::EffectData::default()
+        });
+    }
+
+    /// 0x007A5230..0x007A529C: the angle is the level part of the way's bearing (`Normalized` of (x, y, 0)) less the
+    /// orientation's, wrapped: a way with a z along the facing is done; a way straight up is (1, 0, 0)'s bearing.
+    #[test]
+    fn turn_toward_0x007a51f0_measures_the_angle_on_the_ground() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded::default();
+        let mut turning = false;
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, Vec3::new(0.0, 1.0, 5.0), &mut turning),
+            TurnRun::Done
+        );
+        host.orientation = Some(Vec3::X);
+        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Z, &mut turning), TurnRun::Done);
+        assert!(!turning && host.asked.is_empty());
+        // Across the half turn the difference wraps (`Angle::Wrap` 0x004EDD70): 179.7 and -179.7 are 0.6 degrees apart.
+        host.orientation = Some(Vec3::from_angle(179.7));
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(-179.7), &mut turning),
+            TurnRun::Done
+        );
+    }
+
+    /// 0x007A52C6..0x007A52DF: on the first run an angle of [`crate::combat::attack::TURN_TOWARD_DONE`] or less is done with
+    /// nothing asked; one over it sets flag 0 and turns.
+    #[test]
+    fn turn_toward_0x007a51f0_first_run_is_done_within_a_degree_and_turns_over_it() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded::default();
+        let mut turning = false;
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(0.9), &mut turning),
+            TurnRun::Done
+        );
+        assert!(!turning && host.asked.is_empty());
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(1.1), &mut turning),
+            TurnRun::Turning
+        );
+        assert!(turning);
+    }
+
+    /// 0x007A52F5..0x007A5303: over a degree, movement disabled answers -8 on the first run and on a later one, with
+    /// nothing asked of the controller.
+    #[test]
+    fn turn_toward_0x007a51f0_fails_disabled_over_a_degree_on_every_run() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        disabled(&mut world, c);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded::default();
+        for mut turning in [false, true] {
+            assert_eq!(
+                turn_to_face(&mut f, &mut host, c, Vec3::X, &mut turning),
+                TurnRun::Disabled
+            );
+        }
+        assert!(host.asked.is_empty());
+        assert_eq!(crate::combat::attack::TURN_DISABLED, -8);
+    }
+
+    /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers 0.
+    #[test]
+    fn turn_toward_0x007a51f0_steps_the_controller_on_each_turning_run() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded::default();
+        let mut turning = true;
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, -Vec3::Y, &mut turning),
+            TurnRun::Turning
+        );
+        assert_eq!(host.asked, ["turn_toward"]);
+    }
+
+    /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and answers 1.
+    #[test]
+    fn turn_toward_0x007a51f0_later_run_within_a_degree_steps_then_lets_go() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded::default();
+        let mut turning = true;
+        assert_eq!(
+            turn_to_face(&mut f, &mut host, c, Vec3::from_angle(0.5), &mut turning),
+            TurnRun::Done
+        );
+        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
+    }
+
+    /// `JP 0x007a5311` at 0x007A52F5: within a degree the disabled test is not made, so a disabled creature's later run
+    /// still steps, lets go and answers 1.
+    #[test]
+    fn turn_toward_0x007a51f0_within_a_degree_skips_the_disabled_test() {
+        let mut world = World::default();
+        let c = creature(&mut world);
+        disabled(&mut world, c);
+        let mut f = Functions::new(&mut world);
+        let mut host = Recorded::default();
+        let mut turning = true;
+        assert_eq!(turn_to_face(&mut f, &mut host, c, Vec3::Y, &mut turning), TurnRun::Done);
+        assert_eq!(host.asked, ["turn_toward", "turn_done"]);
+    }
 }

@@ -744,7 +744,13 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
         && c.band.is_none()
     {
         match turn_run(cx.f, object, w.orientation, target) {
-            TurnRun::Done => w.turning = None,
+            // A turn already under way (flag 0 set) found within a degree: the controller is given the way and stepped
+            // once more (0x007A5336 to 0x007A53E2) before its goal is let go (0x007A53FC, 0x007A5403).
+            TurnRun::Done => {
+                let drawn = crate::drawn(cx.f.world, object);
+                w.turn_toward_update(drawn, target, update_ms as i32);
+                w.turning = None;
+            }
             TurnRun::Disabled => {
                 c.moving = false;
                 c.talking = None;
