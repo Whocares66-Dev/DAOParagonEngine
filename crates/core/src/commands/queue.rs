@@ -1748,3 +1748,76 @@ mod filter_move_result_tests {
         assert_eq!(filter(&w, c, 3), 3);
     }
 }
+
+/// `Command::RespectsHoldPosition` (0x007420F0): whether a command's type keeps it held by the party's HoldPositions is
+/// commands.gda's `RespectHoldPosition` for that type, false with no table or row; asked through
+/// `MoveBlockedByHoldPosition` (0x007A2AE0).
+#[cfg(test)]
+mod respects_hold_position_tests {
+    use super::{TABLE_COMMANDS, move_blocked_by_hold_position};
+    use crate::commands::WAIT;
+    use crate::math::Vec3;
+    use crate::test_support::{creature, world};
+    use crate::{CommandData, MOVE_TO_LOCATION, World};
+
+    /// A command type commands.gda has no row for here.
+    const NO_ROW: i32 = 200;
+
+    /// commands.gda whose `RespectHoldPosition` is 1 for a move to a location, 0 for a wait, and has no other row.
+    struct Rows;
+
+    impl crate::world::game::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != TABLE_COMMANDS || column != "RespectHoldPosition" {
+                return None;
+            }
+            match row {
+                MOVE_TO_LOCATION => Some(1),
+                WAIT => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A party member running its own (not the player's) command of `kind`, with the party's HoldPositions set: only the
+    /// command's type is left to decide whether it is held.
+    fn held_party_member(kind: i32) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        w.add_command(
+            c,
+            CommandData {
+                kind,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        w.party_state.hold = true;
+        (w, c)
+    }
+
+    /// 0x007420F1 and 0x0074210D: the type's own row answers; 1 for a move to a location holds it, 0 for a wait does not.
+    #[test]
+    fn respects_hold_position_0x007420f0_answers_the_types_row() {
+        let (w, c) = held_party_member(MOVE_TO_LOCATION);
+        assert!(move_blocked_by_hold_position(&w, Some(&Rows), c));
+        let (w, c) = held_party_member(WAIT);
+        assert!(!move_blocked_by_hold_position(&w, Some(&Rows), c));
+    }
+
+    /// 0x00742108 and 0x00A2CD2C: no commands.gda, or no row for the type, answers false.
+    #[test]
+    fn respects_hold_position_0x007420f0_is_false_without_a_table_or_row() {
+        let (w, c) = held_party_member(MOVE_TO_LOCATION);
+        assert!(!move_blocked_by_hold_position(&w, None, c));
+        let (w, c) = held_party_member(NO_ROW);
+        assert!(!move_blocked_by_hold_position(&w, Some(&Rows), c));
+    }
+}
