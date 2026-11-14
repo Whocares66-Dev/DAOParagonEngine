@@ -2910,4 +2910,112 @@ mod figure_tests {
         assert_eq!(parents(&app), (drawn.bones[0], drawn.bones[0]));
         assert!(counted(&app));
     }
+
+    /// One hand's drawn byte, the other's left as it is.
+    fn hand(app: &mut App, id: u32, which: paragon_core::DrawnHand, drawn: bool) {
+        let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+        paragon_core::set_weapons_drawn(w.get_mut(id).unwrap(), drawn, which);
+    }
+
+    /// An app that only hangs the weapons, and a creature in it.
+    fn hanging() -> (App, Entity, u32) {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, hang_weapons);
+        let (entity, id) = creature(&mut app);
+        (app, entity, id)
+    }
+
+    /// `AttachWeaponPart` (0x006A1350) attaches nothing for a creature with no wielding figure (its guards at 0x006A1357,
+    /// 0x006A135B and 0x006A1366): what hangs on the figure's nodes stays where it is, whatever the hands' bytes.
+    #[test]
+    fn hang_weapons_attaches_nothing_on_a_figure_that_wields_nothing() {
+        let (mut app, entity, id) = hanging();
+        let drawn = draw(app.world_mut(), entity, false);
+        let bystander = app.world_mut().spawn(ChildOf(drawn.bones[1])).id();
+        for byte in [true, false] {
+            hands(&mut app, id, byte);
+            app.update();
+            assert_eq!(app.world().get::<ChildOf>(bystander).unwrap().parent(), drawn.bones[1]);
+            assert!(app.world().get::<Weapons>(drawn.figure).is_none());
+        }
+        // And a creature with no figure at all.
+        let (mut app, _, id) = hanging();
+        hands(&mut app, id, true);
+        app.update();
+    }
+
+    /// `AttachWeaponPart` (0x006A1350) attaches the slot's weapon to the node its caller names (0x006A13A7): on its drawn
+    /// node when its hand's byte is set, on its sheathed one when it is cleared.
+    #[test]
+    fn hang_weapons_hangs_a_weapon_on_the_node_its_hands_byte_names() {
+        let (mut app, entity, id) = hanging();
+        let drawn = draw(app.world_mut(), entity, true);
+        hands(&mut app, id, true);
+        app.update();
+        assert_eq!(holder_parent(&app, &drawn), drawn.bones[0], "drawn: its drawn node");
+        hands(&mut app, id, false);
+        app.update();
+        assert_eq!(
+            holder_parent(&app, &drawn),
+            drawn.bones[1],
+            "sheathed: its sheathed node"
+        );
+    }
+
+    /// `AttachWeaponPart` (0x006A1350) hands the slot on as it is given (0x006A13A4), so the weapon of that slot alone
+    /// moves: slot 3's goes by the main hand's byte and slot 4's by the off hand's.
+    #[test]
+    fn hang_weapons_moves_each_slots_weapon_by_its_own_hand() {
+        let (mut app, entity, id) = hanging();
+        let drawn = draw(app.world_mut(), entity, true);
+        let shield = app.world_mut().spawn(ChildOf(drawn.bones[1])).id();
+        app.world_mut()
+            .get_mut::<Weapons>(drawn.figure)
+            .unwrap()
+            .0
+            .push(crate::world::level::Wielded {
+                holder: shield,
+                slot: 4,
+                sheathed: (drawn.bones[1], Transform::IDENTITY),
+                drawn: Some((drawn.bones[0], Transform::IDENTITY)),
+            });
+        let parents = |app: &App| {
+            (
+                app.world().get::<ChildOf>(drawn.holders[0]).unwrap().parent(),
+                app.world().get::<ChildOf>(shield).unwrap().parent(),
+            )
+        };
+        let (head, back) = (drawn.bones[0], drawn.bones[1]);
+        hand(&mut app, id, paragon_core::DrawnHand::Main, true);
+        app.update();
+        assert_eq!(parents(&app), (head, back), "the main hand's byte moves slot 3's alone");
+        hand(&mut app, id, paragon_core::DrawnHand::Off, true);
+        app.update();
+        assert_eq!(parents(&app), (head, head));
+        hand(&mut app, id, paragon_core::DrawnHand::Main, false);
+        app.update();
+        assert_eq!(parents(&app), (back, head), "the off hand's byte holds slot 4's");
+    }
+
+    /// `AttachWeaponPart` (0x006A1350) forwards what the push is made from (the appearance's +0x58 and +0x50 and the
+    /// base items of slot 0 and of the slot, 0x006A1370 to 0x006A139E), so the weapon is attached at its node's push: the
+    /// drawn node's when drawn, the sheathed node's when sheathed.
+    #[test]
+    fn hang_weapons_attaches_a_weapon_at_its_nodes_push() {
+        let (mut app, entity, id) = hanging();
+        let drawn = draw(app.world_mut(), entity, true);
+        let (at_drawn, at_sheathed) = (Transform::from_xyz(0.0, 0.25, 0.0), Transform::from_xyz(0.5, 0.0, 0.0));
+        {
+            let mut weapons = app.world_mut().get_mut::<Weapons>(drawn.figure).unwrap();
+            weapons.0[0].drawn = Some((drawn.bones[0], at_drawn));
+            weapons.0[0].sheathed = (drawn.bones[1], at_sheathed);
+        }
+        let at = |app: &App| *app.world().get::<Transform>(drawn.holders[0]).unwrap();
+        hands(&mut app, id, true);
+        app.update();
+        assert_eq!(at(&app), at_drawn);
+        hands(&mut app, id, false);
+        app.update();
+        assert_eq!(at(&app), at_sheathed);
+    }
 }
