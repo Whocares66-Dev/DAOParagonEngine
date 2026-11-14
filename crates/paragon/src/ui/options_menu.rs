@@ -280,17 +280,21 @@ pub fn apply_changed_texture_pack(options: &paragon_core::panels::options::Optio
 /// The Controls tab's side of the keys (`GroupedInputMappings`, the data tree's `InputMappings`): the movie's remapping
 /// messages handed to the input's remap (core's `Remapping::handle`), what the Options screen asked of `KeyBindings.ini`
 /// done in order (OK's save, every close's read, Restore Defaults' reset), and the tree's key list written from the keys
-/// and the remap as they now are: each action's keys as text, its description (the talk table's text of `AddAction`'s
-/// string), its two remapping flags and the last report (`RemappingError`).
+/// and the remap as they now are: each action's keys as text (`InputWord::ToDisplayText` 0x00881090 over the key records
+/// `BuildKeyNames` 0x00882680 reads from the install, written again when the keys, `SwapMouseButtons` or the talk table
+/// change), its description (the talk table's text of `AddAction`'s string), its two remapping flags and the last report
+/// (`RemappingError`).
 pub fn key_remap(
     tree: Res<SharedTree>,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut keys: ResMut<crate::input::ActionKeys>,
     mut remap: ResMut<crate::input::bindings::KeyRemap>,
+    mut records: Local<Option<paragon_core::input::tables::KeyRecords>>,
+    mut shown: Local<Option<(bool, bool)>>,
 ) {
-    use paragon_core::gui_tree::{KeyFileAsk, key_text};
-    use paragon_core::input::tables::{Action, ini_text};
+    use paragon_core::gui_tree::KeyFileAsk;
+    use paragon_core::input::tables::Action;
     let mut t = tree.0.lock().unwrap();
     for message in std::mem::take(&mut t.remap_messages) {
         remap.handle(message);
@@ -302,18 +306,24 @@ pub fn key_remap(
             KeyFileAsk::Reset => keys.reset(crate::input::bindings::keymap_rows(&install.0)),
         }
     }
-    let string = |id: u32| talks.as_ref().and_then(|talks| talks.string(id)).unwrap_or_default();
+    let talk = |id: u32| talks.as_ref().and_then(|talks| talks.string(id));
+    let string = |id: u32| talk(id).unwrap_or_default();
     if t.key_descriptions.is_empty() && talks.is_some() {
         t.key_descriptions = Action::ALL
             .into_iter()
             .map(|a| (a.name().to_owned(), a.description().map(string).unwrap_or_default()))
             .collect();
     }
-    if keys.is_changed() || t.keys.is_empty() {
+    let records = &*records.get_or_insert_with(|| key_records(&install.0));
+    // `ToDisplayText` reads the option as it is when it runs (0x00881127).
+    let swapped = t.options.number("ControlOptions.SwapMouseButtons") != 0.0;
+    let now = (swapped, talks.is_some());
+    if keys.is_changed() || t.keys.is_empty() || *shown != Some(now) {
+        *shown = Some(now);
         t.keys = Action::ALL
             .into_iter()
             .map(|a| {
-                let text = |slot| key_text(&ini_text(keys.get(a, slot)));
+                let text = |slot| keys.get(a, slot).display_text(records, swapped, talk);
                 (a.name().to_owned(), [text(0), text(1)])
             })
             .collect();
@@ -322,6 +332,20 @@ pub fn key_remap(
         t.remapping = remap.0.clone();
         t.remapping_error = remap.error.map(|r| r.text(string)).unwrap_or_default();
     }
+}
+
+/// The key records `BuildKeyNames` (0x00882680) makes: each named key's display name, the string id in its row of the
+/// install's inputmap table (`InputMappings`, worksheet 0x10B); a string id below 0 is none, as the talk table has no
+/// string for it.
+fn key_records(install: &daolib_sys::Index) -> paragon_core::input::tables::KeyRecords {
+    use paragon_core::input::tables::{INPUT_MAPPINGS_COLUMN, INPUT_MAPPINGS_TABLE, KeyRecords};
+    KeyRecords::build(|row| {
+        install
+            .worksheet_cell(INPUT_MAPPINGS_TABLE, row, INPUT_MAPPINGS_COLUMN)
+            .ok()
+            .and_then(|cell| cell.number())
+            .and_then(|id| u32::try_from(id as i64).ok())
+    })
 }
 
 #[cfg(test)]

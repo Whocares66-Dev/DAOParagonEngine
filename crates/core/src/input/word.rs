@@ -116,6 +116,46 @@ impl InputWord {
     pub const fn is_none(self) -> bool {
         self.0 == 0
     }
+
+    /// The word as the player reads it, the Controls tab's key text (`InputWord::ToDisplayText` 0x00881090, called by
+    /// `GroupedInputs::SetKey` 0x00893A40): empty for no word (0x008810D6). Else its device's record of its code
+    /// (`records`, `KeyRecordMap::Get` 0x008811D5) read through the talk table (`string`, `LocString::GetText`
+    /// 0x004D1EB0): a mouse word's code with the left and right buttons swapped where `swapped` (the options'
+    /// `SwapMouseButtons`, `ClientOptions` +0x350 read at 0x00881133); a word of no device looks nothing up (0x008811EB).
+    /// Where that gave no text, [`UNKNOWN_KEY_TEXT`](super::tables::UNKNOWN_KEY_TEXT) (0x008811F0). Then each modifier's
+    /// prefix put in front in turn, Shift (0x00881206), Alt (0x00881245), Ctrl (0x00881284): `Ctrl + Alt + Shift + F1`.
+    pub fn display_text(
+        self,
+        records: &super::tables::KeyRecords,
+        swapped: bool,
+        string: impl Fn(u32) -> Option<String>,
+    ) -> String {
+        use super::tables::{ALT_PREFIX_TEXT, CTRL_PREFIX_TEXT, SHIFT_PREFIX_TEXT, UNKNOWN_KEY_TEXT};
+        if self.is_none() {
+            return String::new();
+        }
+        let id = self.device().and_then(|device| {
+            let code = match device {
+                Device::Mouse => super::bindings::swapped_mouse_code(self.code(), swapped),
+                _ => self.code(),
+            };
+            records.string_id(device, code)
+        });
+        let mut text = id.and_then(&string).unwrap_or_default();
+        if text.is_empty() {
+            text = string(UNKNOWN_KEY_TEXT).unwrap_or_default();
+        }
+        for (modifier, prefix) in [
+            (Modifiers::SHIFT, SHIFT_PREFIX_TEXT),
+            (Modifiers::ALT, ALT_PREFIX_TEXT),
+            (Modifiers::CTRL, CTRL_PREFIX_TEXT),
+        ] {
+            if self.modifiers().contains(modifier) {
+                text = string(prefix).unwrap_or_default() + &text;
+            }
+        }
+        text
+    }
 }
 
 #[cfg(test)]
@@ -131,5 +171,70 @@ mod tests {
         assert_eq!(w.with(Modifiers::CTRL | Modifiers::ALT), InputWord(0x1060_003B));
         assert_eq!(InputWord::key(0x3B).with(Modifiers::SHIFT), w);
         assert_eq!(Modifiers::every().count(), 8);
+    }
+
+    /// `InputWord::ToDisplayText` 0x00881090 over the records `BuildKeyNames` 0x00882680 makes: the key's name is its row's
+    /// string from the talk table, not its ini name; Shift, then Alt, then Ctrl put in front, so Ctrl is outermost
+    /// (0x00881206, 0x00881245, 0x00881284); the left and right buttons swapped under `SwapMouseButtons` (0x00881133);
+    /// "Unknown Key" where the record gave no text (0x008811F0); nothing for no word (0x008810D6).
+    #[test]
+    fn input_word_to_display_text_0x00881090() {
+        use super::super::tables::{
+            ALT_PREFIX_TEXT, CTRL_PREFIX_TEXT, KeyRecords, SHIFT_PREFIX_TEXT, UNKNOWN_KEY_TEXT, key_named,
+        };
+        /// Fixture: a row's string id is the row plus this, so the text names the row it came from.
+        const ROW_STRING: u32 = 900_000;
+        /// Fixture: a row whose string the talk table lacks.
+        const MISSING_ROW: u32 = 0x8A;
+        let records = KeyRecords::build(|row| u32::try_from(row).ok().map(|row| row + ROW_STRING));
+        let talk = |id: u32| match id {
+            SHIFT_PREFIX_TEXT => Some("Shift + ".to_owned()),
+            CTRL_PREFIX_TEXT => Some("Ctrl + ".to_owned()),
+            ALT_PREFIX_TEXT => Some("Alt + ".to_owned()),
+            UNKNOWN_KEY_TEXT => Some("Unknown Key".to_owned()),
+            id if id == ROW_STRING + MISSING_ROW => None,
+            id if id >= ROW_STRING => Some(format!("row {}", id - ROW_STRING)),
+            _ => None,
+        };
+        let text = |word: InputWord, swapped: bool| word.display_text(&records, swapped, talk);
+        let key = |name: &str| key_named(name).unwrap();
+        assert_eq!(text(InputWord::NONE, false), "", "no word");
+        assert_eq!(text(key("Keyboard::Button_F1"), false), "row 38");
+        let shift_f1 = key("Keyboard::Button_F1").with(Modifiers::SHIFT);
+        assert_eq!(text(shift_f1, false), "Shift + row 38");
+        let all = Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT;
+        assert_eq!(
+            text(key("Keyboard::Button_A").with(all), false),
+            "Ctrl + Alt + Shift + row 11"
+        );
+        assert_eq!(text(key("Mouse::LeftClick"), false), "row 1000");
+        assert_eq!(
+            text(key("Mouse::LeftClick"), true),
+            "row 1001",
+            "swapped: the right button's name"
+        );
+        assert_eq!(text(key("Mouse::RightClick"), true), "row 1000");
+        assert_eq!(
+            text(key("Mouse::WheelDown"), true),
+            "row 1011",
+            "only the two buttons swap"
+        );
+        assert_eq!(text(key("Cursor::YAxis"), false), "row 2001");
+        assert_eq!(text(key("Gamepad::ThumbRY"), false), "row 3035");
+        assert_eq!(
+            text(key("Keyboard::Button_Z"), false),
+            "Unknown Key",
+            "the talk table lacks the row's string"
+        );
+        assert_eq!(
+            text(InputWord::key(0).with(Modifiers::ALT), false),
+            "Alt + Unknown Key",
+            "BUTTON_NONE's record is the empty text"
+        );
+        assert_eq!(
+            text(InputWord(0x5000_0001), false),
+            "Unknown Key",
+            "no device: no lookup"
+        );
     }
 }

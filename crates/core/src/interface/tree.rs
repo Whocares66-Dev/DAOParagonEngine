@@ -208,7 +208,8 @@ pub struct Tree {
     /// The game's options and Paragon's changes (options.rs).
     pub options: super::panels::options::Options,
     /// Each action's keys as bound now, by its name: the primary's and the secondary's text (`PrimaryMappedKey` +0xA0,
-    /// `SecondaryMappedKey` +0xC8; the host writes them from its keys as they change).
+    /// `SecondaryMappedKey` +0xC8, each `InputWord::ToDisplayText` 0x00881090 of the slot's word as `GroupedInputs::SetKey`
+    /// 0x00893A40 sets it; the host writes them from its keys as they change, as it has the talk table).
     pub keys: std::collections::HashMap<String, [String; 2]>,
     /// Each action's `Description` (+0x78) by its name: its description's talk-table text (`AddAction`'s string,
     /// `GroupedInputs::GroupedInputs` 0x00894140), written by the host, which has the talk table.
@@ -388,53 +389,6 @@ pub enum KeyFileAsk {
     Load,
     /// Restore Defaults on the Controls tab: `RestoreTabDefaults` (0x005E5F40) -> `ResetKeys` (0x006EA9F0).
     Reset,
-}
-
-/// What the game shows for a key as the ini and keymap.gda write it (`Shift+Keyboard::Button_F1`, `Shift + ...`): its
-/// talk-table text, the modifiers in front (Shift first, then Alt, then Ctrl on the outside; DAOLib dev/GUI.md, "gui3c").
-/// The text is split at `+` with each piece trimmed, as tables.rs's `parse` reads it. Empty for none.
-pub fn key_text(ini: &str) -> String {
-    let (mut ctrl, mut alt, mut shift) = (false, false, false);
-    let pieces: Vec<&str> = ini.split('+').map(str::trim).collect();
-    let (rest, prefixes) = pieces
-        .split_last()
-        .map_or(("", &[][..]), |(last, prefixes)| (*last, prefixes));
-    for prefix in prefixes {
-        match prefix.to_ascii_lowercase().as_str() {
-            "control" => ctrl = true,
-            "alt" => alt = true,
-            "shift" => shift = true,
-            _ => {}
-        }
-    }
-    let key = if let Some(b) = rest.strip_prefix("Keyboard::Button_") {
-        match b {
-            "Equals" => "=".to_owned(),
-            "Slash" => "/".to_owned(),
-            "Backslash" => "\\".to_owned(),
-            "Escape" => "Esc".to_owned(),
-            "Sysrq" => "Print Screen".to_owned(),
-            "Grave" => "`".to_owned(),
-            "Divide" => "Numpad /".to_owned(),
-            "Next" => "Page Down".to_owned(),
-            "Prior" => "Page Up".to_owned(),
-            "Return" => "Enter".to_owned(),
-            other => other.to_owned(),
-        }
-    } else {
-        match rest {
-            "Mouse::MiddleClick" => "Middle-click".to_owned(),
-            "Mouse::WheelUp" => "Scroll forward".to_owned(),
-            "Mouse::WheelDown" => "Scroll backward".to_owned(),
-            _ => return String::new(),
-        }
-    };
-    format!(
-        "{}{}{}{key}",
-        if ctrl { "Ctrl + " } else { "" },
-        if alt { "Alt + " } else { "" },
-        if shift { "Shift + " } else { "" }
-    )
 }
 
 /// What `HandleMessage_ToggleMainInterfaceMessage` (0x00606720) calls on the GUI system.
@@ -2422,21 +2376,13 @@ mod tests {
         assert_eq!(t.get(primary).as_deref(), Some("0"));
         t.remapping_error = "Key remapped".to_owned();
         assert_eq!(t.get("InputMappings.RemappingError").as_deref(), Some("Key remapped"));
-        assert_eq!(
-            key_text("Shift + Keyboard::Button_F1"),
-            key_text("Shift+Keyboard::Button_F1")
-        );
     }
 
     #[test]
     fn designer_tags_as_the_engine_does() {
         let mut t = tree();
-        t.keys.insert(
-            "ToggleInventory".to_owned(),
-            [key_text("Keyboard::Button_I"), String::new()],
-        );
-        assert_eq!(key_text("Shift+Keyboard::Button_F1"), "Shift + F1");
-        assert_eq!(key_text("Control+Keyboard::Button_A"), "Ctrl + A");
+        t.keys
+            .insert("ToggleInventory".to_owned(), ["I".to_owned(), String::new()]);
         let rows = vec![
             ("<emp>".to_owned(), "<b>".to_owned()),
             ("</emp>".to_owned(), "</b>".to_owned()),
@@ -2451,15 +2397,14 @@ mod tests {
         );
         t.keys.insert(
             "ZoomOut".to_owned(),
-            [key_text("Mouse::WheelDown"), key_text("Keyboard::Button_Prior")],
+            ["Scroll backward".to_owned(), "Page Up".to_owned()],
         );
         assert_eq!(
             t.replace_designer_tags("Zoom out (<ZoomOutMouse/>) in combat", &rows, |_| None),
             "Zoom out (Scroll backward) in combat"
         );
         // GetKeyText (0x00894710): the primary, else the secondary, else talk string 399143.
-        t.keys
-            .insert("ToggleMap".to_owned(), [String::new(), key_text("Keyboard::Button_M")]);
+        t.keys.insert("ToggleMap".to_owned(), [String::new(), "M".to_owned()]);
         t.keys
             .insert("ToggleJournal".to_owned(), [String::new(), String::new()]);
         let no_key = |id: u32| (id == 399_143).then(|| "No key mapped".to_owned());

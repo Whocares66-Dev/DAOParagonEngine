@@ -3760,6 +3760,77 @@ pub fn key_name(word: InputWord) -> &'static str {
         .map_or(UNREGISTERED_NAME, |(n, _)| *n)
 }
 
+/// The data table `BuildKeyNames` (0x00882680) reads each key's display name from: worksheet 0x10B (m2da_base's
+/// `InputMappings`, inputmap.gda), pushed at 0x008826C7.
+pub const INPUT_MAPPINGS_TABLE: i32 = 0x10B;
+
+/// The table's column of the names' string ids: the literal at 0x00B30F0C, whose index 0x004C1150 finds (0x008826EF); the
+/// table's one column besides its IDs.
+pub const INPUT_MAPPINGS_COLUMN: &str = "StrRef";
+
+/// The row ID `BuildKeyNames` reads a device's first key from; each key after it in [`KEY_NAMES`] (the order the function
+/// walks them, with the same codes) reads the next ID. Keyboard 1 (EBX at 0x00882719, read at 0x0088276C, then 2 at
+/// 0x00882861 up to 0x8A at 0x0088B20B), mouse 1000 (0x0088B3A4 to 0x3F3), the axes 2000 (0x0088C034, 0x7D1), the numbered
+/// inputs 3000 (0x0088C222 to 0xBDB at 0x0088E43C).
+const fn first_key_row(device: super::word::Device) -> i32 {
+    match device {
+        super::word::Device::Keyboard => 1,
+        super::word::Device::Mouse => 1000,
+        super::word::Device::Axis => 2000,
+        super::word::Device::Numbered => 3000,
+    }
+}
+
+/// Each named key and the row of [`INPUT_MAPPINGS_TABLE`] `BuildKeyNames` reads its display name from (the IDs of
+/// [`first_key_row`]).
+pub fn key_rows() -> impl Iterator<Item = (InputWord, i32)> {
+    KEY_NAMES.iter().enumerate().filter_map(|(i, &(_, word))| {
+        let device = word.device()?;
+        let earlier = KEY_NAMES[..i].iter().filter(|(_, w)| w.device() == Some(device));
+        Some((word, first_key_row(device) + i32::try_from(earlier.count()).ok()?))
+    })
+}
+
+/// `Shift + `: the string at 0xC3B734 that `BuildKeyNames` sets (0x0088271E) and `InputWord::ToDisplayText` puts before a
+/// word with Shift (0x00881218).
+pub const SHIFT_PREFIX_TEXT: u32 = 0x5A460;
+/// `Ctrl + `: the string at 0xC3B75C (set at 0x00882734, put before a word with Ctrl at 0x00881296).
+pub const CTRL_PREFIX_TEXT: u32 = 0x5B226;
+/// `Alt + `: the string at 0xC3B784 (set at 0x00882743, put before a word with Alt at 0x00881257).
+pub const ALT_PREFIX_TEXT: u32 = 0x5B227;
+/// `Unknown Key`: the string at 0xC3B7AC (set at 0x00882752), `ToDisplayText`'s text where it found none (0x008811F2).
+pub const UNKNOWN_KEY_TEXT: u32 = 0x5A461;
+
+/// The key records `BuildKeyNames` (0x00882680) fills through `KeyRecordMap::Add` (0x00881C70) and
+/// `InputWord::ToDisplayText` (0x00881090) reads through `KeyRecordMap::Get` (0x00880FF0): one map per device (keyboard
+/// 0xC3B654, mouse 0xC3B68C, axes 0xC3B6C4, numbered inputs 0xC3B6FC), each code's display name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyRecords(std::collections::HashMap<(super::word::Device, u16), Option<u32>>);
+
+impl KeyRecords {
+    /// The records as `BuildKeyNames` makes them: each named key's string id from its row of [`INPUT_MAPPINGS_TABLE`]
+    /// (`strref` answers a row's [`INPUT_MAPPINGS_COLUMN`]; [`key_rows`] gives the rows), and the keyboard's code 0
+    /// (`Keyboard::BUTTON_NONE`) the empty text, a record made from the empty literal at 0x00ADEF14 (0x0088B30C) with no
+    /// row read. Every row is in the shipped inputmap.gda; a row the table lacked would leave the exe's string id as the
+    /// read's local held it, which nothing meets, so it is left without a record here.
+    pub fn build(strref: impl Fn(i32) -> Option<u32>) -> Self {
+        let mut records = std::collections::HashMap::new();
+        for (word, row) in key_rows() {
+            if let (Some(device), Some(id)) = (word.device(), strref(row)) {
+                records.insert((device, word.code()), Some(id));
+            }
+        }
+        records.insert((super::word::Device::Keyboard, 0), None);
+        Self(records)
+    }
+
+    /// A device's code's display name as a string id (`KeyRecordMap::Get` 0x00880FF0): `None` for the empty text, and
+    /// for a code with no record, where the exe answers the map's head (0x00881043), whose record is never set.
+    pub fn string_id(&self, device: super::word::Device, code: u16) -> Option<u32> {
+        self.0.get(&(device, code)).copied().flatten()
+    }
+}
+
 /// The first value of a key in a section of an ini file, as `GetPrivateProfileStringW` finds it: section and key
 /// names compared without regard to case (0x008956E3), the value trimmed.
 pub fn ini_value<'a>(ini: &'a str, section: &str, key: &str) -> Option<&'a str> {
@@ -3949,5 +4020,42 @@ ToggleMap_0=
         assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_1"), Some(UNASSIGNED));
         assert_eq!(ini_value(ini, INI_SECTION, "A_0"), None);
         assert_eq!(ini_value(ini, INI_SECTION, "ToggleMap_0"), Some(""));
+    }
+
+    /// `BuildKeyNames` 0x00882680: the row each key's name is read from, and the code its record is added under, as the
+    /// function pushes them: `Keyboard::Button_0` row 1 code 0x0B (0x0088276C, 0x0088279B), F1 row 0x26 code 0x3B
+    /// (0x00884CA6, 0x00884CE3), Z row 0x8A code 0x2C (0x0088B20B, 0x0088B24B), the left button row 1000 code 0x0C
+    /// (0x0088B3A4, 0x0088B3E4), the wheel down row 0x3F3 code 0x17, the cursor's x row 2000 code 0 (0x0088C034,
+    /// 0x0088C074), the first numbered input row 3000 code 0 (0x0088C222) and the last row 0xBDB code 0x23 (0x0088E43C,
+    /// 0x0088E46D): one row for every named key, 188, as the shipped inputmap.gda has.
+    #[test]
+    fn build_key_names_0x00882680_reads_each_key_from_its_row() {
+        use super::super::word::Device;
+        let row = |name: &str| {
+            let word = key_named(name).unwrap();
+            key_rows().find(|(w, _)| *w == word).map(|(_, row)| row)
+        };
+        assert_eq!(row("Keyboard::Button_0"), Some(1));
+        assert_eq!(row("Keyboard::Button_1"), Some(2));
+        assert_eq!(row("Keyboard::Button_F1"), Some(0x26));
+        assert_eq!(row("Keyboard::Button_Z"), Some(0x8A));
+        assert_eq!(row("Mouse::LeftClick"), Some(1000));
+        assert_eq!(row("Mouse::WheelDown"), Some(0x3F3));
+        assert_eq!(row("Cursor::XAxis"), Some(2000));
+        assert_eq!(row("Cursor::YAxis"), Some(0x7D1));
+        assert_eq!(row("Gamepad::DPadUp"), Some(3000));
+        assert_eq!(row("Gamepad::ThumbRY"), Some(0xBDB));
+        assert_eq!(key_rows().count(), KEY_NAMES.len());
+        let records = KeyRecords::build(|row| u32::try_from(row).ok());
+        assert_eq!(records.string_id(Device::Keyboard, 0x3B), Some(0x26));
+        assert_eq!(records.string_id(Device::Mouse, 0x0C), Some(1000));
+        assert_eq!(records.string_id(Device::Axis, 0), Some(2000));
+        assert_eq!(records.string_id(Device::Numbered, 0x23), Some(0xBDB));
+        assert_eq!(
+            records.string_id(Device::Keyboard, 0),
+            None,
+            "BUTTON_NONE: the empty text, no row (0x0088B30C)"
+        );
+        assert_eq!(records.string_id(Device::Keyboard, UNBOUND_CODE), None, "no record");
     }
 }
