@@ -1619,21 +1619,140 @@ mod weapon_tree_tests {
         assert!(!names(&set).contains(&"Staff") && !names(&set).contains(&"StaffOverlay"));
     }
 
-    /// 0x006B8D40: for a humanoid whose chosen record differs from the stored one, the old record's trees are removed and the new
-    /// ones applied (in that order); the same record, or a creature that is not a humanoid, does nothing.
+    /// 0x006B8D7B: a creature that is no humanoid moves no tree, whatever the records.
     #[test]
-    fn refresh_weapon_style_trees_0x006b8d40() {
+    fn refresh_weapon_style_trees_not_a_humanoid_moves_nothing_0x006b8d7b() {
+        for (stored, chosen) in [(0, 3), (-1, 1), (2, -1), (1, 1)] {
+            assert!(refresh_weapon_style_trees(false, stored, chosen).is_empty());
+        }
+    }
+
+    /// 0x006B8D7B at an equip: the record and style a creature that is no humanoid holds stay, and no tree is moved.
+    #[test]
+    fn refresh_weapon_style_trees_not_a_humanoid_keeps_its_record_0x006b8d7b() {
+        let d = d_with_swords(data());
+        let mut w = World::default();
+        let (c, sword) = wearer(&mut w, LONGSWORD, 99);
+        w.get_mut(c).unwrap().state.insert(crate::WEAPON_RECORD, 2);
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::WEAPON_STYLE, 3);
+        assert!(equip(&mut w, &d, c, sword, 0));
+        let o = w.get(c).unwrap();
+        assert_eq!(o.state.get(crate::WEAPON_RECORD), Some(&2));
+        assert_eq!(crate::world::creature::weapon_style(o), 3);
+        assert!(
+            !o.creature
+                .tree_orders
+                .iter()
+                .any(|t| matches!(t, TreeOrder::Apply { .. }))
+        );
+    }
+
+    /// 0x006B8DC0: the chosen record being the stored one moves no tree.
+    #[test]
+    fn refresh_weapon_style_trees_same_record_moves_nothing_0x006b8dc0() {
+        for record in -1..=3 {
+            assert!(refresh_weapon_style_trees(true, record, record).is_empty());
+        }
+    }
+
+    /// 0x006B8DD9 (`SetWeaponSetRecord` 0x007C3600): a changed record is stored with its style, OW 1 and TW 3.
+    #[test]
+    fn refresh_weapon_style_trees_stores_the_chosen_record_and_style_0x006b8dd9() {
+        let d = d_with_swords(data());
+        for (base, record, style) in [(LONGSWORD, 0, 1), (GREATSWORD, 2, 3)] {
+            let mut w = World::default();
+            let (c, item) = wearer(&mut w, base, HUMAN);
+            assert!(equip(&mut w, &d, c, item, 0));
+            let o = w.get(c).unwrap();
+            assert_eq!(o.state.get(crate::WEAPON_RECORD), Some(&record));
+            assert_eq!(crate::world::creature::weapon_style(o), style);
+        }
+    }
+
+    /// 0x006B8DE9, 0x006B8DF9, 0x006B8E09, 0x006B8E19: the stored record's tree and overlay removed (kind 2), then the chosen
+    /// record's tree and overlay applied (kind 0), in that order.
+    #[test]
+    fn refresh_weapon_style_trees_removes_old_then_applies_new_0x006b8de9() {
+        let (old, new) = (weapon_set_trees(0), weapon_set_trees(3));
         assert_eq!(
             refresh_weapon_style_trees(true, 0, 3),
-            [(2, "OW.anb"), (2, "OWOverlay.anb"), (0, "DW.anb"), (0, "DWOverlay.anb")]
+            [(REMOVE, old.0), (REMOVE, old.1), (APPLY, new.0), (APPLY, new.1)]
         );
-        // From the none record: only the new set's are applied (the none record's empty names ask nothing, 0x006B5B3E).
+        let (old, new) = (weapon_set_trees(2), weapon_set_trees(1));
         assert_eq!(
-            refresh_weapon_style_trees(true, -1, 1),
-            [(0, "WS.anb"), (0, "WSOverlay.anb")]
+            refresh_weapon_style_trees(true, 2, 1),
+            [(REMOVE, old.0), (REMOVE, old.1), (APPLY, new.0), (APPLY, new.1)]
         );
-        assert!(refresh_weapon_style_trees(true, 2, 2).is_empty());
-        assert!(refresh_weapon_style_trees(false, 0, 3).is_empty());
+    }
+
+    /// 0x006B5B3E: the none record's empty names move nothing, so to or from it only the other record's trees move.
+    #[test]
+    fn refresh_weapon_style_trees_the_none_record_moves_nothing_0x006b5b3e() {
+        let ws = weapon_set_trees(1);
+        assert_eq!(refresh_weapon_style_trees(true, -1, 1), [(APPLY, ws.0), (APPLY, ws.1)]);
+        let tw = weapon_set_trees(2);
+        assert_eq!(
+            refresh_weapon_style_trees(true, 2, -1),
+            [(REMOVE, tw.0), (REMOVE, tw.1)]
+        );
+    }
+
+    /// The bitm_base rows the weapon-style tests equip: a one-handed sword with a WieldModel and a two-handed one.
+    fn d_with_swords(mut d: Cells) -> Cells {
+        d.put(6, LONGSWORD, "Type", "2");
+        d.put(6, LONGSWORD, "EquippableSlots", "3");
+        d.put(6, LONGSWORD, "WieldModel", "Sword.anb");
+        d.put(6, GREATSWORD, "Type", "2");
+        d.put(6, GREATSWORD, "EquippableSlots", "1");
+        d
+    }
+
+    const LONGSWORD: i32 = 31;
+
+    const GREATSWORD: i32 = 32;
+
+    /// 0x006C1808 then 0x006C1812: at an equip the style's trees move before the item's wield trees, from the record stored before
+    /// the equip: a first sword applies OW, a second in the off hand removes OW and applies DW.
+    #[test]
+    fn on_item_equipped_moves_the_style_trees_first_0x006c1808() {
+        let d = d_with_swords(data());
+        let mut w = World::default();
+        let (c, first) = wearer(&mut w, LONGSWORD, HUMAN);
+        let module = w.module();
+        let second = w.add(ObjectType::Item, "j", "j", module, Vec3::ZERO);
+        let mut item = crate::ItemData::of(&crate::ItemTemplate {
+            base_item: LONGSWORD,
+            stack: 1,
+            ..Default::default()
+        });
+        item.owner = c;
+        w.get_mut(second).unwrap().item = Some(item);
+        let orders = |w: &mut World| std::mem::take(&mut w.get_mut(c).unwrap().creature.tree_orders);
+        let apply = |kind, name: &str| TreeOrder::Apply {
+            kind,
+            name: name.into(),
+        };
+        let (ow, dw) = (weapon_set_trees(0), weapon_set_trees(3));
+        assert!(equip(&mut w, &d, c, first, 0));
+        assert_eq!(
+            orders(&mut w)[..3],
+            [apply(APPLY, ow.0), apply(APPLY, ow.1), apply(APPLY, "Sword.anb")]
+        );
+        assert!(equip(&mut w, &d, c, second, 1));
+        assert_eq!(
+            orders(&mut w)[..5],
+            [
+                apply(REMOVE, ow.0),
+                apply(REMOVE, ow.1),
+                apply(APPLY, dw.0),
+                apply(APPLY, dw.1),
+                apply(APPLY, "Sword.anb")
+            ]
+        );
+        assert_eq!(w.get(c).unwrap().state.get(crate::WEAPON_RECORD), Some(&3));
     }
 
     /// 0x006B8E70: the main hand item's trees, then the record's.
