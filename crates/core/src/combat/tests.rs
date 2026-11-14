@@ -1967,6 +1967,38 @@ fn body_bag_spawned_for_the_dead_with_loot() {
     assert_eq!(call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)]), [O(OBJECT_INVALID)]);
 }
 
+/// `CCItem::IsDroppableByte` (0x006A4440) answers the item's byte +0x4B0: a creature with no money whose one item has it
+/// set, in its backpack or worn (`HasLootableItems` 0x006A90D0 asks it of both), has loot.
+#[test]
+fn an_item_with_its_droppable_byte_set_is_loot_in_the_backpack_or_worn() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let i = item(&mut w, c, true);
+    assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
+    // The same item worn, not in the backpack.
+    let o = w.get_mut(c).unwrap();
+    o.inventory.retain(|&x| x != i);
+    o.equipped.insert(0, i);
+    assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
+}
+
+/// With the byte clear (MakeAmmunition 0x006A0750 clears it; SetItemDroppable FALSE too), the item is no loot: a creature
+/// with no money and only such items, carried and worn, has none, and setting the byte on one makes it loot.
+#[test]
+fn an_item_with_its_droppable_byte_clear_is_no_loot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let carried = item(&mut w, c, false);
+    let worn = item(&mut w, c, false);
+    let o = w.get_mut(c).unwrap();
+    o.inventory.retain(|&x| x != worn);
+    o.equipped.insert(0, worn);
+    assert_eq!(w.money(c), 0);
+    assert!(!super::body_bag::has_loot(&w, w.get(c).unwrap()));
+    w.get_mut(carried).unwrap().item.as_mut().unwrap().droppable = true;
+    assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
+}
+
 /// The loot panel of a corpse is titled with the dead creature's name, which the bag holds itself (so it outlives the corpse):
 /// SpawnBodyBag's slot 0x130 (0x0074CFC0) copies the creature's name to the bag.
 #[test]
