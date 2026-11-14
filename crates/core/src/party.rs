@@ -2557,6 +2557,69 @@ mod tests {
         (w, hero, f)
     }
 
+    /// `CCParty::IsInParty` (0x00631830) is "the active list +0x234 holds the id": a creature given ACTIVE through
+    /// SetFollowerState joins it (`CCParty::Add` 0x00637560), so it is in the party.
+    #[test]
+    fn is_in_party_0x00631830_an_active_follower_is_in_the_party() {
+        let (w, _, f) = hero_and_follower();
+        assert!(in_party(&w, f));
+    }
+
+    /// 0x00631830 on LOCKED_ACTIVE: 0x0063B9A0 puts states 1 and 7 alike into the active list, so it is in the party.
+    #[test]
+    fn is_in_party_0x00631830_a_locked_active_follower_is_in_the_party() {
+        let mut w = World::default();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, f, LOCKED_ACTIVE);
+        assert!(in_party(&w, f));
+    }
+
+    /// 0x00631830 on a pool member out of the active list (AVAILABLE, UNAVAILABLE, SUSPENDED: `Remove` 0x006377E0 took it
+    /// out): not in the party, though in the pool.
+    #[test]
+    fn is_in_party_0x00631830_a_pool_member_out_of_the_active_list_is_not_in_the_party() {
+        for state in [AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            let (mut w, _, f) = hero_and_follower();
+            set_follower_state(&mut w, f, state);
+            assert!(in_pool(&w, f), "state {state}");
+            assert!(!in_party(&w, f), "state {state}");
+        }
+    }
+
+    /// 0x00631830 on a non-party follower (party +0x260) given ACTIVE: `CCParty::Add` refuses it the active list
+    /// (0x006375AB), so it is not in the party.
+    #[test]
+    fn is_in_party_0x00631830_a_non_party_follower_given_active_is_not_in_the_party() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
+        set_follower_state(&mut w, dog, ACTIVE);
+        assert!(!in_party(&w, dog));
+    }
+
+    /// 0x00631830 on the hero: in the active list from its making, out of it once made UNAVAILABLE, back with ACTIVE.
+    #[test]
+    fn is_in_party_0x00631830_the_hero_is_in_the_party_until_made_unavailable() {
+        let (mut w, hero, _) = hero_and_follower();
+        assert!(in_party(&w, hero));
+        set_follower_state(&mut w, hero, UNAVAILABLE);
+        assert!(!in_party(&w, hero));
+        set_follower_state(&mut w, hero, ACTIVE);
+        assert!(in_party(&w, hero));
+    }
+
+    /// 0x00631830 on an id the active list does not hold (a creature never a follower, the invalid id, an id with no
+    /// object): false, VectorContains (0x008663A0) comparing values alone.
+    #[test]
+    fn is_in_party_0x00631830_an_id_not_in_the_active_list_is_not_in_the_party() {
+        let (mut w, _, _) = hero_and_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        assert!(!in_party(&w, g));
+        assert!(!in_party(&w, OBJECT_INVALID));
+        assert!(!in_party(&w, 9999));
+    }
+
     /// 0x0063B9A0 state 0: `Remove` (0x0063B9BB) goes through for a member that is not the sole one, then
     /// `RemoveFromPartyPool` (0x0063B9C9): out of the active party and the pool, its state gone.
     #[test]
