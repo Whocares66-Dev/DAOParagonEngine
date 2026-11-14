@@ -24,7 +24,7 @@ use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType};
+use crate::world::{EngineData, ObjectType, World};
 
 /// The creator argument of `RemoveEffectsByParameters` that adds no `CreatorIs` matcher: -1 (`CMP EAX,-1` at 0x00673A5C).
 const CREATOR_ANY: u32 = u32::MAX;
@@ -36,18 +36,20 @@ pub(super) fn null_effect() -> Value {
 
 /// `CGameEffect::Prepare` (0x0065C760, effect_access.md), as each `Engine_Apply*` runs it: a
 /// duration type of 1 to 4 or 6 kept, any other made PERMANENT (3); the duration set for a
-/// TEMPORARY one alone; the creator and the ability as given, the caller having put an area of effect's own creator in
-/// place of the area ([`creator_of`]).
-fn prepare(e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, ability: i32) {
+/// TEMPORARY one alone, in whole milliseconds (seconds times the double 1000.0 at 0x00AEBC00, `ftol` at 0x0065C79A:
+/// truncated toward zero, a negative one kept, [`crate::ai_slice::ms_of`]); the creator through
+/// `SetCreatorFromObjectId` (0x0079F410, called at 0x0065C7B4: an area of effect's own creator in place of the area,
+/// [`creator_of`]); the ability as given.
+fn prepare(world: &World, e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, ability: i32) {
     e.duration_type = if matches!(duration_type, 1..=4 | 6) {
         duration_type
     } else {
         DURATION_PERMANENT
     };
-    if e.duration_type == DURATION_TEMPORARY {
-        e.duration = duration.max(0.0);
+    if duration_type == DURATION_TEMPORARY {
+        e.duration = crate::ai_slice::ms_of(duration) / crate::ai_slice::MS_PER_SECOND;
     }
-    e.creator = creator;
+    e.creator = creator_of(world, creator);
     e.ability = ability;
 }
 
@@ -265,8 +267,7 @@ impl Functions<'_> {
                 if e.kind == TYPE_DEATH && immortal {
                     crate::world::creature::set_immortal(self.world, target, 0);
                 }
-                let creator = creator_of(self.world, creator);
-                prepare(&mut e, duration_type, duration, creator, ability);
+                prepare(self.world, &mut e, duration_type, duration, creator, ability);
                 self.apply_effect_on_object(target, e); // CALL 0x007A1A20 at 0x0065CB5C
             }
             ENGINE_APPLY_EFFECT_AT_LOCATION => {
@@ -295,8 +296,7 @@ impl Functions<'_> {
                 if !in_area {
                     return Ok(());
                 }
-                let creator = creator_of(self.world, creator);
-                prepare(&mut e, duration_type, duration, creator, ability);
+                prepare(self.world, &mut e, duration_type, duration, creator, ability);
                 // The location's two vectors as they are: its position (+0x0, `SetVector(0)` at 0x0065C986) and its orientation
                 // (+0x10, `SetVector(1)` at 0x0065C9AF), (0, 0, 0) for a location whose orientation was never set.
                 e.vectors = vec![l.position, l.vector()];
@@ -663,7 +663,7 @@ impl Functions<'_> {
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let exclude_creator = m.pop_int()? != 0;
-                prepare(&mut e, duration_type, duration, creator, ability);
+                prepare(self.world, &mut e, duration_type, duration, creator, ability);
                 for member in crate::party::members(self.world) {
                     if self.world.get(member).is_some() && !(exclude_creator && member == creator) {
                         self.apply_effect_on_object(member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
@@ -825,6 +825,159 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+
+    /// `CGameEffect::Prepare` (0x0065C760), as the `Engine_Apply*` commands run it.
+    mod prepare {
+        use super::super::{DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT};
+        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
+        use crate::combat::aoe::AoeData;
+        use crate::commands::Location;
+        use crate::math::Vec3;
+        use crate::script_commands::{ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_PARTY};
+        use crate::test_support::{call, world};
+        use crate::vm::functions::Functions;
+        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, ObjectType, Value, World};
+
+        /// Fixture: an effect type with no engine handler of its own.
+        const KIND: i32 = 1000;
+
+        fn handle(w: &mut World, e: EffectData) -> Value {
+            let id = w.keep(EngineData::Effect(e));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        /// The effect `Engine_ApplyEffectAtLocation` puts on `area` from `e`, prepared with the rest.
+        fn at_location(
+            w: &mut World,
+            area: u32,
+            e: EffectData,
+            duration_type: i32,
+            duration: f32,
+            creator: u32,
+            ability: i32,
+        ) -> EffectData {
+            let effect = handle(w, e);
+            let l = Functions::new(w).keep_location(Location {
+                area,
+                position: Vec3::ZERO,
+                facing: 0.0,
+                orientation: None,
+            });
+            let hero = w.hero();
+            call(
+                w,
+                hero,
+                ENGINE_APPLY_EFFECT_AT_LOCATION,
+                &[I(duration_type), effect, l, F(duration), O(creator), I(ability)],
+            );
+            w.get(area).unwrap().effects.last().cloned().unwrap()
+        }
+
+        fn kind() -> EffectData {
+            EffectData {
+                kind: KIND,
+                ..EffectData::default()
+            }
+        }
+
+        /// An area of effect in `area` whose own creator is `creator`.
+        fn aoe(w: &mut World, area: u32, creator: u32) -> u32 {
+            let a = w.add(ObjectType::Placeable, "aoe", "aoe", area, Vec3::ZERO);
+            w.get_mut(a).unwrap().aoe = Some(AoeData {
+                creator,
+                ..AoeData::default()
+            });
+            a
+        }
+
+        /// 0x0065C767-0x0065C77A: a duration type of 1, 2, 3, 4 or 6 is stored as given.
+        #[test]
+        fn prepare_0x0065c760_keeps_duration_types_one_to_four_and_six() {
+            for t in [1, 2, 3, 4, 6] {
+                let (mut w, area) = world();
+                let e = at_location(&mut w, area, kind(), t, 1.0, area, 0);
+                assert_eq!(e.duration_type, t);
+            }
+        }
+
+        /// 0x0065C783: any other duration type (0 or below, 5, 7 or above) is made PERMANENT.
+        #[test]
+        fn prepare_0x0065c760_makes_any_other_duration_type_permanent() {
+            for t in [-1, 0, DURATION_INNATE, 7, 100] {
+                let (mut w, area) = world();
+                let e = at_location(&mut w, area, kind(), t, 1.0, area, 0);
+                assert_eq!(e.duration_type, DURATION_PERMANENT, "type {t}");
+            }
+        }
+
+        /// 0x0065C78F-0x0065C7AA: a TEMPORARY effect's duration is its seconds times 1000.0 (0x00AEBC00) truncated toward
+        /// zero to whole milliseconds; a negative one is kept.
+        #[test]
+        fn prepare_0x0065c760_stores_a_temporary_duration_in_whole_milliseconds() {
+            for (given, stored) in [(1.5, 1.5), (1.0009, 1.0), (0.0004, 0.0), (-0.0025, -0.002)] {
+                let (mut w, area) = world();
+                let e = at_location(&mut w, area, kind(), DURATION_TEMPORARY, given, area, 0);
+                assert_eq!(e.duration, stored, "{given} seconds");
+            }
+        }
+
+        /// 0x0065C78D: for a type other than TEMPORARY the duration given is not stored; the effect's own stays.
+        #[test]
+        fn prepare_0x0065c760_leaves_the_duration_of_any_other_type() {
+            for t in [1, 3, 4, 6, 9] {
+                let (mut w, area) = world();
+                let e = EffectData {
+                    duration: 7.0,
+                    ..kind()
+                };
+                let e = at_location(&mut w, area, e, t, 2.0, area, 0);
+                assert_eq!(e.duration, 7.0, "type {t}");
+            }
+        }
+
+        /// 0x0065C7B4: the creator goes through SetCreatorFromObjectId (0x0079F410): an area of effect stands for its own
+        /// creator, anything else is stored as given.
+        #[test]
+        fn prepare_0x0065c760_puts_an_area_of_effects_creator_in_its_place() {
+            let (mut w, area) = world();
+            let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let a = aoe(&mut w, area, caster);
+            assert_eq!(at_location(&mut w, area, kind(), 3, 0.0, a, 0).creator, caster);
+            assert_eq!(at_location(&mut w, area, kind(), 3, 0.0, caster, 0).creator, caster);
+            assert_eq!(at_location(&mut w, area, kind(), 3, 0.0, area, 0).creator, area);
+        }
+
+        /// 0x0065C7C0: the ability is stored as given.
+        #[test]
+        fn prepare_0x0065c760_stores_the_ability_as_given() {
+            let (mut w, area) = world();
+            assert_eq!(at_location(&mut w, area, kind(), 3, 0.0, area, 77).ability, 77);
+            assert_eq!(at_location(&mut w, area, kind(), 3, 0.0, area, -5).ability, -5);
+        }
+
+        /// `Engine_ApplyEffectOnParty` (0x00672200) passes its creator to Prepare as given (0x00672312), so an area of effect
+        /// is replaced by its own creator there too; the creator it leaves out is still compared as given (0x0067238C).
+        #[test]
+        fn prepare_0x0065c760_on_the_party_puts_an_area_of_effects_creator_in_its_place() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let a = aoe(&mut w, area, OBJECT_INVALID);
+            w.get_mut(a).unwrap().aoe.as_mut().unwrap().creator = hero;
+            let effect = handle(&mut w, kind());
+            call(
+                &mut w,
+                hero,
+                ENGINE_APPLY_EFFECT_ON_PARTY,
+                &[I(3), effect, F(0.0), O(a), I(0), I(1)],
+            );
+            let on = &w.get(hero).unwrap().effects;
+            let e = on
+                .iter()
+                .find(|e| e.kind == KIND)
+                .expect("the hero is not the creator given, so is not left out");
+            assert_eq!(e.creator, hero);
+        }
+    }
 
     mod remove_effects_by_parameters {
         use crate::math::Vec3;
