@@ -352,8 +352,9 @@ fn area_grid<'a>(f: &Functions<'a>, follower: u32) -> Option<&'a dyn crate::worl
 ///   0x00C0D3A0, 0x00C0D450 and 0x00C0D500, or the arrival's). It is 0, the walking table (`JA 0x00760667`), and nothing
 ///   in the game writes it.
 /// - 0x007606BC and 0x00760703, the free ground's mover: `IsFree` and `NearestFree` take the follower's own movement
-///   path, its stamp radius. The host's search (`Data::free_formation_spot`, [`Ground`]) is handed no creature and takes
-///   the stand-in mover (`Mover::default`), as `WouldBeLocation`'s, `MoveGroupTo`'s and `CatchUpMembers`' ports share it.
+///   path, whose radius is half its controller's +4 (0x00A62AA5). The host's search (`Data::free_formation_spot`,
+///   [`Ground`]) is handed no creature and asks with `Mover::default`'s radius, the callback being the one
+///   `WouldBeLocation`'s, `MoveGroupTo`'s and `CatchUpMembers`' ports share.
 /// - `PlaceParty`'s call (0x006C75BF, arrival 1): `crate::transition::place_party` takes the arrival slot's offset alone
 ///   and neither the free ground nor this step; it holds the world and its host's GetSafeLocation, no walk grid.
 pub fn arrival_reach(
