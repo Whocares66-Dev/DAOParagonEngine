@@ -24,8 +24,9 @@
 //! of the found byte (+0x9D) is the path being gone. The animation controller the movement controller drives (its inputs
 //! `PushAnimInput` 0x00A63520 and `UpdateAnimController` 0x00A63CE0, its making `CreateAnimController` 0x00A639F0 and release
 //! `ReleaseAnimController` 0x00A630C0) is Paragon's `Walker` fields read by the walk and transition systems directly, and the
-//! animation events `MovementController::OnAnimEvent` 0x00A631F0 forwards to it (`MovementAnimController::OnAnimEvent` 0x00A6BFA0)
-//! are handled on the `Walker` (movement/walk.rs, transition.rs), whenever the creature has a movement tree.
+//! animation events `MovementController::OnAnimEvent` 0x00A631F0 forwards to it (`MovementAnimController::OnAnimEvent` 0x00A6BFA0),
+//! only while the creature is drawn ([`crate::movement::on_anim_event`]), are handled on the `Walker` (movement/walk.rs,
+//! transition.rs), whenever the creature has a movement tree.
 
 use crate::World;
 use crate::approach::{decides_run_or_walk, fighting};

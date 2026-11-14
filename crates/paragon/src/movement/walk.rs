@@ -783,12 +783,32 @@ fn enter_start(
     }
 }
 
+/// The walkers a clip event reaches, with the creature each is.
+type EventWalkers<'w, 's> = Query<'w, 's, (&'static mut Walker, Option<&'static crate::scripting::ScriptObject>)>;
+
+/// The walker of the creature raising a clip event, where the event reaches its anim controller
+/// (`MovementController::OnAnimEvent` 0x00A631F0, [`paragon_core::movement::on_anim_event`]): a creature not drawn drops it.
+fn reached_walker<'a>(
+    walkers: &'a mut EventWalkers,
+    world: &crate::scripting::ScriptWorld,
+    entity: Entity,
+) -> Option<Mut<'a, Walker>> {
+    let (walker, object) = walkers.get_mut(entity).ok()?;
+    object
+        .is_some_and(|o| paragon_core::movement::on_anim_event(&world.0, o.0))
+        .then_some(walker)
+}
+
 /// Each clip's event 25 (`MvmtSetTransition`, `OnAnimEvent` 0x00A6BFA0 case 0x19) names the stop clip to play next
 /// (`MovementAnimController` +0x60): a movement loop's only while the controller moves with no transition held and its
 /// run weighs at least its walk; a transition clip's at once.
-fn set_transitions(mut reached: MessageReader<SetTransition>, mut walkers: Query<&mut Walker>) {
+fn set_transitions(
+    mut reached: MessageReader<SetTransition>,
+    mut walkers: EventWalkers,
+    world: Res<crate::scripting::ScriptWorld>,
+) {
     for e in reached.read() {
-        let Ok(mut walker) = walkers.get_mut(e.entity) else {
+        let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) else {
             continue;
         };
         if !e.from_loop || (walker.motion == Motion::Moving && walker.held.is_none() && walker.run_dominant) {
@@ -798,9 +818,13 @@ fn set_transitions(mut reached: MessageReader<SetTransition>, mut walkers: Query
 }
 
 /// A start clip's event 23 or 24 (`MvmtLock`, `MvmtUnlock`) sets whether the start is locked (`OnAnimEvent` 0x00A6BFA0).
-fn set_locks(mut reached: MessageReader<MvmtLock>, mut walkers: Query<&mut Walker>) {
+fn set_locks(
+    mut reached: MessageReader<MvmtLock>,
+    mut walkers: EventWalkers,
+    world: Res<crate::scripting::ScriptWorld>,
+) {
     for e in reached.read() {
-        if let Ok(mut walker) = walkers.get_mut(e.entity)
+        if let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity)
             && walker.held.is_some_and(|h| h.kind == Kind::Start && h.row == e.row)
         {
             walker.start_locked = e.locked;
@@ -810,9 +834,13 @@ fn set_locks(mut reached: MessageReader<MvmtLock>, mut walkers: Query<&mut Walke
 
 /// Each clip's event 26 (`MvmtSetOffset`, `OnAnimEvent` 0x00A6BFA0 case 0x1A) sets the phase the walk and run loops next
 /// restart at (`MovementAnimController` +0x64), whichever clip raises it.
-fn set_offsets(mut reached: MessageReader<SetOffset>, mut walkers: Query<&mut Walker>) {
+fn set_offsets(
+    mut reached: MessageReader<SetOffset>,
+    mut walkers: EventWalkers,
+    world: Res<crate::scripting::ScriptWorld>,
+) {
     for e in reached.read() {
-        if let Ok(mut walker) = walkers.get_mut(e.entity) {
+        if let Some(mut walker) = reached_walker(&mut walkers, &world, e.entity) {
             walker.leaf_phase.set_from_text(&e.text);
         }
     }

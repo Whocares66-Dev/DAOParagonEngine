@@ -830,6 +830,15 @@ pub fn plain_placement(place: Vec3, ground_z: f32) -> Vec3 {
 /// 0 or less is EXCLUDE, so no other creature's sweep meets it (0x0069EB60: INCLUDE while the count is above 0).
 pub const INTERACTION_COUNT: &str = "interaction_count";
 
+/// `MovementController::OnAnimEvent` (0x00A631F0), reached from `CCCreature::ForwardAnimationEventToMovementController`
+/// (0x006A05B0): whether a clip event of the creature reaches its anim controller (`MovementAnimController::OnAnimEvent`
+/// 0x00A6BFA0, the JMP at 0x00A631FA). Only while the byte +0x74 is set (`CMP byte ptr [ECX+0x74]` / `JZ` at 0x00A631F2): the one
+/// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2, read from the scene as [`crate::party::drawn`], as the walk's
+/// `SetDesiredFacing` reads it. A creature not drawn, or gone, drops the event.
+pub fn on_anim_event(world: &crate::world::World, creature: u32) -> bool {
+    crate::party::drawn(world, creature)
+}
+
 /// The state key of the physics controller's interaction flag as last applied (`CCCreature::ApplyControllerInteraction` 0x0069EB60):
 /// 1 for INCLUDE, 0 for EXCLUDE. The exe writes it into the NxController only when the function runs (from
 /// `SetControllerInteractionCount` 0x0069EBB0, `AdjustControllerInteractionCount` 0x006A0E30 and `RefreshControllerInteraction`
@@ -1138,6 +1147,54 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A world with its hero controlled and a creature beside it in the hero's area.
+    fn world_with_creature() -> (crate::world::World, u32) {
+        let mut w = crate::world::World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(crate::ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        (w, c)
+    }
+
+    /// Hides a creature and lets its fade run out (`CCCreature::SetVisible(0)` 0x006AA890 storing 0 at +0xAA4, 0x006AA8E2).
+    fn hide(w: &mut crate::world::World, c: u32) {
+        crate::party::set_visible(w, c, false, 0.0, 0.0);
+        crate::party::tick_scene(w, 1.0, 1.0);
+        crate::party::tick_scene(w, 1.0, 1.0);
+    }
+
+    /// `MovementController::OnAnimEvent` (0x00A631F0): a creature drawn (+0x74 set) has its clip events reach its anim
+    /// controller (the JMP to 0x00A6BFA0 at 0x00A631FA).
+    #[test]
+    fn on_anim_event_0x00a631f0_forwards_for_a_creature_drawn() {
+        let (mut w, c) = world_with_creature();
+        crate::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(crate::party::drawn(&w, c));
+        assert!(on_anim_event(&w, c));
+    }
+
+    /// A creature not drawn (+0x74 clear) drops the event (the JZ at 0x00A631F5 to the RET); so does one gone from the world.
+    #[test]
+    fn on_anim_event_0x00a631f0_drops_the_event_of_a_creature_not_drawn() {
+        let (mut w, c) = world_with_creature();
+        hide(&mut w, c);
+        assert!(!crate::party::drawn(&w, c), "hidden, its fade over");
+        assert!(!on_anim_event(&w, c));
+        w.destroy(c);
+        assert!(!on_anim_event(&w, c), "gone");
+    }
+
+    /// The gate follows the byte as `SetVisible` last stored it: hidden and shown again, the creature's events reach its anim
+    /// controller again.
+    #[test]
+    fn on_anim_event_0x00a631f0_forwards_again_once_shown_again() {
+        let (mut w, c) = world_with_creature();
+        hide(&mut w, c);
+        assert!(!on_anim_event(&w, c));
+        crate::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(on_anim_event(&w, c));
+    }
 
     fn norm(v: Vec3) -> Vec3 {
         let l = v.length();
