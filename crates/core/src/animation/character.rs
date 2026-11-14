@@ -400,11 +400,20 @@ mod tests {
         }
     }
 
-    /// Slots 3 and 4 name no part, and slot 7 and above EquipmentPartName (0x00748120) answers empty: none, whatever the model has
-    /// (the length test at 0x006A10F8).
+    /// Slots 3 and 4, the hands, have empty entries in EquipmentPartName's table (0xC36D18): none, whatever the model has (the
+    /// length test at 0x006A10F8).
     #[test]
-    fn find_equipment_part_node_unnamed_slots_find_none() {
-        for slot in [3, 4, 7, 8, 255] {
+    fn find_equipment_part_node_hand_slots_find_none() {
+        for slot in [3, 4] {
+            assert_eq!(tinted_node(slot, |_| true), None, "slot {slot}");
+        }
+    }
+
+    /// A slot of 7 or more, compared unsigned, gets EquipmentPartName's empty string (0x00748124, 0x0074814C): none, whatever the
+    /// model has.
+    #[test]
+    fn find_equipment_part_node_slots_past_six_find_none() {
+        for slot in [7, 8, 0x7F, 0x80, 255, 256] {
             assert_eq!(tinted_node(slot, |_| true), None, "slot {slot}");
         }
     }
