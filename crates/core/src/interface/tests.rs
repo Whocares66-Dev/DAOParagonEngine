@@ -2394,6 +2394,118 @@ fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
     assert_eq!(world.interface.slideshow, None);
 }
 
+/// `HideHud` (the GUI mode with neither a panel nor a box) hides the HUD's scenes, their movies kept; `CloseHud`
+/// 0x00606CF0 (any other mode, `OnGameModeChanged` 0x0060BC60) closes them, their movies dropped.
+#[test]
+fn close_hud_closes_the_movies_where_hide_hud_hides_them_0x00610860() {
+    assert!(!views::hud_closed_on_mode(GameMode::Gui, views::Hud::Down));
+    for mode in [
+        GameMode::Dialog,
+        GameMode::Cutscene,
+        GameMode::Dead,
+        GameMode::CharGen,
+        GameMode::Loading,
+    ] {
+        assert!(views::hud_closed_on_mode(mode, views::Hud::Down), "{mode:?}");
+    }
+    // A shown HUD is not closed, nor one kept over a panel.
+    assert!(!views::hud_closed_on_mode(GameMode::Explore, views::Hud::Up));
+    assert!(!views::hud_closed_on_mode(GameMode::Gui, views::Hud::Panel));
+}
+
+#[test]
+fn the_hud_follows_the_mode_and_the_panels() {
+    // Explore and combat show it; a panel keeps part of it; the Escape menu's mode, the options, hides it.
+    assert_eq!(views::hud_on_mode(GameMode::Explore, false, false, 0), views::Hud::Up);
+    assert_eq!(views::hud_on_mode(GameMode::Combat, true, false, 0), views::Hud::Up);
+    assert_eq!(views::hud_on_mode(GameMode::Gui, true, false, 0), views::Hud::Panel);
+    assert_eq!(views::hud_on_mode(GameMode::Gui, false, false, 0), views::Hud::Down);
+    // A box keeps it in the GUI mode only; creation needs a panel.
+    assert_eq!(views::hud_on_mode(GameMode::Gui, false, true, 0), views::Hud::Panel);
+    assert_eq!(views::hud_on_mode(GameMode::CharGen, false, true, 0), views::Hud::Down);
+    assert_eq!(views::hud_on_mode(GameMode::CharGen, true, false, 0), views::Hud::Panel);
+    // A save's load keeps it, an area's closes it; so does any other mode.
+    assert_eq!(
+        views::hud_on_mode(GameMode::Loading, false, false, 3),
+        views::Hud::Panel
+    );
+    assert_eq!(views::hud_on_mode(GameMode::Loading, false, false, 7), views::Hud::Down);
+    assert_eq!(views::hud_on_mode(GameMode::Dialog, false, false, 0), views::Hud::Down);
+    // The GUI mode's down HUD is hidden (`HideHud`), every other mode's closed (`CloseHud`).
+    assert!(!views::hud_closed_on_mode(GameMode::Gui, views::Hud::Down));
+    assert!(views::hud_closed_on_mode(GameMode::Dialog, views::Hud::Down));
+    assert!(!views::hud_closed_on_mode(GameMode::Explore, views::Hud::Up));
+}
+
+/// `SwitchMode` (0x00641D30) tells the GUI system at the switch, after the enter: a load's mode closes the HUD before its
+/// first event, so a status line the loading mode's POSTLOADEXIT sends (area_core's area name) is lost, as the exe's
+/// `FindMovie` (0x0063C26E) finds no floaty layer; back in explore the HUD is up and a line is shown.
+#[test]
+fn the_switch_closes_the_hud_before_the_new_modes_events() {
+    let mut world = World::default();
+    world.interface.loading_kind = 7;
+    world.switch_mode(GameMode::Loading, true);
+    assert!(world.interface.hud_closed);
+    world.interface.display_status_message("The Fade", 0x00ff_ffff);
+    assert!(world.interface.floaties.is_empty(), "lost with the HUD closed");
+    world.switch_mode(GameMode::Explore, true);
+    assert_eq!(world.interface.hud, views::Hud::Up);
+    assert!(!world.interface.hud_closed);
+    world
+        .interface
+        .display_status_message("Target Required", TARGET_REQUIRED_COLOUR);
+    assert_eq!(world.interface.floaties.len(), 1);
+}
+
+/// area_core's POSTLOADEXIT (event 39) shows the area's name by DisplayStatusMessage (0x006623E0) while the loading mode has
+/// closed the HUD (`CloseHud` 0x00606CF0): `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260) finds no floaty movie and the
+/// line is lost, never shown when the HUD comes back. With the HUD up, or only hidden, the line goes to the layer.
+#[test]
+fn a_status_line_is_lost_while_the_hud_is_closed() {
+    use crate::interface::FloatyRequest;
+    const WHITE: i32 = 0x00FF_FFFF; // area_core's colour for the area's name (its PUSH of 16777215 before command 747)
+    let status = |world: &mut World| {
+        run(
+            world,
+            vec![
+                int(WHITE),
+                s("The Fade"),
+                Op::Action {
+                    command: DISPLAY_STATUS_MESSAGE,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+    };
+    let mut world = World::default();
+    world.interface.hud_closed = true;
+    status(&mut world);
+    assert!(world.interface.floaties.is_empty(), "no floaty movie, no line");
+    // The HUD shown again: nothing was kept for it, and a new line goes through.
+    world.interface.hud_closed = false;
+    assert!(world.interface.floaties.is_empty());
+    status(&mut world);
+    assert_eq!(
+        world.interface.floaties,
+        [FloatyRequest::Status {
+            text: "The Fade".into(),
+            colour: WHITE as u32,
+        }]
+    );
+    // BeginTargeting's "Target Required" (0x0070BA30) goes the same way: refused either way, shown only with the HUD up.
+    let mut ui = Interface {
+        target_required: true,
+        hud_closed: true,
+        ..Interface::default()
+    };
+    assert!(ui.refuses_targeting());
+    assert!(ui.floaties.is_empty());
+    ui.hud_closed = false;
+    assert!(ui.refuses_targeting());
+    assert_eq!(ui.floaties.len(), 1);
+}
+
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
 /// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]

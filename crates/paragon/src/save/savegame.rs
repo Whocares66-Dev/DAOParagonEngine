@@ -10,7 +10,7 @@
 //!
 //! A save is the tree the engine keeps in memory all the time (client app +0x14C; DAOLib
 //! dev/LOAD_EVENTS.md, "Area lists"): [`SaveTree`] is that tree here. Leaving an area writes its struct
-//! into it ([`leave_area`], the engine's 0x00683C80) and lets its objects go; entering builds the area
+//! into it ([`leave_areas`], the engine's 0x00683C80) and lets its objects go; entering builds the area
 //! from the struct under the same object ids (0x0068B1B0 -> 0x006882C0), or from its templates when the
 //! tree has none. A save written later holds every area of the tree (capture.rs).
 //!
@@ -50,7 +50,7 @@ impl SaveTree {
 
     /// The struct the tree holds for an area, as last written, and the one to build it from when the party enters it. An area
     /// left in this game was written with both command lists empty, as the engine's kept, unsaved area has them (DAOLib
-    /// dev/SAVES.md, SAVE_WRITER.md section A rows 14 and 15; `leave_area`), so its creatures do not resume commands from the
+    /// dev/SAVES.md, SAVE_WRITER.md section A rows 14 and 15; `leave_areas`), so its creatures do not resume commands from the
     /// time the party left; the commands are restored only on a saved game's load (the common object read, 0x00698ED0).
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
         let key = tag.to_ascii_lowercase();
@@ -1883,16 +1883,6 @@ pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
     }
 }
 
-/// The area the hero is in written into the save tree and let go (the engine's 0x00683C80 for one area): its tag, or none
-/// where the hero is in no area (a new game's first transition).
-pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
-    let area = {
-        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
-        w.get(w.hero()).map(|h| h.area)?
-    };
-    leave_areas(world, &[area]).into_iter().next()
-}
-
 /// Areas written into the save tree and let go, as a swap to another list does to every area of the list it leaves
 /// (`UpdateAreaListSwap` 0x006C8800: step 3 `CSAreaList::PrepareSaveStructs`, step 4 `WriteNextAreaToSave` one area a frame,
 /// each `CCArea::WriteToSave` 0x00683C80; step 5 `CCModule::DropAreaList`, whose `CSAreaList::~CSAreaList` 0x006FBEE0 destroys
@@ -2369,7 +2359,7 @@ mod tests {
         let mut world = bevy::ecs::world::World::new();
         world.init_resource::<crate::scripting::ScriptWorld>();
         world.init_resource::<SaveTree>();
-        assert_eq!(leave_area(&mut world), None);
+        assert!(leave_areas(&mut world, &[]).is_empty());
         assert!(world.get_resource::<SaveTree>().is_some());
     }
 
@@ -2389,7 +2379,7 @@ mod tests {
             w.get_mut(hero).unwrap().area = area;
             w.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
         }
-        assert_eq!(leave_area(&mut bevy_world).as_deref(), Some("tst_area"));
+        assert_eq!(leave_areas(&mut bevy_world, &[area_id]), ["tst_area"]);
         let tree = bevy_world.resource::<SaveTree>();
         assert_eq!(tree.area("tst_area").expect("written").stores.len(), 1);
         let w = &bevy_world.resource::<crate::scripting::ScriptWorld>().0;

@@ -177,8 +177,9 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         #[cfg(feature = "gui")]
         {
             world.init_resource::<crate::ui::gui::GuiInput>();
-            world.resource_mut::<crate::ui::gui::GuiInput>().cursor =
-                Some((f64::from(x * scale), f64::from(y * scale)));
+            world
+                .resource_mut::<crate::ui::gui::GuiInput>()
+                .point(f64::from(x * scale), f64::from(y * scale));
         }
         world.write_message(CursorMoved {
             window,

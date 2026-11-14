@@ -446,15 +446,48 @@ pub struct Interface {
     /// The save the app last loaded by slot (`CClientExoApp` +0x234 the character, +0x250 the slot, +0x254 the kind), none
     /// loaded as zero and an empty character ([`load_slot`]).
     pub loaded_slot: load_slot::LoadedSlot,
+    /// The HUD's seven scenes as the last mode switch left them ([`Interface::on_game_mode_changed`]); the Escape menu's show
+    /// hides them whatever the switch left (`GUIMainMenu::OnShow` 0x0072E130 → `HideHud`).
+    pub hud: views::Hud,
+    /// The HUD's seven scenes closed by the last mode switch (`CloseHud` 0x00606CF0, which closes 0x2F, the floaty layer, among
+    /// them by slot 0x38): their movies are gone until the HUD is shown again. A hide (`HideHud` 0x00606D50) leaves it clear,
+    /// the movies kept.
+    pub hud_closed: bool,
+    /// `IsFullScreenPanelShown` (0x00606DB0) and the GUI system's box byte (+0x1FA), as the host's screens last stood: what
+    /// `OnGameModeChanged` asks of them. The host reports them; the switch reads them.
+    pub full_screen_panel: bool,
+    pub popup_up: bool,
 }
 
 /// The colour (deep pink) `GameModeExplore::BeginTargeting` gives its "Target Required" status message (0x0070BA30).
 pub const TARGET_REQUIRED_COLOUR: u32 = 0x00ff_1493;
 
 impl Interface {
-    /// `GUISystem::DisplayStatusMessage` (slot 0x5C of the GUI system at `ClientExoApp`+0x158, which the script command 747
-    /// calls too, at 0x00662482): the floaty layer's status line.
+    /// `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60): the HUD for the mode just entered. `GameModeController::SwitchMode`
+    /// (0x00641D30) calls the GUI system at the switch itself, after the new mode's enter, so the HUD is closed before the new
+    /// mode's first event runs (a load's POSTLOADEXIT, which the loading mode runs and leaves within one frame);
+    /// `SetTrainingMode` (0x00692E90) calls it after every change too (0x0069316A).
+    pub fn on_game_mode_changed(&mut self) {
+        self.hud = views::hud_on_mode(self.game_mode, self.full_screen_panel, self.popup_up, self.loading_kind);
+        self.hud_closed = views::hud_closed_on_mode(self.game_mode, self.hud);
+    }
+
+    /// `GUIMainMenu::OnShow` (0x0072E130) → `HideHud` (0x00606D50): the Escape menu's show hides the HUD whatever the last
+    /// switch left, the movies kept; nothing undoes that until the next switch.
+    pub fn hide_hud(&mut self) {
+        self.hud = views::Hud::Down;
+        self.hud_closed = false;
+    }
+
+    /// `GUISystem::DisplayStatusMessage` (0x005239D0, slot 0x5C of the GUI system at `ClientExoApp`+0x158, which the script
+    /// command 747 calls too, at 0x00662482): the floaty layer's status line. `GUIFloatyLayer::DisplayStatusMessage` (0x0063C260)
+    /// invokes the movie only if `ScaleformManager::FindMovie` (0x00511730, the loaded movies' set) finds the floaty layer's
+    /// (0x0063C26E); with the HUD closed ([`Interface::hud_closed`]) there is none, and the line is lost, not kept for later:
+    /// area_core's line of the area's name at every load's POSTLOADEXIT (event 39, in the loading mode) is never seen.
     pub fn display_status_message(&mut self, text: &str, colour: u32) {
+        if self.hud_closed {
+            return;
+        }
         self.floaties.push(FloatyRequest::Status {
             text: text.to_owned(),
             colour,
@@ -690,6 +723,10 @@ impl Default for Interface {
             end_credits_music: false,
             pregame_scene: -1,
             loaded_slot: Default::default(),
+            hud: Default::default(),
+            hud_closed: false,
+            full_screen_panel: false,
+            popup_up: false,
         }
     }
 }

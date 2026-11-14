@@ -644,6 +644,31 @@ pub enum Hud {
     Down,
 }
 
+/// The load kind whose loading mode keeps the HUD over it: the loading object's slot 0x34 compared with 3 (`CMP AX, 0x3` at
+/// 0x0060BCDA in `OnGameModeChanged` 0x0060BC60).
+pub const LOADING_KIND_HUD_KEPT: i32 = 3;
+
+/// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) does with the HUD. Explore and combat show it; the GUI mode and
+/// creation keep it over one of the twelve panels (`IsFullScreenPanelShown` 0x00606DB0), as does the GUI mode with a box up
+/// (+0x1FA) and a save's load (the loading mode's state 3), with the floaty layer and the alerts hidden; the GUI mode with
+/// neither hides it (`HideHud` 0x00606D50), any other mode closes it (`CloseHud` 0x00606CF0).
+pub fn hud_on_mode(mode: super::GameMode, panel: bool, popup: bool, loading_kind: i32) -> Hud {
+    use super::GameMode;
+    match mode {
+        GameMode::Explore | GameMode::Combat => Hud::Up,
+        GameMode::Gui | GameMode::CharGen if panel => Hud::Panel,
+        GameMode::Gui if popup => Hud::Panel,
+        GameMode::Loading if loading_kind == LOADING_KIND_HUD_KEPT => Hud::Panel,
+        _ => Hud::Down,
+    }
+}
+
+/// Whether the mode switch's down HUD was closed, not hidden: the GUI mode with neither a panel nor a box hides it (`HideHud`),
+/// any other mode closes it (`CloseHud` 0x00606CF0, `CloseScene` of each of the seven by slot 0x38: their movies are dropped).
+pub fn hud_closed_on_mode(mode: super::GameMode, hud: Hud) -> bool {
+    hud == Hud::Down && mode != super::GameMode::Gui
+}
+
 /// A call the engine makes into a movie: `object.method` on the movie named, with its arguments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Invoke {

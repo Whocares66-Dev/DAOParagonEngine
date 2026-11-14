@@ -344,8 +344,6 @@ pub struct Tree {
     pub popup_gui: bool,
     /// The HUD's scenes, as the last mode change or the Escape menu's show left them.
     pub hud: Hud,
-    /// Whether the HUD's down scenes were closed (`CloseHud` 0x00606CF0), not hidden (`HideHud`): their movies dropped.
-    pub hud_closed: bool,
     /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode change's
     /// HUD in explore and combat hides the alerts (scene 0x2C).
     pub training: bool,

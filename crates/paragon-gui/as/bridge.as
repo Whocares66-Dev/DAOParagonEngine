@@ -317,13 +317,6 @@ flash.external.ExternalInterface.addCallback("daoHit", null, function(x, y)
    return Mouse.getTopMostEntity(x, y, true) != null;
 });
 
-// The host's: which class the movie's scenes are (`SceneManager.sm_CurrentSceneClass`, set by the movie's `GUISystem.InitMovie`).
-// A movie loaded into this one (the book under the inventory's pages) shares the classes and sets its own there, which this puts back.
-_global.daoSceneClass = function(name)
-{
-   SceneManager.sm_CurrentSceneClass = eval(name);
-};
-
 // A goto to frame 0 or below is the clip's first frame, as the game's player takes it, where Flash Player and Ruffle do nothing:
 // the movies ask for frame 0 to start a clip again (a damage number's Hit clip, FloatyMessage.as DisplayHitMessage, played from
 // the pool with GotoAndPlayForward(0); the portraits' level-up mark, the journal's stars). Seen in the running game (#356):

@@ -2970,6 +2970,9 @@ impl World {
         }
         // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).
         self.band_pass_due = true;
+        // After the enter, `SwitchMode` tells the GUI system (its call through `[ClientExoApp+0x158]`, 0x00641EC8), whose
+        // `OnGameModeChanged` (0x0060BC60) shows, hides or closes the HUD for the new mode before any of its events run.
+        self.interface.on_game_mode_changed();
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;

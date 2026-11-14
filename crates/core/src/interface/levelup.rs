@@ -35,6 +35,8 @@ pub const ATTRIBUTES: std::ops::RangeInclusive<i32> = 1..=6;
 pub const CHARGEN_ASSIGN_ATTRIBUTES: i32 = 50;
 pub const CHARGEN_ASSIGN_ABILITIES: i32 = 51;
 pub const CHARGEN_END: i32 = 59;
+/// `EVENT_TYPE_CHARGEN_AUTOLEVEL`: `[event+0x20] = 0x38` in `GUICharGenBase::HandleMessage_AutoLevelUpMessage` (0x007FCFDE).
+pub const CHARGEN_AUTOLEVEL: i32 = 56;
 
 /// abi_base's number among the m2da tables, and the ability type of a skill.
 const ABI_BASE: i32 = 1;

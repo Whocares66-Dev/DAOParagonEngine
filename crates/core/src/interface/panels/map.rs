@@ -191,6 +191,19 @@ pub fn update_map_icon_position(
 /// full map's every frame.
 pub const MINIMAP_PERIOD: f32 = 0.066_666_67;
 
+/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch. The
+/// frame's `dt` is added to the GUI system's accumulator (+0x158) on every call; the Minimap scene (0x2A) goes on only once it
+/// holds [`MINIMAP_PERIOD`], any other scene always; the accumulator is zeroed after the batch is sent (0x006114C6), whichever
+/// scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as it stands.
+pub fn shared_map_batch_due(accumulated: &mut f32, dt: f32, minimap: bool) -> bool {
+    *accumulated += dt;
+    let due = !minimap || *accumulated >= MINIMAP_PERIOD;
+    if due {
+        *accumulated = 0.0;
+    }
+    due
+}
+
 /// What the map movies read of the area.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapView {
@@ -419,6 +432,46 @@ mod rim_tests {
     #[test]
     fn a_nan_distance_is_clamped() {
         assert!(!clamp_to_map_radius((10.0, 0.0), (0.0, 0.0), f32::NAN, MINIMAP_RADIUS).1);
+    }
+}
+
+#[cfg(test)]
+mod batch_clock_tests {
+    use super::*;
+
+    /// A frame's time, the game at 60 frames a second.
+    const FRAME: f32 = 1.0 / 60.0;
+
+    /// 0x00610DB8: the minimap's call adds the frame's time and goes on once 1/15 s has gathered, then the sum is zeroed
+    /// (0x006114C6), so at 60 frames a second every fourth frame sends.
+    #[test]
+    fn minimap_sends_once_a_fifteenth_of_a_second_has_gathered() {
+        let mut since = 0.0;
+        let sent: Vec<bool> = (0..8).map(|_| shared_map_batch_due(&mut since, FRAME, true)).collect();
+        assert_eq!(sent, [false, false, false, true, false, false, false, true]);
+    }
+
+    /// Any scene but the minimap goes on at every call, and its send zeroes the sum the minimap gathers toward its own.
+    #[test]
+    fn full_map_sends_every_call_and_zeroes_the_shared_sum() {
+        let mut since = 0.0;
+        assert!(!shared_map_batch_due(&mut since, 0.05, true));
+        assert!(shared_map_batch_due(&mut since, FRAME, false));
+        assert_eq!(since, 0.0);
+        assert!(!shared_map_batch_due(&mut since, 0.05, true));
+    }
+
+    /// The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero after
+    /// minutes of play) is sent the batch within 1/15 s, as the first one was. With the send's time taken against the new
+    /// movie's clock, it waited as long as the old movie had run, the disc black meanwhile.
+    #[test]
+    fn a_minimap_made_again_is_sent_the_batch_within_the_period() {
+        let mut since = 0.0;
+        for _ in 0..(300.0 / FRAME) as usize {
+            shared_map_batch_due(&mut since, FRAME, true);
+        }
+        let first = (1..=8).find(|_| shared_map_batch_due(&mut since, FRAME, true));
+        assert!(first.is_some_and(|n| n as f32 * FRAME <= MINIMAP_PERIOD + FRAME));
     }
 }
 
