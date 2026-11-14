@@ -525,6 +525,77 @@ mod tests {
         assert_eq!(heap.pop().map(|i| i.key), Some(3));
     }
 
+    /// `HeapSiftDown` (0x00A54CD0) after each pop (`HeapPop` 0x00A55160): the node moved to the top sinks past every child
+    /// it is worse than, so the pops come out by f whatever the push order.
+    #[test]
+    fn heap_sift_down_0x00a54cd0_keeps_the_best_node_on_top_after_each_pop() {
+        let mut heap = EngineHeap::with_keys(0);
+        for (key, h2) in [10, 6, 16, 2, 18, 4, 14, 8, 12].into_iter().enumerate() {
+            heap.push(fine_node(0, h2, key));
+        }
+        assert_eq!(pop_order(&mut heap), vec![3, 5, 1, 7, 0, 8, 6, 2, 4]);
+    }
+
+    /// `HeapSiftDown` (0x00A54CD0): the right child is taken only where the left is worse than it (0x00A54D72-0x00A54D81);
+    /// between two tied children the sinking node goes to the left, which then pops first.
+    #[test]
+    fn heap_sift_down_0x00a54cd0_takes_the_left_child_on_a_tie() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 6, 1));
+        heap.push(fine_node(0, 6, 2));
+        heap.push(fine_node(0, 10, 3));
+        assert_eq!(pop_order(&mut heap), vec![0, 1, 2, 3]);
+    }
+
+    /// `HeapSiftDown` (0x00A54CD0): with the right child past the end (0x00A54D15) the left one alone is compared, and a
+    /// node worse than it sinks.
+    #[test]
+    fn heap_sift_down_0x00a54cd0_compares_a_lone_left_child() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 4, 1));
+        heap.push(fine_node(0, 6, 2));
+        assert_eq!(pop_order(&mut heap), vec![0, 1, 2]);
+    }
+
+    /// `HeapSiftDown` (0x00A54CD0): a node not worse than the child picked stops (JZ at 0x00A54DF0): one that ties its
+    /// child stays above it and pops first.
+    #[test]
+    fn heap_sift_down_0x00a54cd0_stops_above_a_tied_child() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 6, 1));
+        heap.push(fine_node(0, 10, 2));
+        heap.push(fine_node(0, 6, 3));
+        assert_eq!(pop_order(&mut heap), vec![0, 3, 1, 2]);
+    }
+
+    /// `HeapSiftDown` (0x00A54CD0): a node with no children (0x00A54D01) stays; the one node left pops next and then the
+    /// heap is empty.
+    #[test]
+    fn heap_sift_down_0x00a54cd0_leaves_a_node_with_no_children() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 4, 1));
+        assert_eq!(heap.pop().map(|i| i.key), Some(0));
+        assert_eq!(heap.state(1), HeapState::Open);
+        assert_eq!(heap.pop().map(|i| i.key), Some(1));
+        assert!(heap.pop().is_none());
+    }
+
+    /// `HeapSiftDown` (0x00A54CD0): between children of equal f the left one of smaller g is worse (`HeapNodeWorse`
+    /// 0x00A53700), so the right one of larger g is picked and rises.
+    #[test]
+    fn heap_sift_down_0x00a54cd0_picks_the_larger_g_on_equal_f() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(fine_node(0, 2, 0));
+        heap.push(fine_node(0, 6, 1));
+        heap.push(fine_node(4, 2, 2));
+        heap.push(fine_node(0, 10, 3));
+        assert_eq!(pop_order(&mut heap), vec![0, 2, 1, 3]);
+    }
+
     /// `NodeState` (0x00A52470): a node with no record answers unseen (2, 0x00A524BD), whether its key is within the keys
     /// the list was made for or past them.
     #[test]
