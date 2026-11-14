@@ -450,6 +450,122 @@ impl SelectAppearanceAndSoundSet {
     }
 }
 
+/// One step of [`handle_message_char_gen_start_message`], in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CharGenStartStep {
+    /// The screen's paperdoll takes its source creature again (`GUIPaperdoll::RefreshSourceCreature` 0x007B8870 at
+    /// 0x007366AE), where the screen has one (+0x110).
+    RefreshSourceCreature,
+    /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736742).
+    DeliverNow(crate::EventData),
+}
+
+/// `GUI::GUICharGen::HandleMessage_CharGenStartMessage` (0x00736680): creation's start. Where the screen has its paperdoll
+/// it refreshes its source creature first. Then CHARGEN_START ([`CHARGEN_START`], `[event+0x20] = 0x2C` at 0x0073671D)
+/// from the module to it, or from and to OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at 0x007366B9),
+/// object 0 the message's creature (+4, 0x00736708) and int 0 its mode (+8, 0x00736724), is delivered at once.
+pub fn handle_message_char_gen_start_message(
+    world: &crate::World,
+    creature: u32,
+    mode: i32,
+    paperdoll: bool,
+) -> Vec<CharGenStartStep> {
+    let module = Some(world.module())
+        .filter(|m| world.get(*m).is_some())
+        .unwrap_or(crate::vm::value::OBJECT_INVALID);
+    let mut steps = Vec::new();
+    if paperdoll {
+        steps.push(CharGenStartStep::RefreshSourceCreature);
+    }
+    steps.push(CharGenStartStep::DeliverNow(module_event(
+        module,
+        CHARGEN_START,
+        creature,
+        mode,
+    )));
+    steps
+}
+
+/// `GUI::GUILevelUp::HandleMessage_CharGenStartMessage` (0x00733D10): the level-up screen's start, CHARGEN_START
+/// (`[event+0x20] = 0x2C` at 0x00733D8C) from the module to it, object 0 the message's creature (+4, 0x00733D77) and int 0
+/// its mode (+8, 0x00733D93), delivered at once (0x00733DB1); handled (`MOV AL,1` at 0x00733DB6). The module is taken with
+/// no test (`GetModule` 0x005D4FC0 at 0x00733D3A, its +4 read at once), so the screen has no paperdoll step and no
+/// OBJECT_INVALID case.
+pub fn level_up_handle_message_char_gen_start_message(module: u32, creature: u32, mode: i32) -> crate::EventData {
+    module_event(module, CHARGEN_START, creature, mode)
+}
+
+/// `GUI::GUILevelUp::HandleMessage_CharGenSelectLevelupClassMessage` (0x00733DD0): the level-up screen's specialization,
+/// SELECT_LEVELUP_CLASS ([`CHARGEN_SPECIALIZATION`], `[event+0x20] = 0x34` at 0x00733E4C) from the module to it, object 0
+/// the message's creature (+4, 0x00733E37) and int 0 the class (+8, 0x00733E53), delivered at once (0x00733E71); handled
+/// (`MOV AL,1` at 0x00733E76). The module is taken with no test, as the start's.
+pub fn level_up_handle_message_char_gen_select_levelup_class_message(
+    module: u32,
+    creature: u32,
+    class: i32,
+) -> crate::EventData {
+    module_event(module, CHARGEN_SPECIALIZATION, creature, class)
+}
+
+/// An event of `kind` from `module` to it, object 0 `creature` and int 0 `int`: the shape these handlers share.
+fn module_event(module: u32, kind: i32, creature: u32, int: i32) -> crate::EventData {
+    let mut e = crate::EventData::new(kind);
+    e.creator = module;
+    e.target = module;
+    e.objects = vec![creature];
+    e.ints = vec![int];
+    e
+}
+
+/// The name an unnamed hero is given: the string at 0x00B1B250 (`CharGenSelectNameMessage`'s, pushed at 0x00736F66).
+pub const UNNAMED_HERO: &str = "Hero";
+
+/// One step of [`handle_message_char_gen_select_name_message`], in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SelectNameStep {
+    /// The screen's `TempCharName` (+0xE8) is set to this and its observers told (its slot +0x24, 0x00736F9F): an empty
+    /// name became [`UNNAMED_HERO`].
+    WriteTempCharName(String),
+    /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00737005).
+    DeliverNow(crate::EventData),
+    /// The party's hero set to the creature of that id (`GetCreatureById` 0x005D58C0 at 0x00737016, `CCParty::SetHero`
+    /// 0x00630240 at 0x00737025, core's [`crate::set_party_hero`]): its first name, and the dog's by its background.
+    SetHero(u32),
+}
+
+/// `GUI::GUICharGen::HandleMessage_CharGenSelectNameMessage` (0x00736F00): the review page's name. `creature` is the
+/// message's (+4), `temp_name` the screen's `TempCharName` (+0xE8), which the movie writes before it sends the message
+/// (CharGen.as's CompleteChargen). The module is the one `GetModule` (0x005D4FC0) gives, or OBJECT_INVALID where there is none
+/// (`OR EBP,0xFFFFFFFF` at 0x00736F2F, the test at 0x00736F3B). Where the name is empty (its length, 0x00736F64) it becomes
+/// [`UNNAMED_HERO`], written back to the screen. Then a SELECT_NAME event ([`CHARGEN_NAME`], `[event+0x20] = 0x31` at
+/// 0x00736FDE) from the module to it (event +0x24 at 0x00736FCC, `DeliverNow(module, module, 10, event)`), object 0 the
+/// creature (0x00736FD7) and string 0 the name (0x00736FEF), is delivered at once, and the creature made the party's hero.
+/// The message is always handled (`MOV AL,1` at 0x0073702A).
+pub fn handle_message_char_gen_select_name_message(
+    world: &crate::World,
+    creature: u32,
+    temp_name: &str,
+) -> Vec<SelectNameStep> {
+    let module = Some(world.module())
+        .filter(|m| world.get(*m).is_some())
+        .unwrap_or(crate::vm::value::OBJECT_INVALID);
+    let mut steps = Vec::new();
+    let name = if temp_name.is_empty() {
+        steps.push(SelectNameStep::WriteTempCharName(UNNAMED_HERO.to_owned()));
+        UNNAMED_HERO.to_owned()
+    } else {
+        temp_name.to_owned()
+    };
+    let mut e = crate::EventData::new(CHARGEN_NAME);
+    e.creator = module;
+    e.target = module;
+    e.objects = vec![creature];
+    e.strings = vec![name];
+    steps.push(SelectNameStep::DeliverNow(e));
+    steps.push(SelectNameStep::SetHero(creature));
+    steps
+}
+
 /// `GUI::GUICharGen::HandleMessage_CharGenSelectAppearanceAndSoundSetMessage` (0x00736E10): the voice page's choice. The
 /// module is the one `GetModule` (0x005D4FC0) gives, or OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at
 /// 0x00736E3D, the test at 0x00736E45); with or without one, a SELECT_SOUNDSET event ([`CHARGEN_VOICE`], `[event+0x20] =
@@ -550,7 +666,7 @@ impl Chargen {
                 .map(|a| (crate::CHARGEN_ASSIGN_ABILITIES, vec![*a, 0], vec![])),
         );
         let name = if self.name.is_empty() {
-            "Hero".to_owned()
+            UNNAMED_HERO.to_owned()
         } else {
             self.name.clone()
         };
@@ -1341,6 +1457,101 @@ pub fn create_hero_from_chargen(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x00736680: creation's start refreshes the paperdoll's creature first, then raises CHARGEN_START (0x2C) for the
+    /// message's creature with its mode; without a paperdoll only the event.
+    #[test]
+    fn creations_start_refreshes_the_paperdoll_then_raises_chargen_start() {
+        let w = crate::World::default();
+        let module = w.module();
+        let steps = handle_message_char_gen_start_message(&w, 42, 0, true);
+        let e = module_event(module, CHARGEN_START, 42, 0);
+        assert_eq!(
+            steps,
+            [
+                CharGenStartStep::RefreshSourceCreature,
+                CharGenStartStep::DeliverNow(e.clone())
+            ]
+        );
+        assert_eq!(
+            handle_message_char_gen_start_message(&w, 42, 0, false),
+            [CharGenStartStep::DeliverNow(e)]
+        );
+        assert_eq!(CHARGEN_START, 0x2C);
+    }
+
+    /// 0x007366B9: with no module creation's start is raised on OBJECT_INVALID.
+    #[test]
+    fn creations_start_with_no_module_is_on_object_invalid() {
+        let mut w = crate::World::default();
+        let module = w.module();
+        w.destroy(module);
+        let steps = handle_message_char_gen_start_message(&w, 42, 0, false);
+        let CharGenStartStep::DeliverNow(e) = &steps[0] else {
+            panic!("{steps:?}")
+        };
+        assert_eq!(
+            (e.creator, e.target),
+            (crate::vm::value::OBJECT_INVALID, crate::vm::value::OBJECT_INVALID)
+        );
+    }
+
+    /// 0x00733D10 and 0x00733DD0: the level-up screen's start and specialization, each one event on the module for the
+    /// message's creature, int 0 the message's +8 as it is.
+    #[test]
+    fn the_level_up_screens_start_and_class_are_one_event_each() {
+        let start = level_up_handle_message_char_gen_start_message(7, 42, 1);
+        assert_eq!((start.kind, start.creator, start.target), (0x2C, 7, 7));
+        assert_eq!((start.objects.as_slice(), start.ints.as_slice()), (&[42][..], &[1][..]));
+        let class = level_up_handle_message_char_gen_select_levelup_class_message(7, 42, 3);
+        assert_eq!(
+            (class.kind, class.objects.as_slice(), class.ints.as_slice()),
+            (0x34, &[42][..], &[3][..])
+        );
+    }
+
+    /// 0x00736F00: a name given is the event's string 0, object 0 the message's creature, on the module, and that creature
+    /// is made the party's hero after (0x00737025); the screen's name is left as it is.
+    #[test]
+    fn a_selected_name_is_raised_for_the_messages_creature_then_it_is_made_the_hero() {
+        let w = crate::World::default();
+        let module = w.module();
+        let steps = handle_message_char_gen_select_name_message(&w, 42, "Ana");
+        let mut e = crate::EventData::new(CHARGEN_NAME);
+        e.creator = module;
+        e.target = module;
+        e.objects = vec![42];
+        e.strings = vec!["Ana".into()];
+        assert_eq!(steps, [SelectNameStep::DeliverNow(e), SelectNameStep::SetHero(42)]);
+        assert_eq!(CHARGEN_NAME, 0x31);
+    }
+
+    /// 0x00736F64: an empty name becomes "Hero" (0x00B1B250), written back to the screen first, then raised.
+    #[test]
+    fn an_empty_name_is_hero_and_written_back_to_the_screen() {
+        let steps = handle_message_char_gen_select_name_message(&crate::World::default(), 42, "");
+        assert_eq!(steps[0], SelectNameStep::WriteTempCharName("Hero".into()));
+        let SelectNameStep::DeliverNow(e) = &steps[1] else {
+            panic!("{steps:?}")
+        };
+        assert_eq!(e.strings, ["Hero"]);
+    }
+
+    /// 0x00736F2F: with no module the event goes from and to OBJECT_INVALID.
+    #[test]
+    fn with_no_module_the_name_event_is_on_object_invalid() {
+        let mut w = crate::World::default();
+        let module = w.module();
+        w.destroy(module);
+        let steps = handle_message_char_gen_select_name_message(&w, 42, "Ana");
+        let SelectNameStep::DeliverNow(e) = &steps[0] else {
+            panic!("{steps:?}")
+        };
+        assert_eq!(
+            (e.creator, e.target),
+            (crate::vm::value::OBJECT_INVALID, crate::vm::value::OBJECT_INVALID)
+        );
+    }
 
     /// 0x007FCF60: an auto level-up is CHARGEN_AUTOLEVEL (56, 0x007FCFDE) from the module to the module, the creature its
     /// one object (0x007FCFB4), nothing else in it.

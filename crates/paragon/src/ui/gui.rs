@@ -4040,37 +4040,9 @@ fn portrait_talk(
     }
 }
 
-/// One of the creation screen's events, run as the engine raises it on each choice (the hero it changes is what the
-/// paperdoll is made from).
-fn chargen_event(
-    world: &mut ScriptWorld,
-    install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
-    talks: &Talks,
-    kind: i32,
-    ints: Vec<i32>,
-) {
-    if let Err(e) = crate::scripting::chargen::chargen_event(world, install, cache, Some(talks), kind, ints, Vec::new())
-    {
-        warn!("character creation: {e}");
-    }
-}
-
-/// One of the creation screen's events that carries strings (the sound set, the name).
-fn chargen_strings_event(
-    world: &mut ScriptWorld,
-    install: &daolib_sys::Index,
-    cache: &mut crate::scripting::ScriptCache,
-    talks: &Talks,
-    kind: i32,
-    strings: Vec<String>,
-) {
-    if let Err(e) =
-        crate::scripting::chargen::chargen_event(world, install, cache, Some(talks), kind, Vec::new(), strings)
-    {
-        warn!("character creation: {e}");
-    }
-}
+/// The creation screen's name (`TempCharName`, +0xE8, filed by `GUICharGen`'s constructor 0x0073B460), which the movie writes
+/// before it sends `CharGenSelectName`.
+const TEMP_CHAR_NAME: &str = "GUICharGen.TempCharName";
 
 /// Whether a creation screen's message raises an event that changes the hero (its choices, points and abilities).
 fn changes_hero(message: &str) -> bool {
@@ -4285,18 +4257,22 @@ fn chargen_message(
         // (AIMaster::DeliverNow; DAOLib dev/CHARGEN.md, "The events"): sys_chargen applies each to the hero, whose tokens
         // the pages read back (the attribute page shows `Attributes.<n>.Total` as the assignment changed it, the skills'
         // and the talents' lists come from FindAbilityChains over what the hero has learned). `CharGenStart <creature>
-        // <mode>` (0x00736680): CHARGEN_START, int 0 the mode.
+        // <mode>` (0x00736680, core's `handle_message_char_gen_start_message`): CHARGEN_START for the message's creature,
+        // int 0 the mode. Creation's screen always has its paperdoll; its refresh of the source creature is the figure's
+        // own following of the hero here (stage.rs), so that step has nothing to do.
         "GUICharGen.CharGenStart" => {
+            let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
             let mode = tokens.get(1).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
             drop(tree);
-            chargen_event(
-                world,
-                install,
-                cache,
-                talks,
-                crate::scripting::chargen::CHARGEN_START,
-                vec![mode],
-            );
+            use paragon_core::chargen::CharGenStartStep;
+            for step in paragon_core::chargen::handle_message_char_gen_start_message(&world.0, creature, mode, true) {
+                if let CharGenStartStep::DeliverNow(event) = step {
+                    let module = event.creator;
+                    if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                        warn!("character creation: event 44: {e}");
+                    }
+                }
+            }
         }
         // `CharGenAssignAttribute <creature> <attribute> <points>` (0x007FCD90, `AssignAttribute::handle_message`):
         // ASSIGN_ATTRIBUTES at once on the module, one per change, with the message's creature as object 0; the paperdoll
@@ -4365,17 +4341,31 @@ fn chargen_message(
                 }
             }
         }
-        // `CharGenSelectName <creature>` (0x00736F00): SELECT_NAME, string 0 the name the screen keeps
-        // (`GUICharGen.TempCharName`, which the movie writes first), or "Hero" (0x00B1B250) where it is empty.
+        // `CharGenSelectName <creature>` (0x00736F00, core's `handle_message_char_gen_select_name_message`): the name the
+        // screen keeps (`GUICharGen.TempCharName`, which the movie writes first), "Hero" written back where it is empty;
+        // SELECT_NAME for the message's creature; that creature made the party's hero.
         "GUICharGen.CharGenSelectName" => {
-            let name = tree
-                .written
-                .get("GUICharGen.TempCharName")
-                .filter(|n| !n.is_empty())
-                .cloned()
-                .unwrap_or_else(|| "Hero".to_owned());
+            let creature = tokens.first().and_then(|t| t.parse::<u32>().ok()).unwrap_or(0);
+            let temp = tree.written.get(TEMP_CHAR_NAME).cloned().unwrap_or_default();
             drop(tree);
-            chargen_strings_event(world, install, cache, talks, 49, vec![name]);
+            use paragon_core::chargen::SelectNameStep;
+            for step in paragon_core::chargen::handle_message_char_gen_select_name_message(&world.0, creature, &temp) {
+                match step {
+                    SelectNameStep::WriteTempCharName(name) => {
+                        shared.0.lock().unwrap().written.insert(TEMP_CHAR_NAME.to_owned(), name);
+                    }
+                    SelectNameStep::DeliverNow(event) => {
+                        let module = event.creator;
+                        if let Err(e) = crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+                            warn!("character creation: event 49: {e}");
+                        }
+                    }
+                    SelectNameStep::SetHero(hero) => {
+                        let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
+                        paragon_core::set_party_hero(&mut world.0, Some(&data), hero);
+                    }
+                }
+            }
         }
         // Creation's screen hidden (Quick Play's or Play's difficulty asked, CharGen.PromptDifficulty, or the review's Play):
         // the engine closes the movie, which is told so (`FinishSceneFromGame`, SceneManager.EndMovie), and the movie's
@@ -4674,18 +4664,35 @@ fn screen_message(
         | "GUILevelUp.CharGenAssignAbility"
         | "GUILevelUp.CharGenSelectLevelupClass" => {
             let Some(&creature) = n.first() else { return true };
-            let (kind, ints) = match name {
-                "GUILevelUp.CharGenStart" => (
-                    crate::scripting::chargen::CHARGEN_START,
-                    vec![n.get(1).copied().unwrap_or(1)],
-                ),
-                "GUILevelUp.AutoLevelUp" => (56, vec![]),
-                "GUILevelUp.CharGenAssignAbility" => {
-                    (51, vec![n.get(1).copied().unwrap_or(0), n.get(2).copied().unwrap_or(0)])
+            let creature = creature as u32;
+            let module = world.0.module();
+            // A message's field the movie left out keeps its default, 0 (ui/messages.rs).
+            let int = |i: usize| n.get(i).copied().unwrap_or(0);
+            let event = match name {
+                // 0x00733D10.
+                "GUILevelUp.CharGenStart" => {
+                    paragon_core::chargen::level_up_handle_message_char_gen_start_message(module, creature, int(1))
                 }
-                _ => (52, vec![n.get(1).copied().unwrap_or(0)]),
+                // 0x007FCF60.
+                "GUILevelUp.AutoLevelUp" => {
+                    paragon_core::chargen::handle_message_auto_level_up_message(module, creature)
+                }
+                "GUILevelUp.CharGenAssignAbility" => {
+                    let mut e = paragon_core::EventData::new(paragon_core::CHARGEN_ASSIGN_ABILITIES);
+                    e.creator = module;
+                    e.target = module;
+                    e.objects = vec![creature];
+                    e.ints = vec![int(1), int(2)];
+                    e
+                }
+                // 0x00733DD0.
+                _ => paragon_core::chargen::level_up_handle_message_char_gen_select_levelup_class_message(
+                    module,
+                    creature,
+                    int(1),
+                ),
             };
-            run_chargen(world, install, cache, talks, creature as u32, kind, ints);
+            run_chargen(world, install, cache, talks, event);
         }
         "GUICharGen.CharGenAssignAttribute" | "GUICharGen.CharGenAssignAbility"
             if tree.0.lock().unwrap().screen == Screen::LevelUp =>
@@ -4694,11 +4701,17 @@ fn screen_message(
                 return true;
             };
             let kind = if name == "GUICharGen.CharGenAssignAttribute" {
-                50
+                paragon_core::CHARGEN_ASSIGN_ATTRIBUTES
             } else {
-                51
+                paragon_core::CHARGEN_ASSIGN_ABILITIES
             };
-            run_chargen(world, install, cache, talks, creature as u32, kind, vec![a, b]);
+            let module = world.0.module();
+            let mut event = paragon_core::EventData::new(kind);
+            event.creator = module;
+            event.target = module;
+            event.objects = vec![creature as u32];
+            event.ints = vec![a, b];
+            run_chargen(world, install, cache, talks, event);
         }
         // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
         // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
@@ -5074,27 +5087,17 @@ fn levelup_chains(
     }
 }
 
-/// One of the level-up screen's events on the module, its errors logged.
+/// One of the level-up screen's events, run at once on the module, its errors logged.
 fn run_chargen(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut crate::scripting::ScriptCache,
     talks: &Talks,
-    creature: u32,
-    kind: i32,
-    ints: Vec<i32>,
+    event: paragon_core::EventData,
 ) {
-    match crate::scripting::chargen::chargen_event_on(
-        world,
-        install,
-        cache,
-        Some(talks),
-        creature,
-        kind,
-        ints.clone(),
-        Vec::new(),
-    ) {
-        Ok(_) => info!("level-up: event {kind} {ints:?} for {creature}"),
+    let (kind, ints, module) = (event.kind, event.ints.clone(), event.creator);
+    match crate::scripting::event_now(world, install, cache, Some(talks), module, event) {
+        Ok(_) => info!("level-up: event {kind} {ints:?}"),
         Err(e) => warn!("level-up: event {kind}: {e}"),
     }
 }
