@@ -2861,7 +2861,27 @@ mod tests {
         assert_eq!(t.get("Party.QuickbarLocked").as_deref(), Some("1"));
     }
 
+    /// IsFullScreenPanelShown 0x00606DB0: the loot panel is the inventory's scene (8) in its container mode, one of the
+    /// twelve; with no screen and no container nothing keeps the HUD.
+    #[test]
+    fn is_full_screen_panel_shown_0x00606db0_counts_the_loot_panel_as_the_inventory() {
+        let mut t = Tree::default();
+        assert!(!t.is_full_screen_panel_shown());
+        t.container = Some(ContainerView::default());
+        assert!(t.is_full_screen_panel_shown());
+    }
 
+    /// IsFullScreenPanelShown 0x00606DB0: a panel pushed over a screen that is none keeps the HUD too (the scene's shown
+    /// byte +0xBC is read whichever way it came up).
+    #[test]
+    fn is_full_screen_panel_shown_0x00606db0_reads_a_pushed_panel() {
+        let mut t = Tree {
+            screen: Screen::MainMenu,
+            ..Tree::default()
+        };
+        t.pushed.push(Screen::Journal);
+        assert!(t.is_full_screen_panel_shown());
+    }
 
 
     /// PushGUIScreenMessage 0x00610D20: the scene goes over the one up and stays under it on the stack; a ring menu pushed
