@@ -64,8 +64,9 @@ pub fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
 /// source (the engine's `WorldTimer::Update` 0x00A358F0, a microsecond clock) are fractional, so the loss is real: 4 percent
 /// of the speed at 60 Hz, 14 at 144 Hz.
 pub fn controller_ms(seconds: f32) -> i32 {
-    // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0), then `_ftol2_sse` (0x008E34F0).
-    (seconds * 1000.0) as i32
+    // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0) on the float loaded, the product not rounded to a float,
+    // then `_ftol2_sse` (0x008E34F0). A float's product by 1000 is exact in a double.
+    (f64::from(seconds) * f64::from(crate::ai_slice::MS_PER_SECOND)) as i32
 }
 
 /// The seconds in a millisecond as the controller multiplies by them: the double at 0x00AE7118, which holds 0.001f.

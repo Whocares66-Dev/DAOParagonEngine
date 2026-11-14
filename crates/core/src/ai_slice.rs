@@ -48,9 +48,10 @@
 //! [`FrameReport`] ([`SliceState::set_profiling`]).
 
 /// The whole milliseconds of a time in seconds, as `CCCreature::UpdateMovement` (0x006BB890) makes the client update's: the
-/// double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3, then `ftol` at 0x006BB8B9 (truncated toward zero).
+/// double 1000.0 at 0x00AEBC00, multiplied at 0x006BB8B3 (the product a double's, not rounded to a float), then `ftol` at
+/// 0x006BB8B9 (truncated toward zero).
 pub fn ms_of(secs: f32) -> f32 {
-    (secs * MS_PER_SECOND).trunc()
+    (f64::from(secs) * f64::from(MS_PER_SECOND)).trunc() as f32
 }
 
 /// The double 1000.0 at 0x00AEBC00 (`CCCreature::UpdateMovement` 0x006BB890, at 0x006BB8B3).
