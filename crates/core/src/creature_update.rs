@@ -291,10 +291,15 @@ const AMBIENT_PERIOD_MS: f32 = 3000.0;
 const AMBIENT_RANGE_SQUARED: f32 = 2500.0;
 
 /// `CCParty::FindMemberWithinRange2D` (0x00630120): the first creature of the active party, in its order (+0x234, the order
-/// they joined), whose flat squared distance from `at` is strictly below `range_squared`; any area, alive or dead.
+/// they joined), whose flat squared distance from `at` is strictly below `range_squared`; any area, alive or dead. A member
+/// id that is no creature (`CClientExoApp::GetCreatureById` 0x005D58C0 answers null, 0x0063018E) is passed over.
 pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Option<u32> {
     crate::party::members(world).into_iter().find(|&m| {
         world.get(m).is_some_and(|m| {
+            // 0x0063018C `TEST EAX, EAX; JZ`: no creature by that id, the next member.
+            if m.kind != ObjectType::Creature {
+                return false;
+            }
             // 0x00630120: `dx * dx + dy * dy + 0.0 < rangeSquared` (the update's 2500.0, 0x00B0FC58).
             let (dx, dy) = (at.x - m.position.x, at.y - m.position.y);
             dx * dx + dy * dy < range_squared
@@ -956,29 +961,91 @@ mod tests {
         assert!(!ambient_branch(&w, c));
     }
 
-    /// `CCParty::FindMemberWithinRange2D` (0x00630120): the first member in the party's order within 50 m on the ground,
-    /// strictly, the hero no more than another: a member near the creature is found though the hero is far.
-    #[test]
-    fn the_ambient_partner_is_the_first_member_near_in_party_order() {
-        let (mut w, _) = setup();
+    /// A party of the hero, far off, then members at these places, joined in this order.
+    fn party_at(w: &mut World, places: &[Vec3]) -> Vec<u32> {
         let hero = w.hero();
-        w.get_mut(hero).unwrap().position = Vec3::new(100.0, 0.0, 0.0);
-        let first = member(&mut w, Vec3::new(10.0, 0.0, 50.0));
-        let second = member(&mut w, Vec3::new(5.0, 0.0, 0.0));
-        w.party_state.joined = vec![hero, first, second];
+        w.get_mut(hero).unwrap().position = Vec3::new(1000.0, 1000.0, 0.0);
+        let members: Vec<u32> = places.iter().map(|&p| member(w, p)).collect();
+        w.party_state.joined = std::iter::once(hero).chain(members.iter().copied()).collect();
+        members
+    }
+
+    /// 0x00630138, 0x006301CC: the active list is walked from its first index; the first member within range is the one
+    /// answered, though a later one is nearer.
+    #[test]
+    fn find_member_within_range_2d_0x00630120_answers_the_first_in_party_order() {
+        let (mut w, _) = setup();
+        let m = party_at(&mut w, &[Vec3::new(40.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)]);
         assert_eq!(
-            member_within_range_2d(&w, Vec3::ZERO, 2500.0),
-            Some(first),
-            "the height does not count"
+            member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
+            Some(m[0])
         );
-        w.get_mut(first).unwrap().position = Vec3::new(50.0, 0.0, 0.0);
+        w.party_state.joined = vec![w.hero(), m[1], m[0]];
         assert_eq!(
-            member_within_range_2d(&w, Vec3::ZERO, 2500.0),
-            Some(second),
-            "50 m is not within"
+            member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
+            Some(m[1])
         );
-        w.get_mut(second).unwrap().position = Vec3::new(60.0, 0.0, 0.0);
-        assert_eq!(member_within_range_2d(&w, Vec3::ZERO, 2500.0), None);
+    }
+
+    /// 0x006301A2-0x006301B6: the distance is x and y alone; a member far above the place is within range.
+    #[test]
+    fn find_member_within_range_2d_0x00630120_the_height_does_not_count() {
+        let (mut w, _) = setup();
+        let m = party_at(&mut w, &[Vec3::new(30.0, 30.0, 1000.0)]);
+        assert_eq!(
+            member_within_range_2d(&w, Vec3::new(0.0, 0.0, -500.0), AMBIENT_RANGE_SQUARED),
+            Some(m[0])
+        );
+    }
+
+    /// 0x006301C0 `FCOMPP; TEST AH, 0x41; JZ`: only a sum strictly below the range is within; a member exactly at it is
+    /// passed over for the next.
+    #[test]
+    fn find_member_within_range_2d_0x00630120_the_range_is_strict() {
+        let (mut w, _) = setup();
+        let m = party_at(&mut w, &[Vec3::new(30.0, 40.0, 0.0), Vec3::new(0.0, 49.0, 0.0)]);
+        assert_eq!(
+            member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
+            Some(m[1])
+        );
+    }
+
+    /// 0x00630187 `GetCreatureById` (0x005D58C0) answers null for an object that is no creature; 0x0063018E goes on to
+    /// the next member.
+    #[test]
+    fn find_member_within_range_2d_0x00630120_passes_over_an_id_that_is_no_creature() {
+        let (mut w, _) = setup();
+        let m = party_at(&mut w, &[Vec3::new(20.0, 0.0, 0.0)]);
+        let area = w.get(w.hero()).unwrap().area;
+        let thing = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        w.get_mut(thing).unwrap().state.insert("follower_state", 1);
+        w.party_state.joined = vec![w.hero(), thing, m[0]];
+        assert_eq!(
+            member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
+            Some(m[0])
+        );
+    }
+
+    /// 0x0063021E-0x0063022A: with no member within range the answer is none (0xFFFFFFFF, false).
+    #[test]
+    fn find_member_within_range_2d_0x00630120_answers_none_with_no_member_near() {
+        let (mut w, _) = setup();
+        party_at(&mut w, &[Vec3::new(60.0, 0.0, 0.0), Vec3::new(0.0, -51.0, 0.0)]);
+        assert_eq!(member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED), None);
+    }
+
+    /// 0x00630187-0x006301CA: the distance is the only test; a dead member in another area is still found.
+    #[test]
+    fn find_member_within_range_2d_0x00630120_any_area_alive_or_dead() {
+        let (mut w, _) = setup();
+        let m = party_at(&mut w, &[Vec3::new(10.0, 0.0, 0.0)]);
+        let other = w.module();
+        w.get_mut(m[0]).unwrap().area = other;
+        w.set_dead_for_test(m[0], true);
+        assert_eq!(
+            member_within_range_2d(&w, Vec3::ZERO, AMBIENT_RANGE_SQUARED),
+            Some(m[0])
+        );
     }
 
     /// The per-creature phases run in the world pass's order (`World_Update` 0x0064B010, levels 4 to 0): what they queue,
