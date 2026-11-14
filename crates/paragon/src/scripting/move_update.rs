@@ -96,8 +96,3 @@ pub(super) struct Follow {
 pub(super) fn use_arrived(world: &ScriptWorld, target: u32, here: Vec3, spot: Vec3) -> bool {
     paragon_core::approach::use_arrived(&world.0, target, here.core(), spot.core())
 }
-
-/// Whether ApproachMelee asks slot 33 of the walker on this run (`paragon_core::approach::reach_asked`).
-pub(super) fn reach_asked(world: &ScriptWorld, begun: bool, target: u32) -> bool {
-    paragon_core::approach::reach_asked(&world.0, begun, target)
-}

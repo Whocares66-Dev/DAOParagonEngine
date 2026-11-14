@@ -430,6 +430,21 @@ pub fn miss_destination(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3
     p + to * MISS_DISTANCE
 }
 
+/// The degrees a miss's scatter is turned by are drawn below this (`MOV ECX, 0xb4` at 0x007E77C0, the `IDIV` at 0x007E77C5).
+const MISS_SCATTER_TURN: u32 = 180;
+/// The C runtime's greatest `rand()`, which the scatter's size is drawn over (the double 32767.0 at 0x00AF7078, the
+/// `FDIV` at 0x007E78C4).
+const RAND_MAX: f32 = 32767.0;
+
+/// `CProjectile::ScatterMissAim` (0x007E76D0) with its draws: the turn `rand() % 180` (the call at 0x007E77BA) and then
+/// the size `rand() / 32767` (the call at 0x007E78B7), both the C runtime's `rand` (0x008E6A8E), into
+/// [`miss_destination`].
+pub fn scatter_miss_aim(random: &mut crate::random::Randoms, p: Vec3, a: Vec3) -> Vec3 {
+    let angle = (random.crt_rand() % MISS_SCATTER_TURN) as f32;
+    let unit = random.crt_rand() as f32 / RAND_MAX;
+    miss_destination(p, a, angle, unit)
+}
+
 /// A stop applied to the swing the arrow carries (0x007E94AB): each hand's result becomes BLOCKED unless it is a miss (3); a
 /// roll of 0 (no attack with that hand) stays 0. So only a would-be hit turns BLOCKED, and the scripts then turn it into a
 /// miss with the floating "Blocked" (combat_h.nss:1062-1079). No facing or stance test exists.
@@ -720,6 +735,10 @@ pub fn turn_disabled(f: &mut Functions<'_>, object: u32) -> bool {
 /// 0x007A52C6, 0x007A52F5 and 0x007A53F8 (not `SetDesiredFacing`'s own start test, the cosine at 0x00B596E0).
 pub const TURN_TOWARD_DONE: f32 = 1.0;
 
+/// The squared length of the way to the turn's goal under which `CSSubActionHandler::TurnToward` (0x007A51F0) is done at
+/// once: the float 1e-6 at 0x00B21168 (the compare at 0x007A521F, of the way's three components).
+pub const TURN_NO_WAY_SQUARED: f32 = 1e-6;
+
 /// What one run of `TurnToward` answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnRun {
@@ -740,8 +759,8 @@ pub enum TurnRun {
 /// (0x007A52F5 not taken, 0x007A5301: `TURN_DISABLED`) on every run, else it turns on. The run's turn step itself (0x007A534E,
 /// a creature not drawn) is the host's.
 pub fn turn_toward_run(f: &mut Functions<'_>, object: u32, way: Vec3, facing: f32) -> TurnRun {
-    // 0x007A522A `FCOMP float [0x00b21168]`: the squared length below 1e-6.
-    if way.length_squared() < 1e-6 {
+    // 0x007A521F `FCOMP float [0x00b21168]`: the squared length below it.
+    if way.length_squared() < TURN_NO_WAY_SQUARED {
         return TurnRun::Done;
     }
     let desired = Vec3::new(way.x, way.y, 0.0).normalized().to_angle();
@@ -1352,8 +1371,8 @@ pub struct SwingTiming {
     pub seconds: f32,
     /// The clip's speed.
     pub speed: f32,
-    /// The fade in, seconds.
-    pub fade: f32,
+    /// The clip's fade in, seconds; none where the creature has no clip to play.
+    pub fade: Option<f32>,
 }
 
 /// `Animation::BlendLength` (0x00694FE0) of a time in milliseconds with the blend code -2.0, the one the swing's play passes
@@ -1370,9 +1389,8 @@ pub fn blend_length_ms(ms: i32) -> i32 {
 /// milliseconds (`AnimationLength`, `ftol`), both [`crate::ai_slice::ms_of`]. `PlayAttackAnimationRow` (0x006A41A0, read
 /// 2026-11-06) gates the scripts' time by its value alone (`[+0xC60]+0x64 > 0`), whatever the creature: with it the fade is
 /// `BlendLength(D)`, the speed `(L - BlendLength(D)) / D` and the swing lasts `D`; without it the fade is `BlendLength(L)`,
-/// the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]). `fade` is the host's own where there is no
-/// clip at all.
-pub fn swing_timing(duration: Option<f32>, length: Option<f32>, fallback: f32, fade: f32) -> SwingTiming {
+/// the speed 1 and the swing lasts `L - BlendLength(L)` ([`blend_length_ms`]).
+pub fn swing_timing(duration: Option<f32>, length: Option<f32>, fallback: f32) -> SwingTiming {
     let whole = |seconds: f32| crate::ai_slice::ms_of(seconds) as i32;
     let secs = crate::movement::ms_seconds;
     let asked = duration.map(whole).filter(|d| *d > 0);
@@ -1382,7 +1400,7 @@ pub fn swing_timing(duration: Option<f32>, length: Option<f32>, fallback: f32, f
             SwingTiming {
                 seconds: secs(d),
                 speed: (l - blend) as f32 / d as f32,
-                fade: secs(blend),
+                fade: Some(secs(blend)),
             }
         }
         (None, Some(l)) => {
@@ -1390,18 +1408,18 @@ pub fn swing_timing(duration: Option<f32>, length: Option<f32>, fallback: f32, f
             SwingTiming {
                 seconds: secs(l - blend),
                 speed: 1.0,
-                fade: secs(blend),
+                fade: Some(secs(blend)),
             }
         }
         (Some(d), None) => SwingTiming {
             seconds: secs(d),
             speed: 1.0,
-            fade,
+            fade: None,
         },
         (None, None) => SwingTiming {
             seconds: fallback,
             speed: 1.0,
-            fade,
+            fade: None,
         },
     }
 }
@@ -2825,8 +2843,8 @@ mod tests {
     fn a_humanoids_swing_lasts_the_scripts_time_and_the_clip_is_fitted_to_it() {
         // Alistair: a clip of 2.4 s fitted to 1.9 s: the speed takes the fade's fifth off the clip.
         // The times are whole milliseconds (0x00659D30's trunc): 1.5 s and 2.5 s are exact.
-        let t = swing_timing(Some(1.5), Some(2.5), 1.5, 0.4);
-        assert!((t.seconds - 1.5).abs() < 1e-6 && (t.fade - 0.3).abs() < 1e-6);
+        let t = swing_timing(Some(1.5), Some(2.5), 1.5);
+        assert!((t.seconds - 1.5).abs() < 1e-6 && (t.fade.unwrap() - 0.3).abs() < 1e-6);
         assert!((t.speed - (2.5 - 0.3) / 1.5).abs() < 1e-6);
         // BlendLength (0x00694FE0) truncates the fifth: 1999 ms gives 399, not 399.8.
         assert_eq!(blend_length_ms(1999), 399);
@@ -2836,13 +2854,14 @@ mod tests {
     /// creature is (the gate is the time's value alone).
     #[test]
     fn a_swing_without_the_scripts_time_is_the_clips_less_a_fifth() {
-        let t = swing_timing(None, Some(2.0), 1.5, 0.1);
-        assert!((t.seconds - 1.6).abs() < 1e-6 && t.speed == 1.0 && (t.fade - 0.4).abs() < 1e-6);
-        assert_eq!(swing_timing(Some(1.0), Some(2.0), 1.5, 0.1).seconds, 1.0);
-        // No clip at all: the time asked for, else the fallback.
-        assert_eq!(swing_timing(Some(1.0), None, 1.5, 0.4).seconds, 1.0);
-        assert_eq!(swing_timing(None, None, 1.5, 0.4).seconds, 1.5);
-        assert_eq!(swing_timing(Some(0.0), None, 1.5, 0.4).seconds, 1.5);
+        let t = swing_timing(None, Some(2.0), 1.5);
+        assert!((t.seconds - 1.6).abs() < 1e-6 && t.speed == 1.0 && (t.fade.unwrap() - 0.4).abs() < 1e-6);
+        assert_eq!(swing_timing(Some(1.0), Some(2.0), 1.5).seconds, 1.0);
+        // No clip at all: the time asked for, else the fallback, and no fade.
+        assert_eq!(swing_timing(Some(1.0), None, 1.5).seconds, 1.0);
+        assert_eq!(swing_timing(None, None, 1.5).seconds, 1.5);
+        assert_eq!(swing_timing(Some(0.0), None, 1.5).seconds, 1.5);
+        assert_eq!(swing_timing(None, None, 1.5).fade, None);
     }
 
     /// The deathblow's attacker takes the nearest of the large creature's sync spots within 1.5 m, and a spot table with no row (or

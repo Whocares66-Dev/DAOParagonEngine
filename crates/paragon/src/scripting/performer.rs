@@ -305,7 +305,8 @@ pub(super) fn play_stance(
 /// `mode` of 0 does nothing, 2 sheathes, any other draws. With the weapons already as asked: nothing where the movement
 /// controller's combat flag (`CCCreature` +0xB29, +0xF9 of the controller at +0xA30: `stance_wanted`) already is, nothing where the
 /// creature has a weapon set (`CCCombatData` +0x1C, not `s_weaponSetNone`, -1), else the combat trees follow (`SetCombatTrees`
-/// 0x006A7F30). With them not as asked, the overlay ([`overlay_stance`]).
+/// 0x006A7F30). With them not as asked, the overlay: row 108 or 109 on the upper body at a 3.0 blend, no command, the
+/// weapons moving at its events; with no such clip the combat trees change at once.
 pub(crate) fn set_weapon_state(
     world: &mut paragon_core::World,
     performer: &mut Performer,
@@ -342,27 +343,6 @@ pub(crate) fn set_weapon_state(
     let has_weapon_set = o.state.get(paragon_core::WEAPON_RECORD).copied().unwrap_or(-1) != -1;
     if let Some(on) = paragon_core::performing::as_asked_trees(performer.stance_wanted, wanted, has_weapon_set) {
         performer.stance_wanted = on;
-    }
-}
-
-/// A draw or sheathe over the legs (`0x007A4F90` with its overlay set; `CCCreature::SetCombatState`'s enter and leave on
-/// the move, 0x006ABA40 and 0x006ABBF0): row 108 or 109 on the upper body at a 3.0 blend, no command, the weapons moving
-/// at its events; with no such clip the combat trees change at once. A draw takes the combat trees at once either way.
-pub(crate) fn overlay_stance(
-    world: &mut paragon_core::World,
-    performer: &mut Performer,
-    player: &mut AnimationPlayer,
-    object: u32,
-    drawn: bool,
-    now: f32,
-) {
-    if play_overlay_animation(world, performer, player, object, drawn, now) {
-        if drawn {
-            performer.stance_wanted = true;
-        }
-    } else {
-        // No overlay clip, or the weapons already as asked: nothing to wait for.
-        performer.stance_wanted = drawn;
     }
 }
 

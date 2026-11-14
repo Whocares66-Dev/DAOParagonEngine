@@ -11,13 +11,12 @@ use super::attack::{fighting, is_in_combat, quick_stall};
 use super::move_update::clamp_range;
 use super::performer::runs;
 use super::route::{PathAnswer, mover_of, request_path};
-use super::{ScriptCache, ScriptWorld, with_functions};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use paragon_core::approach::{TIMEOUT, decides_run_or_walk};
 use paragon_core::movement::search_block;
 
-pub(super) use paragon_core::approach::{Approach, Ranged};
+pub(super) use paragon_core::approach::Approach;
 
 /// What the creature offers a step of the walk.
 pub(super) struct Cx<'a> {
@@ -39,14 +38,6 @@ pub(super) struct Cx<'a> {
     pub(super) look_ahead: bool,
     /// The stop clip's travel still to come ([`stop_left`]).
     pub(super) stop_left: f32,
-}
-
-/// Whether `target` is a creature: the test `ApproachMelee` (0x007AA560) makes of its target (its vtable +0x10), which gives a
-/// creature its ring place and its look-ahead ([`Cx::look_ahead`]).
-pub(super) fn is_creature(world: &paragon_core::World, target: u32) -> bool {
-    world
-        .get(target)
-        .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature)
 }
 
 /// The trees an object's animations are looked up by, from the world where its body gives none: its appearance and gender,
@@ -93,26 +84,8 @@ pub(super) struct Started {
 }
 
 /// A ranged approach's goal (SetApproachGoal 0x007A6CA0 into PlainApproachGoal 0x007A31C0: [`super::move_update::plain_goal`]):
-/// the target's `place` with the least distance toward the walker, made safe where the level has a walk grid.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn ranged_goal(
-    world: &mut ScriptWorld,
-    install: &daolib_sys::Index,
-    cache: &mut ScriptCache,
-    talks: Option<&crate::conversation::dialogue::Talks>,
-    grid: Option<&crate::movement::walk::Grid>,
-    object: u32,
-    here: Vec2,
-    place: Vec3,
-    most: f32,
-    least: f32,
-) -> Vec2 {
-    with_functions(world, install, cache, talks, |f| {
-        ranged_goal_in(f, install, grid, object, here, place, most, least)
-    })
-}
-
-/// [`ranged_goal`] where the script functions are already in hand (a rule of core's asking its host).
+/// the target's `place` with the least distance toward the walker, made safe where the level has a walk grid; for a rule of
+/// core's asking its host, the script functions in hand.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn ranged_goal_in(
     f: &mut paragon_core::Functions<'_>,

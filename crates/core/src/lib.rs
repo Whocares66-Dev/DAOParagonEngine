@@ -19,6 +19,7 @@ pub(crate) mod test_support;
 pub use math::angle::wrap_degrees;
 pub mod ai_slice;
 pub mod approach;
+pub mod carrier;
 pub mod carry_out;
 pub mod cast;
 pub mod creature_throttle;

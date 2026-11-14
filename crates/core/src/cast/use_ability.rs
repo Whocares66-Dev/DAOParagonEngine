@@ -11,7 +11,7 @@
 //!
 //! The rule is [`Casting`]'s; what it asks of the caster's body (its clips, its walk, its turn) and of the scene (the
 //! level's rays, the walk grid, the clips' files) it asks of its [`UseHost`], which the app answers with Bevy's players
-//! and the install.
+//! and the install; the questions an attack's carrier asks too are [`CarrierHost`]'s.
 
 use super::{
     CAST_SECONDS, CONJURE_CLIP_SECONDS, Impacts, PROJECTILE_HEIGHT, cast_end_row, cast_impacts, conjure_loop_from,
@@ -19,8 +19,8 @@ use super::{
 };
 use crate::ai_slice::MS_PER_SECOND;
 use crate::approach::{Approach, Ranged, approach_timeout};
-use crate::math::{Vec2, Vec3};
-use crate::movement::walkgrid::WalkGrid;
+use crate::carrier::{Blend, CarrierHost, turn_to_face};
+use crate::math::Vec3;
 use crate::performing::CASTS;
 use crate::swing::{AIM, AIM_LOOP, FIRE, NO_SPACE, WITHDRAW};
 use crate::vm::functions::Functions;
@@ -29,24 +29,12 @@ use crate::{
     USE_ABILITY, World,
 };
 
-/// The squared length of the way to the turn's goal on the ground under which `CSSubActionHandler::TurnToward`
-/// (0x007A51F0) is done at once: the float 1e-6 at 0x00B21168 (the compare at 0x007A522A).
-const TURN_NO_WAY_SQUARED: f32 = 1e-6;
-
 /// The depletable a use's cost is taken from, for the trace: property 8, mana or stamina.
 const PROPERTY_MANA_STAMINA: i32 = 8;
 /// A creature's health, for the trace: property 7.
 const PROPERTY_HEALTH: i32 = 7;
 /// A property's current value (PROPERTY_VALUE_CURRENT).
 const PROPERTY_VALUE_CURRENT: i32 = 3;
-
-/// How the handler asks a clip to be blended in: the usual blend, or a TransitionTo's (the app's `BLEND` and
-/// `TRANSITION_BLEND`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Blend {
-    Usual,
-    Transition,
-}
 
 /// A cast row a creature has no clip loaded for, timed from its own trees' clip: the command's seconds, the clip's
 /// events 7, 9 and 10, and each of its ability impacts' seconds.
@@ -57,81 +45,21 @@ pub struct OwnCast {
     pub impacts: Vec<f32>,
 }
 
-/// What a use asks of its host: the caster's body as the sub-action handler drives it (the creature's animation object
-/// and movement controller) and the scene about it. Angles are the host's walker's, radians.
-pub trait UseHost {
-    /// The creatures' clock, seconds, and the frame's milliseconds.
-    fn now(&self) -> f32;
-    fn ms(&self) -> f32;
-    /// A line for the script trace.
-    fn say(&mut self, line: String);
-
-    /// Where the caster stands.
-    fn here(&self) -> Vec3;
-    /// The caster's orientation vector as the engine holds it (the object's +0x130): the aim's cone is measured from it
-    /// (0x007A2410) and the turn takes its bearing by `Vector3::ToAngle`, in degrees.
-    fn orientation(&self) -> Vec3;
-    /// The length of an animation row's clip, where the creature has one loaded.
-    fn clip(&self, row: i32) -> Option<f32>;
+/// What a use asks of its host beside what every carrier asks ([`CarrierHost`]): the caster's body as the sub-action
+/// handler drives it (the creature's animation object and movement controller) and the clips' files.
+pub trait UseHost: CarrierHost {
     /// Whether the creature has a body that plays clips (the hero's use is timed without them).
     fn plays_clips(&self) -> bool;
-    /// The events of a cast clip's row: its ability impact (7), its projectile's load (9) and launch (10), seconds in.
-    fn cast_events(&self, row: i32) -> [Option<f32>; 3];
-    /// The row's clip played, looping where `repeat`.
-    fn play(&mut self, row: i32, repeat: bool, blend: Blend);
     /// The row's clip played once when the main clip is done (the animation set's Done, 0x00696C50).
     fn then_once(&mut self, row: i32);
-    /// The weapons drawn or sheathed over the legs' clip (sub-action 48 as an overlay), at once where no clip plays it.
-    fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool);
-    /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 calls it: the stance clip's length where the weapons
-    /// are not as asked, none where they are.
-    fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32>;
     /// Stopped where it is, its pause playing.
     fn stand(&mut self);
     /// The walk dropped where it stands (the conjure's first run with a ConjureAnim).
     fn drop_walk(&mut self);
-    /// The path let go, the clips left to the command that took over.
-    fn drop_path(&mut self);
     /// The body handed back at the use's end: with `until` (a time and a row) that end clip handing to the pause when it
     /// is done; else, for a use whose sub-actions are `finished`, its cast clip left to play out where one still plays;
     /// else the pause now.
     fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>);
-    /// What is left of the stop clip's travel (`StopClipTravelLeft` 0x00A636B0), for the approach's goal tests.
-    fn stop_left(&self, world: &World, object: u32) -> f32;
-    /// One run of the approach's move update (0x007A9130) toward `goal`: the walk begun or gone on with, its cycle
-    /// played where it starts. The status the walk ended with, none while it goes on.
-    fn walk(
-        &mut self,
-        world: &mut World,
-        approach: &mut Approach,
-        object: u32,
-        goal: Vec2,
-        look_ahead: bool,
-        stop_left: f32,
-    ) -> Option<i32>;
-    /// The movement controller given the way to face and stepped once (`SetDesiredFacing` and the step at 0x007A5345 and
-    /// 0x007A534E), `drawn` and `ms` the creature's.
-    fn turn_toward(&mut self, way: Vec3, drawn: bool, ms: f32);
-    /// The turn's goal let go (`ClearMoveTarget`, past 0x007A53F8).
-    fn turn_done(&mut self);
-
-    /// The area's walk grid, where it has one.
-    fn grid(&mut self) -> Option<&mut WalkGrid>;
-    /// Whether the level's ray sees along `ray` with `target` ignored (`Combat::LineOfSight` 0x0067C750); clear where the
-    /// level has no collision, not seen with no ray.
-    fn shot_sight(&self, ray: Option<crate::SightRay>, target: u32) -> bool;
-    /// The same to a point, nothing ignored (`Combat::LineOfSightToPoint` 0x0067C700).
-    fn point_sight(&self, ray: crate::SightRay) -> bool;
-    /// The ranged approach's goal about `place` made safe (0x007A6CA0), from `here`, between `least` and `most` of it.
-    fn ranged_goal(
-        &mut self,
-        f: &mut Functions<'_>,
-        object: u32,
-        here: Vec2,
-        place: Vec3,
-        most: f32,
-        least: f32,
-    ) -> Vec2;
     /// A cast row the creature has no clip loaded for, timed from the files of its own trees; none where its trees have
     /// no clip of their own for the row.
     fn own_cast_timing(&self, world: &World, object: u32, row: i32) -> Option<OwnCast>;
@@ -808,7 +736,7 @@ impl Casting {
                 && f.world
                     .get(target)
                     .is_some_and(|o| o.kind == crate::ObjectType::Creature);
-            if let Some(status) = host.walk(f.world, &mut self.approach, object, goal, look_ahead, stop_left) {
+            if let Some(status) = host.walk(f.world, &mut self.approach, object, goal, look_ahead, stop_left, true) {
                 self.end(f, host, object, status);
                 return (None, None);
             }
@@ -843,31 +771,18 @@ impl Casting {
             return (None, None);
         }
         let goal = goal.flatten();
-        let way = goal.map_or(Vec3::ZERO, |g| g - host.here());
-        // `TurnToward` 0x007A51F0: a way under the float 1e-6 at 0x00B21168 is done at once (0x007A522A).
-        if way.xy().length_squared() > TURN_NO_WAY_SQUARED {
-            // `CSSubActionHandler::TurnToward` (0x007A51F0, `turn_toward_run`), as the attack's turn: done within a
-            // degree, -8 over it with the effects' bit 2 (0x007A5301), else the controller given the way to the target where it
-            // now is each run (0x007A5345).
-            let facing = host.orientation().to_angle();
-            let run = crate::turn_toward_run(f, object, way, facing);
-            if run == crate::TurnRun::Disabled {
-                self.end(f, host, object, crate::TURN_DISABLED);
-                return (None, None);
-            }
-            let wait = run == crate::TurnRun::Turning;
-            if wait || self.turning {
-                self.turning = true;
-                // A later run within a degree still gives the controller the way and steps it once before it ends the turn (0x007A5345,
-                // 0x007A534E); the first run within a degree returns at once (0x007A52D3) with no step.
-                let (drawn, ms) = (crate::drawn(f.world, object), f.world.update_ms(object, host.ms()));
-                host.turn_toward(way, drawn, ms); // 0x007A534E
-                if wait {
-                    return (Some(self), None);
+        // `CSSubActionHandler::TurnToward` (0x007A51F0, [`turn_to_face`]), as the attack's turn: done within a degree, -8
+        // over it with the effects' bit 2 (0x007A5301), else the controller given the way to the target where it now is
+        // each run (0x007A5345). A use that queued no turn has none to run.
+        if let Some(goal) = goal {
+            let way = goal - host.here();
+            match turn_to_face(f, host, object, way, &mut self.turning) {
+                crate::TurnRun::Disabled => {
+                    self.end(f, host, object, crate::TURN_DISABLED);
+                    return (None, None);
                 }
-                // The angle measured before the step at most a degree (0x007A53F8): `ClearMoveTarget` and `RequestStop`, no write of the
-                // goal's own direction, so the facing stays where the last step put it, within a degree of it.
-                host.turn_done();
+                crate::TurnRun::Turning => return (Some(self), None),
+                crate::TurnRun::Done => {}
             }
         }
         // The builder queued no sub-action 50 for a row with an unreadable conjure column (`AbilityRow::conjure_unread`,
@@ -1207,56 +1122,14 @@ impl Casting {
 mod tests {
     use super::*;
     use crate::ObjectType;
-
-    /// A host with no clips and no scene, recording what the use asked of it.
-    #[derive(Default)]
-    struct Recorded {
-        now: f32,
-        lines: Vec<String>,
-        asked: Vec<&'static str>,
-        handed_back: Option<(bool, Option<(f32, i32)>)>,
-        /// The length of every clip the creature has loaded, none for a creature with no clips.
-        clip_seconds: Option<f32>,
-        /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
-        step_ms: i32,
-    }
+    use crate::carrier::recorded::Recorded;
 
     impl UseHost for Recorded {
-        fn now(&self) -> f32 {
-            self.now
-        }
-        fn ms(&self) -> f32 {
-            16.0
-        }
-        fn say(&mut self, line: String) {
-            self.lines.push(line);
-        }
-        fn here(&self) -> Vec3 {
-            Vec3::ZERO
-        }
-        fn orientation(&self) -> Vec3 {
-            Vec3::Y
-        }
-        fn clip(&self, _row: i32) -> Option<f32> {
-            self.clip_seconds
-        }
         fn plays_clips(&self) -> bool {
             false
         }
-        fn cast_events(&self, _row: i32) -> [Option<f32>; 3] {
-            [None; 3]
-        }
-        fn play(&mut self, _row: i32, _repeat: bool, _blend: Blend) {
-            self.asked.push("play");
-        }
         fn then_once(&mut self, _row: i32) {
             self.asked.push("then_once");
-        }
-        fn overlay_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) {
-            self.asked.push("overlay_stance");
-        }
-        fn full_stance(&mut self, _world: &mut World, _object: u32, _drawn: bool) -> Option<f32> {
-            None
         }
         fn stand(&mut self) {
             self.asked.push("stand");
@@ -1264,53 +1137,9 @@ mod tests {
         fn drop_walk(&mut self) {
             self.asked.push("drop_walk");
         }
-        fn drop_path(&mut self) {
-            self.asked.push("drop_path");
-        }
         fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
             self.asked.push("hand_back");
             self.handed_back = Some((finished, until));
-        }
-        fn stop_left(&self, _world: &World, _object: u32) -> f32 {
-            0.0
-        }
-        fn walk(
-            &mut self,
-            _world: &mut World,
-            _approach: &mut Approach,
-            _object: u32,
-            _goal: Vec2,
-            _look_ahead: bool,
-            _stop_left: f32,
-        ) -> Option<i32> {
-            self.asked.push("walk");
-            None
-        }
-        fn turn_toward(&mut self, _way: Vec3, _drawn: bool, _ms: f32) {
-            self.asked.push("turn_toward");
-        }
-        fn turn_done(&mut self) {
-            self.asked.push("turn_done");
-        }
-        fn grid(&mut self) -> Option<&mut WalkGrid> {
-            None
-        }
-        fn shot_sight(&self, _ray: Option<crate::SightRay>, _target: u32) -> bool {
-            true
-        }
-        fn point_sight(&self, _ray: crate::SightRay) -> bool {
-            true
-        }
-        fn ranged_goal(
-            &mut self,
-            _f: &mut Functions<'_>,
-            _object: u32,
-            _here: Vec2,
-            place: Vec3,
-            _most: f32,
-            _least: f32,
-        ) -> Vec2 {
-            place.xy()
         }
         fn own_cast_timing(&self, _world: &World, _object: u32, _row: i32) -> Option<OwnCast> {
             None
@@ -1404,7 +1233,7 @@ mod tests {
             let (caster, _, mut state) = casting(&mut world, CastPhase::Approach);
             state.row.cast_anim = row;
             let mut host = Recorded {
-                clip_seconds,
+                clips: clip_seconds.map(|seconds| (row, seconds)).into_iter().collect(),
                 step_ms,
                 ..Recorded::default()
             };

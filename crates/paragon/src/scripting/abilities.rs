@@ -21,12 +21,15 @@ use super::approach::{Approach, Cx, Walk, ranged_goal_in, walk};
 use super::attack::shot_sight;
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
-use super::performer::{BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND, overlay_stance, play_stance};
+use super::performer::{
+    BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND, play_stance, set_weapon_state,
+};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
-use paragon_core::cast::use_ability::{Blend, Casting as UseAbility, OwnCast, UseHost, current_of};
+use paragon_core::carrier::{Blend, CarrierHost};
+use paragon_core::cast::use_ability::{Casting as UseAbility, OwnCast, UseHost, current_of};
 use paragon_core::cast::{PROJECTILE_HEIGHT, cast_command_seconds};
 use paragon_core::math::{Vec2 as CoreVec2, Vec3 as CoreVec3};
 use paragon_core::{CommandData, USE_ABILITY, World};
@@ -136,20 +139,21 @@ struct Abilities<'a> {
     log: bool,
 }
 
-/// A caster's own components for the frame: its clips and players where it has them.
-struct Caster<'a> {
-    at: &'a Transform,
+/// A carrier's creature's own components for the frame (a caster's, an attacker's): its clips and players where it has
+/// them.
+pub(super) struct Caster<'a> {
+    pub(super) at: &'a Transform,
     /// The trees its animations are looked up by (its weapon set's among them), where it has a body.
-    tree: Option<crate::world::level::ClipTree>,
-    walker: &'a mut crate::world::level::Walker,
-    performer: Option<&'a mut Performer>,
-    player: Option<&'a mut AnimationPlayer>,
-    transitions: Option<&'a mut ClipSet>,
+    pub(super) tree: Option<crate::world::level::ClipTree>,
+    pub(super) walker: &'a mut crate::world::level::Walker,
+    pub(super) performer: Option<&'a mut Performer>,
+    pub(super) player: Option<&'a mut AnimationPlayer>,
+    pub(super) transitions: Option<&'a mut ClipSet>,
 }
 
 impl Caster<'_> {
     /// The clip of an animation row and its length, where the creature has one loaded.
-    fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
+    pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.performer.as_ref()?.clips.get(&row).copied()
     }
 
@@ -162,14 +166,17 @@ impl Caster<'_> {
     }
 
     /// The animation table's `row` played, `node` its clip (its row recorded by [`ClipSet::play`]).
-    fn play(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool) {
+    pub(super) fn play(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool) {
         self.play_with(row, node, repeat, BLEND);
     }
 
-    /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
+    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set ([`set_weapon_state`]: 1 draws, 2 sheathes).
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) {
         match (self.performer.as_deref_mut(), self.player.as_deref_mut()) {
-            (Some(performer), Some(player)) => overlay_stance(world, performer, player, object, drawn, now),
+            (Some(performer), Some(player)) => {
+                let mode = if drawn { 1 } else { 2 };
+                set_weapon_state(world, performer, player, object, mode, now);
+            }
             _ => {
                 // No performer to play it: the bytes change at once, as the clipless change does (0x007A28E8).
                 if let Some(o) = world.get_mut(object) {
@@ -179,8 +186,9 @@ impl Caster<'_> {
         }
     }
 
-    /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 calls it: weapons not as asked get sub-action 48, whose
-    /// clip's length is answered; weapons as asked only have the combat trees set to match, where the combat flag +0xB29 is not already the wanted
+    /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 and the attack's `AttackPrepare` (0x007A6150) call it:
+    /// weapons not as asked get sub-action 48 (`DrawOrSheathe` 0x007A26E0, done at once while the other half's overlay has
+    /// weight: `stance_already`), whose clip's length is answered; weapons as asked only have the combat trees set to match, where the combat flag +0xB29 is not already the wanted
     /// state (0x007A509F, once `WeaponsDrawn` agrees with the wanted state, 0x007A4FDD) and the weapon set record is none (0x007A5099,
     /// 0x007A50CC, [`paragon_core::performing::as_asked_trees`]).
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
@@ -203,6 +211,13 @@ impl Caster<'_> {
             }
             return None;
         }
+        let overlay = self
+            .performer
+            .as_ref()
+            .and_then(|p| p.upper.and(p.drawing.map(|d| d.1)));
+        if paragon_core::performing::stance_already(drawn, was, overlay) {
+            return None;
+        }
         if let (Some(performer), Some(player), Some(transitions)) = (
             self.performer.as_deref_mut(),
             self.player.as_deref_mut(),
@@ -223,6 +238,7 @@ impl Caster<'_> {
         }
     }
 
+    /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
     fn play_with(&mut self, row: i32, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
         if let (Some(player), Some(transitions)) = (self.player.as_deref_mut(), self.transitions.as_deref_mut()) {
             let active = transitions.play(player, row, node, blend);
@@ -257,7 +273,7 @@ impl Abilities<'_> {
     fn hosted<T>(
         &mut self,
         body: &mut Caster<'_>,
-        rule: impl FnOnce(&mut paragon_core::Functions<'_>, &mut Host<'_, '_>) -> T,
+        rule: impl FnOnce(&mut paragon_core::Functions<'_>, &mut Host<'_, '_, ()>) -> T,
     ) -> T {
         let mut host = Host {
             ground: self.ground,
@@ -269,6 +285,7 @@ impl Abilities<'_> {
             trace: &mut *self.trace,
             log: self.log,
             body,
+            own: (),
         };
         with_functions(self.world, self.install, self.cache, self.talks, |f| rule(f, &mut host))
     }
@@ -296,20 +313,23 @@ impl Abilities<'_> {
     }
 }
 
-/// What core's use asks of its host ([`UseHost`]), answered by the frame and the caster's own components.
-struct Host<'a, 'b> {
-    ground: Option<&'a crate::movement::ground::Ground>,
-    now: f32,
-    ms: f32,
-    grid: Option<&'a mut crate::movement::walk::Grid>,
-    install: &'a daolib_sys::Index,
-    talks: Option<&'a crate::conversation::dialogue::Talks>,
-    trace: &'a mut ScriptTrace,
-    log: bool,
-    body: &'a mut Caster<'b>,
+/// What core's carriers ask of their host ([`CarrierHost`]), answered by the frame and the creature's own components;
+/// `own` is what one carrier's own questions need beside (nothing for a use's [`UseHost`], the frame's arrows, sounds and
+/// root motions for an attack's, scripting/attack.rs).
+pub(super) struct Host<'a, 'b, X> {
+    pub(super) ground: Option<&'a crate::movement::ground::Ground>,
+    pub(super) now: f32,
+    pub(super) ms: f32,
+    pub(super) grid: Option<&'a mut crate::movement::walk::Grid>,
+    pub(super) install: &'a daolib_sys::Index,
+    pub(super) talks: Option<&'a crate::conversation::dialogue::Talks>,
+    pub(super) trace: &'a mut ScriptTrace,
+    pub(super) log: bool,
+    pub(super) body: &'a mut Caster<'b>,
+    pub(super) own: X,
 }
 
-impl UseHost for Host<'_, '_> {
+impl<X> CarrierHost for Host<'_, '_, X> {
     fn now(&self) -> f32 {
         self.now
     }
@@ -339,10 +359,6 @@ impl UseHost for Host<'_, '_> {
         self.body.clip(row).map(|(_, length)| length)
     }
 
-    fn plays_clips(&self) -> bool {
-        self.body.performer.is_some()
-    }
-
     fn cast_events(&self, row: i32) -> [Option<f32>; 3] {
         self.body.cast_events(row)
     }
@@ -357,12 +373,6 @@ impl UseHost for Host<'_, '_> {
         }
     }
 
-    fn then_once(&mut self, row: i32) {
-        if let Some((node, _)) = self.body.clip(row) {
-            self.body.then(Next::once(node, row));
-        }
-    }
-
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool) {
         self.body.overlay_stance(world, object, drawn, self.now);
     }
@@ -371,58 +381,9 @@ impl UseHost for Host<'_, '_> {
         self.body.full_stance(world, object, drawn, self.now)
     }
 
-    fn stand(&mut self) {
-        self.body.stand();
-    }
-
-    fn drop_walk(&mut self) {
-        self.body.walker.drop_walk();
-    }
-
     fn drop_path(&mut self) {
         self.body.walker.path.clear();
         self.body.walker.next = 0;
-    }
-
-    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
-        let body = &mut *self.body;
-        let end_clip = until.and_then(|(_, row)| body.clip(row)).map(|(node, _)| node);
-        match (end_clip, body.performer.as_deref_mut()) {
-            (Some(clip), Some(performer)) => {
-                body.walker.path.clear();
-                body.walker.next = 0;
-                // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken over.
-                if let Some(clips) = body.transitions.as_deref_mut()
-                    && clips.main() == Some(clip)
-                {
-                    clips.then(Next::looping(performer.pause, PAUSE_ROW));
-                }
-            }
-            _ => {
-                // A use that did not end in success has its pause played (the creature's slot 0xB0 with row 1, CALL at
-                // 0x00746D07), which `stand` is; its form package's release after it (0x00706EB0) is the resource manager's,
-                // replaced (ledger). A use that ended in success with no end clip (a talent with no end row) lets its cast clip play on to its
-                // own end, where Done hands to the pause (0x00696C50), rather than cutting it at four fifths.
-                let playing = finished
-                    && body.performer.is_some()
-                    && match (body.player.as_deref(), body.transitions.as_deref()) {
-                        (Some(player), Some(clips)) => {
-                            clips.main().and_then(|m| player.animation(m)).is_some_and(|a| {
-                                a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()
-                            })
-                        }
-                        _ => false,
-                    };
-                if playing {
-                    body.walker.path.clear();
-                    body.walker.next = 0;
-                    let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
-                    body.then(Next::looping(pause, PAUSE_ROW));
-                } else {
-                    body.stand();
-                }
-            }
-        }
     }
 
     fn stop_left(&self, world: &World, object: u32) -> f32 {
@@ -445,7 +406,9 @@ impl UseHost for Host<'_, '_> {
         goal: CoreVec2,
         look_ahead: bool,
         stop_left: f32,
+        runs: bool,
     ) -> Option<i32> {
+        let now = self.now;
         let body = &mut *self.body;
         let here = body.at.translation;
         let ground = self.ground;
@@ -464,9 +427,38 @@ impl UseHost for Host<'_, '_> {
             look_ahead,
             stop_left,
         };
-        match walk(approach, cx, goal.glam(), true) {
+        let walk = walk(approach, cx, goal.glam(), runs);
+        // PARAGON_SCRIPT_TRACE: each update of the approach's move update (0x007A9130), for a frame-exact comparison with
+        // the game's (#375): the frame's ms, the search's calls so far (RequestPath 0x0073EA80 answering 4), the path the
+        // walker holds after the step, and the speed and place the update began with.
+        let mut lines = Vec::new();
+        if self.log {
+            let search = approach.search.map_or(0, |(_, calls)| calls);
+            lines.push(format!(
+                "{now:.3} s: object {object} approach update: dt {:.1} ms, search calls {search}, path {} next {}, speed {:.2}, at {:.3}, {:.3}",
+                self.ms,
+                body.walker.path.len(),
+                body.walker.next,
+                body.walker.speed,
+                here.x,
+                here.y,
+            ));
+            if let Some(blocked) = approach.blocked_seen.take() {
+                lines.push(format!("{now:.2} s: object {object} approach blocked: {blocked:?}"));
+            }
+        }
+        let status = match walk {
             Walk::Ended(status) => Some(status),
             Walk::Going(Some(started)) => {
+                if started.fresh {
+                    lines.push(format!(
+                        "{now:.2} s: object {object} {} its approach ({} points, flag 1 {runs}, speeds {:.2}/{:.2})",
+                        if started.running { "runs" } else { "walks" },
+                        started.points,
+                        body.walker.walk_speed,
+                        body.walker.run_speed,
+                    ));
+                }
                 if started.first
                     && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.cycle(started.running))
                     && let (Some(player), Some(transitions)) =
@@ -480,7 +472,11 @@ impl UseHost for Host<'_, '_> {
                 None
             }
             Walk::Going(None) => None,
+        };
+        for line in lines {
+            self.say(line);
         }
+        status
     }
 
     fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
@@ -536,6 +532,67 @@ impl UseHost for Host<'_, '_> {
             least,
         )
         .core()
+    }
+}
+
+impl UseHost for Host<'_, '_, ()> {
+    fn plays_clips(&self) -> bool {
+        self.body.performer.is_some()
+    }
+
+    fn then_once(&mut self, row: i32) {
+        if let Some((node, _)) = self.body.clip(row) {
+            self.body.then(Next::once(node, row));
+        }
+    }
+
+    fn stand(&mut self) {
+        self.body.stand();
+    }
+
+    fn drop_walk(&mut self) {
+        self.body.walker.drop_walk();
+    }
+
+    fn hand_back(&mut self, finished: bool, until: Option<(f32, i32)>) {
+        let body = &mut *self.body;
+        let end_clip = until.and_then(|(_, row)| body.clip(row)).map(|(node, _)| node);
+        match (end_clip, body.performer.as_deref_mut()) {
+            (Some(clip), Some(performer)) => {
+                body.walker.path.clear();
+                body.walker.next = 0;
+                // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken over.
+                if let Some(clips) = body.transitions.as_deref_mut()
+                    && clips.main() == Some(clip)
+                {
+                    clips.then(Next::looping(performer.pause, PAUSE_ROW));
+                }
+            }
+            _ => {
+                // A use that did not end in success has its pause played (the creature's slot 0xB0 with row 1, CALL at
+                // 0x00746D07), which `stand` is; its form package's release after it (0x00706EB0) is the resource manager's,
+                // replaced (ledger). A use that ended in success with no end clip (a talent with no end row) lets its cast clip play on to its
+                // own end, where Done hands to the pause (0x00696C50), rather than cutting it at four fifths.
+                let playing = finished
+                    && body.performer.is_some()
+                    && match (body.player.as_deref(), body.transitions.as_deref()) {
+                        (Some(player), Some(clips)) => {
+                            clips.main().and_then(|m| player.animation(m)).is_some_and(|a| {
+                                a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()
+                            })
+                        }
+                        _ => false,
+                    };
+                if playing {
+                    body.walker.path.clear();
+                    body.walker.next = 0;
+                    let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
+                    body.then(Next::looping(pause, PAUSE_ROW));
+                } else {
+                    body.stand();
+                }
+            }
+        }
     }
 
     fn own_cast_timing(&self, world: &World, object: u32, row: i32) -> Option<OwnCast> {

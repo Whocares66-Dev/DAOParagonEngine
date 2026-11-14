@@ -1,12 +1,14 @@
 //! A swing's and a shot's timed state as plain data (the attack command, DAOLib dev/COMBAT.md, "The attack command"): the
 //! blows of a swing at the clip's events, the steps of a ranged shot, the arrow's flight state, the aim's cone and the rules
-//! that plan them from clip lengths and events. The app (`paragon`, scripting/attack.rs) reads the creature's clips, calls
-//! these, plays the clips and draws the arrows.
+//! that plan them from clip lengths and events. The command's carrier ([`carry_out`]) runs them over its host, the app,
+//! which reads the creature's clips, plays them and draws the arrows.
 
 use crate::World;
+use crate::carrier::Blend;
 use crate::math::Vec3;
 use crate::vm::functions::Functions;
-use std::time::Duration;
+
+pub mod carry_out;
 
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
 pub const AIM: i32 = 249;
@@ -333,7 +335,7 @@ pub struct SwingState {
     pub until: f32,
     /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when it
     /// plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
-    pub steps: Vec<(f32, i32, bool, Duration)>,
+    pub steps: Vec<(f32, i32, bool, Blend)>,
     /// A shot's aim wait, sub-action 6, from when until when; none for a swing.
     pub aim_wait: Option<(f32, f32)>,
     /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
@@ -511,7 +513,7 @@ pub struct ShotPlan {
     pub launched: f32,
     pub load_at: Option<f32>,
     /// What follows the aim: when each begins, its row, whether it loops and its fade in.
-    pub steps: Vec<(f32, i32, bool, Duration)>,
+    pub steps: Vec<(f32, i32, bool, Blend)>,
 }
 
 /// A ranged attacker's shot once in range and the scripts have answered: `Aim` (249) for the scripts' attack time where they
@@ -521,15 +523,14 @@ pub struct ShotPlan {
 /// weapon's ammunition is not read for its projectile). The arrow is made at the shot's ProjectileLoad event (9), Aim's
 /// (played at its speed) or else Fire's, and held at Prop01 until ProjectileFire (0x007E6F70; DAOLib dev/COMBAT.md, "An
 /// arrow's flight"). What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each
-/// a clip's TransitionTo (the animation set's, at 3.0, `transition`), Fire the step's own play (`blend`).
+/// a clip's TransitionTo (the animation set's, at 3.0: [`Blend::Transition`]), Fire the step's own play
+/// ([`Blend::Usual`]).
 pub fn plan_shot(
     now: f32,
     duration: Option<f32>,
     aim_loop: Option<f32>,
     clips: &ShotClips,
     events: &ShotEvents,
-    blend: Duration,
-    transition: Duration,
 ) -> ShotPlan {
     let duration = duration.filter(|d| *d > 0.0);
     let aim_seconds = match (duration, clips.aim) {
@@ -565,12 +566,12 @@ pub fn plan_shot(
     // clip's TransitionTo (the animation set's, at 3.0), Fire the step's own play.
     let mut steps = Vec::new();
     if wait > 0.0 && clips.aim.is_some() && clips.aim_loop {
-        steps.push((now + aim_seconds, AIM_LOOP, true, transition));
+        steps.push((now + aim_seconds, AIM_LOOP, true, Blend::Transition));
     }
     if let Some(length) = clips.fire {
-        steps.push((fire_at, FIRE, false, blend));
+        steps.push((fire_at, FIRE, false, Blend::Usual));
         if clips.withdraw.is_some() {
-            steps.push((fire_at + length, WITHDRAW, false, transition));
+            steps.push((fire_at + length, WITHDRAW, false, Blend::Transition));
         }
     }
     ShotPlan {
@@ -1175,7 +1176,7 @@ mod tests {
                 done: false,
             }],
             until: 2.0,
-            steps: vec![(1.5, 7, false, Duration::ZERO)],
+            steps: vec![(1.5, 7, false, Blend::Usual)],
             aim_wait: None,
             shot: None,
             away: 3.0,
@@ -1217,7 +1218,6 @@ mod tests {
             fire: Some(0.8),
             withdraw: Some(0.4),
         };
-        let ms = Duration::from_millis(100);
         let plan = plan_shot(
             0.0,
             Some(20.0),
@@ -1228,8 +1228,6 @@ mod tests {
                 fire_load: None,
                 fire_launch: None,
             },
-            ms,
-            ms,
         );
         assert!((plan.aim_speed - 0.05).abs() < 1e-6, "{}", plan.aim_speed);
     }
@@ -1246,15 +1244,13 @@ mod tests {
             fire: Some(0.8),
             withdraw: Some(0.4),
         };
-        let blend = Duration::from_millis(100);
-        let transition = Duration::from_millis(300);
         let events = ShotEvents {
             aim_load: Some(0.3),
             fire_load: Some(0.1),
             fire_launch: Some(0.5),
         };
         // The scripts' attack time of 2 s stretches the 1 s aim: it plays at half speed, so its event comes at twice its time.
-        let plan = plan_shot(now, Some(2.0), Some(0.5), &clips, &events, blend, transition);
+        let plan = plan_shot(now, Some(2.0), Some(0.5), &clips, &events);
         let load = plan.load_at.expect("an arrow is made");
         assert!((load - (now + 0.3 / plan.aim_speed)).abs() < 1e-5);
         assert!(load <= plan.fire_at, "the arrow is made before the string is let go");
@@ -1268,17 +1264,20 @@ mod tests {
         );
         let times: Vec<f32> = plan.steps.iter().map(|s| s.0).collect();
         assert!(times.windows(2).all(|w| w[0] <= w[1]), "the steps follow in order");
-        assert_eq!(plan.steps.last().map(|s| s.1), Some(WITHDRAW));
+        assert_eq!(
+            plan.steps.last().map(|s| (s.1, s.3)),
+            Some((WITHDRAW, Blend::Transition))
+        );
         // With no load event on the aim, Fire's makes it, in Fire's own time.
         let events = ShotEvents {
             aim_load: None,
             ..events
         };
-        let plan = plan_shot(now, None, None, &clips, &events, blend, transition);
+        let plan = plan_shot(now, None, None, &clips, &events);
         assert_eq!(plan.load_at, Some(plan.fire_at + 0.1));
         // A creature with no Fire clip fires nothing and has no Withdraw to play.
         let none = ShotClips { fire: None, ..clips };
-        let plan = plan_shot(now, None, None, &none, &events, blend, transition);
+        let plan = plan_shot(now, None, None, &none, &events);
         assert!(plan.steps.iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
         assert_eq!(plan.fire_seconds, 0.0);
     }
