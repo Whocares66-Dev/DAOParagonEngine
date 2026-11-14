@@ -771,6 +771,25 @@ mod tests {
         assert!((values[18] - 1.0).abs() < 1e-5);
     }
 
+    /// IlluminationMaskMult.psh scales the whole texel it samples, alpha with it (`texld r0` then `mul r0, r0, r1.x` into
+    /// oC0): the bloom mask keeps the back buffer's alpha, which the blurs' centre test and FinalComp's SRCALPHA blend
+    /// read, and puts no alpha of its own in place of it.
+    #[test]
+    fn the_bloom_mask_scales_the_frame_alpha_with_its_colour() {
+        let shader = include_str!("shaders/dao_frame.wesl");
+        let start = shader.find("fn bloom_mask(").expect("the bloom mask's entry");
+        let end = start + shader[start..].find("\n}").expect("its body's end");
+        let body = &shader[start..end];
+        assert!(
+            body.contains("let c = textureSample(source, point_sampler, in.uv);"),
+            "the mask samples the whole texel, alpha included: {body}"
+        );
+        assert!(
+            body.contains("return saturate(c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u)));"),
+            "the texel is scaled whole and clamped as the 8-bit target clamps: {body}"
+        );
+    }
+
     /// Every row's values fit its uniform, and none but the matrix's reach its slots.
     #[test]
     fn the_rows_fit() {

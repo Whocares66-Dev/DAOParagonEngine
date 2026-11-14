@@ -6,10 +6,6 @@
 // converts. The last pass of the frame turns it linear once, for Bevy's sRGB output. A pass's blend is its pipeline's.
 //
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
-//
-// The back buffer's alpha, which IlluminationMaskMult multiplies in, is taken as 1: in the game it
-// is 1 almost everywhere (the clear's, the terrain's, the opaque materials' opacity of 1; under a
-// blend 0.75 to 1), less only on cut-outs, SpeedTree leaves and hair (lib-agent-2, 2026-10-18).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
@@ -39,10 +35,13 @@ fn out(c: vec3<f32>) -> vec4<f32> {
 }
 
 // GenerateAppliedLightMask (IlluminationMaskMult; fBrightness, fContrast): the frame scaled by its luma and the effect's
-// brightness and contrast, point-sampled into the half-size LightMask; the 8-bit target clamps.
+// brightness and contrast, point-sampled into the half-size LightMask; the 8-bit target clamps. The whole texel is
+// scaled, alpha with it (`mul r0, r0, r1.x`, illuminationmaskmult.psh's listing): the back buffer's alpha (below 1 on
+// cut-outs, SpeedTree leaves, hair and under a blend; DAOLib dev/FRAME_EFFECTS.md, "The back buffer's alpha in vanilla")
+// picks the blur's centre tap and weighs FinalComp's SRCALPHA blend, so it thins the glow there.
 @fragment
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let c = vec4<f32>(frame_at(in.uv, point_sampler), 1.0);
+    let c = textureSample(source, point_sampler, in.uv);
     return saturate(c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u)));
 }
 
