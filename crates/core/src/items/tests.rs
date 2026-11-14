@@ -4382,3 +4382,200 @@ fn a_template_load_takes_the_templates_fields() {
     assert_eq!((i.props.crafting_recipe, i.sub_group), (11, 4));
     assert!(i.damaged && i.unique);
 }
+
+// `CCCreature::LoadEquipItemList` (0x006BCC30): a template's Equip_ItemList equipped, each entry the slot refuses put in the
+// backpack, then with bReplaceInventory its ItemList loaded into the backpack.
+
+/// A list entry naming its `.uti`, its slot (the struct type) and its set (SetNumber, -1 where it has none).
+fn equip_entry(resref: &str, slot: i32, set: i32) -> TemplateItem {
+    TemplateItem {
+        resref: resref.into(),
+        slot,
+        set,
+        ..TemplateItem::default()
+    }
+}
+
+/// The resrefs of the items `held`, in order.
+fn resrefs(w: &World, held: &[u32]) -> Vec<String> {
+    held.iter().map(|i| w.get(*i).unwrap().resref.clone()).collect()
+}
+
+/// A creature (the hero, a member of the pool, where `pool`) after `LoadEquipItemList` of `equipped` and `backpack`.
+fn load_equip_list(
+    data: &Tables,
+    equipped: Vec<TemplateItem>,
+    backpack: Vec<TemplateItem>,
+    replace: bool,
+    pool: bool,
+) -> (World, u32) {
+    let mut w = World::default();
+    let c = if pool { w.hero() } else { creature(&mut w) };
+    let mut f = Functions::new(&mut w);
+    f.data = Some(data);
+    f.load_equip_item_list(c, &TemplateItems { equipped, backpack }, replace);
+    (w, c)
+}
+
+/// An entry whose slot takes the item is equipped in that slot (`CCCreature::Equip` 0x006BC7F0 at 0x006BCD89), and nothing
+/// goes to the backpack.
+#[test]
+fn load_equip_item_list_equips_each_entry_its_slot_takes() {
+    let data = Tables::new();
+    let (w, c) = load_equip_list(
+        &data,
+        vec![equip_entry("robe", SLOT_CHEST, -1), equip_entry("boots", 6, -1)],
+        vec![],
+        false,
+        false,
+    );
+    let o = w.get(c).unwrap();
+    assert_eq!(w.get(o.equipped[&SLOT_CHEST]).unwrap().resref, "robe");
+    assert_eq!(w.get(o.equipped[&6]).unwrap().resref, "boots");
+    assert!(w.backpack(c).is_empty());
+}
+
+/// An entry goes to the weapon set its SetNumber names; one with none (-1, the default read at 0x006BCD64) to the active set.
+#[test]
+fn load_equip_item_list_equips_in_the_entrys_set() {
+    let data = Tables::new();
+    let (w, c) = load_equip_list(&data, vec![equip_entry("sword", SLOT_MAIN, 1)], vec![], false, false);
+    let o = w.get(c).unwrap();
+    assert!(!o.equipped.contains_key(&SLOT_MAIN), "set 1 is not the active set");
+    assert_eq!(w.get(o.weapon_sets[&(1, SLOT_MAIN)]).unwrap().resref, "sword");
+    let (w, c) = load_equip_list(&data, vec![equip_entry("sword", SLOT_MAIN, -1)], vec![], false, false);
+    let o = w.get(c).unwrap();
+    assert_eq!(w.get(o.equipped[&SLOT_MAIN]).unwrap().resref, "sword");
+    assert!(o.weapon_sets.is_empty());
+}
+
+/// An item whose slot does not take it (reason 0: the boots in the chest slot) is put in the backpack, not worn (0x006BCD98).
+#[test]
+fn load_equip_item_list_puts_an_item_its_slot_refuses_in_the_backpack() {
+    let data = Tables::new();
+    let (w, c) = load_equip_list(&data, vec![equip_entry("boots", SLOT_CHEST, -1)], vec![], false, false);
+    assert!(w.get(c).unwrap().equipped.is_empty());
+    assert_eq!(resrefs(&w, w.backpack(c)), ["boots"]);
+}
+
+/// An item the creature cannot use (reason 2, `CanUseItem` 0x006AE8B0: a damaged sword) is put in the backpack, not worn, a
+/// pool member's as a native's (0x006BCDC0); the next entry is still equipped.
+#[test]
+fn load_equip_item_list_puts_an_item_its_creature_cannot_use_in_the_backpack() {
+    let mut data = Tables::new();
+    let cracked = ItemTemplate {
+        damaged: true,
+        ..data.items["sword"].clone()
+    };
+    data.items.insert("cracked".into(), cracked);
+    for pool in [false, true] {
+        let (w, c) = load_equip_list(
+            &data,
+            vec![equip_entry("cracked", SLOT_MAIN, -1), equip_entry("boots", 6, -1)],
+            vec![],
+            false,
+            pool,
+        );
+        let o = w.get(c).unwrap();
+        assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [6], "pool: {pool}");
+        assert_eq!(resrefs(&w, w.backpack(c)), ["cracked"], "pool: {pool}");
+    }
+}
+
+/// A refused item put in the backpack merges onto a stack there that takes it (`Backpack::AddItem` 0x00761940): two arrows
+/// the boots' slot refuses are one stack of two.
+#[test]
+fn load_equip_item_list_merges_a_refused_item_onto_a_stack() {
+    let data = Tables::new();
+    let arrow = || TemplateItem {
+        stack: Some(1),
+        ..equip_entry("arrows", 6, -1)
+    };
+    let (w, c) = load_equip_list(&data, vec![arrow(), arrow()], vec![], false, false);
+    let held = w.backpack(c);
+    assert_eq!(resrefs(&w, held), ["arrows"]);
+    assert_eq!(w.get(held[0]).unwrap().item.as_ref().unwrap().stack, 2);
+}
+
+/// Equip's answer is not read (0x006BCD8E jumps past the backpack's add): an item the slot test passes and Equip refuses
+/// (slot 32, whose bit is slot 0's for `CanEquipItemInSlot`'s shift, 0x006AF660, but no slot of the equipment) is neither worn
+/// nor put in the backpack; the next entry is still equipped.
+#[test]
+fn load_equip_item_list_does_not_read_equips_answer() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 1);
+    data.items.insert(
+        "slab".into(),
+        ItemTemplate {
+            base_item: 200,
+            stack: 1,
+            tag: "slab".into(),
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let (w, c) = load_equip_list(
+        &data,
+        vec![equip_entry("slab", 32, -1), equip_entry("boots", 6, -1)],
+        vec![],
+        false,
+        false,
+    );
+    let o = w.get(c).unwrap();
+    assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [6]);
+    assert!(o.weapon_sets.is_empty());
+    assert!(w.backpack(c).is_empty());
+}
+
+/// An entry whose item template does not exist makes nothing (0x006BCD35), and the next entry is still equipped.
+#[test]
+fn load_equip_item_list_skips_an_entry_with_no_template() {
+    let data = Tables::new();
+    let (w, c) = load_equip_list(
+        &data,
+        vec![equip_entry("nothing", SLOT_CHEST, -1), equip_entry("boots", 6, -1)],
+        vec![],
+        false,
+        false,
+    );
+    let o = w.get(c).unwrap();
+    assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [6]);
+    assert!(w.backpack(c).is_empty());
+}
+
+/// The entry's fields are read over the item before the slot test (`LoadFromListEntry` 0x00753800 at 0x006BCD2C): a worn item
+/// and a refused one both carry the entry's StackSize, Droppable and Stealable.
+#[test]
+fn load_equip_item_list_reads_the_entrys_fields_before_the_slot_test() {
+    let data = Tables::new();
+    let fielded = |slot| TemplateItem {
+        stack: Some(3),
+        droppable: Some(true),
+        stealable: Some(true),
+        ..equip_entry("boots", slot, -1)
+    };
+    let (w, c) = load_equip_list(&data, vec![fielded(6), fielded(SLOT_CHEST)], vec![], false, false);
+    let worn = w.get(c).unwrap().equipped[&6];
+    let carried = w.backpack(c)[0];
+    for item in [worn, carried] {
+        let i = w.get(item).unwrap().item.as_ref().unwrap();
+        assert_eq!((i.stack, i.droppable, i.stealable), (3, true, true));
+    }
+}
+
+/// With bReplaceInventory the template's ItemList is loaded into the backpack after the equipped list (0x006BCE20), behind
+/// a refused item; without it the ItemList is not loaded, and a refused item still goes to the backpack.
+#[test]
+fn load_equip_item_list_loads_the_item_list_after_the_equipped_with_replace() {
+    let data = Tables::new();
+    for (replace, carried) in [(true, &["boots", "sword"][..]), (false, &["boots"][..])] {
+        let (w, c) = load_equip_list(
+            &data,
+            vec![equip_entry("boots", SLOT_CHEST, -1)],
+            vec![equip_entry("sword", 255, -1)],
+            replace,
+            false,
+        );
+        assert_eq!(resrefs(&w, w.backpack(c)), carried, "replace: {replace}");
+    }
+}

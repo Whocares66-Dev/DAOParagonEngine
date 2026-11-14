@@ -3,7 +3,7 @@
 //! stacking and merging (`CanStack`, `MergeStack`), `CanAdd`, the raisers of INVENTORY_ADDED and INVENTORY_REMOVED,
 //! and the one take and the one move (`take_item`, `move_into`) every other path is built on.
 
-use super::equipment::EQUIP_OK;
+use super::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
 use super::loot::COPPER;
 use super::{
     BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, ITEM_PROPERTIES, ItemData,
@@ -303,28 +303,46 @@ impl Functions<'_> {
                 self.remove_and_destroy(item);
             }
         }
+        self.load_equip_item_list(creature, &items, replace);
+    }
+
+    /// `CCCreature::LoadEquipItemList` (0x006BCC30), the end of a creature's template read (`CCCreature::ReadFields` 0x006C06F0)
+    /// and of `ForScript_LoadItemsFromTemplate` (0x006C1E30). It never runs while a save is being restored: it does nothing
+    /// while creature +0xC58 is set, and only `CCCreature::Load` 0x006ABDC0 sets that. Paragon's restore
+    /// (`savegame::apply_saved`) never calls it.
+    ///
+    /// Each `Equip_ItemList` entry is made from its `.uti` with the entry's fields over it (`CCItem::LoadFromListEntry`
+    /// 0x00753800). An entry with no such template makes nothing (0x006BCD35). Then `CanEquipItemInSlot` (0x006AF630, at
+    /// 0x006BCD5B) is asked of the entry's slot (its struct type, 0x006BCD4B). It includes the creature's use test
+    /// (`CanUseItem` 0x006AE8B0), for the pool's members too: a creature's stats are read before its items (`ReadFields` at
+    /// 0x006C07A3), and the scripts call `LoadItemsFromTemplate` after the stats they set.
+    /// - `EQUIP_OK`: `CCCreature::Equip` (0x006BC7F0) puts the item in the slot and the entry's SetNumber (-1 where it has none,
+    ///   0x006BCD64), and its add runs the on-equip. Equip's answer is not read (0x006BCD8E): an item it refuses stays where
+    ///   nothing holds it.
+    /// - `EQUIP_NO` or `EQUIP_UNUSABLE`: `Backpack::AddItem` (0x00761940) puts the item in the backpack, merged onto a stack
+    ///   that takes it (0x006BCD98, 0x006BCDC0).
+    ///
+    /// Then, with `replace`, the template's `ItemList` is loaded into the backpack (`Backpack::LoadItemsFromTemplate` 0x00761EC0,
+    /// at 0x006BCE20), after the equipped list.
+    pub(crate) fn load_equip_item_list(&mut self, creature: u32, items: &super::TemplateItems, replace: bool) {
         for entry in &items.equipped {
-            // `LoadEquipItemList` (0x006BCC30): `CanEquipItemInSlot` (0x006AF630) says whether the slot takes the item and the
-            // item is equipped in it, then `CCCreature::Equip` (0x006BC7F0), whose add runs the on-equip (stats, the item's
-            // property effects, EQUIP: `equip`). The exe's test includes the creature's use test (`CanUseItem` 0x006AE8B0:
-            // a damaged item, the requirements, the restriction scripts), for the pool's members too: a creature's stats
-            // are read before its items (`ReadFields` 0x006C06F0 at 0x006C07A3), and the chargen hero's items are
-            // `LoadItemsFromTemplate` calls (0x0065D8A0, 0x006C1E30) the scripts make after the stats they set. For the
-            // refusal reasons 0 and 2, the only others it gives, the item goes into the backpack (`Backpack::AddItem`),
-            // merged onto a stack that takes it; nothing is dropped.
-            if let Some(item) = self.make_item(&entry.resref) {
-                self.read_entry_fields(item, entry);
-                if self.can_equip_item_in_slot(creature, item, entry.slot) != EQUIP_OK // `LoadEquipItemList`'s CALL, 0x006BCD5B
-                    || !self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, item, entry.slot, entry.set))
-                {
+            let Some(item) = self.make_item(&entry.resref) else {
+                self.log.push(format!("LoadEquipItemList: no item {}", entry.resref));
+                continue;
+            };
+            self.read_entry_fields(item, entry);
+            match self.can_equip_item_in_slot(creature, item, entry.slot) {
+                EQUIP_OK => {
+                    self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, item, entry.slot, entry.set));
+                }
+                EQUIP_NO | EQUIP_UNUSABLE => {
                     if self.merge_onto_stacks(creature, item) {
                         self.world.destroy(item);
                     } else {
                         self.put_in(creature, item);
                     }
                 }
-            } else {
-                self.log.push(format!("{template}: no item {}", entry.resref));
+                _ => {}
             }
         }
         if replace {
