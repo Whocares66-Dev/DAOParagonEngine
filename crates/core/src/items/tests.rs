@@ -1964,6 +1964,192 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     assert!(items.contains(&dagger) && !items.contains(&sword), "{items:?}");
 }
 
+/// An attacker `c` with a sword in the main hand (on-hit 4001, power 3) and a struck creature `d` in a robe (on-hit 4001,
+/// power 1), the setup's events drained: `(w, c, d, sword, robe)`.
+fn blow_setup(data: &Tables) -> (World, u32, u32, u32, u32) {
+    let mut w = World::default();
+    let (c, d) = (creature(&mut w), creature(&mut w));
+    let sword = held_item(&mut w, data, c, "sword.uti", crate::items::SLOT_MAIN, 3);
+    let robe = call(
+        &mut w,
+        data,
+        d,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("wise_robe.uti"), O(d), I(1), s(""), I(0), I(1)],
+    );
+    let [O(robe)] = robe[..] else { panic!("{robe:?}") };
+    call(&mut w, data, d, EQUIP_ITEM, &[O(d), O(robe), I(4), I(-1)]);
+    w.take_due_events_for_test();
+    (w, c, d, sword, robe)
+}
+
+/// An item of `resref` made on `who`, given the on-hit property 4001 at `power`, put in `slot`.
+fn held_item(w: &mut World, data: &Tables, who: u32, resref: &str, slot: i32, power: i32) -> u32 {
+    let item = call(
+        w,
+        data,
+        who,
+        CREATE_ITEM_ON_OBJECT,
+        &[r(resref), O(who), I(1), s(""), I(0), I(1)],
+    );
+    let [O(item)] = item[..] else { panic!("{item:?}") };
+    call(w, data, who, ADD_ITEM_PROPERTY, &[O(item), I(4001), I(power)]);
+    w.get_mut(who).unwrap().equipped.insert(slot, item);
+    item
+}
+
+/// One hand's blow of `result` at `target`, damage effect 7, the main hand's (or the off hand's swing where `left`).
+fn one_blow(result: i32, target: u32, left: bool) -> crate::combat::attack::Swing {
+    crate::combat::attack::Swing {
+        hands: [
+            crate::combat::attack::Hand {
+                result,
+                target,
+                effect: 7,
+            },
+            crate::combat::attack::Hand::default(),
+        ],
+        duration: None,
+        aim_loop: None,
+        left,
+    }
+}
+
+/// The blow struck as `CCCreature::RaiseAttackImpact` raises it ([`crate::swing::strike`]), and what it queued: the object
+/// each event is for and the event.
+fn struck(
+    w: &mut World,
+    data: &Tables,
+    c: u32,
+    d: u32,
+    blow: &crate::combat::attack::Swing,
+) -> Vec<(u32, crate::vm::events::EventData)> {
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    crate::swing::strike(&mut f, c, d, blow, false);
+    f.world.take_due_for_test()
+}
+
+/// `RaiseAttackImpact` 0x006A6080: a record of result 0 raises nothing (0x006A60C3 `JZ` to the end), no ATTACK_IMPACT and
+/// no on-hit events.
+#[test]
+fn raise_attack_impact_0x006a6080_a_hand_without_a_result_raises_nothing() {
+    let data = Tables::new();
+    let (mut w, c, d, _, _) = blow_setup(&data);
+    assert!(struck(&mut w, &data, c, d, &one_blow(0, d, false)).is_empty());
+}
+
+/// 0x006A6101..0x006A615F: ATTACK_IMPACT (29) to the attacker, due now: creator the attacker, target field the record's
+/// target, objects the attacker and the target, ints the result and the damage effect's id.
+#[test]
+fn raise_attack_impact_0x006a6080_queues_attack_impact_to_the_attacker() {
+    let data = Tables::new();
+    let (mut w, c, d, _, _) = blow_setup(&data);
+    w.now = 2.0;
+    let events = struck(&mut w, &data, c, d, &one_blow(1, d, false));
+    let impacts: Vec<_> = events
+        .iter()
+        .filter(|(_, e)| e.kind == crate::combat::attack::ATTACK_IMPACT)
+        .collect();
+    assert_eq!(impacts.len(), 1, "{events:?}");
+    let (to, e) = impacts[0];
+    assert_eq!(*to, c);
+    assert_eq!((e.creator, e.target), (c, d));
+    assert_eq!(e.objects, [c, d]);
+    assert_eq!(e.ints, [1, 7]);
+}
+
+/// A miss (`RESULT_MISS`) raises its ATTACK_IMPACT and no on-hit events (0x006A6171 `JZ` past them).
+#[test]
+fn raise_attack_impact_0x006a6080_a_miss_raises_the_impact_but_no_on_hit_events() {
+    let data = Tables::new();
+    let (mut w, c, d, _, _) = blow_setup(&data);
+    let events = struck(
+        &mut w,
+        &data,
+        c,
+        d,
+        &one_blow(crate::combat::attack::RESULT_MISS, d, false),
+    );
+    let kinds: Vec<i32> = events.iter().map(|(_, e)| e.kind).collect();
+    assert_eq!(kinds, [crate::combat::attack::ATTACK_IMPACT]);
+}
+
+/// The bite slot's item (`SLOT_BITE`, 0x006A6188) is the blow's weapon when there is one, the attacker its creator; the
+/// main hand's sword is then not used (0x006A6196 `JNZ`), even on a left swing.
+#[test]
+fn raise_attack_impact_0x006a6080_the_bite_slots_item_is_the_weapon_first() {
+    let data = Tables::new();
+    let (mut w, c, d, sword, _) = blow_setup(&data);
+    let bite = held_item(&mut w, &data, c, "sword.uti", crate::items::SLOT_BITE, 2);
+    w.take_due_events_for_test();
+    for left in [false, true] {
+        let events = struck(&mut w, &data, c, d, &one_blow(1, d, left));
+        let on_hit: Vec<_> = events
+            .iter()
+            .filter(|(to, e)| e.kind == EVENT_ITEM_ONHIT && *to != d && e.creator == c)
+            .map(|(to, _)| *to)
+            .collect();
+        assert_eq!(on_hit, [bite], "left {left}: {events:?}");
+        assert!(!events.iter().any(|(to, _)| *to == sword));
+    }
+}
+
+/// Without a bite item the weapon is the main hand's (slot 0), or the off hand's (slot 1) on a left swing
+/// (`SwingIsMainHand` false, 0x006A61A1..0x006A61BE); nothing in that slot raises no weapon events (0x006A61C7 `JZ`).
+#[test]
+fn raise_attack_impact_0x006a6080_the_hands_weapon_by_the_swings_side() {
+    let data = Tables::new();
+    let (mut w, c, d, sword, robe) = blow_setup(&data);
+    let weapons = |events: &[(u32, crate::vm::events::EventData)]| -> Vec<u32> {
+        events
+            .iter()
+            .filter(|(to, e)| e.kind == EVENT_ITEM_ONHIT && *to != robe)
+            .map(|(to, _)| *to)
+            .collect()
+    };
+    let main = struck(&mut w, &data, c, d, &one_blow(1, d, false));
+    assert_eq!(weapons(&main), [sword]);
+    // A left swing with nothing in the off hand: no weapon events, the chest's still.
+    let bare = struck(&mut w, &data, c, d, &one_blow(1, d, true));
+    assert!(weapons(&bare).is_empty(), "{bare:?}");
+    assert!(bare.iter().any(|(to, _)| *to == robe));
+    let dagger = held_item(&mut w, &data, c, "sword.uti", crate::items::SLOT_OFFHAND, 2);
+    w.take_due_events_for_test();
+    let off = struck(&mut w, &data, c, d, &one_blow(1, d, true));
+    assert_eq!(weapons(&off), [dagger]);
+}
+
+/// The struck creature's chest item (slot 4, 0x006A61F7) raises its on-hit events with the struck creature as creator
+/// (0x006A620C); a creature wearing none raises none.
+#[test]
+fn raise_attack_impact_0x006a6080_the_struck_creatures_chest_raises_its_own() {
+    let data = Tables::new();
+    let (mut w, c, d, _, robe) = blow_setup(&data);
+    let events = struck(&mut w, &data, c, d, &one_blow(1, d, false));
+    let chest: Vec<_> = events.iter().filter(|(to, _)| *to == robe).collect();
+    assert_eq!(chest.len(), 1, "{events:?}");
+    let (_, e) = chest[0];
+    assert_eq!((e.kind, e.creator, e.target), (EVENT_ITEM_ONHIT, d, d));
+    assert_eq!(e.objects, [d, robe]);
+    w.get_mut(d).unwrap().equipped.remove(&SLOT_CHEST);
+    let bare = struck(&mut w, &data, c, d, &one_blow(1, d, false));
+    assert!(!bare.iter().any(|(to, _)| *to == robe), "{bare:?}");
+}
+
+/// The order of one blow's events: ATTACK_IMPACT first (0x006A615F), then the weapon's on-hit events (0x006A61D4), then the
+/// chest item's (0x006A620C).
+#[test]
+fn raise_attack_impact_0x006a6080_queues_the_impact_then_the_weapon_then_the_chest() {
+    let data = Tables::new();
+    let (mut w, c, d, sword, robe) = blow_setup(&data);
+    let order: Vec<u32> = struck(&mut w, &data, c, d, &one_blow(1, d, false))
+        .into_iter()
+        .map(|(to, _)| to)
+        .collect();
+    assert_eq!(order, [c, sword, robe]);
+}
+
 /// A shot's on-hit events are the ammunition's in RANGEDAMMO (`OnAnimEventProjectileLoad` 0x006B7259..0x006B7280, the
 /// shooter their creator), never the struck creature's chest, and none for a result of 0, 3 or 5 (0x007E8942).
 #[test]
