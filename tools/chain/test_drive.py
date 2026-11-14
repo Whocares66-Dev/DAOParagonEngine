@@ -231,6 +231,59 @@ class Resume(Records):
         self.assertEqual(session, "s1")
 
 
+class TwoPhases(Records):
+    """The first phase investigates every item; the fixes are batched by the files the investigations named."""
+
+    def investigate(self, answers):
+        """Each item's first stage through investigate(), with the agent's answer by item: {id: answer}."""
+        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80, mcp=None):
+            return answers[os.path.basename(os.path.dirname(log))], 0.5, 3, 1.0, "s-" + os.path.basename(os.path.dirname(log))
+
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "slot", return_value=("wt", {})),                 mock.patch.object(drive, "discard"), mock.patch.object(drive, "record") as record:
+            broke = drive.investigate(list(answers), drive.kind("issue"), [1, 2])
+        self.assertEqual(broke, [])
+        return record
+
+    def test_two_items_whose_investigations_name_a_common_file_are_fixed_in_one_batch(self):
+        self.gathered("138", files=["crates/paragon/src/audio/creature_sound.rs"])
+        self.gathered("371", files=["crates/core/src/creature_update.rs"])
+        both = ["crates/core/src/audio/emitters.rs", "crates/paragon/src/audio/creature_sound.rs"]
+        self.investigate({"issue-138": dict(answer("next"), files=both), "issue-371": dict(answer("next"), files=both[:1])})
+        recs = {i: drive.load(i) for i in ("issue-138", "issue-371")}
+        self.assertEqual([r["state"] for r in recs.values()], ["investigated", "investigated"])
+        self.assertEqual(recs["issue-371"]["files"], ["crates/core/src/audio/emitters.rs"])
+        self.assertEqual(drive.batches([(i, r["files"]) for i, r in recs.items()], 4), [["issue-138", "issue-371"]])
+
+    def test_an_investigation_that_names_no_file_stands_alone(self):
+        self.gathered("226", files=["crates/paragon/src/world/level.rs"])
+        self.investigate({"issue-226": answer("next")})
+        self.assertEqual(drive.load("issue-226")["files"], [])
+        self.assertEqual(drive.batch_files({"items": ["issue-226"]}), {drive.UNKNOWN + "issue-226"})
+
+    def test_an_investigations_close_is_recorded_with_no_fix_batch(self):
+        self.gathered("402")
+        record = self.investigate({"issue-402": answer("close", "fixed by 6e2d42e0")})
+        rec = drive.load("issue-402")
+        self.assertEqual((rec["state"], rec["verdict"]), ("verdict", "close"))
+        record.assert_called_once()
+
+    def test_after_the_first_phase_the_fix_resumes_the_investigations_session(self):
+        self.gathered("497")
+        self.investigate({"issue-497": dict(answer("next"), files=["crates/paragon/src/input/camera.rs"])})
+        self.assertEqual(drive.load("issue-497")["state"], "investigated")
+        prompts, sessions = [], []
+
+        def ask(prompt, wt, env, model, log, session=None, schema=None, effort=None, tools=None, turns=80, mcp=None):
+            prompts.append(prompt)
+            sessions.append(session)
+            return answer("fixed", "the yaw's sign", commit="The camera turns by the exe's yaw sign"), 0.5, 3, 1.0, session
+
+        with mock.patch.object(drive, "ask", ask), mock.patch.object(drive, "commit_item", return_value="abc"),                 mock.patch.object(drive, "files_of", return_value=["crates/paragon/src/input/camera.rs"]):
+            rec = drive.work({"id": "issue-497"}, drive.kind("issue"), "wt", {})
+        self.assertEqual((rec["state"], sessions), ("written", ["s-issue-497"]))
+        self.assertTrue(prompts[0].startswith(drive.NEXT % "fix"))
+
+
 class Record(Records):
     def test_the_kinds_record_command_gets_the_payload_and_the_result(self):
         drive.save("issue-497", {"state": "landed", "kind": "issue", "payload": "497", "verdict": "fixed", "summary": "the sign",

@@ -16,6 +16,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import queue
 import re
 import shlex
 import shutil
@@ -53,9 +54,11 @@ UNKNOWN = "?"  # what an item naming no file stands in: such items batch togethe
 # other batch at work (each item stands in "?<its id>" there), since only a fix writes and the train catches a clash
 VERDICTS = ("next", "close", "keep", "user", "fixed")
 DONE = ("recorded", "failed")
-SCHEMA = json.dumps({"type": "object", "additionalProperties": False, "required": ["verdict", "summary", "question", "commit"],
+SCHEMA = json.dumps({"type": "object", "additionalProperties": False,
+                     "required": ["verdict", "summary", "question", "commit", "files"],
                      "properties": {"verdict": {"type": "string", "enum": list(VERDICTS)}, "summary": {"type": "string"},
-                                    "question": {"type": "string"}, "commit": {"type": "string"}}})
+                                    "question": {"type": "string"}, "commit": {"type": "string"},
+                                    "files": {"type": "array", "items": {"type": "string"}}}})
 # The agents read, edit, and look at the history and at the exe's code; they build nothing (principle 5).
 TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(python tools/chain/packet.py:*)", "Bash(%s:*)" % port.CODE,
          "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git grep:*)",
@@ -64,8 +67,10 @@ ANSWER = """
 Answer with `verdict`: `next` to go on to the next stage, or the item's end: `close` (the reason in `summary`), `keep` (left open,
 nothing to do now: the reason in `summary`), `user`
 (the question for the user in `question`, standing alone) or `fixed` (the commit's one-line subject in `commit`). The
-`summary` is what you found and did, as the record will keep it. Empty strings for the fields your verdict does not
-use."""
+`summary` is what you found and did, as the record will keep it. With `next` from the first stage, `files`: the
+repository's files the fix will touch, by their paths from its root (the fixes are batched by them, so two items that
+touch one file are fixed one after the other, never side by side). Empty strings, and an empty `files`, for the fields
+your verdict does not use."""
 NEXT = "Your next stage on the same item: %s. The same rules.\n\n"
 FINISH = ("Your turns ran out before you answered. Your edits are in the worktree as you left them (if the run was "
           "restarted since, they may be gone: `git status` says, and you redo what is missing). Finish this stage in as "
@@ -268,11 +273,13 @@ def files_of(wt, c):
     return [l for l in sh("git", "show", "--name-only", "--format=", c, cwd=wt)[1].splitlines() if l.strip()]
 
 
-def work(it, k, wt, env):
+def work(it, k, wt, env, stop_at=None):
     """The item's agent stages, from where its record stands, in one session. Ends `written` (its commit made),
-    `verdict` (closed or for the user, recorded at once) or `failed`; left `working` when the run stops."""
+    `verdict` (closed or for the user, recorded at once) or `failed`; left `working` when the run stops. With `stop_at`,
+    an item that goes on to that stage stops there instead, `investigated`, with the files its answer named: the first
+    phase of a run, whose fixes are then batched by those files."""
     i, rec = it["id"], load(it["id"])
-    while rec["state"] in ("gathered", "working"):
+    while rec["state"] in (("gathered", "working") if stop_at else ("gathered", "working", "investigated")):
         n = rec.get("stage", 0)
         name, text = k["stages"][n]
         if rec.get("session") and rec.get("press"):
@@ -296,6 +303,12 @@ def work(it, k, wt, env):
         rec.setdefault("answers", []).append({"stage": name, **a})
         if v == "next" and n + 1 < len(k["stages"]):
             rec["stage"] = n + 1
+            if a.get("files"):  # what the fix will touch, read in the code: the gather's guess gives way to it
+                rec["files"] = sorted(set(a["files"]))
+            if stop_at is not None and n + 1 >= stop_at:
+                discard(wt)
+                # Batched by what the investigation found alone: one that named nothing stands alone (batch_files).
+                rec.update(state="investigated", files=sorted(set(a.get("files") or [])))
         elif v in ("close", "keep", "user"):
             discard(wt)
             rec.update(state="verdict", verdict=v, summary=a["summary"], question=a.get("question", ""))
@@ -388,6 +401,36 @@ def check_batch(b, k, wt, env):
     for i, r in recs.items():
         save(i, r)
     return rc == 0, path, [l.strip() for l in out.splitlines() if l.startswith("PASS ")]
+
+
+# The first phase: each item's first stage alone, in any free slot.
+
+
+def investigate(ids, k, slots):
+    """Each item's first stage, as many at once as there are slots, each in a slot put back clean after (an
+    investigation edits nothing): the items end `investigated`, or with their verdict recorded. The ids that broke."""
+    free, broke = queue.Queue(), []
+    for n in slots:
+        free.put(n)
+
+    def one(i):
+        if port.STOP:
+            return
+        n = free.get()
+        try:
+            wt, env = slot(n, port.base())
+            work({"id": i}, k, wt, env, stop_at=1)
+            discard(wt)
+        except Exception:  # one item's fault stops no other
+            import traceback
+            print("FAILED %s: %s" % (i, traceback.format_exc()[-1500:]), flush=True)
+            broke.append(i)
+        finally:
+            free.put(n)
+
+    with concurrent.futures.ThreadPoolExecutor(len(slots)) as pool:
+        list(pool.map(one, ids))
+    return broke
 
 
 # A batch, in its slot.
@@ -515,18 +558,22 @@ def cmd_run(a):
                     if f.endswith(".batch.json")]
     resumed = [b for b in open_batches if b.get("state") == "working"]
     held = {i for b in resumed for i in b["items"]}
-    waiting = []
+    waiting, broke = [], []
     for name in dict.fromkeys(it["kind"] for it in items()):
         k = kind(name)
         mine = [it for it in items() if it["kind"] == name and it["id"] not in held]
         # Gathers wait on gh and git, not the machine: 83 issues one by one took ~20 s each before any agent began.
         with concurrent.futures.ThreadPoolExecutor(GATHERS) as gathering:
             recs = list(gathering.map(lambda it: gather(it, k), mine))
-        todo = [(it["id"], r.get("files", [])) for it, r in zip(mine, recs) if r["state"] == "gathered"]
+        ids = [it["id"] for it, r in zip(mine, recs) if r["state"] in ("gathered", "working", "investigated")]
+        if len(k["stages"]) > 1:  # the first phase: every item's first stage, so its fix is batched by what it found
+            free = [n for n in range(1, a.slots + 1) if n not in {b["slot"] for b in resumed}] or [a.slots + 1]
+            broke += investigate([i for i in ids if load(i)["state"] in ("gathered", "working")], k, free)
+        todo = [(i, load(i).get("files", [])) for i in ids if load(i)["state"] == ("investigated" if len(k["stages"]) > 1 else "gathered")]
         waiting += [{"kind": name, "items": b} for b in batches(todo, int(k.get("batch", 1)))]
 
     slots = sorted(set(range(1, a.slots + 1)) | {b["slot"] for b in resumed})
-    free, running, broke = list(slots), {}, []
+    free, running = list(slots), {}
     with concurrent.futures.ThreadPoolExecutor(len(slots)) as pool:
         while resumed or waiting or running:
             if port.STOP:
