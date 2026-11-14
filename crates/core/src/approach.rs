@@ -76,12 +76,18 @@ pub fn is_in_combat(world: &World, object: u32) -> bool {
 /// 0x00A636B0, 0 unless a transition clip or the stop plays). At most 1e-6 nothing has moved; up to 4 m any move does (the
 /// band's own 0.05 m slack, `WithinBand` 0x007A3090 with most 0); beyond, a move of more than 1.55 m. So a walker near its
 /// goal re-goals on every update its target moves, and far off once each 1.55 m.
+///
+/// The exe's arithmetic: the differences are floats (`SUBPS`), their squares summed on the x87 and stored as a float, the root
+/// stored as a float, and `stop_left` taken off it as a float; the sum is kept in `f64` here, which rounds to the same float. A
+/// NaN distance moves nothing (`FCOM` unordered, `TEST AH, 0x41` at 0x007A5184).
 pub fn goal_moved(sent: Option<Vec2>, here: Vec2, now: Vec2, stop_left: f32) -> bool {
     let Some(sent) = sent else {
         return true;
     };
-    let d = here.distance(sent) - stop_left;
-    if d <= REPATH_EPSILON {
+    let (dx, dy) = (f64::from(here.x - sent.x), f64::from(here.y - sent.y));
+    let squared = (dx * dx + dy * dy) as f32;
+    let d = f64::from(squared).sqrt() as f32 - stop_left;
+    if d.is_nan() || d <= REPATH_EPSILON {
         return false;
     }
     let tolerance = if d > REPATH_NEAR { REPATH_FAR_TOLERANCE } else { 0.0 };
@@ -736,20 +742,105 @@ mod tests {
         }
     }
 
-    /// `ApproachGoalMoved` 0x007A50F0: a walker within 4 m of where it was sent follows every move of its goal (a target
-    /// running past keeps re-goaling it each update), one farther off only a move past 1.55 m, and one on the spot none.
+    const ORIGIN: Option<Vec2> = Some(Vec2::new(0.0, 0.0));
+
+    /// `ApproachGoalMoved` 0x007A50F0: the distance is flat, x and y both counting (creature +0x120 and +0x124): a walker 5 m
+    /// off along y alone is far, so a 1 m move is not one.
     #[test]
-    fn a_near_walker_follows_every_move_of_its_goal_and_a_far_one_only_large_ones() {
-        let sent = Some(Vec2::new(0.0, 0.0));
-        assert!(goal_moved(sent, Vec2::new(3.0, 0.0), Vec2::new(0.1, 0.0), 0.0));
-        assert!(!goal_moved(sent, Vec2::new(3.0, 0.0), Vec2::new(0.0, 0.04), 0.0));
-        assert!(!goal_moved(sent, Vec2::new(10.0, 0.0), Vec2::new(1.5, 0.0), 0.0));
-        assert!(goal_moved(sent, Vec2::new(10.0, 0.0), Vec2::new(1.6, 0.0), 0.0));
-        assert!(!goal_moved(sent, Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), 0.0));
-        // The stop clip's travel still to come counts as distance covered: 4.5 m with 0.6 m of stop to play is near.
-        assert!(goal_moved(sent, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.6));
-        assert!(!goal_moved(sent, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.0));
-        // No goal sent yet: the first is chosen.
+    fn goal_moved_measures_the_flat_distance_over_x_and_y() {
+        assert!(!goal_moved(ORIGIN, Vec2::new(0.0, 5.0), Vec2::new(1.0, 0.0), 0.0));
+        assert!(goal_moved(ORIGIN, Vec2::new(0.0, 3.0), Vec2::new(1.0, 0.0), 0.0));
+        // 3-4-5 over both axes: 5 m, far.
+        assert!(!goal_moved(ORIGIN, Vec2::new(3.0, 4.0), Vec2::new(1.0, 0.0), 0.0));
+    }
+
+    /// The distance is the walker's to vector 3 (where the walk was sent), not to vector 0 (the goal now).
+    #[test]
+    fn goal_moved_measures_the_walker_against_where_it_was_sent_not_the_goal_now() {
+        // 3.5 m from where it was sent (near), 4.5 m from the goal now: near, so a 1 m move is one.
+        assert!(goal_moved(ORIGIN, Vec2::new(3.5, 0.0), Vec2::new(-1.0, 0.0), 0.0));
+        // 5 m from where it was sent (far), 4 m from the goal now: far, so a 1 m move is not one.
+        assert!(!goal_moved(ORIGIN, Vec2::new(5.0, 0.0), Vec2::new(1.0, 0.0), 0.0));
+    }
+
+    /// The stop clip's travel still to come (`StopClipTravelLeft` 0x00A636B0) is taken off the distance first: 4.5 m with
+    /// 0.6 m of stop to play is near; more stop than distance leaves nothing moved.
+    #[test]
+    fn goal_moved_takes_the_stop_clips_travel_off_the_distance() {
+        assert!(goal_moved(ORIGIN, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.6));
+        assert!(!goal_moved(ORIGIN, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.0));
+        assert!(!goal_moved(ORIGIN, Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0), 2.5));
+        assert!(!goal_moved(ORIGIN, Vec2::new(2.0, 0.0), Vec2::new(3.0, 0.0), 2.0));
+    }
+
+    /// A distance at most `REPATH_EPSILON` (0x00B21168), equal included, moves nothing, however far the goal went.
+    #[test]
+    fn goal_moved_answers_false_at_most_the_epsilon_from_where_it_was_sent() {
+        let far = Vec2::new(3.0, 0.0);
+        assert!(!goal_moved(ORIGIN, Vec2::new(0.0, 0.0), far, 0.0));
+        assert!(!goal_moved(ORIGIN, Vec2::new(REPATH_EPSILON, 0.0), far, 0.0));
+        assert!(goal_moved(ORIGIN, Vec2::new(REPATH_EPSILON * 2.0, 0.0), far, 0.0));
+    }
+
+    /// A NaN distance is unordered against the epsilon (`TEST AH, 0x41` at 0x007A5184): nothing has moved.
+    #[test]
+    fn goal_moved_answers_false_for_a_nan_distance() {
+        let far = Vec2::new(3.0, 0.0);
+        assert!(!goal_moved(ORIGIN, Vec2::new(f32::NAN, 0.0), far, 0.0));
+        assert!(!goal_moved(ORIGIN, Vec2::new(2.0, 0.0), far, f32::NAN));
+    }
+
+    /// Up to `REPATH_NEAR` (4 included) the band's most is 0: a move past the band's 0.05 slack is one, within it none.
+    #[test]
+    fn goal_moved_near_follows_any_move_past_the_bands_slack() {
+        assert!(goal_moved(ORIGIN, Vec2::new(3.0, 0.0), Vec2::new(0.1, 0.0), 0.0));
+        assert!(!goal_moved(ORIGIN, Vec2::new(3.0, 0.0), Vec2::new(0.0, 0.04), 0.0));
+        assert!(goal_moved(
+            ORIGIN,
+            Vec2::new(REPATH_NEAR, 0.0),
+            Vec2::new(0.1, 0.0),
+            0.0
+        ));
+        // 0.05 as a float is a hair above the double slack (WithinBand 0x007A3090): out of a band of most 0.
+        assert!(goal_moved(ORIGIN, Vec2::new(3.0, 0.0), Vec2::new(0.05, 0.0), 0.0));
+    }
+
+    /// Beyond `REPATH_NEAR` the band's most is `REPATH_FAR_TOLERANCE`: a move past 1.55 is one, within it none.
+    #[test]
+    fn goal_moved_far_follows_only_a_move_past_the_far_tolerance() {
+        assert!(!goal_moved(ORIGIN, Vec2::new(4.5, 0.0), Vec2::new(0.1, 0.0), 0.0));
+        assert!(!goal_moved(ORIGIN, Vec2::new(10.0, 0.0), Vec2::new(1.54, 0.0), 0.0));
+        assert!(goal_moved(ORIGIN, Vec2::new(10.0, 0.0), Vec2::new(1.56, 0.0), 0.0));
+        assert!(!goal_moved(
+            ORIGIN,
+            Vec2::new(10.0, 0.0),
+            Vec2::new(0.0, REPATH_FAR_TOLERANCE),
+            0.0
+        ));
+    }
+
+    /// The answer is `!WithinBand(vector 3, vector 0, tolerance, 0)`: least is 0, so a goal back on the spot is no move.
+    #[test]
+    fn goal_moved_is_the_negation_of_the_band_with_least_zero() {
+        let sent = Vec2::new(2.0, -1.0);
+        for (here, now) in [
+            (Vec2::new(4.0, -1.0), Vec2::new(2.0, -1.0)),
+            (Vec2::new(4.0, -1.0), Vec2::new(2.3, -1.0)),
+            (Vec2::new(9.0, -1.0), Vec2::new(3.0, -1.0)),
+            (Vec2::new(9.0, -1.0), Vec2::new(4.0, -1.0)),
+        ] {
+            let d = here.distance(sent);
+            let most = if d > REPATH_NEAR { REPATH_FAR_TOLERANCE } else { 0.0 };
+            assert_eq!(
+                goal_moved(Some(sent), here, now, 0.0),
+                !crate::within_band(sent, now, most, 0.0)
+            );
+        }
+    }
+
+    /// Paragon's own first run: no goal sent yet, the first is chosen.
+    #[test]
+    fn goal_moved_with_no_goal_sent_yet_chooses_one() {
         assert!(goal_moved(None, Vec2::new(4.5, 0.0), Vec2::new(0.5, 0.0), 0.0));
     }
 
