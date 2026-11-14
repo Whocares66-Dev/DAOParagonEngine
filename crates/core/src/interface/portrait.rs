@@ -120,6 +120,81 @@ pub fn static_portrait<R: Copy>(
         .filter(|o| !o.is_empty())
 }
 
+/// The hero's tag (`g_TagPlayer` 0x00C39060).
+pub const TAG_PLAYER: &str = "player";
+
+/// The paper creature's tag (`g_TagPaperdoll` 0x00C3907C).
+pub const TAG_PAPERDOLL: &str = "paperdoll";
+
+/// The portraits row a renderer starts with, and where `ReadPortraitRow` (0x007F3740) and PlaceCamera's appearance search
+/// (0x007F31DC) start: the constructor (0x007F3D80) sets +0xD48 to 1, and both searches count from `EBX`/`EDI` = 1, so row 0
+/// is never examined.
+pub const RENDERER_START_INDEX: usize = 1;
+
+/// The value PlaceCamera's callers pass where the row is to give it: 65505.0 (0x477FE100: Render 0x007F46E0 passes it for
+/// every value of a creature framed by its row, and for the lights of the hero and the paper creature; PlaceCamera compares
+/// each parameter with the double at 0x00B1D9C8, 0x007F3234).
+pub const UNSET: f32 = 65505.0;
+
+/// The appearance type PlaceCamera never searches the table for when the renderer's row is the start row: 15, Human
+/// (apr_base; `CMP word ptr [EAX + 0x58], 0xf`, 0x007F31A9).
+pub const APPEARANCE_HUMAN: i32 = 15;
+
+/// The renderer's row (+0xD48), as `ReadPortraitRow` (0x007F3740) sets it when the renderer is made: the first row index from
+/// 1 whose Tag, lower-cased (`String::ToLowerAscii`), is the creature's tag lower-cased; else the start row. The hero's tag
+/// (the tags differ, 0x004C0E50, is false) skips the search: its row is the start row whatever the table has.
+pub fn renderer_row(row_count: usize, tag_of: impl Fn(usize) -> Option<String>, tag: &str) -> usize {
+    if tag == TAG_PLAYER {
+        return RENDERER_START_INDEX;
+    }
+    let tag = tag.to_ascii_lowercase();
+    (RENDERER_START_INDEX..row_count)
+        .find(|&i| tag_of(i).is_some_and(|t| t.to_ascii_lowercase() == tag))
+        .unwrap_or(RENDERER_START_INDEX)
+}
+
+/// PlaceCamera's forcing flag (0x007F3130, 0x007F3175-0x007F31D1): never for the paper creature (0x007F317A); otherwise set
+/// when the appearance type (+0x58) is not the original type (+0x5A, `SETNZ` at 0x007F319B), or when the renderer's row is
+/// still the start row (0x007F31A0), the type is not Human (0x007F31A9) and the tag is not the hero's (0x007F31BB). The tags
+/// are compared exactly (`std::wstring::compare`, 0x004C0E50).
+pub fn camera_forced(tag: &str, renderer_row: usize, appearance: i32, original: i32) -> bool {
+    if tag == TAG_PAPERDOLL {
+        return false;
+    }
+    let changed = appearance != original;
+    let untagged = renderer_row == RENDERER_START_INDEX && appearance != APPEARANCE_HUMAN && tag != TAG_PLAYER;
+    changed || untagged
+}
+
+/// The row PlaceCamera reads (0x007F3130): the renderer's, but where the flag is set, the first row index from 1 whose
+/// Appearance cell (`0x052BEA01`, read at 0x007F3202; a failed read is passed over, 0x007F3204) is the appearance type
+/// (0x007F3218; 0x007F3229 takes the index), else still the renderer's (0x007F322D).
+pub fn camera_row(
+    renderer_row: usize,
+    forced: bool,
+    row_count: usize,
+    appearance_of: impl Fn(usize) -> Option<i32>,
+    appearance: i32,
+) -> usize {
+    if !forced {
+        return renderer_row;
+    }
+    (RENDERER_START_INDEX..row_count)
+        .find(|&i| appearance_of(i) == Some(appearance))
+        .unwrap_or(renderer_row)
+}
+
+/// One of PlaceCamera's eight values (pitch, turn, distance, up, sideways, the lights' X, Y, Z; 0x007F3231-0x007F3381): the
+/// row's where it was passed [`UNSET`] or the flag is set, else the value passed. A cell that cannot be read leaves the
+/// value passed (the read writes nothing).
+pub fn camera_value(passed: f32, forced: bool, row: impl FnOnce() -> Option<f32>) -> f32 {
+    if passed == UNSET || forced {
+        row().unwrap_or(passed)
+    } else {
+        passed
+    }
+}
+
 /// The portrait expression clip of a male figure: anim_base 677 (`MOV EBP, 0x2A5`, 0x007F48D3).
 pub const EXPRESSION_CLIP_MALE: i32 = 0x2A5;
 
@@ -297,6 +372,113 @@ mod tests {
         assert_eq!(EXPRESSION_CLIP_MALE, 677);
         assert_eq!(expression_clip(0), EXPRESSION_CLIP_MALE);
         assert_eq!(expression_clip(3), EXPRESSION_CLIP_MALE);
+    }
+
+    /// A portraits table as the shipped portraits.gda lays it out where it matters: row 0 blank, row 1 the Default row, then a
+    /// companion's Tag row and rows keyed by appearance only (bear 9, spider 57; a Human row to show it is not searched).
+    fn portraits() -> Vec<(&'static str, Option<i32>)> {
+        vec![
+            ("", Some(0)),
+            ("default", Some(0)),
+            ("gen00fl_morrigan", Some(0)),
+            ("", Some(9)),
+            ("", Some(57)),
+            ("", Some(APPEARANCE_HUMAN)),
+        ]
+    }
+
+    /// The row PlaceCamera reads for a creature (`ReadPortraitRow` 0x007F3740, then 0x007F3175-0x007F322D).
+    fn place_camera_row(tag: &str, appearance: i32, original: i32) -> (usize, usize, bool) {
+        let rows = portraits();
+        let renderer = renderer_row(rows.len(), |i| Some(rows[i].0.to_owned()), tag);
+        let forced = camera_forced(tag, renderer, appearance, original);
+        let camera = camera_row(renderer, forced, rows.len(), |i| rows[i].1, appearance);
+        (renderer, camera, forced)
+    }
+
+    /// ReadPortraitRow (0x007F3740) searches from index 1, so the row at index 1 is examined, and compares the tags lower-cased.
+    #[test]
+    fn the_renderers_row_is_the_first_tag_match_from_index_1() {
+        let rows = [("x", Some(0)), ("first", Some(0)), ("first", Some(0))];
+        let tag = |i: usize| Some(rows[i].0.to_owned());
+        assert_eq!(renderer_row(rows.len(), tag, "first"), 1);
+        assert_eq!(renderer_row(rows.len(), tag, "FIRST"), 1, "the tags are lower-cased");
+        assert_eq!(
+            renderer_row(rows.len(), tag, "x"),
+            RENDERER_START_INDEX,
+            "row 0 is never examined"
+        );
+        assert_eq!(renderer_row(rows.len(), tag, "none"), RENDERER_START_INDEX);
+    }
+
+    /// The hero's renderer never searches the table (0x004C0E50 on `g_TagPlayer`): a `player` row (Darkspawn Chronicles'
+    /// portraits_drk has one) is not its row.
+    #[test]
+    fn the_heros_renderer_row_is_the_start_row_whatever_the_table() {
+        let rows = [("", Some(0)), ("default", Some(0)), (TAG_PLAYER, Some(0))];
+        assert_eq!(
+            renderer_row(rows.len(), |i| Some(rows[i].0.to_owned()), TAG_PLAYER),
+            RENDERER_START_INDEX
+        );
+    }
+
+    /// A tagged companion in its own shape is framed by its Tag row: the renderer's row is not the start row, and the
+    /// appearance has not changed.
+    #[test]
+    fn a_tagged_companion_is_framed_by_its_tag_row() {
+        assert_eq!(place_camera_row("gen00fl_morrigan", 3, 3), (2, 2, false));
+    }
+
+    /// A shapechanged companion (+0x58 not +0x5A) is forced to its shape's row (0x007F319B): Morrigan as a spider is framed by
+    /// the spider's row, while her tint and expression stay her Tag row's (the renderer's).
+    #[test]
+    fn a_shapechanged_companion_is_framed_by_its_shapes_row() {
+        assert_eq!(place_camera_row("gen00fl_morrigan", 57, 3), (2, 4, true));
+    }
+
+    /// A shapechanged hero is forced too, and so takes its camera from its shape's row rather than its record; with no row of
+    /// that shape it is framed by the start row.
+    #[test]
+    fn a_shapechanged_hero_is_framed_by_its_shapes_row() {
+        assert_eq!(place_camera_row(TAG_PLAYER, 9, 3), (1, 3, true));
+        assert_eq!(place_camera_row(TAG_PLAYER, 77, 3), (1, 1, true));
+        assert_eq!(
+            place_camera_row(TAG_PLAYER, 3, 3),
+            (1, 1, false),
+            "the hero in its own shape is not forced"
+        );
+    }
+
+    /// A creature with no Tag row is forced to its appearance's row, but a Human (15) is not (0x007F31A9) and keeps the start row.
+    #[test]
+    fn an_untagged_creature_takes_its_appearances_row_but_a_human() {
+        assert_eq!(place_camera_row("bhm600cr_wolf", 9, 9), (1, 3, true));
+        assert_eq!(
+            place_camera_row("bhm600cr_guard", APPEARANCE_HUMAN, APPEARANCE_HUMAN),
+            (1, 1, false)
+        );
+        assert_eq!(
+            place_camera_row("bhm600cr_thing", 77, 77),
+            (1, 1, true),
+            "no row of the type: the start row"
+        );
+    }
+
+    /// The paper creature is never forced (0x007F317A), whatever its appearance.
+    #[test]
+    fn the_paper_creature_is_never_forced() {
+        assert_eq!(place_camera_row(TAG_PAPERDOLL, 57, 3), (1, 1, false));
+        assert_eq!(place_camera_row(TAG_PAPERDOLL, 9, 9), (1, 1, false));
+    }
+
+    /// Each value is the row's where passed unset or forced, else the value passed; a cell that cannot be read leaves it.
+    #[test]
+    fn a_value_is_the_rows_where_unset_or_forced() {
+        assert_eq!(camera_value(UNSET, false, || Some(0.6)), 0.6);
+        assert_eq!(camera_value(-7.5, false, || Some(0.6)), -7.5);
+        assert_eq!(camera_value(-7.5, true, || Some(0.6)), 0.6);
+        assert_eq!(camera_value(-7.5, true, || None), -7.5);
+        assert_eq!(camera_value(UNSET, false, || None), UNSET);
     }
 
     /// Fixture: how far a float round trip may be from its value.

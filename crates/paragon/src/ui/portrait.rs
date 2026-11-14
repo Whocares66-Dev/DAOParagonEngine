@@ -18,9 +18,11 @@
 //! 0.15 and far 40. The lights are the rig's (el_lr_new_day2.mmh's three figure lights) at the row's LightX/Y/Z in the
 //! scene's frame, no ambient, no sun, no fog. The hero and the paperdoll are framed by the creature's own record (Render
 //! 0x007F4950-0x007F4A14): the save's SavegamePlayerPortrait* where the game was loaded from one, else the Default row's
-//! as character creation copies it (0x00739D20), X given the other way; the lights are the row's. Another creature takes
-//! its Tag's row, else the row of its appearance (but appearance 15), else the Default row (PlaceCamera's table forcing,
-//! 0x007F3175-0x007F31D1). The picture is written as the game's shaders write it, gamma values stored as they are (the
+//! as character creation copies it (0x00739D20), X given the other way; the lights are the row's. The engine keeps two
+//! rows (`row_of`): the renderer's, its Tag's or else index 1 (the hero's always index 1), gives the tint and the
+//! expression; PlaceCamera's is forced to the appearance type's row where the type is not the original one, or where the
+//! renderer's row is index 1, the type is not Human (15) and the creature not the hero (0x007F3175-0x007F322D; never the
+//! paperdoll), and a forced row gives every value, the record's camera too. The picture is written as the game's shaders write it, gamma values stored as they are (the
 //! game's target is 8-bit, its shaders apply no tone map; the movie reads the pixels as stored).
 //!
 //! The clear is transparent black (`Setup` 0x007F3E20 gives `SetClearColor` 0x004597B0 four zeros); the figure's level of detail
@@ -30,8 +32,6 @@
 //! The target is a plain texture of one level in format index 3 of `s_formatToD3D` (0x00B2DD70: 0x15, A8R8G8B8), made by
 //! `CreateRenderTarget` (0x00847330, through `CreateTexture` 0x00846460 and `CreateTexture2D` 0x00868FB0), so it is not multisampled: the camera is `Msaa::Off`.
 //! A hero's record field a save lacks is the unset marker 65505.0 (`PlaceCamera`), which the row's value replaces.
-//!
-//! Inferred (#169): the record of a hero whose appearance type (+0x58) differs from its original (+0x5A; compared at 0x007F3193 and 0x007F3197) is used as it is, where PlaceCamera takes the appearance's row for the paperdoll creature then.
 //!
 //! Not done: the light's place for a creature with no head node (the engine aims at the scene's origin; here no picture is made).
 
@@ -49,7 +49,10 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
 use paragon_core::gui_tree::Tree;
 use paragon_core::portrait::paper_moves;
-use paragon_core::portrait::{GENDER_FEMALE, expression_clip, rendering_moves, static_portrait};
+use paragon_core::portrait::{
+    GENDER_FEMALE, TAG_PAPERDOLL, TAG_PLAYER, UNSET, camera_forced, camera_row, camera_value, expression_clip,
+    renderer_row, rendering_moves, static_portrait,
+};
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -179,7 +182,8 @@ pub(crate) struct Pose {
 /// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies it;
 /// 1 for the hero, 0x007F3740).
 pub fn tint_of(install: &daolib_sys::Index, tag: &str) -> i32 {
-    row_of(install, tag, 0, None).0.tint
+    // The tint is the renderer's row's, which the appearance does not choose: any type will do.
+    row_of(install, tag, 0, 0, None).tint
 }
 
 impl Pose {
@@ -195,10 +199,6 @@ impl Pose {
     };
 }
 
-/// The portrait renderer's row index before any tag matches, and where its tag search starts: `PortraitRenderer` +0xD48
-/// is set to 1 by the constructor (0x007F3D80) and `ReadPortraitRow` (0x007F3740) counts from `EDI = 1` (0x007F3780).
-const RENDERER_START_INDEX: usize = 1;
-
 /// Whether Render (0x007F46E0) frames a creature of `tag` by its own record: the paperdoll's (`g_TagPaperdoll` 0x00C3907C,
 /// 0x007F494F) and the hero's (`g_TagPlayer` 0x00C39060, 0x007F4969); any other is framed by its row (every parameter the
 /// unset marker, 0x007F4977).
@@ -212,136 +212,124 @@ pub(crate) fn record_camera(r: &daolib_sys::save::SavedPortrait) -> (f32, f32, f
     (r.pitch, r.yaw, r.distance, r.position_v, -r.position_h)
 }
 
-/// The table's row for a creature: its tag's, else its appearance's (but for appearance 15), else the default's, as
-/// PlaceCamera forces it (0x007F3175-0x007F31D1); the override texture for its appearance. The hero and the paperdoll take
-/// their camera from `record` (the save's), else the Default row's as character creation copies it, and the row's lights.
+/// The portraits table (m2da_base's table 7).
+const PORTRAITS_TABLE: i32 = 7;
+
+/// A text cell of the portraits table's row of that ID.
+fn portraits_text(install: &daolib_sys::Index, row: i32, column: &str) -> Option<String> {
+    install
+        .worksheet_cell(PORTRAITS_TABLE, row, column)
+        .ok()
+        .and_then(|c| c.text().map(str::to_owned))
+}
+
+/// A number cell of the portraits table's row of that ID.
+fn portraits_number(install: &daolib_sys::Index, row: i32, column: &str) -> Option<f32> {
+    install
+        .worksheet_cell(PORTRAITS_TABLE, row, column)
+        .ok()
+        .and_then(|c| c.number())
+        .map(|n| n as f32)
+}
+
+/// The static portrait of a creature of that appearance type, where the table gives one (Render's override check,
+/// [`static_portrait`]).
+fn override_of(install: &daolib_sys::Index, appearance: i32) -> Option<String> {
+    let rows = install.worksheet_rows(PORTRAITS_TABLE).unwrap_or_default();
+    static_portrait(
+        &rows,
+        |r| portraits_number(install, r, "Appearance").map(|a| a as i32),
+        |r| portraits_text(install, r, "Override"),
+        appearance,
+    )
+}
+
+/// A creature's portrait pose: the camera and lights PlaceCamera (0x007F3130) gives it, the tint and expression its
+/// renderer's row gives it (`ReadPortraitRow` 0x007F3740).
+///
+/// Two rows, picked apart. The renderer's (+0xD48) is its Tag's, else the start row (index 1), and the hero's is always the
+/// start row ([`renderer_row`]); the tint and the expression are that row's, but the hero keeps tint 1 and expression 0.0
+/// with no read (0x007F379B). PlaceCamera's own starts as the renderer's and is forced to the appearance type's row
+/// ([`camera_forced`], [`camera_row`]): every value is read from it where forced, else only those passed unset
+/// ([`camera_value`]). Render (0x007F46E0) passes the hero's and the paper creature's camera from their record (`record`,
+/// the save's; else the Default row's, as character creation copies it, 0x00739D20), X the other way, and every other value
+/// unset.
 fn row_of(
     install: &daolib_sys::Index,
     tag: &str,
     appearance: i32,
+    original: i32,
     record: Option<daolib_sys::save::SavedPortrait>,
-) -> (Pose, Option<String>) {
-    const TABLE: i32 = 7;
-    let rows = install.worksheet_rows(TABLE).unwrap_or_default();
-    let text = |row: i32, column: &str| {
-        install
-            .worksheet_cell(TABLE, row, column)
-            .ok()
-            .and_then(|c| c.text().map(str::to_owned))
-    };
-    let number = |row: i32, column: &str| {
-        install
-            .worksheet_cell(TABLE, row, column)
-            .ok()
-            .and_then(|c| c.number())
-            .map(|n| n as f32)
-    };
-    let overridden = static_portrait(
-        &rows,
-        |r| number(r, "Appearance").map(|a| a as i32),
-        |r| text(r, "Override"),
+) -> Pose {
+    let rows = install.worksheet_rows(PORTRAITS_TABLE).unwrap_or_default();
+    let number = |index: usize, column: &str| rows.get(index).and_then(|&r| portraits_number(install, r, column));
+    let renderer = renderer_row(rows.len(), |i| portraits_text(install, rows[i], "Tag"), tag);
+    let forced = camera_forced(tag, renderer, appearance, original);
+    let camera = camera_row(
+        renderer,
+        forced,
+        rows.len(),
+        |i| number(i, "Appearance").map(|a| a as i32),
         appearance,
     );
-    // The renderer's row (+0xD48), found when it is made (0x007F3740, from PortraitRenderer's constructor 0x007F3D80):
-    // the first row whose Tag is the creature's, else row 1, the Default row; the hero's (tag `player`, the global
-    // 0x00C39060 0x00AD3570 makes from 0x00AECCB0) is never looked up, so it keeps the Default row whatever the table
-    // has (Darkspawn Chronicles' portraits_drk has a `player` row, PortraitTint 20, #210).
-    let hero = tag.eq_ignore_ascii_case("player");
-    // The search starts at row index 1 and never reads row 0 (0x007F3780: EDI = 1; the loop ends below the row count).
-    let by_tag = (!hero)
-        .then(|| {
-            rows.iter()
-                .skip(RENDERER_START_INDEX)
-                .copied()
-                // 0x007F3780: the search's index starts at 1, so row 0 is never examined.
-                .skip(1)
-                .find(|&r| text(r, "Tag").is_some_and(|t| t.eq_ignore_ascii_case(tag)))
-        })
-        .flatten();
-    let own = framed_by_record(tag);
-    let by_appearance = || {
-        (!own && appearance != 0 && appearance != 15)
-            .then(|| {
-                rows.iter()
-                    .copied()
-                    .find(|&r| number(r, "Appearance").is_some_and(|a| a as i32 == appearance))
-            })
-            .flatten()
-    };
-    let default = || {
-        rows.iter()
-            .copied()
-            .find(|&r| text(r, "Tag").is_some_and(|t| t == "default"))
-    };
-    let row = by_tag.or_else(by_appearance).or_else(default);
-    let first = default();
-    let pick = |column: &str, fallback: f32| {
-        row.and_then(|r| number(r, column))
-            .filter(|n| *n < 60000.0)
-            .unwrap_or(fallback)
-    };
-    // The renderer's own row (`ReadPortraitRow` 0x007F3740): a tag match or else row 1, never the appearance's; the
-    // tint and the expression come from it, and the hero keeps tint 1 and expression 0.0 with no read (0x007F379B).
-    // Its row index is +0xD48, which the constructor sets to 1 (0x007F3D80) and only a tag match changes (0x007F37F0).
-    let own_row = by_tag.or_else(|| rows.get(RENDERER_START_INDEX).copied());
-    let renderer = |column: &str, fallback: f32| {
-        own_row
-            .and_then(|r| number(r, column))
-            .filter(|n| *n < 60000.0)
-            .unwrap_or(fallback)
-    };
     let d = Pose::DEFAULT;
-    let from_default = |column: &str, fallback: f32| {
-        first
-            .and_then(|r| number(r, column))
-            .filter(|n| *n < 60000.0)
-            .unwrap_or(fallback)
+    // The values Render passes PlaceCamera: the record's camera for the hero and the paper creature, X given the other way
+    // (the record's H times -1.0, the double at 0x00AF0E48), and the unset marker for the rest.
+    let passed = if framed_by_record(tag) {
+        record.as_ref().map(record_camera).unwrap_or_else(|| {
+            // The record character creation copies from the Default row (0x00739FDB to 0x0073A042).
+            let default = rows
+                .iter()
+                .copied()
+                .find(|&r| portraits_text(install, r, "Tag").is_some_and(|t| t == "default"));
+            let copied = |column: &str, fallback: f32| {
+                default
+                    .and_then(|r| portraits_number(install, r, column))
+                    .unwrap_or(fallback)
+            };
+            (
+                copied("CameraPitch", d.pitch),
+                copied("CameraRotation", d.rotation),
+                copied("CameraDistance", d.distance),
+                copied("CameraZAdjust", d.z),
+                -copied("CameraXAdjust", d.x),
+            )
+        })
+    } else {
+        (UNSET, UNSET, UNSET, UNSET, UNSET)
     };
-    // The hero and the paperdoll: the record's camera, X given the other way (Render pushes the record's H times -1.0, the
-    // double at 0x00AF0E48).
-    let (pitch, rotation, distance, z, x) = match (own, record) {
-        (true, Some(r)) => record_camera(&r),
-        (true, None) => (
-            from_default("CameraPitch", d.pitch),
-            from_default("CameraRotation", d.rotation),
-            from_default("CameraDistance", d.distance),
-            from_default("CameraZAdjust", d.z),
-            -from_default("CameraXAdjust", d.x),
-        ),
-        (false, _) => (
-            pick("CameraPitch", d.pitch),
-            pick("CameraRotation", d.rotation),
-            pick("CameraDistance", d.distance),
-            pick("CameraZAdjust", d.z),
-            pick("CameraXAdjust", d.x),
-        ),
+    // A value still unset is one the table has no cell for, where the game would place the camera at the marker: Pose's
+    // defaults (the shipped Default row's) stand in.
+    let value = |passed: f32, column: &str, fallback: f32| {
+        let v = camera_value(passed, forced, || number(camera, column));
+        if v == UNSET { fallback } else { v }
     };
-    (
-        Pose {
-            pitch,
-            rotation,
-            distance,
-            z,
-            x,
-            light: Vec3::new(
-                pick("LightXAdjust", d.light.x),
-                pick("LightYAdjust", d.light.y),
-                pick("LightZAdjust", d.light.z),
-            ),
-            expression: if hero {
-                d.expression
-            } else {
-                renderer("Expression", d.expression)
-            },
-            // The record's PortraitTint (+0x6C), set by 0x007F3740 from the renderer's row, but 1 for the hero, whose row is not read.
-            tint: if hero {
-                d.tint
-            } else {
-                renderer("PortraitTint", d.tint as f32) as i32
-            },
+    let hero = tag == TAG_PLAYER;
+    let renderer_value = |column: &str, fallback: f32| number(renderer, column).unwrap_or(fallback);
+    Pose {
+        pitch: value(passed.0, "CameraPitch", d.pitch),
+        rotation: value(passed.1, "CameraRotation", d.rotation),
+        distance: value(passed.2, "CameraDistance", d.distance),
+        z: value(passed.3, "CameraZAdjust", d.z),
+        x: value(passed.4, "CameraXAdjust", d.x),
+        light: Vec3::new(
+            value(UNSET, "LightXAdjust", d.light.x),
+            value(UNSET, "LightYAdjust", d.light.y),
+            value(UNSET, "LightZAdjust", d.light.z),
+        ),
+        expression: if hero {
+            d.expression
+        } else {
+            renderer_value("Expression", d.expression)
         },
-        overridden,
-    )
+        // The record's PortraitTint (+0x6C), set by 0x007F3740 from the renderer's row; for the hero the table step is
+        // skipped (0x004C0E50 on `g_TagPlayer`) and the record takes the tint's starting value, 1.
+        tint: if hero {
+            d.tint
+        } else {
+            renderer_value("PortraitTint", d.tint as f32) as i32
+        },
+    }
 }
 
 /// The record's fields the sliders write, as the setters and getters have them (0x007FE900 to 0x007FE9C0): the pitch (Look Up /
@@ -366,7 +354,8 @@ pub(crate) fn apply_moves(pose: &mut Pose, moves: &[(u8, f32)]) {
 /// +0x598 record (0x00739FDB to 0x0073A042), and so the portrait sliders' first values (their getters, 0x007FE900 to 0x007FE9C0,
 /// read the record).
 pub(crate) fn paper_default(install: &daolib_sys::Index) -> Pose {
-    row_of(install, "paperdoll", 0, None).0
+    // The paper creature is never forced (`camera_forced`), so its appearance does not choose the row.
+    row_of(install, TAG_PAPERDOLL, 0, 0, None)
 }
 
 /// A portrait slider's value as the record holds it, the inverse of [`apply_moves`]: the getters 0x007FE900 (pitch), 0x007FE920
@@ -476,7 +465,7 @@ fn ask(
             .find(|_| id == PAPERDOLL)
             .map_or_else(|| world.0.get(id).map_or(0, |o| o.appearance), |(_, p)| p.appearance);
         // A static portrait needs no render.
-        if let (_, Some(name)) = row_of(&install.0, &tag, appearance, None) {
+        if let Some(name) = override_of(&install.0, appearance) {
             names.0.insert(id, name.to_ascii_lowercase());
         } else if names.0.contains_key(&id) {
             studio.queue.push(id);
@@ -704,7 +693,14 @@ fn make(
     let (tag, appearance, gender) = who(member);
     let female = gender == GENDER_FEMALE;
     let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
-    let (mut pose, _) = row_of(&install.0, &tag, appearance, record);
+    // The appearance's original type (+0x5A), which PlaceCamera compares with the type: none kept is the type itself
+    // (`SetAppearanceType` records one when it first changes the type).
+    let original = world
+        .0
+        .get(member)
+        .and_then(|o| o.creature.original_appearance)
+        .unwrap_or(appearance);
+    let mut pose = row_of(&install.0, &tag, appearance, original, record);
     if member == PAPERDOLL {
         apply_moves(&mut pose, &paper_moves(&tree.0.lock().unwrap()));
     }
