@@ -181,7 +181,8 @@ pub fn fly_projectiles(
         if p.landed || !p.launched {
             continue;
         }
-        let aim = world.get(p.target).map_or(p.point, |t| t.position);
+        let mut hook = p.hook;
+        let aim = crate::cast::get_destination(world, p.target, &mut hook, p.point);
         let from = world.get(id).map_or(p.flying.at, |o| o.position);
         let mut flying = p.flying;
         let dt = (now - p.last).max(0.0) as f32;
@@ -223,6 +224,7 @@ pub fn fly_projectiles(
             o.position = flying.at;
             if let Some(p) = o.projectile.as_mut() {
                 p.flying = flying;
+                p.hook = hook;
                 p.last = now;
                 p.landed = stop.is_some() || arrived;
                 p.hits.extend(&passed);

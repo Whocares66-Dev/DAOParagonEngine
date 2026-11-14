@@ -151,12 +151,43 @@ pub fn plan_aimed(
 
 /// Where a projectile flies to (`CProjectile::GetDestination` 0x007E7120): the target's place while its object exists,
 /// dead or not (the body stays and its model hook is read), else the point kept (`point` for a ground target, `seen` the
-/// target's last place for an object one). A killed target is not the origin, which is a ground target's unset point.
+/// target's last place for an object one). A killed target is not the origin, which is a ground target's unset point. The
+/// cast's launch reads the feet, as its flight is drawn at [`PROJECTILE_HEIGHT`] above them; a script's projectile reads the
+/// target's hook nodes ([`get_destination`]).
 pub fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
     if target == crate::OBJECT_INVALID {
         return point;
     }
     world.get(target).map_or(seen, |o| o.position)
+}
+
+/// The crust hook a projectile's aim falls back to when the target's model lacks the projectile's own (`GetTargetHookNode`
+/// 0x007E6F00 stores it at 0x007E6F4A and looks again, 0x007E6F59): CrustHook1.
+pub const FALLBACK_TARGET_HOOK: u32 = 1;
+
+/// Where a projectile flies to (`CProjectile::GetDestination` 0x007E7120): the point it keeps (+0x4E0) with no target; with
+/// one, the target's crust node of the projectile's own hook (+0x4A8) as the host last posed it, else its node of
+/// [`FALLBACK_TARGET_HOOK`] (`GetTargetHookNode` 0x007E6F00), and with no node the target's position (+0x120, 0x007E71AA);
+/// a target that has gone leaves the point kept. Where the target's model is posed (it has nodes) and lacks the projectile's
+/// hook, the hook becomes [`FALLBACK_TARGET_HOOK`] for good (0x007E6F4A), so later reads ask that one first.
+pub fn get_destination(world: &World, target: u32, hook: &mut u32, point: Vec3) -> Vec3 {
+    if target == crate::OBJECT_INVALID {
+        return point;
+    }
+    let Some(o) = world.get(target) else {
+        return point;
+    };
+    let nodes = &o.creature.crust_nodes;
+    let node = |wanted: u32| nodes.iter().find(|(id, _)| *id == wanted as i32).map(|(_, at)| *at);
+    if nodes.is_empty() {
+        return o.position;
+    }
+    node(*hook)
+        .or_else(|| {
+            *hook = FALLBACK_TARGET_HOOK;
+            node(FALLBACK_TARGET_HOOK)
+        })
+        .unwrap_or(o.position)
 }
 
 /// The conjure's loop clip takes over from its start at this time: only where both clips exist and the start is shorter than
@@ -599,6 +630,128 @@ mod tests {
         exact.end(conjure, 1000, 1000, 0);
         assert_eq!(exact.value, 1.0);
         assert!(exact.held);
+    }
+
+    /// A world with one creature standing at (4, 5, 0), its model posed with the nodes given.
+    fn target_with_nodes(nodes: Vec<(i32, Vec3)>) -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let t = w.add(ObjectType::Creature, "t", "", area, Vec3::new(4.0, 5.0, 0.0));
+        w.get_mut(t).unwrap().creature.crust_nodes = nodes;
+        (w, t)
+    }
+
+    /// With no target (+0x4C0 -1) the projectile flies to the point it keeps, though objects stand about (0x007E7151).
+    #[test]
+    fn get_destination_with_no_target_is_the_kept_point() {
+        let (w, _) = target_with_nodes(vec![(1, Vec3::new(4.0, 5.0, 1.2))]);
+        let point = Vec3::new(7.0, 8.0, 0.5);
+        let mut hook = 3;
+        assert_eq!(get_destination(&w, crate::OBJECT_INVALID, &mut hook, point), point);
+        assert_eq!(hook, 3);
+    }
+
+    /// A target whose model has the projectile's own hook is aimed at that node, not its feet nor hook 1 (0x007E6F38).
+    #[test]
+    fn get_destination_aims_at_the_projectiles_own_hook_node() {
+        let own = Vec3::new(4.0, 5.0, 1.6);
+        let (w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2)), (3, own)]);
+        let mut hook = 3;
+        assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), own);
+        assert_eq!(hook, 3);
+    }
+
+    /// A model without the projectile's hook is aimed at its CrustHook1, and the projectile keeps hook 1 from then on
+    /// (0x007E6F4A): a later read asks for hook 1 first, though the model now has the old hook.
+    #[test]
+    fn get_destination_falls_back_to_hook_one_for_good() {
+        let one = Vec3::new(4.0, 5.0, 1.2);
+        let (mut w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, one)]);
+        let mut hook = 3;
+        assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), one);
+        assert_eq!(hook, FALLBACK_TARGET_HOOK);
+        w.get_mut(t)
+            .unwrap()
+            .creature
+            .crust_nodes
+            .push((3, Vec3::new(4.0, 5.0, 1.6)));
+        assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), one);
+        // A script's projectile is made with hook 0 (0x007E8522), which no model has: it too falls to hook 1.
+        let mut zero = 0;
+        assert_eq!(get_destination(&w, t, &mut zero, Vec3::ZERO), one);
+        assert_eq!(zero, FALLBACK_TARGET_HOOK);
+    }
+
+    /// A target with no hook node found is aimed at its position (0x007E71AA): no model posed, or a model with neither the
+    /// projectile's hook nor hook 1. Not the kept point.
+    #[test]
+    fn get_destination_without_a_hook_node_is_the_targets_position() {
+        let feet = Vec3::new(4.0, 5.0, 0.0);
+        let kept = Vec3::new(9.0, 9.0, 9.0);
+        let (w, t) = target_with_nodes(Vec::new());
+        let mut hook = 3;
+        assert_eq!(get_destination(&w, t, &mut hook, kept), feet);
+        let (w, t) = target_with_nodes(vec![(7, Vec3::new(4.0, 5.0, 2.0))]);
+        assert_eq!(get_destination(&w, t, &mut hook, kept), feet);
+    }
+
+    /// A target that has gone leaves the projectile flying to the point it keeps (0x007E71A8).
+    #[test]
+    fn get_destination_of_a_gone_target_is_the_kept_point() {
+        let (mut w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2))]);
+        w.destroy(t);
+        let kept = Vec3::new(9.0, 8.0, 0.0);
+        let mut hook = 3;
+        assert_eq!(get_destination(&w, t, &mut hook, kept), kept);
+    }
+
+    /// Each read finds the target where it is now: a target that moves is followed, by its node and by its feet.
+    #[test]
+    fn get_destination_follows_a_moving_target() {
+        let (mut w, t) = target_with_nodes(Vec::new());
+        let mut hook = FALLBACK_TARGET_HOOK;
+        assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(4.0, 5.0, 0.0));
+        w.get_mut(t).unwrap().position = Vec3::new(6.0, 5.0, 0.0);
+        assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(6.0, 5.0, 0.0));
+        w.get_mut(t).unwrap().creature.crust_nodes = vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(6.0, 5.0, 1.2))];
+        assert_eq!(get_destination(&w, t, &mut hook, Vec3::ZERO), Vec3::new(6.0, 5.0, 1.2));
+    }
+
+    /// A homing script projectile flies at its target's hook node, and keeps the hook its read fell back to
+    /// (`fly_projectiles`, `UpdateFlying` 0x007E9170 reading `GetDestination` each frame).
+    #[test]
+    fn a_script_projectile_keeps_the_hook_its_destination_fell_back_to() {
+        let (mut w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2))]);
+        let area = w.get(t).unwrap().area;
+        let p = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().projectile = Some(crate::Projectile {
+            kind: 1,
+            point: Vec3::ZERO,
+            target: t,
+            crust: 0,
+            hook: 0,
+            wide_angle: false,
+            event_target: crate::OBJECT_INVALID,
+            owner: crate::OBJECT_INVALID,
+            base_item: 0,
+            launched: true,
+            impact: None,
+            flight: None,
+            flying: crate::Flying::new(Vec3::ZERO),
+            hits: Vec::new(),
+            last: 0.0,
+            landed: false,
+            marked_for_removal: false,
+        });
+        w.now = 1.0;
+        crate::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        let o = w.get(p).unwrap();
+        assert_eq!(o.projectile.as_ref().unwrap().hook, FALLBACK_TARGET_HOOK);
+        assert_eq!(
+            o.position,
+            Vec3::new(4.0, 5.0, 1.2),
+            "with no flight it lands at once on the node"
+        );
     }
 
     /// A step that is done fills the bar whatever time it spent (`StoreProgress` 0x007A3130: result 1, `SetValue(1.0)`), and a
