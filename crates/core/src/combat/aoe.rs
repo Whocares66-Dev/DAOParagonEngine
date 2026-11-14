@@ -1355,6 +1355,68 @@ mod tests {
         assert!(w.get(c).unwrap().creature.regions.contains(&aoe));
     }
 
+    /// An area with an owner creature at the origin, another at (11, 0, 0), and a round area of effect (radius 3) at the
+    /// origin, owned by the owner where `owned` and by none else, its first scan's events run: (owner, near, area of
+    /// effect).
+    fn linked(w: &mut World, owned: bool) -> (u32, u32, u32) {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(11.0, 0.0, 0.0));
+        for c in [owner, near] {
+            w.set_dead_for_test(c, false);
+        }
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().script = "plate".into();
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 3.0,
+            heartbeat_pending: false,
+            owner: if owned { owner } else { OBJECT_INVALID },
+            ..AoeData::default()
+        });
+        scan_area_of_effect(w, aoe, None, None);
+        crate::vm::events::dispatch(w, &mut Table, Some(&Persistent));
+        (owner, near, aoe)
+    }
+
+    /// `MoveLinkedObjects` (0x006969F0): each object attached to the mover is set to its position (`SetPosition(linked,
+    /// owner + 0x120, false)`, 0x00696A4C), whose scan enters a creature now inside.
+    #[test]
+    fn move_linked_objects_0x006969f0_takes_the_attached_to_the_owners_place() {
+        let mut w = World::default();
+        let (owner, near, aoe) = linked(&mut w, true);
+        w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        move_linked_objects(&mut w, owner);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
+        assert!(listed(&w, near, aoe));
+        let log = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        assert_eq!(log, printed(ENTER, OBJECT_INVALID, near, 0, aoe, true));
+    }
+
+    /// `MoveLinkedObjects` (0x006969F0) sets the place with force 0 (`PUSH 0` at 0x00696A41): `SetPosition` (0x00695540)
+    /// does nothing for an attached object at that place already, so an owner that has not moved raises nothing.
+    #[test]
+    fn move_linked_objects_0x006969f0_leaves_one_already_there() {
+        let mut w = World::default();
+        let (owner, _, aoe) = linked(&mut w, true);
+        let waiting = w.waiting();
+        move_linked_objects(&mut w, owner);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
+        assert_eq!(w.waiting(), waiting, "no scan, no event");
+    }
+
+    /// `MoveLinkedObjects` (0x006969F0) walks only the mover's own attached list (+0x10C): an area of effect owned by
+    /// none stays where it is when the creature moves.
+    #[test]
+    fn move_linked_objects_0x006969f0_moves_only_the_movers_own() {
+        let mut w = World::default();
+        let (owner, near, aoe) = linked(&mut w, false);
+        w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        move_linked_objects(&mut w, owner);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
+        assert!(!listed(&w, near, aoe));
+    }
+
     fn walk(world: &mut World, creature: u32, to: Vec3) {
         world.get_mut(creature).unwrap().position = to;
     }
