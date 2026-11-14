@@ -1233,6 +1233,81 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     );
 }
 
+/// A creature of `group` in `c`'s area, for the party's perception tests.
+fn of_group(w: &mut World, c: u32, group: i32, at: f32) -> u32 {
+    let area = w.get(c).unwrap().area;
+    let o = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(at, 0.0, 0.0));
+    w.get_mut(o).unwrap().state.insert("group", group);
+    o
+}
+
+/// `CCParty::IsPerceivingHostiles` (0x0062F9F0) answers FALSE when no active member's perceived list holds a hostile
+/// (0x0062FA60: `MOV AL, BL`, BL 0): an empty list, or one of friends only, counts for nothing.
+#[test]
+fn the_party_perceives_no_hostile_when_no_member_lists_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    let hero = w.hero();
+    let friend = of_group(&mut w, c, 0, 3.0);
+    assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
+    w.get_mut(hero).unwrap().creature.perceived.push(friend);
+    w.get_mut(c).unwrap().creature.perceived.push(friend);
+    assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
+}
+
+/// Every active member is asked in turn (0x0062FA00 to 0x0062FA58), not only the leader nor the creature asking: one
+/// member's hostile makes the party's answer TRUE (0x0062FA5C), for whichever creature asks.
+#[test]
+fn any_active_member_perceiving_a_hostile_holds_the_party() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    let hero = w.hero();
+    let foe = of_group(&mut w, c, 1, 5.0);
+    w.get_mut(c).unwrap().creature.perceived.push(foe);
+    assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(c)]), [I(1)]);
+    let stranger = of_group(&mut w, c, 0, 8.0);
+    assert_eq!(
+        call(&mut w, stranger, IS_PARTY_PERCEIVING_HOSTILES, &[O(stranger)]),
+        [I(1)]
+    );
+}
+
+/// Only the active list (+0x238) is walked: a follower waiting in the pool, or a creature outside the party, perceiving
+/// a hostile does not make the party's answer TRUE; the same follower made active does.
+#[test]
+fn only_the_active_party_s_perception_counts() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    crate::party::set_follower_state(&mut w, c, crate::party::AVAILABLE);
+    let hero = w.hero();
+    let foe = of_group(&mut w, c, 1, 5.0);
+    let outsider = of_group(&mut w, c, 0, 2.0);
+    w.get_mut(c).unwrap().creature.perceived.push(foe);
+    w.get_mut(outsider).unwrap().creature.perceived.push(foe);
+    assert_eq!(call(&mut w, hero, IS_PERCEIVING_HOSTILES, &[O(outsider)]), [I(1)]);
+    assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
+    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
+}
+
+/// A member counts by its perceived list (+0xC18, `CCCreature::IsPerceivingHostiles` 0x006AC230), not by who stands
+/// near: a hostile beside the hero but not in its list leaves the party's answer FALSE until it is perceived.
+#[test]
+fn a_hostile_near_but_unperceived_does_not_hold_the_party() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let hero = w.hero();
+    let friend = of_group(&mut w, c, 0, 3.0);
+    let foe = of_group(&mut w, c, 1, 1.0);
+    w.get_mut(hero).unwrap().creature.perceived.push(friend);
+    assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
+    w.get_mut(hero).unwrap().creature.perceived.push(foe);
+    assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
+}
+
 #[test]
 fn perception_tactics_and_appearance() {
     let mut w = World::default();
