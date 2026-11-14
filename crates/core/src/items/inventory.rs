@@ -597,7 +597,8 @@ impl Functions<'_> {
                 if let Some(o) = self.world.get_mut(owner) {
                     o.creature.slot_looks.set_slot_material_type(appearance_slot, material);
                 }
-                self.appearance_changed(owner);
+                // `SetAppearance` with the creature's own appearance: `BuildModel` (0x006BDC70) unchanged.
+                crate::items::equipment::build_model(self, owner, false);
                 // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
                 if let Some(o) = self.world.get_mut(owner) {
                     crate::world::creature::recheck_instant(o, true);

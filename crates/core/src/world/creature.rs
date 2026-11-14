@@ -864,7 +864,7 @@ impl Functions<'_> {
                 v
             };
             // SetCreatureGender (0x0065A470) and SetCreatureRacialType (0x0065A600) act only for a different value,
-            // and then rebuild the model through SetAppearance (0x006C1400), which recomputes the weapon style.
+            // and then rebuild the model through SetAppearance (0x006C1400); a new gender is a changed appearance to it.
             let appearance = matches!(command, SET_CREATURE_GENDER | SET_CREATURE_RACIAL_TYPE)
                 && self.world.get(o).is_some_and(|x| {
                     x.kind == ObjectType::Creature
@@ -953,15 +953,14 @@ impl Functions<'_> {
                 crate::party::update_ai_level(self.world, o);
             }
             if appearance {
-                self.appearance_changed(o);
                 // A new gender is a changed appearance to SetAppearance (0x006C1400 compares the row and the gender),
                 // so the stats' modal check follows (0x006C1591, modal.rs); a new race keeps both and is not one.
                 if command == SET_CREATURE_GENDER {
                     self.check_modal_abilities(o, false, 0, true);
                     self.remove_projectiles_stuck_in(o);
                 }
-                // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which the CALL at 0x0065A562 reaches): the effects applied again for a new
-                // gender (its third argument), not for a race.
+                // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which the CALL at 0x0065A562 reaches): the sound set, the effects and the weapon
+                // style taken up again for a new gender (its third argument), not for a race.
                 crate::items::equipment::build_model(self, o, command == SET_CREATURE_GENDER); // CALL at 0x006C16B8
             }
             return Ok(());

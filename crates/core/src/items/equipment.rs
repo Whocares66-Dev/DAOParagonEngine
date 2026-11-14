@@ -55,6 +55,15 @@ const TRAINING_EQUIP: i32 = 0x42F;
 /// depend on the model the host holds (`SetAppearance` answers at once where the creature may not build its model, +0x7B4, or has
 /// no animation base). `BuildModel`'s head (0x006BDCD0 to 0x006BDD2B, the model's place and facing put into the animation base) and the
 /// trees' load (the test at 0x006BDDEB) are the host's.
+///
+/// The changed branch (0x006BE004) goes in the exe's order: the sound set ([`crate::world::creature::rebuild_sound_set`],
+/// 0x006BE00E to 0x006BE08F, the copy's row against the row it was made with, the creature's original appearance), the effects
+/// (0x006BE094 to 0x006BE0F9), and for a humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x006BE1ED, over the appearance just
+/// copied in) `RefreshWeaponStyleTrees` (0x006B8D40 at 0x006BE1F8: the weapon set record and style chosen again,
+/// [`Functions::recompute_weapon_style`], which tests the humanoid itself). The trees that follow it
+/// (`AddWeaponAnimationTrees(0)`, `UpdateWeaponTrees(0, 0)`) and the body overlay's ask are in the set the host builds
+/// ([`crate::animation::trees::built_trees`]). An unchanged rebuild (an equip's, a heraldry's, a material's, a race's) jumps
+/// past all of it (the JZ at 0x006BE008): the sound set and the style stay what they were.
 pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
     let humanoid = f.data.zip(f.world.get(creature)).is_some_and(|(data, o)| {
         o.kind == ObjectType::Creature
@@ -64,9 +73,17 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
     if humanoid {
         crate::effects::reapply_hand_item_effects(f, creature);
     }
-    if changed && f.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
-        crate::effects::build_model_effects(f, creature);
-    }
+    let Some(original) = f
+        .world
+        .get(creature)
+        .filter(|o| changed && o.kind == ObjectType::Creature)
+        .map(|o| o.creature.original_appearance.unwrap_or(o.appearance))
+    else {
+        return;
+    };
+    crate::world::creature::rebuild_sound_set(f.world, f.data, creature, original); // 0x006BE00E to 0x006BE08F
+    crate::effects::build_model_effects(f, creature);
+    f.recompute_weapon_style(creature); // CALL 0x006B8D40 at 0x006BE1F8
 }
 
 impl Functions<'_> {
@@ -643,8 +660,8 @@ impl Functions<'_> {
     }
 
     /// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three
-    /// (DAOLib dev/ITEMS.md, "When it is recomputed"): `0x006BE1F8` (the animation player's setup, `0x006BDC70`, see
-    /// [`Self::appearance_changed`]), the on-equip (`0x006C1808`) and the on-unequip (`0x006C1A8B`, not for a corpse
+    /// (DAOLib dev/ITEMS.md, "When it is recomputed"): `0x006BE1F8` (the animation player's setup, `0x006BDC70`, for a changed
+    /// appearance only: [`build_model`]), the on-equip (`0x006C1808`) and the on-unequip (`0x006C1A8B`, not for a corpse
     /// being looted). A creature whose appearance fails the gate keeps what it had. There is no other writer and no
     /// per-frame recompute.
     pub(crate) fn recompute_weapon_style(&mut self, creature: u32) {
@@ -672,15 +689,6 @@ impl Functions<'_> {
             o.state.insert(WEAPON_STYLE, style);
             o.state.insert(WEAPON_RECORD, record);
         }
-    }
-
-    /// Every change of a creature's appearance: `SetAppearanceType`, gender, race, heraldry, `SetItemMaterialType` and
-    /// `LoadAppearance` go through `CCCreature::SetAppearance` (`0x006C1400`), which sets up the animation player
-    /// again (`0x006BDC70`, at `0x006C16B8`), and that recomputes the style (`0x006BE1F8`, ITEMS.md:578). The setup's
-    /// other caller, `0x006C04C0` (at `0x006C056F`), is the model's load-finished callback (`0x006C13B0`, set at
-    /// `0x006BDD8E`): Paragon has no deferred model load, so it has no counterpart here. It is the one recompute.
-    pub(crate) fn appearance_changed(&mut self, creature: u32) {
-        self.recompute_weapon_style(creature);
     }
 
     /// The changed appearance's projectiles (`CCCreature::SetAppearance` 0x006C1400, when the row or the gender differs or

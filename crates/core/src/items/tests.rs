@@ -2444,9 +2444,10 @@ fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_equipment() {
 }
 
 #[test]
-fn every_appearance_change_works_the_style_out_again() {
-    // SetAppearance 0x006C1400 -> 0x006BDC70 -> 0x006B8D40 (ITEMS.md:578): a creature whose appearance failed the
-    // gate while its sword was equipped has the sword's style once the appearance is a humanoid's.
+fn build_model_0x006bdc70_only_a_changed_appearance_works_the_style_out_again() {
+    // SetAppearance 0x006C1400 -> 0x006BDC70 -> 0x006B8D40 at 0x006BE1F8, inside the changed branch (0x006BE004): a creature
+    // whose appearance failed the gate while its sword was equipped has the sword's style once the appearance is a
+    // humanoid's; a rebuild with the appearance as it is (a race's, a heraldry's, a material's) jumps past it (0x006BE008).
     let mut data = Tables::new();
     data.strings.insert(
         (TABLE_APPEARANCE, "combatmodeltree".into(), 1),
@@ -2465,7 +2466,7 @@ fn every_appearance_change_works_the_style_out_again() {
     // SetAppearanceType (178) to a humanoid row.
     call(&mut w, &data, c, SET_APPEARANCE_TYPE, &[O(c), I(1), I(0)]);
     assert_eq!(style(&mut w), 1);
-    // Gender (264) and race (270): nothing for the value it has, the recompute for another.
+    // Gender (264): nothing for the value it has, the recompute for another (a changed appearance to SetAppearance).
     w.get_mut(c).unwrap().appearance = 4;
     call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(1)]);
     assert_eq!(style(&mut w), 1);
@@ -2473,17 +2474,16 @@ fn every_appearance_change_works_the_style_out_again() {
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);
     call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
     assert_eq!(style(&mut w), 1);
+    // Race (270) keeps the row and the gender: the rebuild is unchanged and the style stays.
     w.get_mut(c).unwrap().state.insert("weapon_style", 0);
     call(&mut w, &data, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
-    assert_eq!(style(&mut w), 1);
-    // SetItemMaterialType (137) and SetItemHeraldry (172) of a worn item.
-    w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+    assert_eq!(style(&mut w), 0);
+    // SetItemMaterialType (137) and SetItemHeraldry (172) of a worn item: unchanged rebuilds too.
     call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(sword), I(0x1_05)]);
-    assert_eq!(style(&mut w), 1);
+    assert_eq!(style(&mut w), 0);
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().heraldry, 5);
-    w.get_mut(c).unwrap().state.insert("weapon_style", 0);
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
-    assert_eq!(style(&mut w), 1);
+    assert_eq!(style(&mut w), 0);
     // `CAppearance::SetSlotMaterialType` (0x00747DD0): the main hand's appearance slot (3) holds the new material.
     assert_eq!(w.get(c).unwrap().creature.slot_looks.material[3], 2);
     // An unworn item's does not.
@@ -4665,4 +4665,176 @@ fn load_equip_item_list_loads_the_item_list_after_the_equipped_with_replace() {
         );
         assert_eq!(resrefs(&w, w.backpack(c)), carried, "replace: {replace}");
     }
+}
+
+/// A creature with a sword in its main hand (an equip, which chooses OW: record 0, style 1), its own sound set its default,
+/// active, at appearance 0 (a combat humanoid in [`Tables`]).
+fn built(w: &mut World, data: &Tables) -> (u32, u32) {
+    let c = creature(w);
+    w.get_mut(c).unwrap().active = true;
+    let made = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(sword)] = made[..] else { panic!("{made:?}") };
+    call(w, data, c, EQUIP_ITEM, &[O(c), O(sword), I(0), I(-1)]);
+    crate::world::creature::set_sound_set(w, c, "ss_own", true);
+    (c, sword)
+}
+
+fn rebuild(w: &mut World, data: &Tables, c: u32, changed: bool) {
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    crate::items::equipment::build_model(&mut f, c, changed);
+}
+
+/// The weapon set record and style a creature holds (`CCCombatData` +0x1C and +0x5C).
+fn record_and_style(w: &World, c: u32) -> (Option<i32>, Option<i32>) {
+    let o = w.get(c).unwrap();
+    (
+        o.state.get(crate::world::creature::WEAPON_RECORD).copied(),
+        o.state.get(crate::world::creature::WEAPON_STYLE).copied(),
+    )
+}
+
+/// A stale record and style (none), for a rebuild to choose again or leave.
+fn stale(w: &mut World, c: u32) {
+    let o = w.get_mut(c).unwrap();
+    o.state.insert(crate::world::creature::WEAPON_RECORD, -1);
+    o.state.insert(crate::world::creature::WEAPON_STYLE, 0);
+}
+
+fn default_sound_set(w: &World, c: u32) -> Option<String> {
+    w.get(c)
+        .unwrap()
+        .strings
+        .get(crate::world::creature::DEFAULT_SOUND_SET)
+        .cloned()
+}
+
+/// 0x006BE01C to 0x006BE02C: a changed appearance whose row is the one the creature was made with takes its default sound set
+/// again, stored without `default`.
+#[test]
+fn build_model_0x006bdc70_changed_at_the_original_row_takes_the_default_sound_set() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    w.get_mut(c).unwrap().creature.original_appearance = Some(0);
+    rebuild(&mut w, &data, c, true);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
+    assert_eq!(default_sound_set(&w, c).as_deref(), Some("ss_own"));
+}
+
+/// 0x006BE033 to 0x006BE078: a changed appearance at another row takes that row's apr_base `Default_Sound_Set`; a row the
+/// table has none for leaves the set as it was, and the default is not touched.
+#[test]
+fn build_model_0x006bdc70_changed_to_another_row_takes_its_default_sound_set() {
+    let mut data = Tables::new();
+    data.strings
+        .insert((TABLE_APPEARANCE, "default_sound_set".into(), 7), "ss_other".into());
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    w.get_mut(c).unwrap().creature.original_appearance = Some(0);
+    w.get_mut(c).unwrap().appearance = 7;
+    rebuild(&mut w, &data, c, true);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_other");
+    w.get_mut(c).unwrap().appearance = 9;
+    rebuild(&mut w, &data, c, true);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_other");
+    assert_eq!(default_sound_set(&w, c).as_deref(), Some("ss_own"));
+}
+
+/// 0x006BE09F to 0x006BE0F0: a changed appearance applies the creature's items' effects again, but not in the loading mode (9).
+#[test]
+fn build_model_0x006bdc70_changed_applies_the_effects_except_while_loading() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    // Not a humanoid, so `ReapplyGoreThreshold` leaves the sword's effects alone and only the changed branch applies them.
+    w.get_mut(c).unwrap().appearance = 4;
+    let mut f = Functions::new(&mut w);
+    f.apply_ghost_vfx_to_item(sword);
+    f.remove_all_effects_keep(sword);
+    w.applied_visuals.clear();
+    w.interface.game_mode = GameMode::Loading;
+    rebuild(&mut w, &data, c, true);
+    assert!(w.applied_visuals.is_empty());
+    w.interface.game_mode = GameMode::Explore;
+    rebuild(&mut w, &data, c, true);
+    assert_eq!(w.applied_visuals.len(), 1);
+    assert_eq!(w.applied_visuals[0].0, sword);
+}
+
+/// 0x006BE1ED, 0x006BE1F8: a changed humanoid's rebuild chooses its weapon set record and style again from its hands; one that
+/// is not a humanoid keeps what it had.
+#[test]
+fn build_model_0x006bdc70_changed_humanoid_chooses_the_weapon_style_again() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    assert_eq!(record_and_style(&w, c), (Some(0), Some(1)));
+    stale(&mut w, c);
+    rebuild(&mut w, &data, c, true);
+    assert_eq!(record_and_style(&w, c), (Some(0), Some(1)));
+    stale(&mut w, c);
+    w.get_mut(c).unwrap().appearance = 4;
+    rebuild(&mut w, &data, c, true);
+    assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
+}
+
+/// 0x006BE008: an unchanged rebuild (third argument 0: an equip's, a heraldry's, a material's) makes none of the changed
+/// branch's calls: the sound set and the weapon style stay as they were.
+#[test]
+fn build_model_0x006bdc70_unchanged_keeps_the_sound_set_and_the_style() {
+    let mut data = Tables::new();
+    data.strings
+        .insert((TABLE_APPEARANCE, "default_sound_set".into(), 0), "ss_row".into());
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    w.get_mut(c).unwrap().creature.original_appearance = Some(3);
+    stale(&mut w, c);
+    rebuild(&mut w, &data, c, false);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+    assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
+}
+
+/// `SetItemHeraldry` (0x0065D7D0) reaches `BuildModel` unchanged through `SetAppearance`: the wearer's weapon style is not
+/// chosen again by it (0x006BE008), and a humanoid wearer's hand items' effects are removed and applied again (0x006BDD7E).
+/// The wearer's row is 1: row 0 is model kind 1, whose hand items are left alone (0x006BDD57).
+#[test]
+fn build_model_0x006bdc70_a_heraldry_change_reapplies_the_hand_items_and_chooses_no_style() {
+    let mut data = Tables::new();
+    data.strings.insert(
+        (TABLE_APPEARANCE, "combatmodeltree".into(), 1),
+        "combat_humanoid.anb".into(),
+    );
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    w.get_mut(c).unwrap().appearance = 1;
+    Functions::new(&mut w).apply_ghost_vfx_to_item(sword);
+    w.applied_visuals.clear();
+    stale(&mut w, c);
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(sword), I(2)]);
+    assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
+    assert_eq!(w.applied_visuals.len(), 1);
+    assert_eq!(w.applied_visuals[0].0, sword);
+}
+
+/// `SetAppearance` (0x006C1400) takes a new gender (+0x50) as a changed appearance, so `BuildModel`'s sound set part runs
+/// (0x006BE02C: the row is the original one, the default sound set again); a new race is an unchanged rebuild and keeps the set.
+#[test]
+fn build_model_0x006bdc70_a_gender_change_redoes_the_sound_set_and_a_race_does_not() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, _) = built(&mut w, &data);
+    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    call(&mut w, &data, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(3)]);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+    call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
 }

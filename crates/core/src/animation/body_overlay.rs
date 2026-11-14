@@ -226,6 +226,18 @@ impl OverlayAsks {
 mod tests {
     use super::*;
 
+    /// `BuildModel` (0x006BDC70) asks slot 0 at the blend at 0x00B0F26C (0x006BE21D): a creature with weight asks for the
+    /// overlay clip at [`BLEND`], and the same weights asked again change nothing.
+    #[test]
+    fn build_model_0x006bdc70_asks_slot0_at_its_blend() {
+        let mut asks = OverlayAsks::default();
+        match asks.ask(0.1, 0.2, false, false) {
+            Step::Make { blend, .. } => assert_eq!(blend, BLEND),
+            step => panic!("{step:?}"),
+        }
+        assert_eq!(asks.ask(0.1, 0.2, false, false), Step::None);
+    }
+
     fn requests(slots: &[(i32, f32)]) -> WeightRequests {
         let mut r = WeightRequests::default();
         for (i, &(mode, weight)) in slots.iter().enumerate() {

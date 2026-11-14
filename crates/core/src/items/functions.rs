@@ -204,7 +204,8 @@ impl Functions<'_> {
                         if let Some(o) = self.world.get_mut(wearer) {
                             o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
                         }
-                        self.appearance_changed(wearer);
+                        // `SetAppearance` with the wearer's own appearance: `BuildModel` (0x006BDC70) unchanged.
+                        crate::items::equipment::build_model(self, wearer, false);
                     }
                 } else {
                     // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).

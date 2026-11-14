@@ -1214,12 +1214,12 @@ pub fn commit_head_morph(
     if let Some(saved) = saved {
         *saved = file;
     }
-    let Some((hero, row, original)) = hero.and_then(|id| {
+    let Some((hero, row)) = hero.and_then(|id| {
         let c = f
             .world
             .get(id)
             .filter(|c| c.kind == crate::world::ObjectType::Creature)?;
-        Some((id, c.appearance, c.creature.original_appearance.unwrap_or(c.appearance)))
+        Some((id, c.appearance))
     }) else {
         return true;
     };
@@ -1228,11 +1228,9 @@ pub fn commit_head_morph(
     if let Some(c) = f.world.get_mut(hero) {
         c.lod_class = crate::world::LOD_CLASS_LEFT;
     }
-    f.appearance_changed(hero);
     if changed {
         f.check_modal_abilities(hero, false, 0, true);
         f.remove_projectiles_stuck_in(hero);
-        crate::world::creature::rebuild_sound_set(f.world, f.data, hero, original); // CALL 0x006BDC70 at 0x006C16B8
     }
     crate::items::equipment::build_model(f, hero, changed); // CALL 0x006BDC70 at 0x006C16B8
     true

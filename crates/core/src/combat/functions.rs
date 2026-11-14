@@ -799,8 +799,6 @@ impl Functions<'_> {
                     // `CCCreature::SetAppearance` files the creature under LOD class 1 (0x006C1551).
                     c.lod_class = crate::world::LOD_CLASS_LEFT;
                     let changed = c.appearance != before;
-                    // 0x006C1400 sets the animation player up again, which works the weapon style out (items.rs).
-                    self.appearance_changed(o);
                     // A changed row (not forced: SetAppearanceType passes force 0) has the stats' modal check
                     // 0x0071DEE0(0, 0, 1) at 0x006C1591 (modal.rs): while shapechanged, every mode but the shape's
                     // own is switched off. SetAppearance does nothing while +0x7B4 (modelBuildAllowed) is clear; the
@@ -809,11 +807,9 @@ impl Functions<'_> {
                         self.check_modal_abilities(o, false, 0, true);
                         // Then the projectiles stuck in it go (0x006C15AA).
                         self.remove_projectiles_stuck_in(o);
-                        // The rebuilt model's sound set: BuildModel's CALL at 0x006C16B8 (its third argument the change).
-                        crate::world::creature::rebuild_sound_set(self.world, self.data, o, original); // CALL 0x006BDC70 at 0x006C16B8
                     }
-                    // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which SETAPPEARANCETYPE 0x00674C80 reaches by its CALL at 0x00674E1B): the effects applied
-                    // again for a changed row (its third argument).
+                    // `BuildModel` (`SetAppearance`'s CALL at 0x006C16B8, which SETAPPEARANCETYPE 0x00674C80 reaches by its CALL at 0x00674E1B): the sound
+                    // set, the effects and the weapon style taken up again for a changed row (its third argument).
                     crate::items::equipment::build_model(self, o, changed); // CALL at 0x006C16B8
                 }
             }
