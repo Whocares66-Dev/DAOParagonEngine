@@ -600,4 +600,55 @@ mod tests {
         assert_eq!(exact.value, 1.0);
         assert!(exact.held);
     }
+
+    /// A step that is done fills the bar whatever time it spent (`StoreProgress` 0x007A3130: result 1, `SetValue(1.0)`), and a
+    /// full value leaves the held byte as it was.
+    #[test]
+    fn a_done_step_stores_a_full_bar() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        for (spent, length) in [(100, 1000), (0, 1000), (5000, 1000), (0, 0)] {
+            let mut bar = SubActionProgress {
+                kind: conjure,
+                value: 0.3,
+                held: true,
+            };
+            bar.end(conjure, spent, length, 1);
+            assert_eq!(bar.value, 1.0, "spent {spent} of {length}");
+            assert!(bar.held, "spent {spent} of {length}");
+        }
+    }
+
+    /// Any result but 0 and 1 is a failure and empties the bar, its time spent ignored (`SetValue(0.0)`); an empty value leaves
+    /// the held byte as it was.
+    #[test]
+    fn a_failed_step_stores_an_empty_bar() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        for result in [-1, 2, 3, i32::MIN] {
+            let mut bar = SubActionProgress {
+                kind: conjure,
+                value: 0.7,
+                held: true,
+            };
+            bar.end(conjure, 700, 1000, result);
+            assert_eq!(bar.value, 0.0, "result {result}");
+            assert!(bar.held, "result {result}");
+        }
+    }
+
+    /// Storing the progress touches only the value and the held byte: the kind the bar shows is left as it was, though the
+    /// step that stores is a conjure's and the bar is another's.
+    #[test]
+    fn storing_progress_keeps_the_bars_kind() {
+        let conjure = crate::commands::SUBACTION_CONJURE;
+        let other = crate::commands::SUBACTION_ANIMATION;
+        for result in [0, 1, -1] {
+            let mut bar = SubActionProgress {
+                kind: other,
+                value: 0.5,
+                held: false,
+            };
+            bar.end(conjure, 200, 1000, result);
+            assert_eq!(bar.kind, other, "result {result}");
+        }
+    }
 }
