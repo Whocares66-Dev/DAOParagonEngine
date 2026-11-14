@@ -2592,6 +2592,56 @@ fn command_turn_0x0066e9d0_keeps_its_direction_through_add_command() {
     assert_eq!(queued.vectors, command_turn(30.0).vectors);
 }
 
+/// `CDataArrays::CDataArrays` (0x00A59E10) zeroes the seven array pointers (+0x4 to +0x1C, 0x00A59E1A-0x00A59E2C): fresh
+/// data holds no int, float, object, string, flag, vector or location.
+#[test]
+fn c_data_arrays_0x00a59e10_starts_every_array_empty() {
+    let c = CommandData::default();
+    assert!(c.ints.is_empty() && c.floats.is_empty() && c.objects.is_empty() && c.strings.is_empty());
+    assert!(c.flags.is_empty() && c.vectors.is_empty() && c.locations.is_empty());
+    assert!(c.location.is_none());
+}
+
+/// `CDataArrays::CDataArrays` (0x00A59E10): with every array empty, each getter answers its past-the-end value at any
+/// index: GetCommandInt 0, GetCommandFloat 0.0 (`CDataArrays::GetFloat` 0x00A5A250's FLDZ), GetCommandObject
+/// OBJECT_INVALID (`CDataArrays::GetObject` 0x00A5A2B0), and a flag 0 (`CDataArrays::GetFlag` 0x00A5A280).
+#[test]
+fn c_data_arrays_0x00a59e10_fresh_data_answers_each_getters_default() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let fresh = CommandData::default();
+    assert!((0..8).all(|i| !fresh.flag(i)));
+    let id = w.keep(EngineData::Command(fresh));
+    let v = Value::Engine(Engine { kind: COMMAND, id });
+    for index in [0, 1, 5] {
+        assert_eq!(
+            call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[v.clone(), I(index)]),
+            [I(0)],
+            "{index}"
+        );
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_FLOAT,
+                &[v.clone(), I(index)]
+            ),
+            [F(0.0)],
+            "{index}"
+        );
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_OBJECT,
+                &[v.clone(), I(index)]
+            ),
+            [O(OBJECT_INVALID)],
+            "{index}"
+        );
+    }
+}
+
 /// `CDataArrays::GetObject` (0x00A5A2B0) answers the id kept at an index inside the data's object list (VectorAt at
 /// 0x00A5A2CF, the dword read at 0x00A5A2D4), as GetCommandObject reads it.
 #[test]
