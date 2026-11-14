@@ -164,16 +164,23 @@ pub fn material_label(data: &dyn Data, row: i32) -> Option<String> {
 /// (`GetSlotMaterialType` 0x00747DB0, the chest's appearance slot; a slot nothing has written holds the appearance
 /// constructor's -1) turned to its SoundMatType by materialtypes (table 0x59, column 0xBB8AD13B; kept as it is where the
 /// row has none), then that row's Label in sound_item_materials (table 0x99). The material is read at 0x006A0270, the
-/// label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown" (0x006A0341 to 0x006A035E).
-pub fn impact_armour_label(data: &dyn Data, target: &Object) -> String {
+/// label's test at 0x006A02E6 and 0x006A0343: an empty label or "INVALID" is "Unknown" (0x006A0341 to 0x006A035E), a row
+/// the table cannot read leaving the label empty. The test is on the label as the table holds it; only then is it trimmed
+/// of spaces and tabs (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x006A0382) and lowercased into the column's hash
+/// (0x006A0397, 0x006A03A6; [`Data`]'s columns ignore case). A label of only spaces or tabs makes the trim's `substr`
+/// throw: none, and nothing plays.
+pub fn impact_armour_label(data: &dyn Data, target: &Object) -> Option<String> {
     let mut material = target.creature.slot_looks.get_slot_material_type(CHEST_APPEARANCE_SLOT);
     if let Some(m) = cell_int(data, "materialtypes", material, "Sound_MatType") {
         material = m;
     }
-    match material_label(data, material) {
-        Some(l) if l != INVALID_LABEL => l,
-        _ => UNKNOWN_LABEL.to_owned(),
+    let label = data
+        .m2da_string(BY_FILE, "Label", material, "sound_item_materials")
+        .unwrap_or_default();
+    if label.is_empty() || label == INVALID_LABEL {
+        return Some(UNKNOWN_LABEL.to_owned());
     }
+    trim(&label, &SPACE_AND_TAB).map(str::to_owned)
 }
 
 /// The impact a projectile makes on a wall (0x007E67F0 to 0x005BCAB0): the row is the projectile's prj_base `SoundMatType`
@@ -265,7 +272,7 @@ pub fn hit(
     let material = m.hand(left);
     Some(match world.get(record.target) {
         Some(t) if t.kind == ObjectType::Creature => {
-            cell_text(data, "sound_weapon_hits", material, &impact_armour_label(data, t))
+            impact_armour_label(data, t).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
         }
         Some(t) if t.kind == ObjectType::Placeable => {
             material_label(data, material).and_then(|l| cell_text(data, "placeable_types", t.appearance, &l))
@@ -445,26 +452,120 @@ mod tests {
         );
     }
 
-    /// 0x006A0220: the chest's material's sound type's label; an empty or "INVALID" one is "Unknown"; a material with no
-    /// materialtypes row is looked up as it is.
+    /// The impact event of a sword's (material 1) struck hit on a creature whose chest holds `chest_material`.
+    fn impact_on(t: &Cells, chest_material: i32) -> Option<String> {
+        let mut world = World::default();
+        let victim = creature_in(&mut world, None, chest_material, 0xFF);
+        let mut attacker = creature(Some(SWORD), 0, 0xFF);
+        let m = set_sound_materials(t, &attacker);
+        attacker.creature.attack.hands[0].target = victim;
+        attacker.creature.attack.hands[0].result = 1;
+        hit(t, &world, &attacker, &m, EVENT_IMPACT, "", false).expect("a struck impact asks for a sound")
+    }
+
+    /// 0x006A026B: the material is the chest appearance slot's (slot 0), not another slot's.
     #[test]
-    fn the_impact_label_is_the_chests_materials_or_unknown() {
+    fn the_impact_label_reads_the_chest_slots_material() {
+        let t = tables().text("sound_item_materials", 13, "Label", "Armor-Plate");
+        let mut o = creature(None, CHAIN_MATERIAL, 0xFF);
+        o.creature.slot_looks.material[1] = 13;
+        assert_eq!(impact_armour_label(&t, &o).as_deref(), Some("Armor-Chain"));
+    }
+
+    /// 0x006A0287 to 0x006A029D: materialtypes' Sound_MatType replaces the material where the row has it; a material with
+    /// no materialtypes row is looked up as it is.
+    #[test]
+    fn the_impact_label_takes_the_materials_sound_type_or_keeps_the_material() {
         let t = tables();
         assert_eq!(
-            impact_armour_label(&t, &creature(None, CHAIN_MATERIAL, 0xFF)),
-            "Armor-Chain"
+            impact_armour_label(&t, &creature(None, CHAIN_MATERIAL, 0xFF)).as_deref(),
+            Some("Armor-Chain")
         );
-        assert_eq!(impact_armour_label(&t, &creature(None, 0, 0xFF)), "Unknown", "INVALID");
         assert_eq!(
-            impact_armour_label(&t, &creature(None, 12, 0xFF)),
-            "Armor-Chain",
+            impact_armour_label(&t, &creature(None, 12, 0xFF)).as_deref(),
+            Some("Armor-Chain"),
             "kept as it is"
         );
+    }
+
+    /// 0x006A02DF: the label is the row's Label in sound_item_materials; a row the table cannot read leaves it empty, which
+    /// is "Unknown".
+    #[test]
+    fn the_impact_label_is_the_rows_label_or_unknown_where_the_row_is_missing() {
+        let t = tables().text("sound_item_materials", 30, "Label", "Armor-Leather");
         assert_eq!(
-            impact_armour_label(&t, &creature(None, 77, 0xFF)),
-            "Unknown",
-            "no label"
+            impact_armour_label(&t, &creature(None, 30, 0xFF)).as_deref(),
+            Some("Armor-Leather")
         );
+        assert_eq!(
+            impact_armour_label(&t, &creature(None, 77, 0xFF)).as_deref(),
+            Some(UNKNOWN_LABEL)
+        );
+    }
+
+    /// 0x006A02E1 to 0x006A035E: an empty label or one that is exactly "INVALID" is "Unknown".
+    #[test]
+    fn an_empty_or_invalid_impact_label_is_unknown() {
+        let t = tables().text("sound_item_materials", 30, "Label", "");
+        assert_eq!(
+            impact_armour_label(&t, &creature(None, 30, 0xFF)).as_deref(),
+            Some(UNKNOWN_LABEL)
+        );
+        assert_eq!(
+            impact_armour_label(&t, &creature(None, 0, 0xFF)).as_deref(),
+            Some(UNKNOWN_LABEL),
+            "INVALID"
+        );
+    }
+
+    /// 0x006A02E1 then 0x006A0382: the INVALID test is on the label as stored; only then are spaces and tabs cut from its
+    /// ends, so " INVALID" is the column "INVALID", not "Unknown"; what lies between and other blanks are kept.
+    #[test]
+    fn the_impact_label_is_trimmed_of_spaces_and_tabs_after_the_invalid_test() {
+        let t = tables()
+            .text("sound_item_materials", 30, "Label", " INVALID")
+            .text("sound_item_materials", 31, "Label", "\t Armor-Chain ")
+            .text("sound_item_materials", 32, "Label", " Armor Chain\n");
+        assert_eq!(
+            impact_armour_label(&t, &creature(None, 30, 0xFF)).as_deref(),
+            Some(INVALID_LABEL)
+        );
+        assert_eq!(
+            impact_armour_label(&t, &creature(None, 31, 0xFF)).as_deref(),
+            Some("Armor-Chain")
+        );
+        assert_eq!(
+            impact_armour_label(&t, &creature(None, 32, 0xFF)).as_deref(),
+            Some("Armor Chain\n")
+        );
+    }
+
+    /// 0x006A0382: a label of only spaces and tabs makes the trim throw; nothing plays.
+    #[test]
+    fn an_impact_label_of_only_blanks_plays_nothing() {
+        let t = tables().text("sound_item_materials", 30, "Label", " \t ");
+        assert_eq!(impact_armour_label(&t, &creature(None, 30, 0xFF)), None);
+        assert_eq!(impact_on(&t, 30), None);
+    }
+
+    /// 0x006A0397 to 0x006A040A: the label is lowercased into sound_weapon_hits' column, the row the weapon's material.
+    #[test]
+    fn the_impact_is_the_weapons_row_under_the_label_ignoring_case() {
+        let t = tables().text("sound_item_materials", 30, "Label", "ARMOR-chain");
+        assert_eq!(impact_on(&t, 30).as_deref(), Some("hits/sword/chain"));
+        assert_eq!(impact_on(&t, CHAIN_MATERIAL).as_deref(), Some("hits/sword/chain"));
+        assert_eq!(
+            impact_on(&t, 0).as_deref(),
+            Some("hits/sword/unknown"),
+            "INVALID is Unknown"
+        );
+    }
+
+    /// 0x006A040C: no cell at the weapon's material and the label plays nothing.
+    #[test]
+    fn an_impact_the_hits_table_lacks_plays_nothing() {
+        let t = tables().text("sound_item_materials", 30, "Label", "Armor-Leather");
+        assert_eq!(impact_on(&t, 30), None);
     }
 
     /// 0x005BCAB0: the surface's label names the column; empty or INVALID is "Unknown"; a label of only blanks plays
