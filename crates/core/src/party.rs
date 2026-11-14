@@ -5593,9 +5593,68 @@ mod party_tests {
         w.party_state.selection.clear();
         w.party_state.selection_changed = false;
         w.party_state.catch_up.insert(hero, 1.0);
+        w.interface.sounds.clear();
         call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
         assert!(!w.party_state.selection_changed);
         assert!(w.party_state.catch_up.contains_key(&hero));
+        assert!(w.party_state.selection.is_empty(), "the selection is left as it was");
+        assert!(w.interface.sounds.is_empty(), "no SetSelection, no Click");
+    }
+
+    /// 0x00636C04-0x00636CA6: the walk starts at the active party's first; with all of them selectable the first is chosen,
+    /// not a later one nor the creature made uncontrollable.
+    #[test]
+    fn select_first_controllable_0x00636c00_takes_the_first_member_in_the_partys_order() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        assert_eq!(crate::members_in_order(&w)[0], hero);
+        w.party_state.selection.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[1]), I(0)]);
+        assert_eq!(selection(&w), vec![hero]);
+    }
+
+    /// 0x00636C62: a member whose controllable byte (+0x7F9) is 0 is passed over, though it is first: the next is chosen.
+    #[test]
+    fn select_first_controllable_0x00636c00_passes_over_an_uncontrollable_member() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
+        assert_eq!(selection(&w), vec![members[0]]);
+    }
+
+    /// 0x00636C77: a dead member (slot 0x1D0) is passed over, though it is first and controllable.
+    #[test]
+    fn select_first_controllable_0x00636c00_passes_over_a_dead_member() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, hero, 0.0);
+        w.party_state.selection.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[1]), I(0)]);
+        assert_eq!(selection(&w), vec![members[0]]);
+    }
+
+    /// 0x00636C9F-0x00636CA6: the choice goes through `SetSelection(id, 1, 1)`: it is the selection alone, controlled, the change
+    /// flagged and the Click (row `SELECTION_CLICK`) played.
+    #[test]
+    fn select_first_controllable_0x00636c00_selects_with_a_click() {
+        use crate::{SELECTION_CLICK, SoundRequest};
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        w.party_state.selection_changed = false;
+        w.interface.sounds.clear();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(0)]);
+        assert_eq!(selection(&w), vec![hero]);
+        assert_eq!(crate::controlled(&w), hero);
+        assert!(w.party_state.selection_changed);
+        assert_eq!(
+            w.interface.sounds,
+            vec![SoundRequest::Gui {
+                row: SELECTION_CLICK,
+                column: "Click"
+            }]
+        );
     }
 
     /// `CCParty::UpdateMemberGuiStats` 0x0062FD60, 0x0062FE98 and 0x0062FEBB: the Money attribute's change byte, set by any
