@@ -303,10 +303,10 @@ impl Rings {
     }
 }
 
-/// A bearing in degrees clockwise from +Y, in [0, 360], as `MeleeRing::PlaceOfPoint` (0x007CAF60) takes a point's: the
+/// A bearing in degrees clockwise from +Y, in [0, 360), as `MeleeRing::PlaceOfPoint` (0x007CAF60) takes a point's: the
 /// difference made unit by `Vector3::Normalized` (0x00451A30; so a point on the centre is (1, 0, 0), a bearing of 90), its
 /// `Vector3::SignedAngleBetween` (0x004D4D10) with `Vector3::UnitY`, wrapped by `MeleeRing::WrapAngle` (0x007CAD20, closed at
-/// 360). `PointAtRingHeight` (0x007CAF30), which sets a point's z to the ring's own before the angle is taken, is the 2D
+/// 360, which no bearing reaches: [`place_of_point`]). `PointAtRingHeight` (0x007CAF30), which sets a point's z to the ring's own before the angle is taken, is the 2D
 /// difference every caller here takes.
 fn bearing(dx: f32, dy: f32) -> f32 {
     wrap_angle(Vec3::new(dx, dy, 0.0).normalized().signed_angle_between(Vec3::Y))
@@ -851,8 +851,9 @@ pub fn point_in_triangle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
 
 /// `MeleeRing::PlaceOfPoint` (0x007CAF60): the place under a point's [`bearing`] from the ring's centre, the point at the
 /// ring's height (every caller levels it first, `PointAtRingHeight` 0x007CAF30), floored to its place (`FloorToPlace`
-/// 0x007CAE30). The bearing is wrapped closed at 360 (`WrapAngle`), so one that rounds up to 360 is place 40, left for the
-/// caller to wrap. Where the attacker's place starts a claim (`Claim` 0x007CC2B0) and a body's run starts (0x007CC870, 0x007CC730).
+/// 0x007CAE30). `WrapAngle` is closed at 360, but no bearing gets there: the least angle below 0 that `SignedAngleBetween`
+/// gives is acos of the float under 1, about -0.02 degrees, and 360 added to it is a float under 360; so the place is one of
+/// the 40. Where the attacker's place starts a claim (`Claim` 0x007CC2B0) and a body's run starts (0x007CC870, 0x007CC730).
 pub fn place_of_point(centre: Vec2, at: Vec2) -> u32 {
     floor_to_place(bearing(at.x - centre.x, at.y - centre.y))
 }
@@ -2779,6 +2780,19 @@ mod tests {
             place_of_point(here, Vec2::new(0.0, 2.0)),
             place_of_point(Vec2::ZERO, Vec2::new(-100.0, 42.0))
         );
+    }
+
+    /// `WrapAngle` (0x007CAFD5) is closed at 360, but no bearing reaches it: the place is one of the ring's 40. A point due
+    /// north but for a hair of west is the angle -0, place 0; one a little further west is under 360, the last place.
+    #[test]
+    fn place_of_point_is_always_one_of_the_rings_places() {
+        let o = Vec2::ZERO;
+        assert_eq!(place_of_point(o, Vec2::new(-0.000001, 2.0)), 0);
+        assert_eq!(place_of_point(o, Vec2::new(-0.01, 2.0)), PLACES as u32 - 1);
+        for tenth in -3600..=3600 {
+            let degrees = tenth as f32 * 0.1;
+            assert!(place_of_point(o, toward(o, degrees, 3.0)) < PLACES as u32, "{degrees}");
+        }
     }
 
     /// `Claim` (0x007CC2B0) starts at `PlaceOfPoint` of the attacker: one alone on an open ring stands in the place under it.
