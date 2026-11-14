@@ -2221,6 +2221,61 @@ mod tests {
         assert_eq!(xs, indices);
     }
 
+    /// Items for a list location, each (made, stacking group), in the order given.
+    fn list_items(world: &mut World, items: &[(bool, f32)]) -> Vec<u32> {
+        use paragon_core::{ItemData, ItemTemplate, ObjectType};
+        items
+            .iter()
+            .map(|&(made, group)| {
+                let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
+                let mut data = ItemData::of(&ItemTemplate::default());
+                data.made = made;
+                data.props.stacking_group = group;
+                world.get_mut(id).unwrap().item = Some(data);
+                id
+            })
+            .collect()
+    }
+
+    /// `ItemLocation::SaveItemList` (0x00761D10): the location's items in its order, each once (the loop 0x00761D86 on),
+    /// whatever their ids' order.
+    #[test]
+    fn a_lists_items_are_saved_in_the_locations_order() {
+        let mut world = World::default();
+        let mut ids = list_items(&mut world, &[(false, 0.0); 3]);
+        ids.reverse();
+        let saved: Vec<u32> = items_of(&world, &ids).iter().map(|i| i.id).collect();
+        assert_eq!(saved, ids);
+    }
+
+    /// A made item (+0x5D0, 0x00761DBD) is not in the saved list.
+    #[test]
+    fn a_made_item_is_left_out_of_the_list() {
+        let mut world = World::default();
+        let ids = list_items(&mut world, &[(false, 0.0), (true, 0.0), (false, 0.0)]);
+        let saved: Vec<u32> = items_of(&world, &ids).iter().map(|i| i.id).collect();
+        assert_eq!(saved, [ids[0], ids[2]]);
+    }
+
+    /// The Position x is the item's place in the location (0x007612E0, then 0x007CA730 at 0x00761E83), a made item before it
+    /// counted: the item after a made one is at 2, not 1.
+    #[test]
+    fn the_position_index_counts_the_made_items_before_it() {
+        let mut world = World::default();
+        let ids = list_items(&mut world, &[(false, 0.0), (true, 0.0), (false, 0.0)]);
+        let xs: Vec<f32> = items_of(&world, &ids).iter().map(|i| i.position[0]).collect();
+        assert_eq!(xs, [0.0, 2.0]);
+    }
+
+    /// A list location's Position is (index, stacking group, 0) (0x007CA730), set over the item's own (0x00761E90).
+    #[test]
+    fn the_position_is_the_index_the_stacking_group_and_zero() {
+        let mut world = World::default();
+        let ids = list_items(&mut world, &[(false, 7.0), (false, 3.0)]);
+        let positions: Vec<[f32; 3]> = items_of(&world, &ids).iter().map(|i| i.position).collect();
+        assert_eq!(positions, [[0.0, 7.0, 0.0], [1.0, 3.0, 0.0]]);
+    }
+
     /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks
     /// and max price as left, the buy lists added to the template's (each row once), its stock in place of the
     /// template's under the items' ids, an infinite item still so; save, JSON, load, save.
