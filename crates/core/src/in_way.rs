@@ -315,7 +315,7 @@ fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
 /// Whether a creature can be pushed aside (0x006A8D10): one whose party byte is set (+0xC95, `creature_update::party_byte`:
 /// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
-fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
+pub fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
     if b == crate::party::controlled(f.world) && in_combat(f.world, b) {
         return false;
     }
@@ -1220,36 +1220,100 @@ mod tests {
         assert!(near(&f, a, &|_, w, o| w != o).is_empty());
     }
 
-    #[test]
-    fn only_an_idle_party_member_can_be_pushed() {
+    /// A world whose hero is the controlled creature with its party byte set, and an idle party member.
+    fn pushing_world() -> (World, u32, u32) {
         let mut world = World::default();
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
+        crate::party::restore_selected(&mut world, hero, hero);
+        crate::creature_update::refresh_party_byte(&mut world, hero);
+        (world, hero, one)
+    }
+
+    fn command(kind: i32) -> CommandData {
+        CommandData {
+            kind,
+            ..CommandData::default()
+        }
+    }
+
+    #[test]
+    fn can_be_pushed_aside_not_the_controlled_one_in_combat() {
+        let (mut world, hero, _) = pushing_world();
+        let f = Functions::new(&mut world);
+        assert!(!pushable(&f, hero, &|_, _| true));
+    }
+
+    #[test]
+    fn can_be_pushed_aside_the_controlled_one_out_of_combat_like_any_other() {
+        let (mut world, hero, _) = pushing_world();
+        let f = Functions::new(&mut world);
+        assert!(pushable(&f, hero, &|_, _| false));
+    }
+
+    #[test]
+    fn can_be_pushed_aside_one_not_controlled_even_in_combat() {
+        let (mut world, hero, one) = pushing_world();
+        let f = Functions::new(&mut world);
+        // IsInCombat is asked of the controlled creature only.
+        let in_combat = |_: &World, id: u32| id != hero;
+        assert!(pushable(&f, one, &in_combat));
+    }
+
+    #[test]
+    fn can_be_pushed_aside_not_with_the_party_byte_clear() {
+        let (mut world, _, _) = pushing_world();
         let stranger = creature(&mut world, Vec3::ZERO);
+        crate::creature_update::refresh_party_byte(&mut world, stranger);
         let escort = creature(&mut world, Vec3::ZERO);
         world.party_state.non_party.push(escort);
-        crate::party::restore_selected(&mut world, hero, hero);
-        // The party byte (+0xC95) is made by each creature's update (0x006BE7BF): the party and the non-party followers.
         crate::creature_update::refresh_party_byte(&mut world, escort);
-        crate::creature_update::refresh_party_byte(&mut world, hero);
+        let f = Functions::new(&mut world);
+        assert!(!pushable(&f, stranger, &|_, _| false));
+        assert!(
+            pushable(&f, escort, &|_, _| false),
+            "a non-party follower's party byte is set"
+        );
+    }
+
+    #[test]
+    fn can_be_pushed_aside_not_with_a_command_queued() {
+        let (mut world, _, one) = pushing_world();
+        world.get_mut(one).unwrap().commands.push_back(command(WAIT));
         {
             let f = Functions::new(&mut world);
-            assert!(pushable(&f, one, &|_, _| false));
-            assert!(
-                pushable(&f, escort, &|_, _| false),
-                "a non-party follower is pushed as a member"
-            );
-            assert!(!pushable(&f, stranger, &|_, _| false));
-            // The controlled one in combat is not; out of combat it is.
-            assert!(!pushable(&f, hero, &|_, _| true));
-            assert!(pushable(&f, hero, &|_, _| false));
+            assert!(!pushable(&f, one, &|_, _| false), "with none under way");
         }
-        world.get_mut(one).unwrap().current = Some(CommandData {
-            kind: MOVE_TO_LOCATION,
-            ..CommandData::default()
-        });
+        world.get_mut(one).unwrap().current = Some(command(WAIT));
         let f = Functions::new(&mut world);
-        assert!(!pushable(&f, one, &|_, _| false));
+        assert!(!pushable(&f, one, &|_, _| false), "with a Wait under way");
+    }
+
+    #[test]
+    fn can_be_pushed_aside_an_idle_member_with_no_command() {
+        let (mut world, _, one) = pushing_world();
+        let f = Functions::new(&mut world);
+        assert!(pushable(&f, one, &|_, _| false));
+    }
+
+    #[test]
+    fn can_be_pushed_aside_with_a_wait_or_a_play_animation_under_way() {
+        for kind in [WAIT, PLAY_ANIMATION] {
+            let (mut world, _, one) = pushing_world();
+            world.get_mut(one).unwrap().current = Some(command(kind));
+            let f = Functions::new(&mut world);
+            assert!(pushable(&f, one, &|_, _| false), "kind {kind}");
+        }
+    }
+
+    #[test]
+    fn can_be_pushed_aside_not_with_any_other_command_under_way() {
+        for kind in [MOVE_TO_LOCATION, crate::commands::ATTACK, crate::commands::USE_ABILITY] {
+            let (mut world, _, one) = pushing_world();
+            world.get_mut(one).unwrap().current = Some(command(kind));
+            let f = Functions::new(&mut world);
+            assert!(!pushable(&f, one, &|_, _| false), "kind {kind}");
+        }
     }
 
     /// Tables for the push: PerSpace by appearance (2: 0.5, else 0.2), every BumpLevel equal. The safe-spot search records
