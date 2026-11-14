@@ -502,7 +502,8 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
 pub fn nearest_usable_ring(f: &Functions<'_>, target: u32, from: Vec3) -> Option<(Vec3, f32)> {
     let mut best: Option<(f32, Vec3, f32)> = None;
     for g in ring_geoms(f, target) {
-        // 0x007CC259..0x007CC269: a ring is skipped unless its disabled arc is below a full turn (an arc not a number is not).
+        // 0x007CC259..0x007CC269: a ring whose disabled arc is a full turn or more is skipped; one whose arc is not a number is
+        // taken (the unordered compare sets the bit 0x007CC266 tests, as "below" does).
         if arc_length(g.data.start, g.data.end) >= FULL_TURN {
             continue;
         }
@@ -2521,24 +2522,42 @@ mod tests {
         assert_eq!(geoms[2].centre, Vec3::new(12.0, 21.0, 1.0));
     }
 
-    /// `MeleeRing::ArcLength` 0x007CAD50: an end at or above the start is `end - start` as a float (0x007CAD5C, 0x007CAD60):
-    /// equal ends no arc, 0 to 360 a whole turn.
+    /// `MeleeRing::ArcLength` 0x007CAD50: an end above the start is `end - start` as a float (0x007CAD5C, 0x007CAD60).
     #[test]
-    fn arc_length_is_end_less_start_when_the_end_is_not_below() {
-        assert_eq!(arc_length(10.0, 10.0), 0.0);
+    fn arc_length_is_end_less_start_when_the_end_is_above() {
         assert_eq!(arc_length(90.0, 180.0), 90.0);
-        assert_eq!(arc_length(0.0, FULL_TURN), FULL_TURN);
         assert_eq!(arc_length(0.0, 359.99), 359.99);
-        assert_eq!(arc_length(-67.0, 75.0), 142.0);
+        assert_eq!(arc_length(0.25, 9.5), 9.25);
     }
 
-    /// 0x007CAD6D..0x007CAD79: an end below the start goes round through 360, `(360 - start) + end`, rounded to a float once.
+    /// 0x007CAD68: the compare's equal bit takes the `end - start` answer too, so equal ends are no arc, not a whole turn.
+    #[test]
+    fn arc_length_of_equal_ends_is_nothing() {
+        assert_eq!(arc_length(10.0, 10.0), 0.0);
+        assert_eq!(arc_length(0.0, 0.0), 0.0);
+        assert_eq!(arc_length(FULL_TURN, FULL_TURN), 0.0);
+    }
+
+    /// 0x007CAD6D..0x007CAD79: an end below the start goes round through 360, `(360 - start) + end`, the sum kept on the x87
+    /// stack and rounded to a float once: 360 less 2^-20 is not a float (it would round to 360), yet the arc to -359 is 1 less 2^-20.
     #[test]
     fn arc_length_goes_round_through_360_when_the_end_is_below() {
         assert_eq!(arc_length(350.0, 10.0), 20.0);
         assert_eq!(arc_length(10.0, 0.0), 350.0);
-        assert_eq!(arc_length(75.0, -67.0), 218.0);
         assert_eq!(arc_length(FULL_TURN, 0.0), 0.0);
+        let tiny = 1.0 / 1_048_576.0;
+        assert_eq!(arc_length(tiny, -359.0), 1.0 - tiny);
+    }
+
+    /// The ends are taken as they are, not wrapped or clamped: 0 to 360 is a whole turn (what `NearestUsableRing` 0x007CC25E and
+    /// `Claim` 0x007CC2DA read as not below 360), and ends outside 0 to 360 are differenced where they stand.
+    #[test]
+    fn arc_length_does_not_wrap_its_ends() {
+        assert_eq!(arc_length(0.0, FULL_TURN), FULL_TURN);
+        assert_eq!(arc_length(-67.0, 75.0), 142.0);
+        assert_eq!(arc_length(75.0, -67.0), 218.0);
+        assert_eq!(arc_length(0.0, 720.0), 720.0);
+        assert_eq!(arc_length(-10.0, -370.0), 0.0);
     }
 
     /// 0x007CAD6B: an unordered compare jumps to the `end - start` answer, so either end not a number is an arc not a number.
