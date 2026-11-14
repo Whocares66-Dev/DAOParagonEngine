@@ -612,15 +612,68 @@ mod tests {
         }
     }
 
-    /// `MovementPath::RandomWaitMs` (0x00A62AE0): its own LCG from 0 (0x00C4C364) over the bounds 200 and 400, so the first wait is
-    /// `(((0 * 0x343FD + 0x269EC3) >> 16) & 0x7FFF) % 200 + 200`, and it never touches the shared stream `RandomBelow` draws.
+    /// `MovementPath::RandomWaitMs` (0x00A62AE0, 0x00A62AEB to 0x00A62AF6): each wait steps its own seed (0x00C4C364) once by the
+    /// MSVC generator from 0, and the step persists into the next call: from launch the draws are the CRT's 38, 7719, 21238, 2437.
     #[test]
-    fn random_wait_ms_0x00a62ae0_has_its_own_stream_and_bounds() {
-        let mut r = crate::random::Randoms::default();
-        assert_eq!(r.random_wait_ms(), 0x26 + 200);
-        let shared = crate::random::Randoms::default().random_below(100);
-        assert_eq!(r.random_below(100), shared);
-        assert!((0..1000).all(|_| (200..400).contains(&r.random_wait_ms())));
+    fn random_wait_ms_steps_its_own_seed_once_per_call() {
+        let mut r = Randoms::default();
+        let span = WAIT_MAX_MS - WAIT_MIN_MS;
+        for draw in [38u32, 7719, 21238, 2437] {
+            assert_eq!(r.random_wait_ms(), (draw % span + WAIT_MIN_MS) as i32);
+        }
+    }
+
+    /// 0x00A62B02 and 0x00A62B05: the draw is bits 16 to 30 of the generator's new seed, followed step by step from 0.
+    #[test]
+    fn random_wait_ms_draws_the_generators_fifteen_bits() {
+        let mut r = Randoms::default();
+        let mut seed = 0u32;
+        for _ in 0..200 {
+            seed = seed.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
+            let draw = (seed >> LCG_SHIFT) & LCG_MASK;
+            assert_eq!(
+                r.random_wait_ms(),
+                (draw % (WAIT_MAX_MS - WAIT_MIN_MS) + WAIT_MIN_MS) as i32
+            );
+        }
+    }
+
+    /// 0x00A62B0A to 0x00A62B13: the draw modulo the bounds' span (`s_randomWaitMaxMs` - `s_randomWaitMinMs`, 400 - 200), plus
+    /// the lower: the first wait is 238 ms, and the waits cover 200 to 399 ms and nothing else.
+    #[test]
+    fn random_wait_ms_answers_the_draw_modulo_the_span_plus_the_lower_bound() {
+        let mut r = Randoms::default();
+        assert_eq!(r.random_wait_ms(), 238);
+        let waits: Vec<i32> = (0..20_000).map(|_| r.random_wait_ms()).collect();
+        let (min, max) = (WAIT_MIN_MS as i32, WAIT_MAX_MS as i32);
+        assert!(waits.iter().all(|w| (min..max).contains(w)));
+        assert!(
+            waits.contains(&min) && waits.contains(&(max - 1)),
+            "both ends of the span are reached"
+        );
+    }
+
+    /// The wait's stream (0x00C4C364) is not the shared one (0x00C31994) `RandomBelow` (0x0053DF70) draws: `ReactToCreatureInTheWay`
+    /// (0x007A3A20) rolls on the shared stream and then waits on its own, and neither draw moves the other's stream.
+    #[test]
+    fn random_wait_ms_and_random_below_keep_their_own_streams() {
+        let mut r = Randoms::default();
+        assert_eq!(r.random_below(100), 38);
+        assert_eq!(r.random_wait_ms(), 238, "the roll left the wait's stream at launch");
+        assert_eq!(
+            r.random_below(100),
+            7719 % 100,
+            "the wait left the shared stream where the roll put it"
+        );
+        assert_eq!(r.random_wait_ms(), (7719 % 200 + 200) as i32);
+        let mut fresh = Randoms::default();
+        fresh.random_wait_ms();
+        fresh.random_wait_ms();
+        assert_eq!(
+            fresh.symmetric(360),
+            38 - 360,
+            "nor does it move RandomSymmetric's stream"
+        );
     }
 
     /// `ChooseAwayGoal::s_randomSeed` (0x00C389D8): the MSVC generator on a seed of its own, from 0 its first draw the known 38,
