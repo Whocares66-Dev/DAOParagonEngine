@@ -2060,7 +2060,46 @@ mod tests {
         };
         assert!(offered(&[]).is_empty());
         assert!(offered(&[(10, 0)]).is_empty());
-        assert_eq!(offered(&[(10, 0), (11, 5)]), vec![7]);
+    }
+
+    /// 0x007AF7DD: the existence test (null vector) answers true at the first fitting item, whatever the rest of the
+    /// inventory is (no ability, not shown, another target's), so `ListCommands` (0x007AFE80) offers the UseItem command.
+    #[test]
+    fn party_tactics_list_items_one_fitting_item_among_others_has_use_item_offered() {
+        let ability = |a| match a {
+            5 => (4, BIT_ENEMY, 0, 1, 0),
+            6 => (4, BIT_ENEMY, 0, 0, 0),
+            7 => (4, BIT_SELF, 0, 1, 0),
+            _ => (0, 0, 0, 0, 0),
+        };
+        let mut tables = Tables::default();
+        tables.targets.push(Row {
+            id: TARGET_ENEMY,
+            mask: 4,
+            ..Row::default()
+        });
+        tables.commands.push(Row {
+            id: 7,
+            follower_ai: 1,
+            mask: 4,
+            use_type: 4,
+            use_item: true,
+            ..Row::default()
+        });
+        let offered = |party_items: &[(u32, i32)]| {
+            Lists {
+                ability: &ability,
+                tables: &tables,
+                members: &[],
+                pool: &[],
+                hero: 0,
+                party_items,
+            }
+            .actions(0, TARGET_ENEMY, 0)
+        };
+        assert!(offered(&[(10, 0), (12, 6), (13, 7)]).is_empty());
+        assert_eq!(offered(&[(10, 0), (12, 6), (13, 7), (11, 5)]), vec![7]);
+        assert_eq!(offered(&[(11, 5), (10, 0)]), vec![7]);
     }
 
     /// The hero (1) and three followers (7, 8 and the highest long), with target types Enemy (one row, mask 4) and a
