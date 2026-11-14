@@ -892,6 +892,59 @@ mod search_tests {
         (approach, walker, g, world, a, b, held)
     }
 
+    /// `MovementPath::SetStart` (0x00A62990, from RequestPath 0x0073EDB1): a straight walk's path starts at the from point the
+    /// call stored as the walk's start (+0x60), the goal last.
+    #[test]
+    fn set_start_0x00a62990_a_straight_paths_first_point_is_the_start() {
+        let mut g = row_of_blocks();
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let mut search = None;
+        match call(&mut g, &mut search, 0, a, b) {
+            Answer::Path { points, done: true } => {
+                assert_eq!(points.first().map(|p| p.xy()), Some(a));
+                assert_eq!(points.last().map(|p| p.xy()), Some(b));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `SetStart` (0x00A62990) is called only by the call that finds no search under way (0x0073ED4A); the later calls read
+    /// the stored start back (+0x60, 0x0073EA80's `HasPathSearch` branch): a walker that has moved meanwhile still gets the
+    /// path from the start the search was set with.
+    #[test]
+    fn set_start_0x00a62990_a_search_under_way_keeps_the_start_it_stored() {
+        let mut g = walled(Some((8, 20)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let moved = g.centre(3, 2).xy();
+        let mut search = None;
+        assert_eq!(
+            call(&mut g, &mut search, 0, a, b),
+            Answer::Searching,
+            "the setup's call"
+        );
+        match call(&mut g, &mut search, 0, moved, b) {
+            Answer::Path { points, .. } => assert_eq!(points.first().map(|p| p.xy()), Some(a)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `IsLongPath` (0x00A62E00) measures the stored start (+0x60, `SetStart` 0x00A62990) against the stored goal (+0x30) first:
+    /// a path of two points a metre long that is still growing toward a goal ten metres off is long, so the walk runs; the same
+    /// path ending on its goal is short.
+    #[test]
+    fn set_start_0x00a62990_the_stored_ends_make_a_growing_path_long() {
+        let start = Vec3::ZERO;
+        let path = [start, Vec3::new(1.0, 0.0, 0.0)];
+        assert!(crate::performing::runs(
+            true,
+            false,
+            start,
+            Vec3::new(10.0, 0.0, 0.0),
+            &path
+        ));
+        assert!(!crate::performing::runs(true, false, start, path[1], &path));
+    }
+
     /// `MovementPath::Cancel` (0x00A62960): the held pair (+0x18 = 2) is walked while the search answers 4, and the first
     /// later call whose search is set up (the path object's byte 0, set by the setup at 0x00A4DD2F) drops the two
     /// (`RemoveWaypoints(0, 2)` at 0x00A62975) before its leg runs: the walker's path is the search's alone, from its start,
