@@ -1837,17 +1837,70 @@ mod weapon_tree_tests {
         assert!(at("StaffOverlay") < at("WSOverlay"));
     }
 
-    /// 0x007C3500 (`ChooseWeaponSetRecord`) and the records' trees (0x00AD2F20..0x00AD31A0).
+    /// 0x007C3567: a two-handed Type 2 main hand is TW, the off hand never read.
     #[test]
-    fn the_weapon_set_records_and_their_trees_0x007c3500() {
-        assert_eq!(choose_weapon_set_record(Some((2, true)), Some((3, false))), 2);
+    fn choose_weapon_set_record_0x007c3500_a_two_handed_melee_main_is_tw() {
+        for off in [
+            None,
+            Some((3, false)),
+            Some((2, false)),
+            Some((2, true)),
+            Some((9, false)),
+        ] {
+            assert_eq!(choose_weapon_set_record(Some((2, true)), off), 2, "{off:?}");
+        }
+    }
+
+    /// 0x007C35DE: a one-handed Type 2 main hand with nothing in the off hand is OW.
+    #[test]
+    fn choose_weapon_set_record_0x007c3500_one_hand_and_an_empty_off_hand_is_ow() {
         assert_eq!(choose_weapon_set_record(Some((2, false)), None), 0);
+    }
+
+    /// 0x007C35B3: a one-handed Type 2 main hand with a Type 3 off hand (a shield) is WS.
+    #[test]
+    fn choose_weapon_set_record_0x007c3500_a_shield_in_the_off_hand_is_ws() {
         assert_eq!(choose_weapon_set_record(Some((2, false)), Some((3, false))), 1);
+        assert_eq!(choose_weapon_set_record(Some((2, false)), Some((3, true))), 1);
+    }
+
+    /// 0x007C35CB: a one-handed Type 2 main hand with a Type 2 off hand is DW, the off hand's two-handedness not asked.
+    #[test]
+    fn choose_weapon_set_record_0x007c3500_a_melee_off_hand_is_dw() {
         assert_eq!(choose_weapon_set_record(Some((2, false)), Some((2, false))), 3);
-        assert_eq!(choose_weapon_set_record(Some((1, false)), None), -1);
-        assert_eq!(choose_weapon_set_record(None, Some((2, false))), -1);
-        assert_eq!(weapon_set_trees(-1), ("", ""));
-        assert_eq!(weapon_set_trees(3), ("DW.anb", "DWOverlay.anb"));
+        assert_eq!(choose_weapon_set_record(Some((2, false)), Some((2, true))), 3);
+    }
+
+    /// 0x007C35C9: any other off hand Type next to a one-handed melee main hand leaves the none record.
+    #[test]
+    fn choose_weapon_set_record_0x007c3500_another_off_hand_is_none() {
+        for t in [0, 1, 4, 5, 6, 7] {
+            assert_eq!(choose_weapon_set_record(Some((2, false)), Some((t, false))), -1, "{t}");
+        }
+    }
+
+    /// 0x007C3544, 0x007C3554: an empty main hand, or one whose Type is not 2, is the none record whatever the off hand.
+    #[test]
+    fn choose_weapon_set_record_0x007c3500_no_melee_main_hand_is_none() {
+        for off in [None, Some((3, false)), Some((2, false))] {
+            assert_eq!(choose_weapon_set_record(None, off), -1, "{off:?}");
+            for t in [0, 3, 5, 6] {
+                assert_eq!(choose_weapon_set_record(Some((t, true)), off), -1, "{t} {off:?}");
+                assert_eq!(choose_weapon_set_record(Some((t, false)), off), -1, "{t} {off:?}");
+            }
+        }
+    }
+
+    /// The record's +4 and +0x20 (the copies at 0x007C3519 to 0x007C3584 and `StringPairEntry::operator=` 0x0069F7E0): each
+    /// choice carries its record's tree and overlay tree, the none record's two empty names.
+    #[test]
+    fn choose_weapon_set_record_0x007c3500_each_record_names_its_trees() {
+        let trees = |main, off| weapon_set_trees(choose_weapon_set_record(main, off));
+        assert_eq!(trees(Some((2, true)), None), ("TW.anb", "TWOverlay.anb"));
+        assert_eq!(trees(Some((2, false)), None), ("OW.anb", "OWOverlay.anb"));
+        assert_eq!(trees(Some((2, false)), Some((3, false))), ("WS.anb", "WSOverlay.anb"));
+        assert_eq!(trees(Some((2, false)), Some((2, false))), ("DW.anb", "DWOverlay.anb"));
+        assert_eq!(trees(None, None), ("", ""));
     }
 
     /// An EquipItem script command (392) run over the cells: what it leaves in the wearer's queue of tree orders.
