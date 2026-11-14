@@ -502,11 +502,8 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
 pub fn nearest_usable_ring(f: &Functions<'_>, target: u32, from: Vec3) -> Option<(Vec3, f32)> {
     let mut best: Option<(f32, Vec3, f32)> = None;
     for g in ring_geoms(f, target) {
-        let mut span = g.data.end - g.data.start;
-        if span < 0.0 {
-            span += 360.0;
-        }
-        if span >= 360.0 {
+        // 0x007CC259..0x007CC269: a ring is skipped unless its disabled arc is below a full turn (an arc not a number is not).
+        if arc_length(g.data.start, g.data.end) >= FULL_TURN {
             continue;
         }
         let d = from.distance(g.centre) - g.radius;
@@ -524,11 +521,8 @@ pub fn nearest_usable_ring(f: &Functions<'_>, target: u32, from: Vec3) -> Option
 /// floor(wrap360(Start + F) / 9), span = End - Start (+ 360 if negative); none where the span is 360 or more
 /// (`0x007CC2B0` is false at once: the ring is not used).
 fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
-    let mut span = data.end - data.start;
-    if span < 0.0 {
-        span += 360.0;
-    }
-    if span >= 360.0 {
+    let span = arc_length(data.start, data.end);
+    if span >= FULL_TURN {
         return None;
     }
     let mut closed = [false; PLACES];
@@ -541,6 +535,18 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
 
 /// A full turn in degrees, the `MeleeRing::WrapAngle` range's top (the 360 passed to `Angle::Wrap`, CALL 0x007CAD3D).
 const FULL_TURN: f32 = 360.0;
+
+/// `MeleeRing::ArcLength` (0x007CAD50): the degrees clockwise from `start` to `end`. Where the end is below the start
+/// (0x007CAD64..0x007CAD6B) it is `(360 - start) + end`, summed wider than a float and rounded to one once (0x007CAD6D..0x007CAD75);
+/// else, equal ends, an end above, or either not a number (the unordered compare jumps too), it is `end - start` as a float
+/// (0x007CAD60), so equal ends are no arc and 0 to 360 is a whole turn.
+pub fn arc_length(start: f32, end: f32) -> f32 {
+    if end < start {
+        ((f64::from(FULL_TURN) - f64::from(start)) + f64::from(end)) as f32
+    } else {
+        end - start
+    }
+}
 
 /// `MeleeRing::WrapAngle` (0x007CAD20) over `Angle::Wrap(v, 0, 360)` (CALL 0x007CAD3D): 360 is added while the angle is below 0 and
 /// taken off while it is above 360, so the range is closed, [0, 360]: an angle of 360, or a positive multiple of it, stays 360
@@ -1191,7 +1197,7 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     };
     let face = ring_facing(o);
     let (start, end) = (wrap_angle(start + face), wrap_angle(end + face));
-    let span = if end < start { 360.0 - start + end } else { end - start };
+    let span = arc_length(start, end);
     let first = (start / STEP).floor() as usize;
     let count = (span / STEP).ceil() as usize;
     let mut found: Vec<u32> = Vec::new();
@@ -2498,6 +2504,75 @@ mod tests {
         let geoms = ring_geoms(&f, dragon);
         assert_eq!(geoms[1].centre, Vec3::new(8.0, 19.0, 1.0));
         assert_eq!(geoms[2].centre, Vec3::new(12.0, 21.0, 1.0));
+    }
+
+    /// `MeleeRing::ArcLength` 0x007CAD50: an end at or above the start is `end - start` as a float (0x007CAD5C, 0x007CAD60):
+    /// equal ends no arc, 0 to 360 a whole turn.
+    #[test]
+    fn arc_length_is_end_less_start_when_the_end_is_not_below() {
+        assert_eq!(arc_length(10.0, 10.0), 0.0);
+        assert_eq!(arc_length(90.0, 180.0), 90.0);
+        assert_eq!(arc_length(0.0, FULL_TURN), FULL_TURN);
+        assert_eq!(arc_length(0.0, 359.99), 359.99);
+        assert_eq!(arc_length(-67.0, 75.0), 142.0);
+    }
+
+    /// 0x007CAD6D..0x007CAD79: an end below the start goes round through 360, `(360 - start) + end`, rounded to a float once.
+    #[test]
+    fn arc_length_goes_round_through_360_when_the_end_is_below() {
+        assert_eq!(arc_length(350.0, 10.0), 20.0);
+        assert_eq!(arc_length(10.0, 0.0), 350.0);
+        assert_eq!(arc_length(75.0, -67.0), 218.0);
+        assert_eq!(arc_length(FULL_TURN, 0.0), 0.0);
+    }
+
+    /// 0x007CAD6B: an unordered compare jumps to the `end - start` answer, so either end not a number is an arc not a number.
+    #[test]
+    fn arc_length_of_an_end_not_a_number_is_not_a_number() {
+        assert!(arc_length(f32::NAN, 10.0).is_nan());
+        assert!(arc_length(10.0, f32::NAN).is_nan());
+    }
+
+    /// `NearestUsableRing` (0x007CC259..0x007CC269) takes a ring only while its disabled arc is below 360: a dragon's ring 0,
+    /// disabled 0 to 360, is passed over for its hand rings though it is nearer; a broodmother's arc of 75 to -67 goes round
+    /// to 218 and leaves its ring 0 usable.
+    #[test]
+    fn a_ring_disabled_a_whole_turn_is_not_usable_but_a_wrapped_arc_is() {
+        let mut world = World::default();
+        let dragon = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        world.get_mut(dragon).unwrap().appearance = 1;
+        world.get_mut(dragon).unwrap().creature.crust_nodes =
+            vec![(40, Vec3::new(3.0, 0.0, 0.0)), (41, Vec3::new(-3.0, 0.0, 0.0))];
+        let mother = creature(&mut world, Vec3::new(50.0, 0.0, 0.0));
+        world.get_mut(mother).unwrap().appearance = 2;
+        let tables = Tables;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        // From (0, 10) ring 0 would be nearest (10 - 4.3); the hands are equally far and the lower, ring 1, wins.
+        let (centre, _) = nearest_usable_ring(&f, dragon, Vec3::new(0.0, 10.0, 0.0)).unwrap();
+        assert_eq!(centre, Vec3::new(3.0, 0.0, 0.0));
+        let (centre, _) = nearest_usable_ring(&f, mother, Vec3::new(50.0, 10.0, 0.0)).unwrap();
+        assert_eq!(centre, Vec3::new(50.0, 0.0, 0.0));
+    }
+
+    /// `GetBodiesInArc` (0x007CC530, then `CeilToPlace` 0x007CAE80) takes ceil(ArcLength / 9) places from the start's: an arc
+    /// from 350 to 10 goes round through place 0 (38, 39, 0), one from -10 to 10 too, and 80 to 100 holds place 10.
+    #[test]
+    fn an_arc_with_its_end_below_its_start_covers_the_places_across_0() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        world.get_mut(target).unwrap().orientation = Vec3::Y;
+        let attacker = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
+        spot(&mut world, attacker, target, &|_| true).unwrap();
+        let north = creature(&mut world, Vec3::new(0.0, 1.9, 0.0));
+        let east = creature(&mut world, Vec3::new(1.9, 0.0, 0.0));
+        world.get_mut(target).unwrap().creature.perceived = vec![north, east];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert_eq!(ring_facing(world.get(target).unwrap()), 0.0);
+        assert_eq!(creatures_in_ring(&world, target, 350.0, 10.0, false, 0), [north]);
+        assert_eq!(creatures_in_ring(&world, target, -10.0, 10.0, false, 0), [north]);
+        assert_eq!(creatures_in_ring(&world, target, 80.0, 100.0, false, 0), [east]);
+        assert!(creatures_in_ring(&world, target, 10.0, 10.0, false, 0).is_empty());
     }
 
     /// A ring disabled whole is skipped and the choice goes on: a dragon's attackers stand at its hands.
