@@ -621,6 +621,69 @@ mod tests {
         assert_eq!(g.bytes, before);
     }
 
+    /// `SetObstacle` (0x00A629F0) lifts the old stamp first (LiftObstacle at 0x00A629FC): placed at a new spot, the creature
+    /// leaves nothing at the old one.
+    #[test]
+    fn set_obstacle_0x00a629f0_lifts_the_old_stamp_first() {
+        let mut g = open(20);
+        let before = g.bytes.clone();
+        g.place_creature(1, at(3.25, 3.25, PERSONAL_SPACE));
+        g.place_creature(1, at(7.25, 7.25, PERSONAL_SPACE));
+        assert_eq!(g.kind(6, 6), KIND_LIFTED);
+        assert_eq!(g.ring_of(6, 7), 0);
+        assert_eq!(g.kind(14, 14), KIND_STANDING);
+        g.lift_creature(1);
+        assert_eq!(g.bytes, before);
+    }
+
+    /// `SetObstacle` (0x00A629F0) writes the new stamp at the place given with its ghost (+0x4D) and soft (+0x4E) flags
+    /// (StampCreature in place mode, PUSH 0 at 0x00A62A7C): a ghost's core is kind 5, a soft stamp writes counters only.
+    #[test]
+    fn set_obstacle_0x00a629f0_stamps_at_the_place_with_the_flags_given() {
+        let middle = at(7.25, 7.25, PERSONAL_SPACE);
+        let mut g = open(20);
+        g.place_creature(1, CreatureStamp { ghost: true, ..middle });
+        assert_eq!(g.kind(14, 14), KIND_GHOST);
+        assert_eq!(g.ring_of(14, 15), 0);
+        g.place_creature(1, CreatureStamp { soft: true, ..middle });
+        assert_eq!(g.kind(14, 14), KIND_LIFTED);
+        assert_eq!(g.ring_of(14, 14), 1);
+        assert_eq!(g.ring_of(14, 15), 1);
+        g.place_creature(1, middle);
+        assert_eq!(g.kind(14, 14), KIND_STANDING);
+        assert_eq!(g.ring_of(14, 14), 0);
+    }
+
+    /// `SetObstacle` (0x00A629F0) starts the record afresh (the memset at 0x00A62A4E): a record `SetRadius` filled with 0xFF
+    /// is spent by the lift before it, and the new stamp's lift takes back only what the new stamp wrote, so another
+    /// creature's kind-6 core under it survives.
+    #[test]
+    fn set_obstacle_0x00a629f0_starts_a_fresh_record() {
+        let mut g = open(20);
+        let shared = at(5.25, 5.25, PERSONAL_SPACE);
+        g.place_creature(2, shared);
+        g.place_creature(1, at(8.25, 8.25, PERSONAL_SPACE));
+        g.set_radius(1, 1.5);
+        g.place_creature(1, shared);
+        g.lift_creature(1);
+        assert_eq!(g.kind(10, 10), KIND_STANDING, "creature 2's core");
+    }
+
+    /// `SetObstacle` (0x00A629F0) marks the stamp placed (+0x40 = 1 at 0x00A62A56): the readers see the new stamp, and a
+    /// lift takes it back.
+    #[test]
+    fn set_obstacle_0x00a629f0_leaves_the_stamp_placed() {
+        let mut g = open(20);
+        let before = g.bytes.clone();
+        let stamp = at(5.25, 5.25, PERSONAL_SPACE);
+        g.place_creature(1, stamp);
+        assert_eq!(g.creature_stamp(1), Some(&stamp));
+        assert_eq!(g.stamped_creatures().collect::<Vec<_>>(), vec![1]);
+        g.lift_creature(1);
+        assert!(g.creature_stamp(1).is_none());
+        assert_eq!(g.bytes, before);
+    }
+
     /// `StampCreature` (0x00A469C0) lifting: a recorded hard core cell goes to kind 1 only while it is still 5 or 6
     /// (0x00A46C74), and a ring cell's counter steps down with a floor at 0 (`RemoveRingCounter` 0x00A491F0).
     #[test]

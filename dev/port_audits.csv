@@ -608,6 +608,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A2150,CCCreature::ResetRootMotion,changed,False,True,b3-1114-101557-26000,0.98,2.0
 0x006A2580,CCCreature::IsInCombat,changed,False,True,b5-1114-102643-26000,0.57,1.4
 0x006A2960,CCCreature::IsInConversation,failed,False,False,b6-1114-115233-26000,2.01,4.6
+0x006A2A40,CCCreature::SetupMovementPath,changed,False,,b3-1114-122057-26884,0.69,1.8
 0x006A2D10,CCCreature::TickApproachTimer,changed,True,False,b5-1114-102643-26000,0.62,1.7
 0x006A3660,CCCreature::IsDead,failed,False,True,b6-1114-115233-26000,1.34,3.3
 0x006A3CD0,CCCreature::ClearRootMotionFlags,changed,True,False,b2-1114-091713-38240,2.83,5.3
@@ -1065,9 +1066,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A3CD60,GeodesicSphere::GeodesicSphere,changed,False,True,b5-1112-194432-21452,1.75,6.0
 0x00A45F20,Pathfinding::MapAbstractionSearchEnvironment::GetSuccessors,changed,True,False,b1-1113-030040-28440,3.64,9.7
 0x00A46710,Pathfinding::World::CanWalkStraight,changed,True,False,b2-1114-110310-26000,3.24,6.5
+0x00A469C0,Pathfinding::World::StampCreature,changed,False,,b3-1114-122057-26884,1.0,3.4
 0x00A46FC0,Pathfinding::Grid::CircleClear,changed,True,False,b4-1112-151136-22880,11.16,38.5
 0x00A471E0,Pathfinding::Grid::TriangleClear,failed,True,True,b4-1112-151136-22880,7.86,11.3
 0x00A483A0,Pathfinding::Path::SetWaypointAndTruncate,changed,False,True,b1-1112-150928-31268,0.68,2.4
+0x00A491A0,Pathfinding::Grid::AddRingCounter,changed,False,,b3-1114-122057-26884,0.23,0.5
 0x00A4C4A0,Pathfinding::Pathfinder::IsSmoothingDone,failed,False,True,b2-1112-150928-31268,7.49,5.5
 0x00A53340,Pathfinding::AbstractSearch::PushOpenNode,changed,True,False,b3-1114-091713-38240,1.65,4.8
 0x00A53690,Stub::GetDword_0x34,changed,False,True,b3-1112-193415-21452,0.87,2.7
@@ -1095,9 +1098,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A61280,AnimBase::ApplyModelOpacity,changed,True,False,b5-1113-004659-46964,7.44,18.7
 0x00A62640,MovementPath::Step,failed,False,True,b2-1112-150928-31268,6.6,6.1
 0x00A626F0,MovementPath::Direct,changed,True,True,b4-1114-112142-26000,1.95,5.6
+0x00A627D0,MovementPath::LiftObstacle,changed,False,,b3-1114-122057-26884,0.31,0.9
 0x00A62960,MovementPath::Cancel,changed,False,True,b3-1114-104050-26000,4.38,9.1
 0x00A62990,MovementPath::SetStart,changed,False,True,b3-1114-104050-26000,1.44,2.7
 0x00A629C0,MovementPath::SetGoal,changed,False,True,b3-1114-104050-26000,2.07,4.6
+0x00A629F0,MovementPath::SetObstacle,changed,False,,b3-1114-122057-26884,0.32,1.0
 0x00A62BC0,MovementPath::HoldAtWaypoint,changed,True,True,b3-1114-104050-26000,1.5,3.3
 0x00A62C30,MovementPath::FinishDirectPath,changed,False,True,b3-1114-104050-26000,1.77,4.2
 0x00A62C90,MovementPath::LookAheadApproach,failed,False,True,b2-1112-150928-31268,5.57,5.7
