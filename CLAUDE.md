@@ -30,7 +30,7 @@ crates/paragon/     the game, one folder per subsystem under src/ (#350), each f
                     cutscene), save/, ui/ (gui.rs, the Ruffle host, and a file per screen); scripting.rs, the script
                     world's side, and remote.rs stay at the root
 crates/convert/     paragon-convert: the textures' conversions and the faces' bakes (opt-level 3 in the dev profile, issue #93)
-crates/core/       paragon-core: the game's logic with no dependencies, built and tested alone in seconds (#392): the script virtual
+crates/core/       paragon-core: the game's logic with no dependencies, built and tested alone (#392; measured 2026-11-14 at 255k lines, under load: clippy after an edit 3 s, its test build 193 s, the tests 8 s): the script virtual
                     machine (dev/plan.md, workstream 2), the world, combat, effects, items, AI, movement's rules
 crates/data/       paragon-data: what DAOLib reads, for the core (depends on core and daolib-sys); the script examples (disasm,
                     calls, census, coverage, event: `cargo run -p paragon-data --example disasm`) and tests/ldf.rs
