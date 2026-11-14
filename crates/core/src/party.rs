@@ -5583,6 +5583,8 @@ mod party_tests {
     fn rebuild_bar_0x00635b60_counts_each_selected_slot_once() {
         let (mut w, members) = party_of(3, Vec3::new(0.0, -3.0, 0.0));
         let hero = w.hero();
+        // The test world starts with its hero selected (`World::default`, `restore_selected`).
+        w.party_state.selection.clear();
         assert_eq!(party_bar(&w).selected, 0, "nothing selected");
         w.party_state.selection = vec![members[2], hero, members[0]];
         assert_eq!(party_bar(&w).selected, 3);
