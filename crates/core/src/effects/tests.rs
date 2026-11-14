@@ -4395,3 +4395,83 @@ fn on_anim_event_decapitate_vfx_makes_no_effect() {
     assert!(world.instant_visuals.is_empty());
     assert!(effect_on(&world, c).is_empty());
 }
+
+/// A creature of the appearance given, a deathblow's blood event of the text given run on it with [`Bleeding`]; the
+/// other is a second creature beside it. Answers the world, the creature and the other.
+fn deathblow_damage(appearance: i32, text: &str) -> (World, u32, u32) {
+    let mut world = World::default();
+    let module = world.module();
+    let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+    let other = world.add(ObjectType::Creature, "o", "o", module, Vec3::ZERO);
+    world.get_mut(c).unwrap().appearance = appearance;
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Bleeding);
+    on_anim_event_deathblow_damage(&mut f, c, text);
+    (world, c, other)
+}
+
+/// The rows of the instant visuals handed to the host, by target.
+fn instant_rows(world: &World) -> Vec<(u32, i32)> {
+    world.instant_visuals.iter().map(|(o, e)| (*o, e.ints[0])).collect()
+}
+
+/// `OnAnimEventDeathblowDamage` 0x006A62F0: the row starts at 0x3F7 (0x006A6336) and a text that parses to 0 keeps it
+/// (`JZ` at 0x006A635D): empty, words, or "0".
+#[test]
+fn on_anim_event_deathblow_damage_defaults_to_row_0x3f7() {
+    assert_eq!(DEATHBLOW_BLOOD_EFFECT, 0x3F7);
+    for text in ["", "blood", "0"] {
+        let (world, c, _) = deathblow_damage(2, text);
+        assert_eq!(instant_rows(&world), [(c, DEATHBLOW_BLOOD_EFFECT)], "{text:?}");
+    }
+}
+
+/// 0x006A635F: a non-zero parse (`ForScript_StringToInt` 0x004C0950, `wcstol` base 0) is the row, a hex text too.
+#[test]
+fn on_anim_event_deathblow_damage_takes_a_non_zero_row_from_the_text() {
+    let (world, c, _) = deathblow_damage(2, "12");
+    assert_eq!(instant_rows(&world), [(c, 12)]);
+    let (world, c, _) = deathblow_damage(2, "0x10");
+    assert_eq!(instant_rows(&world), [(c, 16)]);
+}
+
+/// 0x006A638C: the type-4 constructor; 0x006A63AC duration type 1; 0x006A63BB duration 0; 0x006A63B3 `SetInteger(0, row)`.
+#[test]
+fn on_anim_event_deathblow_damage_makes_an_instant_visual_effect() {
+    let (world, c, _) = deathblow_damage(2, "12");
+    let (target, e) = &world.instant_visuals[0];
+    assert_eq!(*target, c);
+    assert_eq!(e.kind, TYPE_VISUAL_EFFECT);
+    assert_eq!(e.duration_type, DURATION_INSTANT);
+    assert_eq!(e.duration, 0.0);
+    assert_eq!(e.ints.first(), Some(&12));
+}
+
+/// 0x006A63C2/0x006A63C9: the creator is the creature's own id; 0x006A63D5: the effect goes in the creature's own holder
+/// (this+0x70), listed there as every added effect is, and not on another creature.
+#[test]
+fn on_anim_event_deathblow_damage_is_the_creatures_own_on_itself() {
+    let (world, c, other) = deathblow_damage(2, "");
+    assert_eq!(world.instant_visuals[0].1.creator, c);
+    let held = effect_on(&world, c);
+    assert_eq!(held.len(), 1);
+    assert_eq!((held[0].kind, held[0].creator), (TYPE_VISUAL_EFFECT, c));
+    assert!(effect_on(&world, other).is_empty());
+}
+
+/// 0x006A632E: `CanBleed` false jumps to the end, 0x006A63DA: no effect, whatever the text.
+#[test]
+fn on_anim_event_deathblow_damage_gives_nothing_to_a_creature_that_cannot_bleed() {
+    for text in ["", "12"] {
+        let (world, c, _) = deathblow_damage(1, text);
+        assert!(world.instant_visuals.is_empty());
+        assert!(effect_on(&world, c).is_empty());
+    }
+}
+
+/// `CanBleed` 0x006A3A30 starts at 1: an appearance whose `BCanBleed` is not read bleeds, so it gets the blood.
+#[test]
+fn on_anim_event_deathblow_damage_bleeds_where_bleeding_is_not_read() {
+    let (world, c, _) = deathblow_damage(9, "");
+    assert_eq!(instant_rows(&world), [(c, DEATHBLOW_BLOOD_EFFECT)]);
+}

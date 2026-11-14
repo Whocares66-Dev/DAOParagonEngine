@@ -923,18 +923,6 @@ mod animation_tests {
         assert_eq!(skip_to_state_loop(&rows, 20, 10), 12);
     }
 
-    /// `CCCreature::OnAnimEventDeathblowDamage` 0x006A62F0 at 0x006A6390 and 0x006A63C9: an instant visual effect of row
-    /// 0x3F7, or the event string's row, on the creature.
-    #[test]
-    fn on_anim_event_deathblow_damage_0x006a62f0_paints_the_blood_effect() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::on_anim_event_deathblow_damage(&mut crate::Functions::new(&mut w), c, "");
-        crate::on_anim_event_deathblow_damage(&mut crate::Functions::new(&mut w), c, "12");
-        let rows: Vec<_> = w.instant_visuals.iter().map(|(o, e)| (*o, e.ints[0])).collect();
-        assert_eq!(rows, [(c, 0x3F7), (c, 12)]);
-    }
-
     /// CAppearance::SetSlotFromItem 0x00748DA0 (0x00748E2C) and ClearInventorySlot 0x007489C0 (0x00748A1B): an item with a body tint
     /// mask gives the appearance its tint and mask, the last such item worn winning; with it taken off the creature's own come back.
     #[test]
