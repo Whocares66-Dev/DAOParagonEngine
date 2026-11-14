@@ -554,6 +554,7 @@ extern "C"
     void dl_clip_free(dl_clip *clip);
     float dl_clip_length(const dl_clip *clip); // seconds
     int dl_clip_additive(const dl_clip *clip);
+    int dl_clip_override(const dl_clip *clip); // AnimationIsOverride (4012)
     uint32_t dl_clip_channel_count(const dl_clip *clip);
     const char *dl_clip_channel_node(const dl_clip *clip, uint32_t channel); // lower case: "head"
     const char *dl_clip_channel_what(const dl_clip *clip, uint32_t channel); // "rotation", "translation"

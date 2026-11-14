@@ -84,10 +84,11 @@ pub struct Performer {
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
     flinch: Option<(AnimationNodeIndex, f32, f32)>,
-    /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive by their own
-    /// flag: such a clip is played with its weight on the additive layer, not as an override.
+    /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or override by
+    /// their own flags (`anim::Sampling`, 0x008149D0): an additive clip is played with its weight on the additive layer, an
+    /// override clip at its share of the pose on the override layer, and any other as a ratio of the normal tree's.
     pub layers: Option<crate::creature::anim::Layers>,
-    pub additive: std::collections::HashSet<AnimationNodeIndex>,
+    pub kinds: crate::creature::anim::ClipKinds,
     /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
     pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
@@ -477,12 +478,14 @@ pub(super) fn additive_animations(
                             .map(|e| e.0)
                     });
                 let weight = paragon_core::performing::layer_weight_fading(t, slot != 0, blend_start);
-                if performer.additive.contains(&node) {
+                if performer.kinds.of(node) == crate::creature::anim::Sampling::Additive {
                     // An additive clip (the mabari's `dmg_v1`) goes on at its weight, not in the base's ratio.
                     if let Some(active) = player.animation_mut(node) {
                         active.set_weight(weight.max(f32::MIN_POSITIVE));
                     }
                 } else {
+                    // An override clip (`mh_o.rct_odmg_v1`, the equip overlays) at its share of the pose; one with neither
+                    // flag in the normal tree's ratio (0x008149D0).
                     set.set_override(node, weight);
                 }
             }
@@ -1471,7 +1474,7 @@ impl Performer {
             swing_pick: Default::default(),
             flinch: None,
             layers: None,
-            additive: Default::default(),
+            kinds: Default::default(),
             upper: None,
             drawing: None,
             evade_for: None,
@@ -1516,7 +1519,7 @@ impl Performer {
         self.dual_wield = figure.dual_wield;
         self.wield = figure.wield;
         self.layers = figure.layers;
-        self.additive = figure.additive;
+        self.kinds = figure.kinds;
         self.flinch = None;
         self.upper = None;
         // The new figure's weapons hang sheathed: `hang_weapons` hangs them by the creature's hands again.
@@ -2292,12 +2295,11 @@ pub(crate) fn load_row(
     let mut animations = graphs.get_mut(&graph.0)?;
     let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
     crate::audio::creature_sound::add_events(install, &file, &mut made);
-    let parent = performer.layers.map_or(animations.root, |l| l.parent(clip.additive));
+    let sampling = crate::creature::anim::Sampling::of(&clip);
+    let parent = performer.layers.map_or(animations.root, |l| l.parent(sampling));
     let handle = clip_assets.add(made, &file);
     let node = animations.add_clip(handle, 1.0, parent);
-    if clip.additive {
-        performer.additive.insert(node);
-    }
+    performer.kinds.insert(node, sampling);
     match from {
         Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
         Tree::Own => {

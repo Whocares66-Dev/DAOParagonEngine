@@ -20,11 +20,12 @@
 
 use std::time::Duration;
 
+use crate::creature::anim::{ClipKinds, Sampling};
 use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::AnimationNodeIndex};
 use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::animation::clip_set::{MIN_WEIGHT, override_weight, share_weight};
+use paragon_core::animation::clip_set::{MIN_WEIGHT, share_weight};
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).
@@ -93,7 +94,7 @@ pub struct ClipSet {
     /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
     /// weighed relative to the main clip's share. Set every frame by the movement.
     shares: Vec<(AnimationNodeIndex, f32)>,
-    /// The override clips (the flinch, the equip overlays) and their weights this frame, each a share of the whole.
+    /// The override rows' clips (the flinch, the equip overlays, the body overlay) and their weights this frame.
     overrides: Vec<(AnimationNodeIndex, f32)>,
 }
 
@@ -367,10 +368,10 @@ impl ClipSet {
         self.releasing.contains(&node)
     }
 
-    /// An override clip's weight for this frame (set every frame). The exe blends an override over the base clips as a lerp
-    /// by its weight, and gives a weight of 1 or more the override alone (the sampler 0x00549E30; the reading is DAOLib's,
-    /// ANIMATION.md "layer2"). Hung flat beside the base clips in Bevy's ratio blend, its share is `w / (w + total)`, so it is
-    /// given `w / (1 - w)` of the total the base clips have.
+    /// An override row's clip's weight for this frame (set every frame; a row of State 1 or 2, played over the main clip),
+    /// played as its clip's own list takes it ([`crate::creature::anim::Sampling::bevy_weight`]): a clip flagged override
+    /// (`mh_o.arms`, `mh_o.rct_odmg_v1`, the equip overlays) replaces the normal pose by its weight, the override alone at 1
+    /// or more (the sampler 0x00549E30); a clip with neither flag is a ratio of the normal tree's (0x008149D0).
     pub fn set_override(&mut self, node: AnimationNodeIndex, weight: f32) {
         self.overrides.push((node, weight));
     }
@@ -395,8 +396,9 @@ impl ClipSet {
 }
 
 /// The weights of a set's clips from their tweens, advanced a frame (`WeightTween::Update`). Bevy's blend weighs by a ratio,
-/// as the exe's does, so the weights need not total anything.
-fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, dt: f32) {
+/// as the exe's normal tree does, so the weights need not total anything; a clip flagged override (`kinds`, the graph's) is
+/// played at its share of the pose instead ([`Sampling::bevy_weight`]), whether it is the main clip or an overlay.
+fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds, dt: f32) {
     let main = set.main;
     let mut main_weight = 1.0;
     for (&node, tween) in set.tweens.iter_mut() {
@@ -405,11 +407,14 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, dt: f32) {
             main_weight = weight;
         }
         if let Some(active) = player.animation_mut(node) {
-            active.set_weight(weight.max(MIN_WEIGHT));
+            active.set_weight(match kinds.of(node) {
+                Sampling::Override => kinds.bevy_weight(node, weight),
+                Sampling::Normal | Sampling::Additive => weight.max(MIN_WEIGHT),
+            });
         }
     }
     let Some(main) = main else {
-        apply_overrides(set, player);
+        apply_overrides(set, player, kinds);
         return;
     };
     // The clips played with the main one are weighed against its share, to total what it has.
@@ -420,34 +425,32 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, dt: f32) {
             active.set_weight(share_weight(share, main_share, main_weight));
         }
     }
-    apply_overrides(set, player);
+    apply_overrides(set, player, kinds);
 }
 
-/// The override clips' weights against what the base clips total (their tweens' nodes and shares).
-fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer) {
-    if set.overrides.is_empty() {
-        return;
-    }
-    let total: f32 = set
-        .tweens
-        .keys()
-        .copied()
-        .chain(set.shares.iter().map(|&(n, _)| n))
-        .collect::<std::collections::HashSet<_>>()
-        .into_iter()
-        .filter(|n| !set.overrides.iter().any(|&(o, _)| o == *n))
-        .filter_map(|n| player.animation(n).map(ActiveAnimation::weight))
-        .sum();
+/// The override rows' clips' weights, each as its clip's list plays it: an override clip's against the normal layer
+/// ([`crate::creature::anim::Layers`], which the normal clips come to as a whole whatever they total).
+fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer, kinds: &ClipKinds) {
     for &(node, weight) in &set.overrides {
         if let Some(active) = player.animation_mut(node) {
-            active.set_weight(override_weight(weight, total));
+            active.set_weight(kinds.bevy_weight(node, weight));
         }
     }
 }
 
-/// Fades advanced and the Done rule applied, before the players advance their clips.
-pub fn advance(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>, time: Res<Time>) {
-    for (mut set, mut player) in &mut sets {
+/// Fades advanced and the Done rule applied, before the players advance their clips. The kinds of a creature's clips are its
+/// performer's (the graph it plays); a player with none plays every clip as the normal tree's.
+pub fn advance(
+    mut sets: Query<(
+        &mut ClipSet,
+        &mut AnimationPlayer,
+        Option<&crate::scripting::performer::Performer>,
+    )>,
+    time: Res<Time>,
+) {
+    let plain = ClipKinds::default();
+    for (mut set, mut player, performer) in &mut sets {
+        let kinds = performer.map_or(&plain, |p| &p.kinds);
         // The Done rule (0x00696C50): the main clip finished, its next played at 3.0.
         if !set.next.is_empty() && set.done(&player) {
             let mut queue = std::mem::take(&mut set.next);
@@ -458,7 +461,7 @@ pub fn advance(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>, time: Res<
             }
             set.next = queue;
         }
-        advance_weights(&mut set, &mut player, time.delta_secs());
+        advance_weights(&mut set, &mut player, kinds, time.delta_secs());
         // The shares and the overrides are asked for every frame.
         set.shares.clear();
         set.overrides.clear();
@@ -582,15 +585,15 @@ mod tests {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-        advance_weights(&mut set, &mut player, 0.0);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
-        advance_weights(&mut set, &mut player, 0.25);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
         let (wa, wb) = (
             player.animation(a).unwrap().weight(),
             player.animation(b).unwrap().weight(),
         );
         assert!((wa - 0.75).abs() < 1e-5 && (wb - 0.25).abs() < 1e-5, "{wa} {wb}");
-        advance_weights(&mut set, &mut player, 1.0);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 1.0);
         assert!(player.animation(a).unwrap().weight() <= MIN_WEIGHT);
         assert_eq!(set.releasing, [a]);
     }
@@ -652,7 +655,7 @@ mod tests {
         assert!(!set.is_releasing(a), "the main clip is a play's to replace");
         set.let_go(&player, b, Duration::from_secs(1));
         assert!(set.is_releasing(b));
-        advance_weights(&mut set, &mut player, 0.25);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
         let w = player.animation(b).unwrap().weight();
         assert!((w - 0.75).abs() < 1e-5, "{w}");
     }
@@ -675,7 +678,7 @@ mod tests {
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(b).repeat();
         set.set_shares(&[(a, 0.5), (b, 0.25)]);
-        advance_weights(&mut set, &mut player, 0.0);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
         assert!((player.animation(b).unwrap().weight() - 0.5).abs() < 1e-5);
     }
 
@@ -754,11 +757,11 @@ mod tests {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-        advance_weights(&mut set, &mut player, 0.0);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
         set.play(&mut player, ROW_B, b, BLEND_TWO_AND_A_HALF).repeat();
         let mut seen = Vec::new();
         for _ in 0..4 {
-            advance_weights(&mut set, &mut player, 0.1);
+            advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.1);
             seen.push((
                 player.animation(a).unwrap().weight(),
                 player.animation(b).unwrap().weight(),
@@ -781,13 +784,13 @@ mod tests {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-        advance_weights(&mut set, &mut player, 0.0);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
-        advance_weights(&mut set, &mut player, 0.5);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
         // a is at 0.5 and b at 0.5; a is asked for again over a third of a second.
         set.play(&mut player, ROW_A, a, DONE_BLEND).repeat();
         assert!((set.tweens[&a].weight() - 0.5).abs() < 1e-5);
-        advance_weights(&mut set, &mut player, 1.0 / 6.0);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 1.0 / 6.0);
         assert!((set.tweens[&a].weight() - 1.0).abs() < 1e-5, "{:?}", set.tweens[&a]);
         // b, let go, went the same way down from its half.
         assert!(set.tweens[&b].is_out());
@@ -810,27 +813,58 @@ mod tests {
         assert_eq!(v.weight(), 1.0);
     }
 
-    /// An override clip takes its weight as a share of the whole whatever the base clips total: at 0.5 against a base of 1 it
-    /// has the weight of the base; at 1 it has all of it.
+    /// The share an override clip played at `played` has of the pose: Bevy's blend of the normal layer (at
+    /// [`crate::creature::anim::NORMAL_LAYER_WEIGHT`]) and then the clip (`creature::anim::Layers`).
+    fn override_share(played: f32) -> f32 {
+        played / (crate::creature::anim::NORMAL_LAYER_WEIGHT + played)
+    }
+
+    /// An overlay clip flagged override (#473) has its weight as its share of the pose whatever the normal clips weigh (the
+    /// sampler 0x00545020: `slerp(Qn, Qo, Wo)`, the normal tree a ratio of its own): at 0.5 half, at 0 none, and at 1 all of
+    /// it. An overlay clip with neither flag is played at its weight, a ratio of the normal tree's (0x008149D0).
     #[test]
-    fn an_override_is_its_weight_of_the_whole() {
+    fn an_override_overlay_is_its_weight_of_the_whole() {
         let (a, o) = nodes();
+        let normal = AnimationNodeIndex::new(3);
+        let mut kinds = ClipKinds::default();
+        kinds.insert(o, Sampling::Override);
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(o).repeat();
-        for (base, weight, share) in [(1.0, 0.5, 0.5), (1.0, 0.0, 0.0), (0.4, 0.25, 0.25)] {
+        player.start(normal).repeat();
+        for (base, weight) in [(1.0, 0.5), (1.0, 0.0), (0.4, 0.25)] {
             set.tweens.get_mut(&a).unwrap().set_immediate(base);
             set.set_override(o, weight);
-            advance_weights(&mut set, &mut player, 0.0);
-            let (wa, wo) = (
-                player.animation(a).unwrap().weight(),
-                player.animation(o).unwrap().weight(),
-            );
-            assert!((wo / (wa + wo) - share).abs() < 1e-3, "{base} {weight}: {wa} {wo}");
+            set.set_override(normal, weight);
+            advance_weights(&mut set, &mut player, &kinds, 0.0);
+            let wo = player.animation(o).unwrap().weight();
+            assert!((override_share(wo) - weight).abs() < 1e-3, "{base} {weight}: {wo}");
+            assert_eq!(player.animation(normal).unwrap().weight(), weight);
             set.overrides.clear();
         }
         set.set_override(o, 1.0);
-        advance_weights(&mut set, &mut player, 0.0);
-        assert!(player.animation(o).unwrap().weight() > 1000.0 * player.animation(a).unwrap().weight());
+        advance_weights(&mut set, &mut player, &kinds, 0.0);
+        assert!(override_share(player.animation(o).unwrap().weight()) > 0.999);
+    }
+
+    /// A main clip flagged override (a row whose clip is an overlay's, played through the set) is played at its tween's
+    /// weight as its share of the pose, not as a ratio: risen to 1 it is the pose alone where it keys, as the exe's override
+    /// pass gives it (0x00545020), and no `MIN_WEIGHT` floor keeps a clip at 0 in the override list (0x008149D0 adds only
+    /// entries of weight above 0).
+    #[test]
+    fn a_main_clip_flagged_override_is_its_tweens_share() {
+        let (a, o) = nodes();
+        let mut kinds = ClipKinds::default();
+        kinds.insert(o, Sampling::Override);
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_B, o, Duration::from_secs(1));
+        advance_weights(&mut set, &mut player, &kinds, 0.0);
+        assert_eq!(player.animation(o).unwrap().weight(), 0.0, "an override at 0 is out");
+        advance_weights(&mut set, &mut player, &kinds, 0.25);
+        let wo = player.animation(o).unwrap().weight();
+        assert!((override_share(wo) - 0.25).abs() < 1e-3, "{wo}");
+        advance_weights(&mut set, &mut player, &kinds, 1.0);
+        assert!(override_share(player.animation(o).unwrap().weight()) > 0.999);
     }
 }

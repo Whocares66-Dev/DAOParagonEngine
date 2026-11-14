@@ -76,6 +76,7 @@
 //! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
+use crate::creature::anim::{Layers, Sampling};
 use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
@@ -459,12 +460,22 @@ impl std::ops::DerefMut for Acted {
     }
 }
 
-/// A clip on an actor's graph: its node, its length, and whether it is an overlay.
+/// A clip on an actor's graph: its node, its length, and the sampler's list its flags put it in.
 #[derive(Clone, Copy)]
 struct Clip {
     node: AnimationNodeIndex,
     length: f32,
-    overlay: bool,
+    sampling: Sampling,
+}
+
+impl Clip {
+    /// Whether it is an overlay, whose weight the pose's share leaves out: a clip flagged override or additive
+    /// (`ActionPlayAnimation::ActionPlayAnimation` 0x007DAD20 asks `AnimationManager::IsOverride`, slot 19, then `IsAdditive`,
+    /// slot 18, and keeps either as the action's +0x50; `ActionPlayAnimation::Update` 0x007DB400 adds the action's weight to
+    /// the actor's sum, +0x4E4, only where +0x50 is clear).
+    fn overlay(&self) -> bool {
+        self.sampling != Sampling::Normal
+    }
 }
 
 /// A figure a cutscene wants drawn: an actor with no creature of the area's, drawn into this
@@ -1070,7 +1081,7 @@ impl Playing {
         let overlays: Vec<std::collections::HashSet<usize>> = self
             .actors
             .iter()
-            .map(|a| a.clips.iter().filter(|(_, c)| c.overlay).map(|(n, _)| *n).collect())
+            .map(|a| a.clips.iter().filter(|(_, c)| c.overlay()).map(|(n, _)| *n).collect())
             .collect();
         let has_look_at: Vec<bool> = self.actors.iter().map(|a| a.entity.is_some()).collect();
         let mapped: Vec<bool> = self.actors.iter().map(|a| a.object.is_some() && !a.figure).collect();
@@ -2515,27 +2526,24 @@ fn prepare(
             continue;
         };
         let mut made: HashMap<String, Option<Clip>> = HashMap::default();
-        let mut layers: Option<(AnimationNodeIndex, AnimationNodeIndex)> = None;
+        let mut layers: Option<Layers> = None;
         let mut node_of = |file: String, graph: &mut AnimationGraph| {
             *made.entry(file.clone()).or_insert_with(|| {
                 let clip = crate::creature::anim::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
                         let handle = clip_assets.assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0));
-                        let overlay = clip.additive || file.to_ascii_lowercase().contains("_o.");
-                        // An overlay's keys are deltas (an eye's jitter is a few degrees about the rest, its
-                        // first key the identity): they go on an additive node over what the rest plays, not
-                        // as the pose they would be read as (the eyes rolled white). The rest is blended
-                        // under that node, as it was under the root.
-                        let (add, base) = *layers.get_or_insert_with(|| {
-                            let add = graph.add_additive_blend(1.0, graph.root);
-                            (add, graph.add_blend(1.0, add))
-                        });
-                        let parent = if overlay { add } else { base };
+                        // Each clip on its flags' layer (creature::anim::Layers): an additive clip's keys are deltas (an
+                        // eye's jitter is a few degrees about the rest, its first key the identity), put on over what the
+                        // rest plays, not the pose they would be read as (the eyes rolled white); an override clip (a
+                        // face's `cs_f.*`, `mh_o.rct_odmg_v1`) replaces the pose where it keys by its weight. The rest is
+                        // blended in the normal layer, as it was under the root.
+                        let sampling = Sampling::of(&clip);
+                        let parent = layers.get_or_insert_with(|| Layers::new(graph)).parent(sampling);
                         Some(Clip {
                             node: graph.add_clip(handle, 1.0, parent),
                             length: clip.length,
-                            overlay,
+                            sampling,
                         })
                     }
                     Err(e) => {
@@ -2865,15 +2873,16 @@ fn update(
         if acted.clips.is_empty() && acted.pose.is_none() {
             continue;
         }
-        // The pose takes what the weights leave, overlays not counted (0x007D62A3).
+        // The pose takes what the weights leave, overlays not counted (0x007D62A3). Each clip is played at the weight Bevy
+        // takes for its list's (an override clip's share of the pose: `Sampling::bevy_weight`).
         let mut playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)> = Vec::new();
         let mut total = 0.0;
         for (n, weight, clip_time) in playing.weights(i) {
             if let Some(clip) = acted.clips.get(&n) {
-                if !clip.overlay {
+                if !clip.overlay() {
                     total += weight;
                 }
-                playing_now.push((clip.node, weight, clip_time, clip.length));
+                playing_now.push((clip.node, clip.sampling.bevy_weight(weight), clip_time, clip.length));
             }
         }
         let rest = (1.0f32 - total).max(0.0);
@@ -3934,7 +3943,7 @@ mod tests {
             pose: Some(Clip {
                 node: AnimationNodeIndex::default(),
                 length: POSE_LENGTH,
-                overlay: false,
+                sampling: Sampling::Normal,
             }),
             state: step::ActorState {
                 pose_length: POSE_LENGTH,
@@ -3991,7 +4000,7 @@ mod tests {
         playing.actors[0].pose = Some(Clip {
             node: AnimationNodeIndex::default(),
             length: POSE_LENGTH,
-            overlay: false,
+            sampling: Sampling::Normal,
         });
         let before = step_times(&playing.cut, &playing.actors, false, f32::NEG_INFINITY, STEP_END);
         assert_eq!(before, [ACTION_START, ACTION_STOP, STEP_END]);

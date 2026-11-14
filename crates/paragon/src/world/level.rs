@@ -9,6 +9,7 @@
 //! one root turned -90° about X, so every transform below is the file's own.
 
 use crate::convert;
+use crate::creature::anim::{ClipKinds, Sampling};
 use crate::render::lamp_flicker::{LampFlicker, LampSlot};
 use crate::render::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, vector};
 use crate::render::render_path::{AreaLight, AreaLook, PathMaterials, Vanilla};
@@ -5075,11 +5076,12 @@ impl Drawing<'_, '_, '_, '_> {
         // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::rest_key).
         // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved now.
         let shared = self.loader.shared.clone();
-        // The clips that hold deltas by their own flag (AnimationIsAdditive): the additive layer's (creature::anim::Layers).
-        let mut additive_clips: std::collections::HashSet<AssetId<AnimationClip>> = Default::default();
+        // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the additive
+        // and override layers' (creature::anim::Layers).
+        let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             let clip = crate::creature::anim::read_clip(install, &name).ok()?;
-            let flagged = clip.additive;
+            let sampling = Sampling::of(&clip);
             self.idles
                 .entry((
                     name.to_ascii_lowercase(),
@@ -5105,9 +5107,7 @@ impl Drawing<'_, '_, '_, '_> {
                 })
                 .clone()
                 .inspect(|(handle, _)| {
-                    if flagged {
-                        additive_clips.insert(handle.id());
-                    }
+                    sampled.insert(handle.id(), sampling);
                 })
         };
         // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one. A
@@ -5290,17 +5290,23 @@ impl Drawing<'_, '_, '_, '_> {
             }
         }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
-        let flags: Vec<bool> = chosen.iter().map(|(h, _)| additive_clips.contains(&h.id())).collect();
-        let pause_additive = pause.as_ref().is_some_and(|(h, _)| additive_clips.contains(&h.id()));
+        let sampling_of = |h: &Handle<AnimationClip>| sampled.get(&h.id()).copied().unwrap_or_default();
         let pause_length = pause.as_ref().map(|(_, length)| *length);
         let crate::creature::anim::CreatureGraph {
             graph,
             layers,
             pause: pause_node,
             nodes,
+            kinds,
         } = crate::creature::anim::creature_graph(
-            pause.map(|(h, _)| (h, pause_additive)),
-            chosen.into_iter().map(|(h, _)| h).zip(flags.iter().copied()),
+            pause.map(|(h, _)| {
+                let sampling = sampling_of(&h);
+                (h, sampling)
+            }),
+            chosen.into_iter().map(|(h, _)| {
+                let sampling = sampling_of(&h);
+                (h, sampling)
+            }),
         );
         let mut draw =
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
@@ -5354,16 +5360,7 @@ impl Drawing<'_, '_, '_, '_> {
         }
         performer.appearance_row = built.appearance.unwrap_or(0);
         performer.layers = Some(layers);
-        performer.additive = pause_additive
-            .then_some(pause_node)
-            .into_iter()
-            .chain(
-                nodes
-                    .iter()
-                    .zip(&flags)
-                    .filter_map(|(&node, &flagged)| flagged.then_some(node)),
-            )
-            .collect();
+        performer.kinds = kinds;
         performer.events = draw_events;
         // Each swing clip's events by its node: the base arrangement's rows', then the other arrangements' clips'.
         performer.swing_events = clips_by_id
@@ -7312,18 +7309,16 @@ fn make_area_contents(
     made
 }
 
-/// A clip hung on its layer of the graph (creature::anim::Layers), its node kept where the clip is additive.
+/// A clip hung on its list's layer of the graph (creature::anim::Layers), its node's list recorded.
 fn layered(
     graph: &mut AnimationGraph,
     layers: crate::creature::anim::Layers,
-    additive: &mut std::collections::HashSet<AnimationNodeIndex>,
+    kinds: &mut ClipKinds,
     clip: Handle<AnimationClip>,
-    flagged: bool,
+    sampling: Sampling,
 ) -> AnimationNodeIndex {
-    let node = graph.add_clip(clip, 1.0, layers.parent(flagged));
-    if flagged {
-        additive.insert(node);
-    }
+    let node = graph.add_clip(clip, 1.0, layers.parent(sampling));
+    kinds.insert(node, sampling);
     node
 }
 
@@ -7526,15 +7521,15 @@ pub fn spawn_character(
         .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok());
     let mut graph = AnimationGraph::new();
     let layers = crate::creature::anim::Layers::new(&mut graph);
-    // The clips that hold deltas by their own flag (creature::anim::Layers).
-    let mut additive: std::collections::HashSet<AnimationNodeIndex> = Default::default();
+    // The clips that are not the normal tree's by their own flags (creature::anim::Layers).
+    let mut kinds = ClipKinds::default();
     let mut animated = false;
     match walk {
         Ok(clip) => {
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
             let handle = clips.add(bevy_clip, &walk_file);
-            state.walk = Some(layered(&mut graph, layers, &mut additive, handle, clip.additive));
+            state.walk = Some(layered(&mut graph, layers, &mut kinds, handle, Sampling::of(&clip)));
             animated = true;
             info!(
                 "walk cycle {walk_file}: {} s, {} channels",
@@ -7553,7 +7548,7 @@ pub fn spawn_character(
             Some(f) => clips.add(bevy_clip, f),
             None => clips.assets.add(bevy_clip),
         };
-        state.pause = Some(layered(&mut graph, layers, &mut additive, handle, clip.additive));
+        state.pause = Some(layered(&mut graph, layers, &mut kinds, handle, Sampling::of(clip)));
         animated = true;
     } else if built.appearance.is_some() && !built.models.is_empty() {
         // A hero whose trees have no pause plays its other rows all the same, its pause a row it lacks (`anim::creature_graph`,
@@ -7602,7 +7597,7 @@ pub fn spawn_character(
                     let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                     crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
                     let handle = clips.add(bevy_clip, off);
-                    let node = layered(&mut graph, layers, &mut additive, handle, clip.additive);
+                    let node = layered(&mut graph, layers, &mut kinds, handle, Sampling::of(&clip));
                     // The other clip's own events (a dual wielder's drawn off-hand swings: "|Left").
                     if crate::scripting::attack::swings(&install.0).contains(&id) {
                         swing_events.insert(node, crate::scripting::attack::swing_events(&install.0, off));
@@ -7626,9 +7621,9 @@ pub fn spawn_character(
                 let node = layered(
                     &mut graph,
                     layers,
-                    &mut additive,
+                    &mut kinds,
                     clips.assets.add(bevy_clip),
-                    clip.additive,
+                    Sampling::of(&clip),
                 );
                 if crate::scripting::attack::swings(&install.0).contains(&id)
                     && let Some(file) = &file
@@ -7654,9 +7649,9 @@ pub fn spawn_character(
                     layered(
                         &mut graph,
                         layers,
-                        &mut additive,
+                        &mut kinds,
                         clips.assets.add(bevy_clip),
-                        clip.additive,
+                        Sampling::of(&clip),
                     ),
                     clip.length,
                 ),
@@ -7678,9 +7673,9 @@ pub fn spawn_character(
                     layered(
                         &mut graph,
                         layers,
-                        &mut additive,
+                        &mut kinds,
                         clips.assets.add(bevy_clip),
-                        clip.additive,
+                        Sampling::of(&clip),
                     ),
                     clip.length,
                 ),
@@ -7705,9 +7700,9 @@ pub fn spawn_character(
                     layered(
                         &mut graph,
                         layers,
-                        &mut additive,
+                        &mut kinds,
                         clips.assets.add(bevy_clip),
-                        clip.additive,
+                        Sampling::of(&clip),
                     ),
                     clip.length,
                 ),
@@ -7728,9 +7723,9 @@ pub fn spawn_character(
         Some(layered(
             &mut graph,
             layers,
-            &mut additive,
+            &mut kinds,
             clips.assets.add(bevy_clip),
-            clip.additive,
+            Sampling::of(&clip),
         ))
     };
     let combat_pause = combat_node(1);
@@ -7748,9 +7743,9 @@ pub fn spawn_character(
         state.run = Some(layered(
             &mut graph,
             layers,
-            &mut additive,
+            &mut kinds,
             clips.assets.add(bevy_clip),
-            clip.additive,
+            Sampling::of(&clip),
         ));
     }
     // The run's lean clips (anim_base 66 runleanl, 65 runleanr), where its trees have both.
@@ -7763,9 +7758,9 @@ pub fn spawn_character(
         Some(layered(
             &mut graph,
             layers,
-            &mut additive,
+            &mut kinds,
             clips.assets.add(bevy_clip),
-            clip.additive,
+            Sampling::of(&clip),
         ))
     };
     state.run_lean = lean_node(66).zip(lean_node(65));
@@ -7792,9 +7787,9 @@ pub fn spawn_character(
             Some(layered(
                 &mut graph,
                 layers,
-                &mut additive,
+                &mut kinds,
                 clips.assets.add(bevy_clip),
-                clip.additive,
+                Sampling::of(&clip),
             ))
         };
         let nodes = ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"].map(leaf);
@@ -7850,7 +7845,7 @@ pub fn spawn_character(
         }
         performer.appearance_row = appearance;
         performer.layers = Some(layers);
-        performer.additive = additive;
+        performer.kinds = kinds;
         for (row, stamp, clip) in other_clips {
             performer.clips.insert_for(stamp, row, clip);
         }

@@ -737,6 +737,7 @@ pub mod ffi {
         pub fn dl_clip_free(clip: *mut Clip);
         pub fn dl_clip_length(clip: *const Clip) -> f32;
         pub fn dl_clip_additive(clip: *const Clip) -> i32;
+        pub fn dl_clip_override(clip: *const Clip) -> i32;
         pub fn dl_clip_channel_count(clip: *const Clip) -> u32;
         pub fn dl_clip_channel_node(clip: *const Clip, channel: u32) -> *const c_char;
         pub fn dl_clip_channel_what(clip: *const Clip, channel: u32) -> *const c_char;
@@ -3707,11 +3708,13 @@ pub struct ClipChannel {
     pub keys: Vec<(f32, [f32; 4])>,
 }
 
-/// An animation clip (`.ani`): its length in seconds, whether it adds to what plays, its channels.
+/// An animation clip (`.ani`): its length in seconds, whether it adds to what plays (AnimationIsAdditive, 4011) or overrides
+/// it (AnimationIsOverride, 4012), its channels.
 #[derive(Clone, Debug)]
 pub struct Clip {
     pub length: f32,
     pub additive: bool,
+    pub is_override: bool,
     pub channels: Vec<ClipChannel>,
 }
 
@@ -3740,6 +3743,7 @@ impl Clip {
         let clip = Self {
             length: unsafe { ffi::dl_clip_length(raw) },
             additive: unsafe { ffi::dl_clip_additive(raw) } != 0,
+            is_override: unsafe { ffi::dl_clip_override(raw) } != 0,
             channels,
         };
         unsafe { ffi::dl_clip_free(raw) };
