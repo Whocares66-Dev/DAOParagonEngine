@@ -977,6 +977,40 @@ mod tests {
         assert!(!slots.has_alternate_path());
     }
 
+    /// `MovementPath::Free` (0x00A625B0) then `Reset` on adoption: the slot left by the old primary holds nothing of it, no
+    /// waypoint, no next, no search.
+    #[test]
+    fn the_freed_old_primary_leaves_an_empty_slot() {
+        let old = SlotPath {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)],
+            next: 1,
+            ..SlotPath::default()
+        };
+        let mut slots = PathSlots::new(old);
+        slots.create_alternate_path();
+        slots.current().path = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        slots.adopt_alternate_path();
+        assert_eq!(
+            slots.primary().path,
+            vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)]
+        );
+        slots.create_alternate_path();
+        let freed = slots.current();
+        assert!(freed.path.is_empty());
+        assert_eq!(freed.next, 0);
+        assert!(freed.search.is_none());
+    }
+
+    /// Free of a slot with no path object does nothing: the primary is untouched and no alternate appears.
+    #[test]
+    fn freeing_no_path_changes_nothing() {
+        let mut slots = PathSlots::new(vec![1, 2]);
+        slots.free_alternate();
+        assert!(!slots.has_alternate_path());
+        assert_eq!(slots.primary(), &vec![1, 2]);
+        assert_eq!(slots.current(), &mut vec![1, 2]);
+    }
+
     /// No alternate: a new controller's, or one freed, is not had.
     #[test]
     fn no_alternate_path_is_not_had() {
