@@ -4194,6 +4194,79 @@ mod tests {
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
     }
 
+    /// `CCObject::GetFadeTargetAlpha` (0x00695A60): a creature (slot 0x10 non-null) with nobody controlled
+    /// (`GetControlledCreature` 0x005D5CC0 null) is wholly there, 1, though asked hidden.
+    #[test]
+    fn get_fade_target_alpha_0x00695a60_a_creature_with_nobody_controlled_is_1() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.party_state.selection.clear();
+        set_visibility_target(&mut w, c, false);
+        assert_eq!(get_fade_target_alpha(&w, c), 1.0);
+        set_visibility_target(&mut w, c, true);
+        assert_eq!(get_fade_target_alpha(&w, c), 1.0);
+    }
+
+    /// `CCObject::GetFadeTargetAlpha` (0x00695A60) with someone controlled: an object asked shown (+0x18D 1, `JZ` at
+    /// 0x00695A88) goes toward 1, a creature as a placeable.
+    #[test]
+    fn get_fade_target_alpha_0x00695a60_shown_is_1() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        for o in [c, p] {
+            set_visibility_target(&mut w, o, true);
+            assert_eq!(get_fade_target_alpha(&w, o), 1.0);
+        }
+    }
+
+    /// `CCObject::GetFadeTargetAlpha` (0x00695A60) with someone controlled: an object asked hidden (+0x18D not 1) goes
+    /// toward 0 (`FLDZ` at 0x00695A8A), a creature as a placeable.
+    #[test]
+    fn get_fade_target_alpha_0x00695a60_hidden_with_someone_controlled_is_0() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        for o in [c, p] {
+            set_visibility_target(&mut w, o, false);
+            assert_eq!(get_fade_target_alpha(&w, o), 0.0);
+        }
+    }
+
+    /// `CCObject::GetFadeTargetAlpha` (0x00695A60): an object that is not a creature (slot 0x10 null, `JZ` at 0x00695A6C)
+    /// never asks who is controlled: with nobody controlled its target is still 1 shown and 0 hidden.
+    #[test]
+    fn get_fade_target_alpha_0x00695a60_a_placeable_ignores_who_is_controlled() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        w.party_state.selection.clear();
+        set_visibility_target(&mut w, p, false);
+        assert_eq!(get_fade_target_alpha(&w, p), 0.0);
+        set_visibility_target(&mut w, p, true);
+        assert_eq!(get_fade_target_alpha(&w, p), 1.0);
+    }
+
+    /// `CCObject::SetVisibilityImmediate` (0x00695C20) takes its alpha from `GetFadeTargetAlpha` (0x00695A60, CALL at
+    /// 0x00695C53): a creature hidden at once with nobody controlled is left at 1, a placeable at 0.
+    #[test]
+    fn set_visibility_immediate_0x00695c20_takes_the_fade_target() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        w.party_state.selection.clear();
+        for o in [c, p] {
+            set_visibility_target(&mut w, o, false);
+            set_visibility_immediate(&mut w, o, false);
+        }
+        assert_eq!(scene_alpha(&w, c), 1.0);
+        assert_eq!(scene_alpha(&w, p), 0.0);
+    }
+
     /// `CCObject::RequestAILevelUpdate` (0x00695170) on a creature runs its slot 0x154 (`CALL EDX` at 0x00695178),
     /// `CCCreature::UpdateAILevel` 0x006A53E0: a creature of the controlled creature's area, no band, takes level 1.
     #[test]
