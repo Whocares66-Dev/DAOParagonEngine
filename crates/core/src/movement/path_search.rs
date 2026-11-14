@@ -216,6 +216,22 @@ impl EngineHeap {
         self.sift_up(i);
     }
 
+    /// `Pathfinding::AbstractSearch::RelaxOpenNode` (0x00A533C0), the generic levels' relaxation of an open key: only where the
+    /// new g (the parent's g plus the step's cost, rounded to a float, 0x00A533F4) is strictly below the key's g (`FCOM`, `JP`
+    /// at 0x00A53408, so a g that is not a number relaxes nothing) is the entry changed. Its f is lowered by the g saved,
+    /// f - (g - new g) rounded to the float once (0x00A5340A-0x00A53414), not recomputed from the estimate; its g becomes the
+    /// new one (0x00A53416) and it is sifted up from its place (`AStarSearch::HeapUpdate` 0x00A53290). Answers whether it was
+    /// relaxed, for the caller to note the new parent (0x00A5341C) and g. The key must be open.
+    pub fn relax_open_node(&mut self, key: usize, g: f32) -> bool {
+        let old = self.items[self.at[key] as usize];
+        if !(g < old.g) {
+            return false;
+        }
+        let f = (f64::from(old.f) - (f64::from(old.g) - f64::from(g))) as f32;
+        self.relax(HeapItem { f, g, key });
+        true
+    }
+
     pub fn pop(&mut self) -> Option<HeapItem> {
         let top = *self.items.first()?;
         let last = self.items.pop()?;
@@ -407,6 +423,55 @@ mod tests {
         assert_eq!(heap.state(0), HeapState::Closed);
         assert_eq!(heap.state(1), HeapState::Closed);
         assert_eq!(heap.state(2), HeapState::Unseen);
+    }
+
+    /// `RelaxOpenNode` (0x00A533C0): only a g strictly below the node's changes it (JP at 0x00A53408); an equal or higher
+    /// one leaves its f and g as they were.
+    #[test]
+    fn relax_open_node_0x00a533c0_takes_only_a_strictly_lower_g() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(item(10.0, 4.0, 0));
+        assert!(!heap.relax_open_node(0, 4.0));
+        assert!(!heap.relax_open_node(0, 5.0));
+        let top = heap.pop().unwrap();
+        assert_eq!((top.f, top.g), (10.0, 4.0));
+    }
+
+    /// `RelaxOpenNode` (0x00A533C0): a new g that is not a number is an unordered compare, and relaxes nothing.
+    #[test]
+    fn relax_open_node_0x00a533c0_takes_no_g_that_is_not_a_number() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(item(10.0, 4.0, 0));
+        assert!(!heap.relax_open_node(0, f32::NAN));
+        let top = heap.pop().unwrap();
+        assert_eq!((top.f, top.g), (10.0, 4.0));
+    }
+
+    /// `RelaxOpenNode` (0x00A533C0): the f is lowered by the g saved, f - (g - new g) (0x00A5340A-0x00A53414), whatever the
+    /// estimate: an entry of f 10 and g 4 relaxed to g 1 has f 7, and g 1 (0x00A53416).
+    #[test]
+    fn relax_open_node_0x00a533c0_lowers_f_by_the_g_saved() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(item(10.0, 4.0, 0));
+        assert!(heap.relax_open_node(0, 1.0));
+        let top = heap.pop().unwrap();
+        assert_eq!((top.f, top.g), (7.0, 1.0));
+    }
+
+    /// `RelaxOpenNode` (0x00A533C0) sifts the relaxed entry up from its place (`HeapUpdate` 0x00A53290): a last entry whose
+    /// f falls under the front's comes out first.
+    #[test]
+    fn relax_open_node_0x00a533c0_sifts_the_entry_up() {
+        let mut heap = EngineHeap::with_keys(0);
+        heap.push(item(2.0, 0.0, 0));
+        heap.push(item(5.0, 0.0, 1));
+        heap.push(item(10.0, 9.0, 2));
+        assert!(heap.relax_open_node(2, 0.0));
+        assert_eq!(heap.state(2), HeapState::Open);
+        let top = heap.pop().unwrap();
+        assert_eq!((top.key, top.f, top.g), (2, 1.0, 0.0));
+        assert_eq!(heap.pop().map(|i| i.key), Some(0));
+        assert_eq!(heap.pop().map(|i| i.key), Some(1));
     }
 
     #[test]

@@ -2777,23 +2777,27 @@ fn coarse_astar(
                 parent.push(None);
                 nodes.len() - 1
             });
-            let state = open.state(key);
-            if state != HeapState::Closed && !(state == HeapState::Open && g_next >= cost[key]) {
-                cost[key] = g_next;
-                parent[key] = Some(top.key);
-                // `AbstractSearch::PushOpenNode` (0x00A53340): g is the parent's g plus the step's cost, stored as a float
-                // (0x00A5337A); f is the cost from the node to the goal (the same environment call, the goal's, 0x00A53392)
-                // times the weight plus that g, rounded to the float once as it is stored (0x00A5339F); the parent is noted
-                // (0x00A533A4) and the node pushed (`AStarSearch::HeapPush` 0x00A53200).
-                let item = HeapItem {
-                    f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(estimate(next))) as f32,
-                    g: g_next,
-                    key,
-                };
-                if state == HeapState::Open {
-                    open.relax(item);
-                } else {
-                    open.push(item);
+            match open.state(key) {
+                HeapState::Closed => {}
+                // `AbstractSearch::RelaxOpenNode` (0x00A533C0): f lowered by the g saved, the parent noted.
+                HeapState::Open => {
+                    if open.relax_open_node(key, g_next) {
+                        cost[key] = g_next;
+                        parent[key] = Some(top.key);
+                    }
+                }
+                HeapState::Unseen => {
+                    cost[key] = g_next;
+                    parent[key] = Some(top.key);
+                    // `AbstractSearch::PushOpenNode` (0x00A53340): g is the parent's g plus the step's cost, stored as a
+                    // float (0x00A5337A); f is the cost from the node to the goal (the same environment call, the goal's,
+                    // 0x00A53392) times the weight plus that g, rounded to the float once as it is stored (0x00A5339F); the
+                    // parent is noted (0x00A533A4) and the node pushed (`AStarSearch::HeapPush` 0x00A53200).
+                    open.push(HeapItem {
+                        f: (f64::from(g_next) + ESTIMATE_WEIGHT * f64::from(estimate(next))) as f32,
+                        g: g_next,
+                        key,
+                    });
                 }
             }
             // After each neighbour, the stopwatch.
@@ -7241,5 +7245,53 @@ pub(crate) mod tests {
         g.stamp(PATCH_OWNER, &stamp_patch(2, 1, Vec::new()), PATCH_AT, Vec2::Y);
         assert_eq!([g.kind(4, 4), g.kind(4, 5)], [OFF_GRID, OFF_GRID]);
         assert_eq!(g.kind(4, 6), 0);
+    }
+
+    /// `RelaxOpenNode` (0x00A533C0) notes the current node as the relaxed node's parent (0x00A5341C): B, pushed from S at
+    /// 10, is reached through A at 2, so G, pushed from B after, runs back through A.
+    #[test]
+    fn relax_open_node_0x00a533c0_notes_the_current_node_as_parent() {
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| match n {
+                n if n == s => vec![b, a],
+                n if n == a => vec![b],
+                n if n == b => vec![g],
+                _ => vec![],
+            },
+            |x, y| if x == s && y == b { 10.0 } else { 1.0 },
+            |_| 0.0,
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, a, b, g]));
+    }
+
+    /// `AbstractSearch::Search` (0x00A53440) relaxes only open nodes (`RelaxOpenNode` 0x00A533C0): A, popped at g 1, is
+    /// closed, and B's way to it at g 0 found later does not reopen it, so G is reached through S and A alone.
+    #[test]
+    fn relax_open_node_0x00a533c0_does_not_reopen_a_closed_node() {
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| match n {
+                n if n == s => vec![a, b],
+                n if n == a => vec![g],
+                n if n == b => vec![a],
+                _ => vec![],
+            },
+            |x, y| match (x, y) {
+                (x, y) if x == s && y == a => 1.0,
+                (x, _) if x == a => 100.0,
+                _ => 0.0,
+            },
+            |n| if n == b { 10.0 } else { 0.0 },
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s, a, g]));
     }
 }
