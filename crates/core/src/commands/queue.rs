@@ -608,7 +608,12 @@ impl World {
             .unwrap_or_default();
         self.removed_projectiles
             .extend(destroyed.into_iter().map(|id| (object, id)));
-        self.command_ends.push(crate::end_shared::CommandEnd { object });
+        // `Commands::AttackEnd` (0x00746B30) runs `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) for a creature,
+        // whatever the status, before its `EndShared`: the root motion's end time zeroed with the flags.
+        self.command_ends.push(crate::end_shared::CommandEnd {
+            object,
+            clear_root_motion_flags: done.kind == crate::commands::ATTACK,
+        });
     }
 
     /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):

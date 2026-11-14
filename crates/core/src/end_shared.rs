@@ -215,6 +215,10 @@ pub fn release_count(size: usize) -> usize {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEnd {
     pub object: u32,
+    /// The command was an attack: its end handler (`Commands::AttackEnd` 0x00746B30) runs `CCCreature::ClearRootMotionFlags`
+    /// (0x006A3CD0) on the creature before `EndShared`, so the root motion's end time is zeroed with its flags
+    /// (`RootMotion::clear_root_motion_flags`); any other end clears the flags alone.
+    pub clear_root_motion_flags: bool,
 }
 
 #[cfg(test)]
@@ -365,6 +369,44 @@ mod tests {
         assert_eq!(LoadedShots::default().launched(), None);
     }
 
+    /// `Commands::AttackEnd` (0x00746B30) calls `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) for a creature
+    /// whatever the status (both ways past 0x00746B4C and 0x00746B58 reach it): an attack's end asks the end time zeroed with
+    /// the flags, a success's and a failure's alike; another command's end (`EndShared` alone) does not.
+    #[test]
+    fn an_attacks_end_clears_the_root_motion_flags_whatever_its_status() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let attack = crate::commands::CommandData {
+            kind: crate::commands::ATTACK,
+            ..Default::default()
+        };
+        for status in [crate::SUCCESSFUL, crate::FAILED] {
+            world.command_ends.clear();
+            world.command_ended(hero, &attack, status, false);
+            assert_eq!(
+                world.command_ends,
+                [CommandEnd {
+                    object: hero,
+                    clear_root_motion_flags: true
+                }],
+                "status {status}"
+            );
+        }
+        let other = crate::commands::CommandData {
+            kind: crate::commands::USE_ABILITY,
+            ..Default::default()
+        };
+        world.command_ends.clear();
+        world.command_ended(hero, &other, crate::SUCCESSFUL, false);
+        assert_eq!(
+            world.command_ends,
+            [CommandEnd {
+                object: hero,
+                clear_root_motion_flags: false
+            }]
+        );
+    }
+
     /// A command's end (any kind) asks the host to destroy the shooter's loaded projectile and clears the look-at's byte.
     #[test]
     fn a_creatures_command_end_reaches_the_host_with_its_unlaunched_projectiles() {
@@ -379,7 +421,13 @@ mod tests {
             .loaded
             .on_anim_event_projectile_load(SHOT);
         world.end_shared_creature(hero, &crate::commands::CommandData::default());
-        assert_eq!(world.command_ends, [CommandEnd { object: hero }]);
+        assert_eq!(
+            world.command_ends,
+            [CommandEnd {
+                object: hero,
+                clear_root_motion_flags: false
+            }]
+        );
         // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0).
         assert_eq!(world.removed_projectiles, [(hero, SHOT)]);
         assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);

@@ -5,7 +5,8 @@
 //! - The walker is stopped unless the keys drive it (`RequestStop` 0x00A63AC0 through [`Walker::stop`]), its move target dropped in
 //!   the same branch (the inline `ClearMoveTarget` stores, 0x00746A0C-0x00746A4C); `SelectPrimaryPath` (0x00A632C0) always, which
 //!   is nothing here: a walker has one path.
-//! - The root motion's three ease flags are cleared (`animation +0xE8..+0xEA`), the clip it holds kept.
+//! - The root motion's three ease flags are cleared (`animation +0xE8..+0xEA`), the clip it holds kept; an attack's end
+//!   (`AttackEnd` 0x00746B30, `ClearRootMotionFlags` 0x006A3CD0) zeroes its end time (+0xE4) with them.
 //! - `RootMotion::Reset` (0x00A65CF0) for SETPOSITION's safe branch (0x00655671): the clip let go.
 
 use crate::creature::root_motion::RootMotion;
@@ -25,12 +26,27 @@ pub(crate) fn apply_ends_of(
     if !world.command_ends.iter().any(|e| e.object == object) {
         return;
     }
+    let attack = world
+        .command_ends
+        .iter()
+        .any(|e| e.object == object && e.clear_root_motion_flags);
     world.command_ends.retain(|e| e.object != object);
     if paragon_core::end_shared::end_movement(walker.driven).stop {
         walker.stop_movement(true);
         walker.move_target = None;
     }
     if let Some(motion) = motion {
+        clear_root_motion(motion, attack);
+    }
+}
+
+/// The root motion at a command's end: an attack's end (`Commands::AttackEnd` 0x00746B30) runs
+/// `CCCreature::ClearRootMotionFlags` (0x006A3CD0), the flags and the end time zeroed, before `EndShared`; every end's
+/// `EndShared` (0x00746AD3-0x00746AE1) clears the three flags.
+fn clear_root_motion(motion: &mut RootMotion, attack: bool) {
+    if attack {
+        motion.clear_root_motion_flags();
+    } else {
         motion.clear_flags();
     }
 }
@@ -52,7 +68,8 @@ pub(crate) fn apply_command_ends(
                 walker.move_target = None;
             }
             if let Some(mut motion) = motion {
-                motion.clear_flags();
+                let attack = ends.iter().any(|e| e.object == object.0 && e.clear_root_motion_flags);
+                clear_root_motion(&mut motion, attack);
             }
         } else if resets.contains(&object.0) && motion.as_deref().is_some_and(RootMotion::is_root_motion_clip_held) {
             // `RootMotion::Reset` (0x00A65CF5, the test of the held clip): a lunge, which holds none, is left running.
@@ -67,6 +84,41 @@ mod tests {
 
     /// Fixture: the creature's script object id.
     const OBJECT: u32 = 7;
+
+    /// `Commands::AttackEnd` (0x00746B30) -> `CCCreature::ClearRootMotionFlags` (0x006A3CD0): an attack's end stops a lunge and
+    /// zeroes its end time; a creature with no root motion (the null the vtable +0x60 answers, JZ 0x006A3CDF) is left as it was.
+    #[test]
+    fn an_attacks_end_clears_the_lunges_flags_and_end_time() {
+        /// Fixture: a second creature, with no root motion.
+        const STILL: u32 = 8;
+        let mut app = App::new();
+        app.add_systems(Update, apply_command_ends);
+        let mut script = ScriptWorld::default();
+        for object in [OBJECT, STILL] {
+            script.0.command_ends.push(paragon_core::CommandEnd {
+                object,
+                clear_root_motion_flags: true,
+            });
+        }
+        app.insert_resource(script);
+        let lunge = RootMotion::lunge(
+            Vec3::ZERO,
+            paragon_core::math::Vec3::Y,
+            Vec3::X,
+            paragon_core::LUNGE_MS,
+            1.0,
+        );
+        let creature = app
+            .world_mut()
+            .spawn((ScriptObject(OBJECT), Walker::default(), lunge))
+            .id();
+        let still = app.world_mut().spawn((ScriptObject(STILL), Walker::default())).id();
+        app.update();
+        let motion = app.world().get::<RootMotion>(creature).expect("the root motion kept");
+        assert!(!motion.runs());
+        assert_eq!(motion.end_ms(), 0);
+        assert!(app.world().get::<RootMotion>(still).is_none());
+    }
 
     /// `RootMotion::Reset` (0x00A65CF0, the held-clip test at 0x00A65CF5): SETPOSITION's safe reset leaves a swing's lunge, which
     /// holds no clip, running.

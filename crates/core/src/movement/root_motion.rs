@@ -230,6 +230,11 @@ impl<C> RootMotion<C> {
         self.clip_row
     }
 
+    /// The placement's end time (+0x64), ms: the time the ease toward the target ends at.
+    pub fn end_ms(&self) -> i32 {
+        self.end_ms
+    }
+
     /// Whether `RootMotion::Update` (0x00A65ED0) runs at all: a clip held (+0x40) or the no-clip byte (+0x6A).
     pub fn runs(&self) -> bool {
         self.clip.is_some() || self.no_clip
@@ -242,6 +247,15 @@ impl<C> RootMotion<C> {
         self.target = None;
         self.target_yaw = None;
         self.no_clip = false;
+    }
+
+    /// `CCCreature::ClearRootMotionFlags` (0x006A3CD0), which `Commands::AttackEnd` (0x00746B30, at 0x00746B7E) runs before
+    /// `EndShared`: the animation's (vtable +0x60 of the creature's +0x70, none answered doing nothing) +0xE8..+0xEA zeroed,
+    /// the three flags +0x68..+0x6A ([`Self::clear_flags`]), and its +0xE4, the placement's end time (+0x64); the clip held,
+    /// its time and the place reached stay.
+    pub fn clear_root_motion_flags(&mut self) {
+        self.clear_flags();
+        self.end_ms = 0;
     }
 
     /// The controller's turn this frame in degrees (`UpdateMovement` 0x006BBA83: where the clip has no turn of its own, the
@@ -470,6 +484,59 @@ mod tests {
         assert_eq!(pose.orientation, None);
         lunge.clear_flags();
         assert!(!lunge.runs());
+    }
+
+    /// `CCCreature::ClearRootMotionFlags` (0x006A3CD0, 0x006A3CE1-0x006A3CED): the three flags +0x68..+0x6A zeroed, so a
+    /// lunge under way runs no more and gives no place.
+    #[test]
+    fn clear_root_motion_flags_0x006a3cd0_stops_a_lunge() {
+        let target = Vec3::new(1.0, 0.0, 0.0);
+        let mut lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, target, 100, 1.0);
+        lunge.update(FRAME_MS);
+        lunge.clear_root_motion_flags();
+        assert!(!lunge.runs(), "the no-clip byte +0x6A is off");
+        let pose = lunge.update(FRAME_MS).expect("a step");
+        assert_eq!(pose.place, None, "no ease of the place (+0x68)");
+        assert_eq!(pose.orientation, None);
+    }
+
+    /// `ClearRootMotionFlags` (0x006A3CF3): the placement's end time (+0xE4 of the animation, +0x64 here) is zeroed.
+    #[test]
+    fn clear_root_motion_flags_0x006a3cd0_zeroes_the_end_time() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(
+            Some(Vec3::new(2.0, 0.0, 0.0)),
+            Some(90.0),
+            500,
+        );
+        assert_eq!(motion.end_ms(), 500);
+        motion.clear_root_motion_flags();
+        assert_eq!(motion.end_ms(), 0);
+    }
+
+    /// `EndShared` (0x00746AD3-0x00746AE1) clears the flags alone: the end time stays, which only `ClearRootMotionFlags`
+    /// (0x006A3CD0, an attack's end) zeroes.
+    #[test]
+    fn end_shareds_clear_keeps_the_end_time() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(None, Some(90.0), 500);
+        motion.clear_flags();
+        assert_eq!(motion.end_ms(), 500);
+    }
+
+    /// `ClearRootMotionFlags` (0x006A3CD0) makes only its four stores: the clip held, its time and the place stay, so the clip's
+    /// own root motion goes on from where it was, unplaced (its translation in the start's frame, not the placement's yaw).
+    #[test]
+    fn clear_root_motion_flags_0x006a3cd0_keeps_the_clip_its_time_and_place() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).placed(None, Some(90.0), 101);
+        motion.update(FRAME_MS);
+        motion.clear_root_motion_flags();
+        assert!(motion.is_root_motion_clip_held());
+        assert!(motion.runs());
+        let pose = motion.update(FRAME_MS).expect("a step");
+        assert!(!pose.ended);
+        // Two frames of the clip walking +y at 1 m/s, along +y: the time went on from the first frame.
+        let place = pose.place.expect("a place");
+        let walked = 2.0 * ms_seconds(FRAME_MS);
+        assert!(place.x.abs() < 1e-4 && (place.y - walked).abs() < 1e-4, "{place:?}");
     }
 
     /// `RootMotion::Update` (0x00A65ED0, the +0x69 branch): a placement's yaw eases the base, and the translation is in the
