@@ -2698,18 +2698,55 @@ mod creature_tests {
         assert!(!refresh_shown_in_room(&mut w, c, Some(0.0)));
     }
 
-    /// CCCreature::GetShownInRoom 0x006A0E70: the flag, and a stealthed creature outside the party is not shown in a room in view.
+    /// CCCreature::GetShownInRoom 0x006A0E70: a stealthed creature outside the party (+0x4F8 clear, +0x7F0 set) is not shown
+    /// even with its room flag set (`JNZ 0x006A0E9B` at 0x006A0E92).
     #[test]
     fn get_shown_in_room_hides_a_stealthed_creature_outside_the_party() {
+        let mut w = World::default();
+        let other = creature(&mut w);
+        w.get_mut(other).unwrap().state.insert("stealth", 1);
+        set_shown_in_room(&mut w, other, true);
+        assert!(!shown_in_room(&w, other));
+    }
+
+    /// CCCreature::GetShownInRoom 0x006A0E70: with the room flag (+0x23C, `CCObject::GetShownInRoom` 0x006951C0) clear the
+    /// answer is false at once (`JZ 0x006A0E9B` at 0x006A0E7A), for a party member and for a creature not stealthed alike.
+    #[test]
+    fn get_shown_in_room_is_false_without_the_room_flag() {
         let mut w = World::default();
         let hero = w.hero();
         let other = creature(&mut w);
         for c in [hero, other] {
-            w.get_mut(c).unwrap().state.insert("stealth", 1);
-            set_shown_in_room(&mut w, c, true);
+            set_shown_in_room(&mut w, c, false);
+            assert!(!shown_in_room(&w, c));
         }
+        w.get_mut(hero).unwrap().state.insert("stealth", 1);
+        assert!(!shown_in_room(&w, hero), "a stealthed party member out of view");
+    }
+
+    /// CCCreature::GetShownInRoom 0x006A0E70: with the room flag set, a stealth word (+0x7F0) of 0 shows the creature, in the
+    /// party or not (`CMP dword [ESI+0x7F0], 0` at 0x006A0E8B falling through to the true return).
+    #[test]
+    fn get_shown_in_room_shows_a_creature_not_stealthed() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let other = creature(&mut w);
+        for c in [hero, other] {
+            w.get_mut(c).unwrap().state.insert("stealth", 0);
+            set_shown_in_room(&mut w, c, true);
+            assert!(shown_in_room(&w, c));
+        }
+    }
+
+    /// CCCreature::GetShownInRoom 0x006A0E70: a party member (+0x4F8 set, the hero here) with the room flag set is shown while
+    /// stealthed (`JNZ 0x006A0E94` at 0x006A0E89 skips the stealth test).
+    #[test]
+    fn get_shown_in_room_shows_a_stealthed_party_member() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("stealth", 1);
+        set_shown_in_room(&mut w, hero, true);
         assert!(shown_in_room(&w, hero));
-        assert!(!shown_in_room(&w, other));
     }
 
     /// `CCObject::GetShownInRoom` (0x006951C0) reads +0x23C, which the constructor makes 0 (0x006998B3): a new object, creature
