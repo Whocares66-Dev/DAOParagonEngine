@@ -870,7 +870,7 @@ Animation,0x00a60260,33527,AnimBase::KeepClipEventHandle,ported,crates/core/src/
 Animation,0x00a603c0,33528,AnimBase::ReleaseClipAttachments,ported,crates/core/src/audio.rs,,
 Animation,0x00a604a0,33529,AnimBase::SetTintMaskColors,replaced,,yes,SetTintMaskColors: the creature's tint colours in creature/character.rs
 Animation,0x00a605e0,33530,AnimBase::SetWeight,ported,crates/paragon/src/audio/creature_sound.rs,yes,
-Animation,0x00a606b0,33531,AnimBase::StopAnimation,ported,crates/paragon/src/creature/root_motion.rs,,
+Animation,0x00a606b0,33531,AnimBase::StopAnimation,ported,crates/paragon/src/creature/clipset.rs,,
 Animation,0x00a60740,33532,AnimBase::StopClipGroup,ported,crates/paragon/src/audio/creature_sound.rs,,
 Animation,0x00a60810,33533,AnimBase::MoveTreeToPosition,ported,crates/core/src/animation/trees.rs,yes,
 Animation,0x00a60980,33534,AnimBase::MoveTreeBefore,ported,crates/core/src/animation/trees.rs,yes,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
@@ -1990,7 +1990,7 @@ Conversation,0x007cdea0,20678,EC::Cutscene::Actor::GetOrientation,replaced,,yes,
 Conversation,0x007cdf30,20679,EC::Cutscene::Actor::AddAnimation,replaced,,yes,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it; a clip added fires no events, so its first update in conversation/cutscene.rs hear_clips only records its time"
 Conversation,0x007ce0d0,20680,EC::Cutscene::Actor::SetAnimationWeight,replaced,,yes,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 Conversation,0x007ce1b0,20681,EC::Cutscene::Actor::SetAnimationTime,replaced,,yes,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it; the seek's events (the player's +0x11B) are swept by the cut itself, from the clip's last time to its new one (conversation/cutscene.rs hear_clips, audio/creature_sound.rs ClipSounds::crossed), for Bevy fires none for a clip set by set_seek_time"
-Conversation,0x007ce290,20682,EC::Cutscene::Actor::RemoveAnimation,replaced,,yes,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+Conversation,0x007ce290,20682,EC::Cutscene::Actor::RemoveAnimation,replaced,,yes,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it; the removal itself is conversation/cutscene.rs stop_clip, the clip stopped through the creature's AnimBase::StopAnimation 0x00A606B0 (creature/clipset.rs stop_animation: root motion reset, node stopped, kept sounds released), for a figure too, whose direct StopAnimationNode branch (+0x154) it stands for: a figure holds no root motion nor kept sounds"
 Conversation,0x007ce330,20683,EC::Cutscene::Actor::PlayOrUpdateAnimation,replaced,,yes,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 Conversation,0x007ce3a0,20684,EC::Cutscene::Actor::GetFacialAnimationPlayer,replaced,,yes,"picks the facial player from the mapped creature, the scene object or the animation base: Bevy entities replace it"
 Conversation,0x007ce410,20685,EC::Cutscene::Actor::ResetModel,replaced,,yes,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"

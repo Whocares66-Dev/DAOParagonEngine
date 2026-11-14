@@ -80,11 +80,14 @@ pub(in crate::scripting) fn start_motion(
         return;
     };
     let end = paragon_core::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
-    let motion = RootMotion::start(gad, from, orientation, 1.0, 1.0, 1.0).placed(
-        placed.and_then(|p| p.position).glam(),
-        placed.and_then(|p| p.facing),
-        end,
-    );
+    // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation` 0x00A606B0).
+    let motion = RootMotion::start(gad, from, orientation, 1.0, 1.0, 1.0)
+        .of_row(row)
+        .placed(
+            placed.and_then(|p| p.position).glam(),
+            placed.and_then(|p| p.facing),
+            end,
+        );
     debug!("object's clip row {row} has a gob track: root motion from {from:.2}, lerp end {end} ms");
     commands.entity(entity).insert(motion);
 }

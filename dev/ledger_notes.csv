@@ -12060,7 +12060,7 @@ gog,decision,note
 0x007cdf30,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it; a clip added fires no events, so its first update in conversation/cutscene.rs hear_clips only records its time"
 0x007ce0d0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007ce1b0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it; the seek's events (the player's +0x11B) are swept by the cut itself, from the clip's last time to its new one (conversation/cutscene.rs hear_clips, audio/creature_sound.rs ClipSounds::crossed), for Bevy fires none for a clip set by set_seek_time"
-0x007ce290,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce290,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it; the removal itself is conversation/cutscene.rs stop_clip, the clip stopped through the creature's AnimBase::StopAnimation 0x00A606B0 (creature/clipset.rs stop_animation: root motion reset, node stopped, kept sounds released), for a figure too, whose direct StopAnimationNode branch (+0x154) it stands for: a figure holds no root motion nor kept sounds"
 0x007ce330,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007ce3a0,replaced,"picks the facial player from the mapped creature, the scene object or the animation base: Bevy entities replace it"
 0x007ce410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"

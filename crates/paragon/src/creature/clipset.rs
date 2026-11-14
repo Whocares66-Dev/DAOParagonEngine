@@ -281,6 +281,12 @@ impl ClipSet {
         self.previous
     }
 
+    /// `AnimBase::ReleaseClipAttachments` (0x00A603C0) for the clip at `node`: the sounds its events kept are let go with the
+    /// clips [`take_released`](Self::take_released) gives.
+    pub fn release_attachments(&mut self, node: AnimationNodeIndex) {
+        self.released.push(node);
+    }
+
     /// The clips let go since the last call, whose attached sounds are to be released (`AnimBase::ReleaseClipAttachments`
     /// 0x00A603C0: each kept event stopped, with the 400 ms fade of `StopEvent` 0x005BE650).
     pub fn take_released(&mut self) -> Vec<AnimationNodeIndex> {
@@ -480,6 +486,34 @@ pub fn expire(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>) {
             }
             !out
         });
+    }
+}
+
+/// `AnimBase::StopAnimation` (0x00A606B0) on a creature (its animation set's slot 25, +0x64; the cutscene actor's
+/// `RemoveAnimation` 0x007CE290 calls it on its mapped creature at 0x007CE2CD and on its own set at 0x007CE31E): `clip` is the
+/// stopped clip's name (its animation tree node's), `node` the clip it plays as. In the exe's order:
+/// - the root motion is reset where it holds that clip (core's `RootMotion::stop_animation`, by the row's name in the set's
+///   table); a reset root motion runs nothing, so the component goes, as at the clip's end;
+/// - the clip is stopped on its tree (the model's slot 0x24, `StopAnimationNode`, at 0x00A60723): the node leaves the player;
+/// - the sounds its events kept are let go (`ReleaseClipAttachments` 0x00A603C0, called at 0x00A6072A), with the clips a play
+///   lets go ([`ClipSet::release_attachments`]).
+///
+/// The tree is the one the caller gives, or the clip's own (`FindTreeNameForClip` 0x00A5E730) where it gives none; the stop and
+/// the release run only where there is one (0x00A60716). A node is a clip on the creature's graph, so it always has its tree.
+pub fn stop_animation(creature: &mut EntityWorldMut, clip: &str, node: AnimationNodeIndex) {
+    let table = creature.get::<ClipSet>().and_then(|s| s.table.clone());
+    let reset = match (table, creature.get_mut::<crate::creature::root_motion::RootMotion>()) {
+        (Some(table), Some(mut motion)) => motion.stop_animation(table.0.as_ref(), clip),
+        _ => false,
+    };
+    if reset {
+        creature.remove::<crate::creature::root_motion::RootMotion>();
+    }
+    if let Some(mut player) = creature.get_mut::<AnimationPlayer>() {
+        player.stop(node);
+    }
+    if let Some(mut set) = creature.get_mut::<ClipSet>() {
+        set.release_attachments(node);
     }
 }
 
@@ -866,5 +900,73 @@ mod tests {
         assert!((override_share(wo) - 0.25).abs() < 1e-3, "{wo}");
         advance_weights(&mut set, &mut player, &kinds, 1.0);
         assert!(override_share(player.animation(o).unwrap().weight()) > 0.999);
+    }
+
+    /// Fixture: the row of the clip the stop tests' root motion holds, and its `AnimName`.
+    const HELD_ROW: i32 = 59;
+    const HELD_NAME: &str = "turnr90";
+
+    /// The Animations table's name of [`HELD_ROW`] alone.
+    struct HeldName;
+
+    impl paragon_core::Data for HeldName {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::scripting::performer::TABLE_ANIMATIONS && column == "AnimName" && row == HELD_ROW)
+                .then(|| HELD_NAME.to_owned())
+        }
+    }
+
+    /// A creature holding a stop clip's root motion of [`HELD_ROW`], playing `node`; none without the install.
+    fn holding(world: &mut World, node: AnimationNodeIndex) -> Option<Entity> {
+        use crate::creature::root_motion::RootMotion;
+        let install = crate::test_support::install()?;
+        let gad = crate::creature::root_motion::gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("a stop's gad");
+        let motion = RootMotion::start(gad, Vec3::ZERO, paragon_core::math::Vec3::Y, 1.0, 1.0, 1.0).of_row(HELD_ROW);
+        let mut player = AnimationPlayer::default();
+        player.start(node);
+        Some(
+            world
+                .spawn((ClipSet::with_table(std::sync::Arc::new(HeldName)), motion, player))
+                .id(),
+        )
+    }
+
+    /// `AnimBase::StopAnimation` (0x00A606B0) of the clip the root motion holds: the root motion reset at once (0x00A606E3), so
+    /// the creature is no longer carried by the clip; the clip stopped on its tree (0x00A60723) and its kept sounds let go
+    /// (`ReleaseClipAttachments` 0x00A603C0, 0x00A6072A).
+    #[test]
+    fn stop_animation_0x00a606b0_of_the_held_clip_ends_its_root_motion() {
+        let (node, _) = nodes();
+        let mut world = World::new();
+        let Some(creature) = holding(&mut world, node) else {
+            return;
+        };
+        stop_animation(&mut world.entity_mut(creature), HELD_NAME, node);
+        let e = world.entity(creature);
+        assert!(e.get::<crate::creature::root_motion::RootMotion>().is_none());
+        assert!(!e.get::<AnimationPlayer>().unwrap().is_playing_animation(node));
+        assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
+    }
+
+    /// `AnimBase::StopAnimation` (0x00A606B0) of another clip: the root motion runs on (the names differ at 0x00A606DB), but the
+    /// clip stopped is stopped and its sounds let go all the same.
+    #[test]
+    fn stop_animation_0x00a606b0_of_another_clip_keeps_the_root_motion() {
+        let (_, node) = nodes();
+        let mut world = World::new();
+        let Some(creature) = holding(&mut world, node) else {
+            return;
+        };
+        stop_animation(&mut world.entity_mut(creature), "pause", node);
+        let e = world.entity(creature);
+        assert!(e.get::<crate::creature::root_motion::RootMotion>().is_some());
+        assert!(!e.get::<AnimationPlayer>().unwrap().is_playing_animation(node));
+        assert_eq!(world.get_mut::<ClipSet>(creature).unwrap().take_released(), [node]);
     }
 }

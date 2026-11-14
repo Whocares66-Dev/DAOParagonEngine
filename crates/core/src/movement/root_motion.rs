@@ -83,7 +83,8 @@ pub struct RootMotion<C> {
     /// The clip held (+0x40); none for a swing's lunge, which runs with no clip (+0x6A).
     clip: Option<C>,
     /// The animation table's row of the clip held (the clip object's +0xC, which `ClearTransition` 0x00A6A2B0 compares with
-    /// the transition row at 0x00A6A2CA), where the clip is a transition's; none for any other.
+    /// the transition row at 0x00A6A2CA, and whose name `AnimBase::StopAnimation` 0x00A606B0 compares with the clip stopped),
+    /// where its starter named it ([`Self::of_row`]); none for a lunge, which holds no clip.
     clip_row: Option<i32>,
     /// The root motion's place (+0): where it started, moved toward the placement's target while that eases.
     place: Vec3,
@@ -214,7 +215,8 @@ impl<C> RootMotion<C> {
         self
     }
 
-    /// Names the row of the clip held (a transition clip's).
+    /// Names the row of the clip held (the clip's +0xC: what `ClearTransition` 0x00A6A2B0 compares with the transition row
+    /// and `AnimBase::StopAnimation` 0x00A606B0 names the clip by).
     pub fn of_row(mut self, row: i32) -> Self {
         self.clip_row = Some(row);
         self
@@ -339,6 +341,23 @@ impl<C: GobClip> RootMotion<C> {
         self.clip = None;
         self.end_ms = 0;
         self.clear_flags();
+    }
+
+    /// `AnimBase::StopAnimation` (0x00A606B0), its root motion's half, for the stopped clip named `clip` (its animation tree
+    /// node's name, as the stop is given it): where a clip is held (+0xC0 of the set, tested at 0x00A606C1) and its row's name
+    /// (`GdaTables::GetAnimNameOrEmpty` 0x005CB810 of the clip's +0xC, called at 0x00A606C9; [`crate::animation::rows::name_or_empty`])
+    /// is `clip`, compared with case (`std::operator==` 0x004C0DE0, called at 0x00A606D4), the root motion is reset
+    /// ([`Self::reset`], the call at 0x00A606E3). Any other clip stopped, or a lunge (no clip held), leaves it running. Answers
+    /// whether it was reset.
+    pub fn stop_animation(&mut self, data: &dyn crate::world::game::Data, clip: &str) -> bool {
+        let Some(row) = self.clip_row.filter(|_| self.clip.is_some()) else {
+            return false;
+        };
+        if crate::animation::rows::name_or_empty(data, row) != clip {
+            return false;
+        }
+        self.reset();
+        true
     }
 }
 
@@ -629,5 +648,56 @@ mod tests {
         assert!(near(pose.orientation.expect("a turn"), -Vec3::X), "{pose:?}");
         let place = pose.place.expect("a place");
         assert!(place.x < 0.0 && place.y.abs() < 1e-4, "{place:?}");
+    }
+
+    /// Fixture: a held clip's row, and its `AnimName` as the Animations table gives it (padded, as `LoadAnimNames` trims).
+    const TURN_ROW: i32 = 59;
+    const TURN_NAME: &str = "turnr90";
+
+    /// The Animations table's names of [`TURN_ROW`] alone.
+    struct Names;
+
+    impl crate::world::game::Data for Names {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::commands::animation::TABLE_ANIMATIONS && column == "AnimName" && row == TURN_ROW)
+                .then(|| format!(" {TURN_NAME}\t"))
+        }
+    }
+
+    /// `AnimBase::StopAnimation` (0x00A606B0): stopping the clip the root motion holds, by its row's name, resets it at once
+    /// (`RootMotion::Reset` 0x00A65CF0, called at 0x00A606E3): it no longer runs, so the clip's travel left is not made.
+    #[test]
+    fn stop_animation_0x00a606b0_resets_the_root_motion_of_the_clip_stopped() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).of_row(TURN_ROW);
+        motion.update(FRAME_MS);
+        assert!(motion.stop_animation(&Names, TURN_NAME));
+        assert!(!motion.is_root_motion_clip_held());
+        assert!(!motion.runs(), "a reset root motion runs nothing");
+    }
+
+    /// `AnimBase::StopAnimation` (0x00A606B0): another clip stopped, or the held one's name in another case (`std::operator==`
+    /// 0x004C0DE0 compares with case), leaves the root motion running.
+    #[test]
+    fn stop_animation_0x00a606b0_leaves_the_root_motion_for_another_clip() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0).of_row(TURN_ROW);
+        assert!(!motion.stop_animation(&Names, "walkf"));
+        assert!(!motion.stop_animation(&Names, "TurnR90"));
+        assert!(motion.is_root_motion_clip_held());
+        assert!(motion.runs());
+    }
+
+    /// `AnimBase::StopAnimation` (0x00A606B0, the test of +0xC0 at 0x00A606C1): a lunge holds no clip, so no stop resets it.
+    #[test]
+    fn stop_animation_0x00a606b0_leaves_a_lunge() {
+        let mut lunge: RootMotion<Straight> =
+            RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, 100, 1.0).of_row(TURN_ROW);
+        assert!(!lunge.stop_animation(&Names, TURN_NAME));
+        assert!(lunge.runs());
     }
 }

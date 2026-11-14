@@ -446,6 +446,11 @@ struct Acted {
     /// last update has none, for a clip is added at its time with no events fired (`ActionPlayAnimation::Update` 0x007DB400
     /// calls `AddAnimation` 0x007CDF30, which seeks nothing; only a later update's `SetAnimationTime` 0x007CE1B0 fires them).
     heard: HashMap<AnimationNodeIndex, f32>,
+    /// Each clip's name as the cut stops it, by node: the animation tree node its action names, or the pose's (the follower's
+    /// idle that 0x007D6140 plays, or `pose_<n>`). `RemoveAnimation` (0x007CE290) hands that name to the creature's
+    /// `AnimBase::StopAnimation`
+    /// (0x00A606B0) when the cut drops the clip ([`stop_clip`]).
+    stop_names: HashMap<AnimationNodeIndex, String>,
     prepared: bool,
     /// Whether its clips were added to a graph (and the actor marked `CutPrepared`).
     on_graph: bool,
@@ -1705,6 +1710,13 @@ fn release(
     // system's (`ActorReset`), told whether the cut's conversation lists the actor (`FindConversationParticipant` 0x007CD250).
     for acted in &playing.actors {
         if let Some(entity) = acted.entity.filter(|_| !acted.figure) {
+            // `Reset` removes each clip the actor put on the model (`RemoveAnimation` 0x007CE290 for each clip record, and for
+            // the three pose clips while its +0x450 is set), as each animation action's destructor does (0x007D95C0): every clip
+            // of the cut stopped
+            // through the creature's animation set ([`stop_clip`]).
+            for (&node, name) in &acted.stop_names {
+                stop_clip(commands, entity, name, node);
+            }
             let participant = acted
                 .object
                 .is_some_and(|o| participants.as_deref().is_some_and(|p| p.ids().contains(&o)));
@@ -2424,6 +2436,18 @@ pub(crate) fn hold_replies(
     }
 }
 
+/// `EC::Cutscene::Actor::RemoveAnimation` (0x007CE290) of a clip the cut put on an actor's model, `name` the clip's tree node:
+/// stopped by the animation set, `AnimBase::StopAnimation` (0x00A606B0; the mapped creature's, through its holder's slot 0x60,
+/// CALL at 0x007CE2CD; an actor's own set's, at 0x007CE31E): its root motion reset where it holds the clip, the clip stopped,
+/// the sounds it kept let go ([`crate::creature::clipset::stop_animation`]). An actor with no creature has neither root motion
+/// nor kept sounds (only a mapped creature's clip sounds are dispatched, [`hear_clips`]), so for it only the stop acts.
+fn stop_clip(commands: &mut Commands, entity: Entity, name: &str, node: AnimationNodeIndex) {
+    let name = name.to_owned();
+    commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+        crate::creature::clipset::stop_animation(&mut e, &name, node);
+    });
+}
+
 /// A clip made for `acted`, with the sound events of its `file` kept where the actor drives an area's creature: only a
 /// mapped creature's are dispatched ([`hear_clips`]).
 fn with_sounds(acted: &mut Acted, install: &daolib_sys::Index, clip: Option<Clip>, file: &str) -> Option<Clip> {
@@ -2526,6 +2550,7 @@ fn prepare(
             acted.pose = None;
             acted.sounds.clear();
             acted.heard.clear();
+            acted.stop_names.clear();
         }
         let Some(entity) = acted.entity else {
             acted.prepared = true;
@@ -2591,7 +2616,8 @@ fn prepare(
                 let clip = crate::creature::anim::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
-                        let handle = clip_assets.assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0));
+                        // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments` 0x00A603C0).
+                        let handle = clip_assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0), &file);
                         // Each clip on its flags' layer (creature::anim::Layers): an additive clip's keys are deltas (an
                         // eye's jitter is a few degrees about the rest, its first key the identity), put on over what the
                         // rest plays, not the pose they would be read as (the eyes rolled white); an override clip (a
@@ -2628,6 +2654,7 @@ fn prepare(
                     let clip = node_of(file.clone(), &mut graph);
                     if let Some(node) = with_sounds(acted, &install.0, clip, &file) {
                         acted.clips.insert(n, node);
+                        acted.stop_names.insert(node.node, x.animation.clone());
                     }
                 }
                 None => warn!("cutscene {}: {tree_name} has no {}", playing.name, x.animation),
@@ -2639,14 +2666,21 @@ fn prepare(
             if let Some(file) = tree.and_then(|t| idle_clip(&install.0, t, idle)) {
                 let clip = node_of(file.clone(), &mut graph);
                 acted.pose = with_sounds(acted, &install.0, clip, &file);
+                if let Some(pose) = acted.pose {
+                    acted.stop_names.insert(pose.node, idle.to_owned());
+                }
             } else {
                 acted.pose = None;
             }
         } else if let Some(pose) = actor.pose {
-            match install.0.tree_node_clip(&tree_name, &format!("pose_{pose}")) {
+            let name = format!("pose_{pose}");
+            match install.0.tree_node_clip(&tree_name, &name) {
                 Some(file) => {
                     let clip = node_of(file.clone(), &mut graph);
                     acted.pose = with_sounds(acted, &install.0, clip, &file);
+                    if let Some(pose) = acted.pose {
+                        acted.stop_names.insert(pose.node, name);
+                    }
                 }
                 None => debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name),
             }
@@ -2978,7 +3012,15 @@ fn update(
             .filter(|node| !wanted.contains(node))
             .collect();
         for node in stale {
-            player.stop(node);
+            // A clip of the cut's no longer covering the time is removed (`RemoveAnimationsNotCovering` 0x007D6080 ->
+            // `RemoveAnimation` 0x007CE290): stopped through the creature's animation set ([`stop_clip`]); any other node
+            // the player has is only stopped.
+            match acted.stop_names.get(&node) {
+                Some(name) => stop_clip(&mut commands, entity, name, node),
+                None => {
+                    player.stop(node);
+                }
+            }
         }
         let mut set: Vec<(AnimationNodeIndex, f32, f32)> = Vec::with_capacity(playing_now.len());
         for (node, weight, clip_time, length) in playing_now {
