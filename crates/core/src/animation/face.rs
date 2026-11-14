@@ -1,9 +1,18 @@
 //! A face's clock, hold and fade (issue #392; creature/face.rs is the Bevy side): the engine's FaceFX player as DAOLib
 //! dev/ANIMATION.md "The face" reads it (PlayVO 0x00A5DA60, the face player 0x0084EEF0, `StopAnimation` 0x0084EC40, the
-//! player's `Update` 0x00850FB0).
+//! player's `Update` 0x00850FB0), and the pose it puts on the bones ([`FacePose`], `ApplyPose` 0x0084F550, #470).
+
+use crate::math::{Quat, Vec3};
 
 /// How long a stopped face takes to ease to rest (0x00B2B56C).
 pub const FADE: f32 = 2.0;
+
+/// How much of the fade's weight each second since its start takes away: the double 0.5 at 0x00AE70F8 (`FMUL` at 0x0085102C).
+pub const FADE_PER_SECOND: f32 = 0.5;
+
+/// How many emotion weights the face's material takes: `mml_fEmotionsMapWeight`, two vectors of four (`ApplyPose` writes
+/// entries 0 and 1 of the material's vectors, 0x0084F5F8 and 0x0084F61C).
+pub const EMOTIONS: usize = 8;
 
 /// The time a face's curves are evaluated at: its instance's local time ([`Instance::local_time`], which a tick that finds the
 /// animation over leaves at or past its end), held at the end once it has run its length (the pose the finishing tick made is
@@ -12,18 +21,17 @@ pub fn face_time(local: f32, end: f32) -> f32 {
     local.min(end)
 }
 
-/// A stopped face's snapshot's weight at `now`, the fade having begun at `since` on the frame clock (`Update` 0x00850FB0,
-/// 0x00851005 to 0x00851042): w = 1 - 0.5 d for d, the seconds since, above 0 and under 2.0 (0x00B2B56C is [`FADE`], 0x00AE70F8 the 0.5);
-/// 0 at d <= 0 and from 2.0 on (the weight starts at 0 and only that range sets it).
-pub fn fade_weight(now: f32, since: f32) -> f32 {
-    let d = now - since;
-    // 0x00B2B56C (FADE) and the double 0.5 at 0x00AE70F8.
-    if d > 0.0 && d < FADE { 1.0 - d * 0.5 } else { 0.0 }
-}
-
-/// Whether a stopped face's fade has run out.
-pub fn fade_done(now: f32, since: f32) -> bool {
-    now - since >= FADE
+/// The snapshot's weight at `now`, the fade having begun at `since` on the frame clock (`Update` 0x00850FB0, 0x00851005 to
+/// 0x00851042; both doubles there, +0x70 and +0x68, their difference stored as a float at 0x0085100C): w = 1 - 0.5 d for d,
+/// the seconds since, above 0 and under 2.0 ([`FADE`], [`FADE_PER_SECOND`]); 0 at d <= 0 and from 2.0 on (the weight
+/// starts at 0 and only that range sets it).
+pub fn fade_weight(now: f64, since: f64) -> f32 {
+    let d = (now - since) as f32;
+    if d > 0.0 && d < FADE {
+        1.0 - d * FADE_PER_SECOND
+    } else {
+        0.0
+    }
 }
 
 /// What the actor instance's tick reports (`FxActorInstance::Tick`, called by the player's `Update` 0x00850FB0).
@@ -238,22 +246,254 @@ pub fn bind_levels<S: AsRef<str>>(names: &[S], parents: &[Option<usize>]) -> Opt
     Some(levels)
 }
 
-/// The fade's start after a frame (`+0x68`, `FacialAnimationPlayer::Update` 0x00850FB0): `ApplyPose`'s tail (0x008507A0)
-/// sets it to the frame's time when its last argument is true, and `Update` passes `tick == 2`
-/// ([`Tick::Finished`], `cmp edi, 2; sete` at 0x0085119B), so a face that runs its length eases to rest over [`FADE`] as a
-/// stopped one does. (The later frames take the fade-only branch, 0x008510A1, which needs the FaceFX instance's byte
-/// +0xD clear: it is zeroed by the constructor and never written.) `since` is the start so far (None: -1.0).
-pub fn fade_started(since: Option<f32>, tick: Tick, now: f32) -> Option<f32> {
-    since.or((tick == Tick::Finished).then_some(now))
+/// The turn `ApplyPose` (0x0084F550) hands the node of a bone at its reference: the turn from the reference is no turn,
+/// and the hand-over {x, z, y, -w} (the product with the reference's conjugate, 0x0085029D to 0x00850397, its w negated at 0x00850397)
+/// makes that (0, 0, 0, -1), the same rotation as the identity.
+pub const REST_TURN: Quat = Quat::from_xyzw(0.0, 0.0, 0.0, -1.0);
+
+/// A bone's face transform as `ApplyPose` (0x0084F550) hands it to its node (`ObjectNode::SetFaceFXTransform` 0x0055E000,
+/// the node's slot 1, called at 0x008505B5 with the turn, the move and the scale; it keeps the turn and the move and drops
+/// the scale, so no scale is kept here): the turn from the reference as {x, z, y, -w} and the move from it, (position -
+/// reference) / 100 with y and z swapped (0x008503AE to 0x008503CA). The node composes rotation = this turn x animated and translation = animated +
+/// this move (`ObjectNode::UpdateWorldTransform` 0x0055E9D0), and keeps what it was last handed until it is handed another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HandedBone {
+    pub turn: Quat,
+    pub moved: Vec3,
 }
 
-/// A face's weight: 1 while playing (no fade begun) and on the frame its tick finished it (`Update` applies that frame's pose as the
-/// current face, `ApplyPose` with rest 0, 0x00851195, and the fade it begins there starts from it), else the fade's
-/// ([`fade_weight`]).
-pub fn face_weight(now: f32, since: Option<f32>) -> f32 {
-    match since {
-        Some(s) if now != s => fade_weight(now, s),
-        _ => 1.0,
+impl HandedBone {
+    /// A bone at its reference: what `ApplyPose` hands with its rest argument set (the bone's reference taken for its
+    /// pose, 0x0084FAE6 and 0x0084FAF4 on), before the snapshot is added.
+    pub const REST: Self = Self {
+        turn: REST_TURN,
+        moved: Vec3::ZERO,
+    };
+
+    /// A record's start: `PoseVector::Resize` (0x00850850) makes each entry's two turns (0, 0, 0, 1). Its moves it leaves
+    /// unset (inferred, #169: taken as none here). The node's own start is no turn and no move (`ObjectNode::ObjectNode`
+    /// 0x0055ED20: the FaceFX turn at node +0xF0 made (0, 0, 0, 1), 0x0055EDB3 to 0x0055EDCD, and the move at +0x130 the
+    /// zero vector, 0x0055EE5B to 0x0055EE7F; `SetFaceFXTransform` is reached through the interface at node +8), so a
+    /// bone no face has been put on is left as its animation has it.
+    pub const UNSET: Self = Self {
+        turn: Quat::IDENTITY,
+        moved: Vec3::ZERO,
+    };
+
+    /// `ApplyPose`'s snapshot term (0x0085041A to 0x00850590, taken when the weight is above 0): the move plus `w` times
+    /// the snapshot's (0x00850477 to 0x008504C4), and the turn times `Quaternion::Slerp` (0x004CBC10) from no turn
+    /// (`Vector4f::UnitW`, 0x004CC020) to the snapshot's at `w`, multiplied on the right (`Quaternion::Multiply` 0x004CB640
+    /// at 0x008504FD with the bone's turn first).
+    pub fn with_snapshot(self, snapshot: Self, w: f32) -> Self {
+        Self {
+            turn: self.turn * Quat::IDENTITY.slerp(snapshot.turn, w),
+            moved: self.moved + snapshot.moved * w,
+        }
+    }
+}
+
+/// One actor bone's record in the player (`BoneArray`, 0x58 bytes an entry at the player's +0x14).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoseEntry {
+    /// +0x54: the level `BindBone` (0x0084EA30) bound the bone's node at; None where no node is bound (the node +0 null:
+    /// `ApplyPose` skips the bone, 0x0084FA85).
+    pub level: Option<i32>,
+    /// +0x04 (the turn) and +0x14 (the move): the pose the fade eases out.
+    pub snapshot: HandedBone,
+    /// +0x2C (the turn) and +0x3C (the move): what the node was last handed.
+    pub last: HandedBone,
+}
+
+/// What the player's `Update` (0x00850FB0) puts on the bones this frame, after it has taken the frame's time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update {
+    /// A stop asked for the rest pose (+0x7D, `StopAnimation`'s first argument): `ApplyPose(0, w, rest 1, 0)` once
+    /// (0x00851044 to 0x0085106E), the face not ticked; the flag is cleared.
+    Rest,
+    /// The instance is playing: it is ticked and its pose put on with the snapshot at the fade's weight,
+    /// `ApplyPose(now, w, rest 0, tick == 2)` (0x00851195).
+    Face,
+    /// The instance is stopped and the fade's weight is above 0: the rest pose with the snapshot at it,
+    /// `ApplyPose(now, w, rest 1, 0)` (0x008510A1 to 0x008510D9).
+    Fade,
+    /// Nothing is put on: the nodes keep what they were last handed.
+    Nothing,
+}
+
+/// A face's pose to put on: each actor bone as handed to its node, and the emotion weights of its face graph's
+/// `FxEmotionsWeightNode`s (by their "Material parameter index").
+#[derive(Clone, Copy, Debug)]
+pub struct FaceFrame<'a> {
+    pub bones: &'a [HandedBone],
+    pub emotions: &'a [f32; EMOTIONS],
+}
+
+/// The pose half of `FacialAnimation::FacialAnimationPlayer`: what each bound bone was last handed, the snapshot the fade
+/// eases out and when it began, and the levels the bones are put on at. One a face player, so one a creature's figure: a
+/// face played over another's fade goes on with it, both on the bones together (`ApplyPose` 0x0084F550 adds the snapshot
+/// to the playing face's pose, #470).
+///
+/// Left: an emotion weight no `FxEmotionsWeightNode` of the actor drives is left as the material had it by `ApplyPose`
+/// (the loop at 0x0084F650 writes only the driven components); the face evaluated here (DAOLib's `facefx::Evaluate`) answers 0 for
+/// one, not saying which it drives, so the face's eight are taken whole.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FacePose {
+    bones: Vec<PoseEntry>,
+    /// +0x28 and +0x38: the emotion weights the fade eases out (zero from the constructor, 0x008509A0).
+    emotions_snapshot: [f32; EMOTIONS],
+    /// +0x48 and +0x58: the emotion weights last written to the face's material (zero from the constructor).
+    emotions_last: [f32; EMOTIONS],
+    /// +0x68: when the fade began on the frame clock; None is the -1.0 the constructor and `CancelFadeOut` (0x0084E790)
+    /// write, which `Update` reads as no fade (it weighs the fade only for a start of 0 or more, 0x00851005).
+    fade_since: Option<f64>,
+    /// +0x70: the frame time of the last `Update` (0 from the constructor), which a stop's fade begins from.
+    updated: f64,
+    /// +0x78: the player's level when `ApplyPose`'s tail last took the snapshot (0x008507A0); the snapshot is put on only
+    /// the bones bound at or above it (0x00850456). None before the first: the constructor does not write it (inferred,
+    /// #169: its value then is the allocation's, read here as letting every bound bone take the snapshot).
+    snapshot_level: Option<i32>,
+    /// +0x7D: a stop asked for the rest pose (`StopAnimation`'s first argument); `PlayAnimation` clears it.
+    rest_pending: bool,
+    /// +0x80: the level of the face last played (`PlayAnimation`'s fourth argument); 2 from the constructor.
+    level: i32,
+}
+
+/// The player's level before any face is played (the constructor's +0x80, 0x008509A0).
+pub const CONSTRUCTED_LEVEL: i32 = 2;
+
+impl FacePose {
+    /// `FacialAnimationPlayer::Create` (0x008512E0): the constructor's state and one record an actor bone (`Resize`), each
+    /// bound at its level (`Object::SetFacialAnimationPlayer` 0x0054BCC0's `BindBone`s; None for a bone not bound).
+    pub fn new(levels: impl IntoIterator<Item = Option<i32>>) -> Self {
+        Self {
+            bones: levels
+                .into_iter()
+                .map(|level| PoseEntry {
+                    level,
+                    snapshot: HandedBone::UNSET,
+                    last: HandedBone::UNSET,
+                })
+                .collect(),
+            emotions_snapshot: [0.0; EMOTIONS],
+            emotions_last: [0.0; EMOTIONS],
+            fade_since: None,
+            updated: 0.0,
+            snapshot_level: None,
+            rest_pending: false,
+            level: CONSTRUCTED_LEVEL,
+        }
+    }
+
+    /// Each actor bone's record.
+    pub fn bones(&self) -> &[PoseEntry] {
+        &self.bones
+    }
+
+    /// The emotion weights last written to the face's material (+0x48, +0x58), which it keeps while nothing is put on.
+    pub fn emotions(&self) -> [f32; EMOTIONS] {
+        self.emotions_last
+    }
+
+    /// The level the bones are put on at (+0x80).
+    pub fn level(&self) -> i32 {
+        self.level
+    }
+
+    /// When the fade began (+0x68), none while there is none.
+    pub fn fade_since(&self) -> Option<f64> {
+        self.fade_since
+    }
+
+    /// `FacialAnimationPlayer::StopAnimation` (0x0084EC40), `playing` whether the instance is playing (it is there and not
+    /// in state 2): `rest` (its first argument) is kept at +0x7D whatever the instance's state; a stopped instance is left
+    /// as it is, so a fade already running goes on from its start; a playing one is stopped, the fade begins at the last
+    /// update's time (+0x68 = +0x70), and what each bone and the material were last handed becomes the snapshot. Its second
+    /// argument stops the voice, which the audio's side does.
+    pub fn stop_animation(&mut self, playing: bool, rest: bool) {
+        self.rest_pending = rest;
+        if !playing {
+            return;
+        }
+        self.fade_since = Some(self.updated);
+        self.emotions_snapshot = self.emotions_last;
+        for entry in &mut self.bones {
+            entry.snapshot = entry.last;
+        }
+    }
+
+    /// `FacialAnimationPlayer::CancelFadeOut` (0x0084E790): no fade (+0x68 = -1.0), so `Update` puts nothing on and the
+    /// nodes keep what they were last handed.
+    pub fn cancel_fade_out(&mut self) {
+        self.fade_since = None;
+    }
+
+    /// `FacialAnimationPlayer::PlayAnimation` (0x0084EEF0), the pose's half: the player stopped first (`StopAnimation(0, 1)`,
+    /// slot 7 at 0x0084EF23, `playing` the instance before), then the face's level kept (+0x80) and the rest flag cleared
+    /// (+0x7D). A face played over a fade does not end it: the snapshot goes on easing out under the new face.
+    pub fn play_animation(&mut self, playing: bool, level: i32) {
+        self.stop_animation(playing, false);
+        self.level = level;
+        self.rest_pending = false;
+    }
+
+    /// The start of the player's `Update` (0x00850FB0) at frame time `now`, `playing` whether the instance is playing: the
+    /// time kept (+0x70), the fade's weight ([`fade_weight`] from +0x68, 0 with none), and which pose is put on.
+    pub fn update(&mut self, now: f64, playing: bool) -> (Update, f32) {
+        self.updated = now;
+        let w = self.fade_since.map_or(0.0, |since| fade_weight(now, since));
+        let what = if std::mem::take(&mut self.rest_pending) {
+            Update::Rest
+        } else if playing {
+            Update::Face
+        } else if w > 0.0 {
+            Update::Fade
+        } else {
+            Update::Nothing
+        };
+        (what, w)
+    }
+
+    /// `FacialAnimationPlayer::ApplyPose` (0x0084F550) at frame time `at` with the fade's weight `w`: the face's pose, or the
+    /// rest pose where `face` is none (its rest argument), with the snapshot times `w` added where `w` is above 0 (a NaN or
+    /// 0 or less adds nothing, 0x0084F706 and 0x00850414).
+    /// - The emotion weights (0x0084F5DC to 0x0084F96A): the face's, or 0 at rest; plus `w` times the snapshot's; what
+    ///   the material was last given.
+    /// - Each actor bone bound at or above the player's level (+0x80, 0x0084FAC6; [`bone_takes`]): the face's turn and move, or the
+    ///   rest's, the snapshot added ([`HandedBone::with_snapshot`]) where the bone is bound at or above the snapshot's level
+    ///   (+0x78), handed to its node (0x008505B5) and kept as the bone's last (0x008505E4 on).
+    /// - `snapshot` (its last argument, which `Update` passes as the tick having finished the face): the emotion weights and
+    ///   each bone handed become the snapshot, and the fade begins at `at` with the snapshot's level the player's
+    ///   (0x008507A0), so a face that runs its length eases out over [`FADE`] as a stopped one does.
+    pub fn apply_pose(&mut self, at: f64, w: f32, face: Option<FaceFrame<'_>>, snapshot: bool) {
+        let mut emotions = face.map_or([0.0; EMOTIONS], |f| *f.emotions);
+        if w > 0.0 {
+            for (e, s) in emotions.iter_mut().zip(self.emotions_snapshot) {
+                *e += w * s;
+            }
+        }
+        self.emotions_last = emotions;
+        if snapshot {
+            self.emotions_snapshot = emotions;
+        }
+        let (level, snapshot_level) = (self.level, self.snapshot_level);
+        for (i, entry) in self.bones.iter_mut().enumerate() {
+            let Some(bound) = entry.level else { continue };
+            if !bone_takes(bound, level) {
+                continue;
+            }
+            let mut out = face.and_then(|f| f.bones.get(i).copied()).unwrap_or(HandedBone::REST);
+            if w > 0.0 && snapshot_level.is_none_or(|l| bone_takes(bound, l)) {
+                out = out.with_snapshot(entry.snapshot, w);
+            }
+            entry.last = out;
+            if snapshot {
+                entry.snapshot = out;
+            }
+        }
+        if snapshot {
+            self.fade_since = Some(at);
+            self.snapshot_level = Some(level);
+        }
     }
 }
 
@@ -275,7 +515,7 @@ mod tests {
     }
 
     /// A face is held at its animation's end and a fade weighs 0 until it has begun, 1 - 0.5 d after, 0 from 2 s on (0x00851005 to
-    /// 0x0085102A); a stopped face is taken away when it has run out.
+    /// 0x0085102A).
     #[test]
     fn a_face_holds_its_last_pose_then_eases_to_rest() {
         assert_eq!(face_time(1.5, 4.0), 1.5);
@@ -286,7 +526,6 @@ mod tests {
         assert_eq!(fade_weight(11.0, 10.0), 0.5);
         assert_eq!(fade_weight(12.0, 10.0), 0.0, "d = 2.0 and over: 0 (0x0085102A)");
         assert_eq!(fade_weight(13.0, 10.0), 0.0);
-        assert!(!fade_done(11.9, 10.0) && fade_done(12.0, 10.0));
     }
 
     /// 0x00A0BAF0: the first tick takes the clock and the lead, so the local time begins at the animation's negative start and the
@@ -519,20 +758,185 @@ mod tests {
         assert_eq!(levels, [None, Some(0), Some(1), Some(1), Some(1), Some(1), Some(1)]);
     }
 
-    /// A face that runs its length starts the fade as a stopped one does, once, and a running one has none.
+    fn moved(x: f32, y: f32, z: f32) -> HandedBone {
+        HandedBone {
+            turn: REST_TURN,
+            moved: Vec3::new(x, y, z),
+        }
+    }
+
+    fn frame<'a>(bones: &'a [HandedBone], emotions: &'a [f32; EMOTIONS]) -> Option<FaceFrame<'a>> {
+        Some(FaceFrame { bones, emotions })
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && (a.z - b.z).abs() < 1e-6
+    }
+
+    /// A face that runs its length takes the snapshot and begins the fade on that frame (`ApplyPose`'s tail, 0x008507A0,
+    /// with `Update`'s tick == 2), the face put on whole that frame; the frames after put the rest with the snapshot at
+    /// 1 - 0.5 d (`Update`'s fade-only branch, 0x008510A1).
     #[test]
     fn a_finished_face_eases_to_rest_too() {
-        assert_eq!(fade_started(None, Tick::Running, 5.0), None);
-        assert_eq!(fade_started(None, Tick::Finished, 5.0), Some(5.0));
-        assert_eq!(fade_started(Some(5.0), Tick::Finished, 6.0), Some(5.0));
-        assert_eq!(face_weight(9.0, None), 1.0);
+        let mut pose = FacePose::new([Some(0)]);
+        pose.play_animation(false, 0);
+        let face = [moved(1.0, 0.0, 0.0)];
+        assert_eq!(pose.update(5.0, true), (Update::Face, 0.0));
+        pose.apply_pose(5.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        assert_eq!(pose.bones()[0].last, face[0], "the finishing frame: the face at full");
+        assert_eq!(pose.fade_since(), Some(5.0));
+        assert_eq!(pose.update(6.0, false), (Update::Fade, 0.5));
+        pose.apply_pose(6.0, 0.5, None, false);
+        assert!(near(pose.bones()[0].last.moved, Vec3::new(0.5, 0.0, 0.0)));
         assert_eq!(
-            face_weight(5.0, Some(5.0)),
-            1.0,
-            "the frame the tick finished: the current face at full (0x00851184 ApplyPose rest 0)"
+            pose.update(7.0, false),
+            (Update::Nothing, 0.0),
+            "2 s on: nothing is put on"
         );
-        assert_eq!(face_weight(6.0, Some(5.0)), 0.5);
-        assert_eq!(face_weight(8.0, Some(5.0)), 0.0);
+        assert!(
+            near(pose.bones()[0].last.moved, Vec3::new(0.5, 0.0, 0.0)),
+            "the node keeps what it was last handed"
+        );
+    }
+
+    /// #470: a face played over a fading one is put on with the old one's snapshot at the fade's weight (`ApplyPose`,
+    /// 0x0085041A to 0x00850590): the move added times w, the turn times Slerp(no turn, the snapshot's, w); the new face's
+    /// `PlayAnimation` (0x0084EEF0) stops the old one first, which snapshots it and begins the fade, and does not end it.
+    #[test]
+    fn a_face_played_over_a_fade_is_put_on_with_its_snapshot() {
+        let mut pose = FacePose::new([Some(0)]);
+        pose.play_animation(false, 0);
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let old = [HandedBone {
+            turn: quarter,
+            moved: Vec3::new(1.0, 0.0, 0.0),
+        }];
+        pose.update(1.0, true);
+        pose.apply_pose(1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
+        // The next line's face: StopAnimation(0, 1) on the playing face, then the new one.
+        pose.play_animation(true, 0);
+        assert_eq!(
+            pose.fade_since(),
+            Some(1.0),
+            "the fade begins at the last update (+0x68 = +0x70)"
+        );
+        let new = [HandedBone {
+            turn: Quat::IDENTITY,
+            moved: Vec3::new(0.0, 2.0, 0.0),
+        }];
+        let (what, w) = pose.update(1.5, true);
+        assert_eq!((what, w), (Update::Face, 0.75));
+        pose.apply_pose(1.5, w, frame(&new, &[0.0; EMOTIONS]), false);
+        let last = pose.bones()[0].last;
+        assert!(near(last.moved, Vec3::new(0.75, 2.0, 0.0)), "{:?}", last.moved);
+        assert_eq!(last.turn, Quat::IDENTITY * Quat::IDENTITY.slerp(quarter, 0.75));
+        assert!((last.turn.z.atan2(last.turn.w) * 2.0 - 0.75 * std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+        assert_eq!(pose.fade_since(), Some(1.0), "the new face does not end the fade");
+    }
+
+    /// `StopAnimation` (0x0084EC40) snapshots what the bones were last handed, the snapshot under the face included, and of
+    /// a face no longer playing (one that ran its length) it changes nothing: its fade goes on from its start.
+    #[test]
+    fn a_stop_snapshots_what_was_handed_and_a_finished_face_keeps_its_fade() {
+        let mut pose = FacePose::new([Some(0)]);
+        pose.play_animation(false, 0);
+        let (old, new) = ([moved(1.0, 0.0, 0.0)], [moved(0.0, 2.0, 0.0)]);
+        pose.update(1.0, true);
+        pose.apply_pose(1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
+        pose.play_animation(true, 0);
+        pose.update(1.5, true);
+        pose.apply_pose(1.5, 0.75, frame(&new, &[0.0; EMOTIONS]), false);
+        pose.stop_animation(true, false);
+        assert_eq!(pose.fade_since(), Some(1.5));
+        assert!(
+            near(pose.bones()[0].snapshot.moved, Vec3::new(0.75, 2.0, 0.0)),
+            "the composed pose, not the new face's alone"
+        );
+        let mut finished = FacePose::new([Some(0)]);
+        finished.play_animation(false, 0);
+        finished.update(3.0, true);
+        finished.apply_pose(3.0, 0.0, frame(&old, &[0.0; EMOTIONS]), true);
+        let before = finished.clone();
+        finished.stop_animation(false, false);
+        assert_eq!(
+            finished, before,
+            "a stopped instance is left as it is (StopAnimation's early return)"
+        );
+    }
+
+    /// The level gates (0x0084FAC6, 0x00850456): a bone bound below the player's level is not put on and keeps what it was
+    /// handed; the snapshot goes on only the bones at or above the level it was taken at; an unbound bone is never put on.
+    #[test]
+    fn the_levels_gate_the_face_and_the_snapshot() {
+        let mut pose = FacePose::new([Some(0), Some(1), None]);
+        assert_eq!(pose.level(), CONSTRUCTED_LEVEL);
+        pose.play_animation(false, 1);
+        let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0), moved(3.0, 0.0, 0.0)];
+        pose.update(1.0, true);
+        pose.apply_pose(1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        assert_eq!(pose.bones()[0].last, HandedBone::UNSET, "level 0 under a face at 1");
+        assert_eq!(pose.bones()[1].last, face[1]);
+        assert_eq!(pose.bones()[2].last, HandedBone::UNSET, "no node bound");
+        // A line's face at level 0 over that fade: bone 0 takes the face alone (below the snapshot's level 1), bone 1 both.
+        pose.play_animation(false, 0);
+        let next = [moved(0.0, 1.0, 0.0), moved(0.0, 1.0, 0.0), moved(0.0, 1.0, 0.0)];
+        let (_, w) = pose.update(2.0, true);
+        assert_eq!(w, 0.5);
+        pose.apply_pose(2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
+        assert_eq!(pose.bones()[0].last, next[0]);
+        assert!(near(pose.bones()[1].last.moved, Vec3::new(1.0, 1.0, 0.0)));
+        assert_eq!(pose.bones()[2].last, HandedBone::UNSET);
+    }
+
+    /// `CancelFadeOut` (0x0084E790) ends the fade: `Update` puts nothing on and the nodes keep their last pose. A stop asking
+    /// for the rest (+0x7D) puts the rest on once, the face not ticked, then the update goes on as before (0x00851044).
+    #[test]
+    fn a_cancelled_fade_puts_nothing_on_and_a_stop_for_rest_puts_the_rest_once() {
+        let mut pose = FacePose::new([Some(0)]);
+        pose.play_animation(false, 0);
+        let face = [moved(1.0, 0.0, 0.0)];
+        pose.update(1.0, true);
+        pose.apply_pose(1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        pose.stop_animation(true, false);
+        pose.cancel_fade_out();
+        assert_eq!(pose.update(1.5, false), (Update::Nothing, 0.0));
+        assert_eq!(pose.bones()[0].last, face[0]);
+        pose.stop_animation(false, true);
+        assert_eq!(pose.update(1.6, false), (Update::Rest, 0.0));
+        pose.apply_pose(0.0, 0.0, None, false);
+        assert_eq!(pose.bones()[0].last, HandedBone::REST);
+        assert_eq!(pose.update(1.7, false), (Update::Nothing, 0.0), "once");
+        pose.stop_animation(false, true);
+        pose.play_animation(false, 0);
+        assert_eq!(
+            pose.update(1.8, true).0,
+            Update::Face,
+            "PlayAnimation clears the rest flag"
+        );
+    }
+
+    /// The emotion weights fade with the snapshot (0x0084F70C to 0x0084F96A): the face's plus w times the snapshot's, and
+    /// the material keeps the last weights while nothing is put on.
+    #[test]
+    fn the_emotion_weights_fade_with_the_snapshot() {
+        let mut pose = FacePose::new([Some(0)]);
+        pose.play_animation(false, 0);
+        let mut smile = [0.0; EMOTIONS];
+        smile[3] = 0.8;
+        pose.update(1.0, true);
+        pose.apply_pose(1.0, 0.0, frame(&[], &smile), false);
+        assert_eq!(pose.emotions(), smile);
+        pose.stop_animation(true, false);
+        let (what, w) = pose.update(2.0, false);
+        assert_eq!((what, w), (Update::Fade, 0.5));
+        pose.apply_pose(2.0, w, None, false);
+        assert!((pose.emotions()[3] - 0.4).abs() < 1e-6);
+        let mut frown = [0.0; EMOTIONS];
+        frown[5] = 1.0;
+        pose.play_animation(false, 0);
+        let (_, w) = pose.update(2.5, true);
+        pose.apply_pose(2.5, w, frame(&[], &frown), false);
+        assert!((pose.emotions()[3] - 0.8 * 0.25).abs() < 1e-6 && pose.emotions()[5] == 1.0);
     }
 
     /// A face's duration is its end, plus the lead of a first key before 0.
@@ -547,7 +951,7 @@ mod tests {
 #[cfg(test)]
 // The face player's contracts, through core's public API. Each test is named for the exe function whose behaviour it holds.
 mod face_tests {
-    use crate::animation::face::{Instance, Tick, face_time, face_weight, fade_done, fade_weight, step};
+    use crate::animation::face::{FacePose, Instance, Tick, Update, face_time, fade_weight, step};
 
     /// FxActorInstance::Tick 0x00A0BAF0: the local time begins at the animation's negative start (the lead) and the tick that first
     /// reaches 0 says not begun, once (0x00A0BDD2): the face starts the voice at its lead.
@@ -607,16 +1011,21 @@ mod face_tests {
     }
 
     /// FacialAnimationPlayer::Update 0x00850FB0: the fade weighs 1 - 0.5 d between 0 and 2 s after it began, 0 at d <= 0 and from 2 s on
-    /// (0x00851005 to 0x0085102A); the finishing frame itself shows the current face at full.
+    /// (0x00851005 to 0x0085102A); with no fade begun (-1.0) the weight is 0, and a stopped face with none puts nothing on.
     #[test]
     fn facial_animation_player_update_0x00850fb0_fades_over_two_seconds() {
         assert_eq!(fade_weight(10.0, 10.0), 0.0);
         assert_eq!(fade_weight(11.0, 10.0), 0.5);
         assert_eq!(fade_weight(12.0, 10.0), 0.0);
-        assert!(!fade_done(11.9, 10.0) && fade_done(12.0, 10.0));
-        assert_eq!(face_weight(5.0, None), 1.0);
-        assert_eq!(face_weight(5.0, Some(5.0)), 1.0);
-        assert_eq!(face_weight(6.0, Some(5.0)), 0.5);
+        let mut pose = FacePose::new([Some(0)]);
+        assert_eq!(pose.update(5.0, false), (Update::Nothing, 0.0));
+        assert_eq!(pose.update(5.0, true), (Update::Face, 0.0));
+        pose.stop_animation(true, false);
+        assert_eq!(
+            pose.update(6.0, false),
+            (Update::Fade, 0.5),
+            "from the last update's 5.0"
+        );
     }
 
     /// FxActorInstance::Tick 0x00A0BAF0: the curves are evaluated at the local time, before 0 during the lead, held at the end.

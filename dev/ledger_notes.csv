@@ -4091,7 +4091,7 @@ gog,decision,note
 0x0055de20,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055de60,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055dfb0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
-0x0055e000,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
+0x0055e000,replaced,"ObjectNode::SetFaceFXTransform: the node keeps the face's turn and move it is handed, the scale dropped; creature/face.rs apply puts each bone's last handed pose (core animation/face.rs FacePose) on the bone every frame"
 0x0055e040,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
 0x0055e100,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0055e140,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
@@ -13487,19 +13487,19 @@ gog,decision,note
 0x0084e6c0,replaced,FacialAnimation::FacialAnimationManager::UnloadAnimSet: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084e750,replaced,FacialAnimation::FacialAnimationPlayer::SetAnimatable: binds the face player to its animatable (the face model): creature/face.rs keys each FacePlay on the creature entity
 0x0084e780,replaced,FacialAnimation::FacialAnimationPlayer::SetPoseStore: gives the face player its pose store: creature/face.rs keeps the pose in components
-0x0084e790,replaced,cancelling a stopped face's fade (+0x68 = -1): creature/face.rs begin ends the FaceFade of a creature given a new face
+0x0084e790,replaced,"cancelling a stopped face's fade (+0x68 = -1): core animation/face.rs FacePose::cancel_fade_out, called by creature/face.rs stop_animation after a stop whose resetFace is set; nothing more is put on and the nodes keep their last pose"
 0x0084e7a0,not-needed,FacialAnimation::CreateFxActorInstance: creates an FxActorInstance (SDK allocation)
 0x0084e890,replaced,FacialAnimation::FacialAnimationPlayer::IsPlaying: whether a face animation is playing (the instance's state is not 2): creature/face.rs FacePlay's presence
 0x0084e8b0,replaced,"a face animation's length, max(end, end - start): daolib-sys FaceSet::anim_end, played to by creature/face.rs clock"
 0x0084e960,not-needed,"FacialAnimation::FacialAnimationPlayer::BoneArray::At: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x0084e9a0,not-needed,copy assignment of a pose entry (22 words)
-0x0084ea30,replaced,"binding an actor bone to a skeleton node by name: creature/face.rs rig binds the master bones' entities; the player's bone level (+0x80, level 0 whole tree, 1 one subtree) is not modelled, every bone is level 0"
+0x0084ea30,replaced,"binding an actor bone to a skeleton node by name: creature/face.rs rig binds the master bones' entities, each at its bind level (core animation/face.rs bind_levels), kept in the face player's FacePose records (+0x54)"
 0x0084eb70,replaced,FacialAnimation::FacialAnimationPlayer::UnbindBones: unbinds the player's bones: creature/face.rs drops its FacePlay and the bones are Bevy entities
 0x0084ee40,not-needed,"FacialAnimation::FacialAnimationPlayer::GetMemoryFootprint: memory-footprint report (debug statistics), no rule"
 0x008507c0,not-needed,FacialAnimation::FacialAnimationPlayer::PoseVector::PoseVector: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
-0x00850850,not-needed,"FacialAnimation::FacialAnimationPlayer::PoseVector::Resize: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x00850850,replaced,"FacialAnimation::FacialAnimationPlayer::PoseVector::Resize: one record an actor bone, its two turns (0, 0, 0, 1): core animation/face.rs FacePose::new (HandedBone::UNSET)"
 0x00850890,not-needed,"FacialAnimation::FacialAnimationPlayer::PoseVector::Clear: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
-0x008509a0,not-needed,FacialAnimation::FacialAnimationPlayer::FacialAnimationPlayer: constructor of engine plumbing with no behaviour of its own (fields start empty or zero)
+0x008509a0,replaced,"FacialAnimation::FacialAnimationPlayer::FacialAnimationPlayer: the player's start, no fade (+0x68 = -1.0), level 2 (+0x80), zero emotion weights, the snapshot's level (+0x78) not written: core animation/face.rs FacePose::new"
 0x00850ae0,not-needed,FacialAnimation::FacialAnimationPlayer::GetString_BC: a string getter at +0xBC (folded accessor)
 0x00850af0,not-needed,FacialAnimation::FacialAnimationPlayer::~FacialAnimationPlayer: destructor of engine plumbing: Rust drops what it owns
 0x00850bb0,replaced,"FacialAnimation::FacialAnimationPlayer::SeekAnimation: seeks a face animation to a time: the group's start offset is added to the time and the instance plays at that point, then the pose is applied once: creature/face.rs clock and apply systems (face_time in core animation/face.rs)"

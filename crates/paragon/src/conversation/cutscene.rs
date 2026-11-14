@@ -1710,18 +1710,13 @@ fn release(
             commands.entity(entity).try_despawn();
             continue;
         }
-        // Its face from the cut stopped (~ActionAnimateFace 0x007D98D0): `StopAnimation` (slot 0x1C), which eases its last
-        // pose to rest, then `CancelFadeOut` (slot 0x20) where the player's +0x1B4 byte is set (0x007D9944), which leaves it at
-        // rest at once. A voice's face plays on.
+        // Its face from the cut stopped (~ActionAnimateFace 0x007D98D0): `StopAnimation(0, ..)` (slot 0x1C, CALL EDX at
+        // 0x007D9932, its first argument pushed 0 at 0x007D992E), which eases its last pose out, then `CancelFadeOut` (slot
+        // 0x20) where the player's +0x1B4 byte is set (0x007D9944), which ends the fade. A voice's face plays on.
         let cancel_fade = playing.shows_continue();
         commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
-            let Some(play) = e.get::<crate::creature::face::FacePlay>().filter(|f| f.is_cut()) else {
-                return;
-            };
-            let fade = (!cancel_fade).then(|| play.stop_animation()).flatten(); // CALL EDX at 0x007D9932
-            e.remove::<crate::creature::face::FacePlay>();
-            if let Some(fade) = fade {
-                e.insert(fade);
+            if e.get::<crate::creature::face::FacePlay>().is_some_and(|f| f.is_cut()) {
+                crate::creature::face::stop_animation(&mut e, false, cancel_fade);
             }
         });
         // Where a script has put it since binding, if it has: places_to_world keeps an acting creature's own
@@ -2859,11 +2854,15 @@ fn update(
                 at.rotation = q.glam();
             }
         }
-        // A line's face the cut begins (ActionAnimateFace), in place of whatever face it had.
+        // A line's face the cut begins (ActionAnimateFace's first run, `Play(name, anim, 0, level, 0)` through the player's slot
+        // 6): `PlayAnimation` stops whatever face it had first, whose pose eases out under the new one.
         if let Some(&(_, n, text, _, head_move)) = faces_begun.iter().find(|b| b.0 == i)
-            && let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"), i32::from(head_move))
+            && let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"))
         {
-            commands.entity(entity).try_insert(face);
+            let level = i32::from(head_move);
+            commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+                crate::creature::face::play_animation(&mut e, face, level)
+            });
             faces_played.push((i, n));
         }
         // A seek leaves the face where it is: the action's seek path (`SeekAnimation` 0x00850BB0, called at 0x007CEAA9) acts only

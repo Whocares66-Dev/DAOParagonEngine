@@ -122,14 +122,14 @@ fn face_heads(
     faces: Query<(Entity, &FaceHead)>,
     places: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
-    playing: Query<&crate::creature::face::FacePlay>,
+    players: Query<&crate::creature::face::FaceRig>,
     mut materials: ResMut<Assets<DaoCharacter>>,
 ) {
     for (entity, face) in &faces {
-        // The weights of the face animation playing on the creature this face belongs to.
+        // The weights the face player of the figure this face belongs to last gave its material (`ApplyPose` 0x0084F550).
         let weights = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
-            .find_map(|e| playing.get(e).ok())
-            .map_or([0.0; 8], crate::creature::face::FacePlay::emotions);
+            .find_map(|e| players.get(e).ok())
+            .map_or([0.0; 8], crate::creature::face::FaceRig::emotions);
         let emotions = [
             Vec4::new(weights[0], weights[1], weights[2], weights[3]),
             Vec4::new(weights[4], weights[5], weights[6], weights[7]),
