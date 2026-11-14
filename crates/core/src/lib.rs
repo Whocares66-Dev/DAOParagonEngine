@@ -327,7 +327,9 @@ pub use party::{
     set_band, set_follower_state, set_party_ai, set_selection, set_visible, shown_at, tick_scene, update_ai_level,
     update_all_ai_levels, updated as ai_updated,
 };
-pub use party::{adopt_party, handle_message_toggle_run_walk_message, travelling};
+pub use party::{
+    adopt_party, handle_message_toggle_hold_party_message, handle_message_toggle_run_walk_message, travelling,
+};
 pub use party::{
     approval_records, gift_item, restore_approval, take_alert_requests, take_approval_notices, take_autosave,
     take_items_alert, take_level_up_notices, take_post_campaign_save,

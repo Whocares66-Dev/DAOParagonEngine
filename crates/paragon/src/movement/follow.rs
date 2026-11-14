@@ -104,7 +104,9 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
                     paragon_core::CYCLE_PREVIOUS
                 },
             ),
-            KeyMessage::ToggleHoldParty => w.party_state.hold = !w.party_state.hold,
+            KeyMessage::ToggleHoldParty => {
+                paragon_core::handle_message_toggle_hold_party_message(w);
+            }
             KeyMessage::ToggleRunWalk => {
                 paragon_core::handle_message_toggle_run_walk_message(w);
             }
