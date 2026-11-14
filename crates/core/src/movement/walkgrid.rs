@@ -96,6 +96,10 @@ const OFF_GRID: u8 = 9;
 /// at 0x00A4558A).
 const KIND_DOOR: u8 = 7;
 
+/// The first wall kind: no step is taken onto a cell of this kind or above (`Grid::CanStep` 0x00A455C0: `CMP AL, 0x8` at
+/// 0x00A455EA).
+const KIND_WALL: u8 = 8;
+
 /// How far a goal that is not free is looked for free ground, back toward the start, in metres
 /// (RequestPath 0x0073EA80, the constant at 0x00AE1998).
 pub const GOAL_REACH: f32 = 2.0;
@@ -1243,15 +1247,22 @@ impl WalkGrid {
         self.bytes.iter().filter(|b| (*b & 0x0F) < 5).count()
     }
 
-    /// The fine search's step rule (0x00A455C0): from a cell under 9 onto one under 8, the height
-    /// step 0.5 m or less; a wide mover will not step onto a crowded cell (0x00A461A0); a diagonal
-    /// is taken only if both its orthogonal neighbours were accepted (by this same test) and neither is of kind 7
-    /// (GetSuccessors 0x00A461A0, DAOLib dev/PATHFINDING.md).
+    /// `Pathfinding::Grid::CanStep` (0x00A455C0): a step from one cell onto another, both (row, column). The from cell's kind
+    /// is under 9 (on the grid, 0x00A455D5), the to cell's under 8 (no wall, 0x00A455EA), and their height difference
+    /// (`CellHeightDifference` 0x00A49320) at most [`STEP_HEIGHT`] (0x00A455FD-0x00A45608: the x87 test passes on less or
+    /// equal, fails on greater or unordered, so a grid without heights, whose difference is infinite, allows no step).
+    pub fn can_step(&self, from: (i32, i32), to: (i32, i32)) -> bool {
+        self.kind(from.0, from.1) < OFF_GRID
+            && self.kind(to.0, to.1) < KIND_WALL
+            && self.height_difference(from, to) <= STEP_HEIGHT
+    }
+
+    /// The fine search's step rule: [`Self::can_step`] (0x00A455C0); a wide mover will not step onto a crowded cell
+    /// (0x00A461A0); a diagonal is taken only if both its orthogonal neighbours were accepted (by this same test) and
+    /// neither is of kind 7 (GetSuccessors 0x00A461A0, DAOLib dev/PATHFINDING.md).
     fn step_ok(&self, from: (i32, i32), to: (i32, i32), m: Mover, wide: bool) -> bool {
         let (dr, dc) = (to.0 - from.0, to.1 - from.1);
-        self.kind(from.0, from.1) < 9
-            && self.kind(to.0, to.1) < 8
-            && self.height_difference(from, to) <= STEP_HEIGHT
+        self.can_step(from, to)
             && !(wide && m.is_wide(self.cell) && self.crowd_counter(to.0, to.1) != 0)
             && !(dr != 0
                 && dc != 0
@@ -3022,10 +3033,101 @@ pub(crate) mod tests {
     #[test]
     fn can_step_0x00a455c0_a_grid_without_heights_allows_no_step() {
         let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
-        let m = Mover::default();
-        assert!(g.step_ok(FROM_CELL, EAST_CELL, m, true));
+        assert!(g.can_step(FROM_CELL, EAST_CELL));
         g.heights = Arc::new(Vec::new());
-        assert!(!g.step_ok(FROM_CELL, EAST_CELL, m, true));
+        assert!(!g.can_step(FROM_CELL, EAST_CELL));
+        assert!(!g.can_step(FROM_CELL, FROM_CELL), "not even onto itself");
+    }
+
+    /// A grid of [`STEP_SIDE`] square, all kind 0, with heights in sixteenths of a metre (the 0.0625 of
+    /// `CellHeightDifference` 0x00A49320, 0x00A49391).
+    fn stepped_grid() -> WalkGrid {
+        let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+        g.height_unit = 0.0625;
+        g
+    }
+
+    /// Sets a cell's height in sixteenths of a metre.
+    fn set_height(g: &mut WalkGrid, (r, c): (i32, i32), sixteenths: i16) {
+        let mut heights = g.heights.as_ref().clone();
+        heights[(r * g.columns + c) as usize] = sixteenths;
+        g.heights = Arc::new(heights);
+    }
+
+    /// `CanStep` (0x00A455C0): open cells on level ground are stepped between (0x00A4560D returns 1).
+    #[test]
+    fn can_step_0x00a455c0_open_level_cells_are_stepped_between() {
+        let g = stepped_grid();
+        assert!(g.can_step(FROM_CELL, EAST_CELL));
+        assert!(g.can_step(EAST_CELL, FROM_CELL));
+    }
+
+    /// `CanStep` (0x00A455C0): the from cell needs only a kind under 9 (0x00A455D5), so a step out of a wall (8) is taken.
+    #[test]
+    fn can_step_0x00a455c0_steps_out_of_a_wall() {
+        let mut g = stepped_grid();
+        g.set_kind(FROM_CELL.0, FROM_CELL.1, KIND_WALL);
+        assert!(g.can_step(FROM_CELL, EAST_CELL));
+        assert!(!g.can_step(EAST_CELL, FROM_CELL));
+    }
+
+    /// `CanStep` (0x00A455C0): a from cell off the grid is kind 9 (`CellKind` 0x00A49070), no step (0x00A455D7).
+    #[test]
+    fn can_step_0x00a455c0_no_step_from_off_the_grid() {
+        let g = stepped_grid();
+        assert_eq!(g.kind(-1, 0), OFF_GRID);
+        assert!(!g.can_step((-1, 0), (0, 0)));
+        assert!(!g.can_step((0, STEP_SIDE), (0, STEP_SIDE - 1)));
+    }
+
+    /// `CanStep` (0x00A455C0): the to cell's kind must be under 8 (0x00A455EA): 5, 6 and 7 are stepped onto, 8 and up and a
+    /// cell off the grid (kind 9) are not.
+    #[test]
+    fn can_step_0x00a455c0_steps_onto_kinds_under_8_alone() {
+        let mut g = stepped_grid();
+        for kind in 0..16u8 {
+            g.set_kind(EAST_CELL.0, EAST_CELL.1, kind);
+            assert_eq!(g.can_step(FROM_CELL, EAST_CELL), kind < KIND_WALL, "kind {kind}");
+        }
+        assert!(g.can_step(FROM_CELL, FROM_CELL));
+        assert!(!g.can_step((0, 0), (-1, 0)), "off the grid");
+    }
+
+    /// `CanStep` (0x00A455C0): a height difference of exactly 0.5 m (the float at 0x00B592B0) is stepped; a sixteenth more
+    /// is not (0x00A45608 passes on less or equal).
+    #[test]
+    fn can_step_0x00a455c0_a_half_metre_rise_is_stepped_and_no_more() {
+        let mut g = stepped_grid();
+        set_height(&mut g, EAST_CELL, 8);
+        assert!(g.can_step(FROM_CELL, EAST_CELL));
+        set_height(&mut g, EAST_CELL, 9);
+        assert!(!g.can_step(FROM_CELL, EAST_CELL));
+    }
+
+    /// `CanStep` (0x00A455C0) over `CellHeightDifference`'s absolute value (0x00A49383-0x00A49386): a drop is refused as
+    /// a rise is.
+    #[test]
+    fn can_step_0x00a455c0_refuses_a_drop_as_a_rise() {
+        let mut g = stepped_grid();
+        set_height(&mut g, FROM_CELL, 9);
+        assert!(!g.can_step(FROM_CELL, EAST_CELL), "down 9/16 m");
+        assert!(!g.can_step(EAST_CELL, FROM_CELL), "up 9/16 m");
+        set_height(&mut g, FROM_CELL, 8);
+        assert!(g.can_step(FROM_CELL, EAST_CELL), "down 0.5 m");
+    }
+
+    /// The fine search's diagonal (GetSuccessors 0x00A461A0) is refused where either orthogonal step fails `CanStep`
+    /// (0x00A455C0), a height step included.
+    #[test]
+    fn a_diagonal_is_refused_where_an_orthogonal_step_fails_can_step() {
+        let mut g = stepped_grid();
+        let m = Mover::default();
+        let diagonal = (FROM_CELL.0 + 1, FROM_CELL.1 + 1);
+        assert!(g.step_ok(FROM_CELL, diagonal, m, true));
+        set_height(&mut g, EAST_CELL, 9);
+        assert!(!g.can_step(FROM_CELL, EAST_CELL));
+        assert!(g.can_step(FROM_CELL, diagonal), "the diagonal itself is level");
+        assert!(!g.step_ok(FROM_CELL, diagonal, m, true));
     }
 
     /// `ColumnOfPoint` (0x00A49440) subtracts the grid's own padding (0x00A49446), not half a cell.
