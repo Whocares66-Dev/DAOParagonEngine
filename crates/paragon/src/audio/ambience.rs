@@ -68,6 +68,11 @@ struct Object {
     runs: Vec<Run>,
     /// The sounds region (its index among the area's triggers) that holds it, none for an object of the area's own list.
     trigger: Option<usize>,
+    /// An object of the area's own list: its object in the script world (the area's load made it, level.rs), once linked
+    /// ([`Ambience::link`]). Its Active and playing flags are that object's (`SOUND_ACTIVE`, `SOUND_PLAYING`), which the
+    /// scripts' sound commands change: [`Ambience::follow`] takes them each tick and [`Ambience::give_back`] returns the
+    /// tick's changes.
+    object: Option<u32>,
     /// The sound object's playing flag (+0x4A1; core's `SoundObjectState::playing`): set where the event is started (the
     /// tick's, a script's `PlaySoundObject`, `SetActive`) and cleared only by a stop (`StopSoundObject`, `SetActive`
     /// false), never by the event ending or by the listener going out of earshot, which is FMOD's. So an object that is
@@ -90,6 +95,14 @@ impl Object {
     fn keep(&mut self, state: SoundObjectState) {
         self.sound.active = state.active;
         self.started = state.playing;
+    }
+
+    /// Its object in the script world, while it is a sound object of the area it was linked in: a world made again by a
+    /// load holds other objects, which are left alone.
+    fn world_object<'w>(&self, world: &'w mut paragon_core::World, area: u32) -> Option<&'w mut paragon_core::Object> {
+        world
+            .get_mut(self.object?)
+            .filter(|w| w.kind == paragon_core::ObjectType::Sound && w.area == area)
     }
 
     /// A sounds region's object's tick (`CCSoundObjectPannable::AIUpdate` 0x007C2EE0, core's `Pannable::ai_update`): moves
@@ -193,6 +206,8 @@ pub struct Ambience {
     clock: f32,
     /// The area the objects are of.
     area: String,
+    /// The area object the own list's objects were linked under ([`Ambience::link`]), none before.
+    linked: Option<u32>,
 }
 
 impl Ambience {
@@ -221,47 +236,87 @@ impl Ambience {
         Some((own, regions))
     }
 
+    /// Links the area's own objects to the objects the area's load made of them in the script world (level.rs, in the list's
+    /// order, `KeptArea::sounds`), once the area object `area` of the area shown is made: `objects` must be as many as the
+    /// own list, else nothing is linked (the load has not made them yet). Whether they are linked.
+    pub fn link(&mut self, area: u32, tag: &str, objects: &[u32]) -> bool {
+        if self.linked.is_some() {
+            return true;
+        }
+        if !self.area.eq_ignore_ascii_case(tag) {
+            return false;
+        }
+        let own: Vec<&mut Object> = self.objects.iter_mut().filter(|o| o.trigger.is_none()).collect();
+        if own.len() != objects.len() {
+            return false;
+        }
+        for (o, &id) in own.into_iter().zip(objects) {
+            o.object = Some(id);
+        }
+        self.linked = Some(area);
+        true
+    }
+
+    /// The flags of the own list's objects as their objects in the script world hold them (the scripts' `ActivateSoundByTag`,
+    /// `PlaySoundObject` and `StopSoundObject` change them there), before the tick reads them.
+    pub fn follow(&mut self, world: &mut paragon_core::World) {
+        let Some(area) = self.linked else { return };
+        for o in &mut self.objects {
+            let Some(w) = o.world_object(world, area) else { continue };
+            // Active is taken as 1 where none is given (core's `SOUND_ACTIVE`), as the constructor's (0x007C1F10).
+            let active = w.state.get(paragon_core::SOUND_ACTIVE).is_none_or(|&a| a != 0);
+            let playing = w.state.get(paragon_core::SOUND_PLAYING).is_some_and(|&p| p != 0);
+            o.sound.active = active;
+            o.started = playing;
+        }
+    }
+
+    /// The flags the tick changed (its start sets the playing flag, `AIUpdate` 0x007C2150 calling `PlaySoundObject`) given
+    /// back to the objects in the script world.
+    pub fn give_back(&self, world: &mut paragon_core::World) {
+        let Some(area) = self.linked else { return };
+        for o in &self.objects {
+            if let Some(w) = o.world_object(world, area) {
+                w.state.insert(paragon_core::SOUND_ACTIVE, o.sound.active.into());
+                w.state.insert(paragon_core::SOUND_PLAYING, o.started.into());
+            }
+        }
+    }
+
     /// ActivateSoundByTag (`SoundRequest::ActivateObject`): `CCSoundObject::SetActive` (0x007C2190), core's
-    /// `SoundObjectState::set_active`, on the objects of the tag: a changed Active is kept and plays or stops the object
-    /// (its playing flag with it); the same value does nothing.
-    pub fn set_active(&mut self, tag: &str, active: bool) -> usize {
-        self.each(tag, |s| {
+    /// `SoundObjectState::set_active`, on the object: a changed Active is kept and plays or stops the object (its playing
+    /// flag with it); the same value does nothing. Only an object of the area's own list is one (`CCArea::ActivateSoundByTag`
+    /// 0x0067C230 walks the area's list).
+    pub fn set_active(&mut self, object: u32, active: bool) -> usize {
+        self.each(object, |s| {
             s.set_active(active);
         })
     }
 
     /// PlaySoundObject (`SoundRequest::StartObject`, `ForScript_PlaySoundObject` 0x007C20F0): the playing flag set, Active
     /// left as it is. The object sounds while the listener is within its range, as FMOD's event does.
-    pub fn play(&mut self, tag: &str) -> usize {
-        self.each(tag, |s| {
+    pub fn play(&mut self, object: u32) -> usize {
+        self.each(object, |s| {
             s.play_sound_object();
         })
     }
 
     /// StopSoundObject (`SoundRequest::StopObject`, `ForScript_StopSoundObject` 0x007C1FF0): the playing flag cleared and
     /// the event stopped; Active left, so the tick starts an active object again.
-    pub fn stop(&mut self, tag: &str) -> Vec<VoiceId> {
+    pub fn stop(&mut self, object: u32) -> Vec<VoiceId> {
         let mut voices = Vec::new();
-        self.each(tag, |s| {
+        self.each(object, |s| {
             s.stop_sound_object();
         });
-        for o in self
-            .objects
-            .iter_mut()
-            .filter(|o| o.sound.tag.eq_ignore_ascii_case(tag))
-        {
+        for o in self.objects.iter_mut().filter(|o| o.object == Some(object)) {
             voices.extend(o.runs.drain(..).filter_map(|r| r.voice));
         }
         voices
     }
 
-    fn each(&mut self, tag: &str, mut f: impl FnMut(&mut SoundObjectState)) -> usize {
+    fn each(&mut self, object: u32, mut f: impl FnMut(&mut SoundObjectState)) -> usize {
         let mut n = 0;
-        for o in self
-            .objects
-            .iter_mut()
-            .filter(|o| o.sound.tag.eq_ignore_ascii_case(tag))
-        {
+        for o in self.objects.iter_mut().filter(|o| o.object == Some(object)) {
             let mut state = o.state();
             f(&mut state);
             o.keep(state);
@@ -293,7 +348,12 @@ impl Plugin for AmbiencePlugin {
 }
 
 /// The area shown sets its sound objects (and ends those of the one left).
-fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut<Ambience>, mut mixer: ResMut<Mixer>) {
+fn area_sounds(
+    shown: Res<crate::world::level::AreaToShow>,
+    mut ambience: ResMut<Ambience>,
+    mut mixer: ResMut<Mixer>,
+    mut world: Option<ResMut<crate::scripting::ScriptWorld>>,
+) {
     let _phase = daolib_sys::profile::phase("sys ambience::area_sounds");
     if !shown.is_changed() {
         return;
@@ -301,9 +361,18 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
     let Some(area) = &shown.0 else { return };
     // The load's reset takes the old area out of the world (`CCArea::SetSoundsAndMusicActive(false)` from
     // `ResetWorldForLoad`, CALL 0x006C5E61): each of its sound objects' in-world setter (slot 0x140, CALL 0x0067C1D2) stops
-    // it and deletes its instance.
-    for o in ambience.objects.drain(..) {
-        let order = o.state().set_in_world(false); // CALL 0x0067C1D2
+    // it and deletes its instance. The stop clears the playing flag (0x007C1FF0), which the object in the script world keeps
+    // for the area's next showing.
+    let linked = ambience.linked.take();
+    for mut o in ambience.objects.drain(..) {
+        let mut state = o.state();
+        let order = state.set_in_world(false); // CALL 0x0067C1D2
+        o.keep(state);
+        if let (Some(area), Some(world)) = (linked, world.as_deref_mut())
+            && let Some(w) = o.world_object(&mut world.0, area)
+        {
+            w.state.insert(paragon_core::SOUND_PLAYING, o.started.into());
+        }
         if order != InWorldOrder::StopAndDelete {
             continue;
         }
@@ -340,6 +409,7 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
             reverb,
             runs: Vec::new(),
             started: false,
+            object: None,
         });
     };
     for s in &area.sounds {
@@ -383,9 +453,20 @@ fn play_sounds(
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut ambience: ResMut<Ambience>,
     mut mixer: ResMut<Mixer>,
+    (shown_area, kept): (
+        Option<Res<crate::world::level::ShownArea>>,
+        Option<Res<crate::world::area::KeptAreas>>,
+    ),
 ) {
     let mode = world.0.interface.game_mode;
     let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
+    // The own list's objects follow their objects in the script world, once the area's load has made them.
+    if let (Some(area), Some(kept)) = (shown_area.and_then(|s| s.0), kept)
+        && let Some(k) = kept.0.get(&area)
+    {
+        ambience.link(area, &k.area.tag, &k.sounds);
+    }
+    ambience.follow(&mut world.0);
     if !listener.placed {
         return;
     }
@@ -523,6 +604,7 @@ fn play_sounds(
             r.next_at = None;
         }
     }
+    ambience.give_back(&mut world.0);
 }
 
 /// An area made current sets its reverb at once (0x006881C9, `CCArea` 0x0067A080 with time 0; the region stack is not
@@ -589,11 +671,10 @@ fn listener_reverb(
 mod tests {
     use super::*;
 
-    /// A script's `ActivateSoundByTag` (0x007C2190) is what a save of the area keeps (the writer 0x007C2970 writes Active
-    /// as it stands), for the area's own objects and a sounds region's apart, and for no other area.
-    #[test]
-    fn a_save_keeps_the_active_flag_a_script_left() {
-        let object = |tag: &str, trigger: Option<usize>| Object {
+    use paragon_core::{SOUND_ACTIVE, SOUND_PLAYING};
+
+    fn object(tag: &str, trigger: Option<usize>) -> Object {
+        Object {
             sound: AreaSound {
                 tag: tag.into(),
                 active: true,
@@ -607,17 +688,61 @@ mod tests {
             runs: Vec::new(),
             trigger,
             started: false,
-        };
+            object: None,
+        }
+    }
+
+    /// A script's `ActivateSoundByTag` changes the area's own sound object in the script world (core's command over
+    /// `CCArea::ActivateSoundByTag` 0x0067C230, which walks the area's list), and the audio host plays and saves the object
+    /// as that object stands (the writer 0x007C2970 writes Active as it is): one object, not two. A sounds region's object
+    /// of the same tag is not on the area's list (0x0079A620 never adds it) and is left on. The tick's start (`AIUpdate`
+    /// 0x007C2150 calling `PlaySoundObject`) goes back to the object's playing flag.
+    #[test]
+    fn the_areas_own_sound_objects_follow_their_objects_in_the_script_world() {
+        let mut world = paragon_core::World::default();
+        let module = world.module();
+        let area = world.add(
+            paragon_core::ObjectType::Area,
+            "tst100ar_audio",
+            "tst100ar_audio",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let amb = paragon_core::area_rules::add_sound(
+            &mut world,
+            area,
+            paragon_core::area_rules::SoundObject {
+                id: None,
+                tag: "amb",
+                at: paragon_core::math::Vec3::ZERO,
+                turn: paragon_core::math::Quat::IDENTITY,
+                active: true,
+            },
+        );
         let mut ambience = Ambience {
-            objects: vec![object("amb", None), object("in_region", Some(3))],
+            objects: vec![object("amb", None), object("amb", Some(3))],
             clock: 0.0,
             area: "tst100ar_audio".into(),
+            linked: None,
         };
-        assert_eq!(ambience.set_active("AMB", false), 1);
-        assert_eq!(ambience.set_active("in_region", false), 1);
+        assert!(!ambience.link(area, "another_area", &[amb]), "another area's objects");
+        assert!(
+            !ambience.link(area, "TST100AR_AUDIO", &[]),
+            "not before the area's load made them"
+        );
+        assert!(ambience.link(area, "TST100AR_AUDIO", &[amb]));
+        // ActivateSoundByTag("amb", FALSE), as core keeps it on the object.
+        world.get_mut(amb).unwrap().state.insert(SOUND_ACTIVE, 0);
+        ambience.follow(&mut world);
         let (own, regions) = ambience.saved("TST100AR_AUDIO").expect("the area's");
-        assert!(!own[0].active);
-        assert_eq!((regions[0].0, regions[0].1[0].active), (3, false));
+        assert!(!own[0].active, "the object a script switched off");
+        assert_eq!((regions[0].0, regions[0].1[0].active), (3, true));
         assert!(ambience.saved("another_area").is_none());
+        // The host's request by the object's id (`SoundRequest::ActivateObject`) reaches the own object alone.
+        assert_eq!(ambience.set_active(amb, true), 1);
+        assert!(ambience.objects[1].sound.active && !ambience.objects[1].started);
+        ambience.give_back(&mut world);
+        let state = |key| world.get(amb).unwrap().state.get(key).copied();
+        assert_eq!((state(SOUND_ACTIVE), state(SOUND_PLAYING)), (Some(1), Some(1)));
     }
 }

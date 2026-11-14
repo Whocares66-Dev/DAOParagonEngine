@@ -6762,6 +6762,8 @@ const EVENT_ENTER: i32 = 0x8;
 struct MadeObjects {
     triggers: std::collections::HashMap<u32, crate::world::area::TriggerShape>,
     outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>,
+    /// The objects of the area's own sound list, in its order.
+    sounds: Vec<u32>,
     placeables: usize,
     creatures: usize,
     drawn: usize,
@@ -6833,6 +6835,7 @@ fn keep_area(
         crate::world::area::KeptArea {
             area,
             outlines: made.outlines,
+            sounds: made.sounds,
             rooms_viewed,
         },
     );
@@ -6854,6 +6857,7 @@ fn make_area_contents(
     let mut made = MadeObjects {
         triggers: Default::default(),
         outlines: Vec::new(),
+        sounds: Vec::new(),
         placeables: 0,
         creatures: 0,
         drawn: 0,
@@ -7053,9 +7057,14 @@ fn make_area_contents(
             },
             |locals| t.placed.set_vars(locals),
         );
-        // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back.
+        // Its orientation as placed or saved (the common read 0x00698ED0), which a save writes back. A music region is a
+        // `CCTriggerAudioMusicVolume` (its class's slot 115 answers 5, 0x0046E640), the one class `SetMusicVolumeStateByTag`
+        // (0x00799350, over the triggers of the tag) gives the state to.
         if let Some(o) = world.0.get_mut(id) {
             o.load_rotation(t.placed.turn.core());
+            if t.kind == paragon_core::area_rules::MUSIC_REGION {
+                o.state.insert(paragon_core::MUSIC_VOLUME_TRIGGER, 1);
+            }
         }
         if let Some(saved) = &t.placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
@@ -7227,6 +7236,24 @@ fn make_area_contents(
     // After the creatures, as the area's load reads them (`CCArea::ReadFromSave` 0x006882C0: creatures 0x00688691, sounds
     // 0x0068869A, stores 0x006886A3, then areas of effect 0x006886AC), so that the new ids a store and a creature the .are
     // adds take come in the same order.
+    // The sound objects of the area's own list (`CCArea::ReadSoundList` 0x0067DA40), objects of the area under the ids
+    // they were read with, which the scripts' sound commands reach and the audio host follows (ambience.rs). A sounds
+    // region's objects stay the audio host's: they are never added to the area (0x0079A620).
+    for s in &area.sounds {
+        let id = paragon_core::area_rules::add_sound(
+            &mut world.0,
+            area_object,
+            paragon_core::area_rules::SoundObject {
+                // An entry without an ObjectId (0) takes a new one, as the exe's -1 does (`CGameObject`'s constructor).
+                id: (s.id != 0).then_some(s.id),
+                tag: &s.tag,
+                at: paragon_core::math::Vec3::from_array(s.at),
+                turn: paragon_core::math::Quat::from_array(s.turn),
+                active: s.active,
+            },
+        );
+        made.sounds.push(id);
+    }
     // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
     // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
     // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).

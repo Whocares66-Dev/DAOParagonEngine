@@ -1,8 +1,9 @@
 //! An area's load as rules on plain data (issue #392), moved out of the app's world/area.rs and level.rs's `spawn_area`: how an
 //! area's VarTables and instance fields become the script world's locals and states, and how the area, its triggers, waypoints and
-//! stores become objects of the script world. The app reads the files (`.are`, templates), draws what is placed and applies a
-//! save's overlay; this is the script world's side of it.
+//! stores and sound objects become objects of the script world. The app reads the files (`.are`, templates), draws what is
+//! placed and applies a save's overlay; this is the script world's side of it.
 
+use crate::interface::sound::{SOUND_ACTIVE, SOUND_PLAYING};
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::vm::events::{EventData, Queued};
@@ -437,6 +438,35 @@ pub fn add_waypoint(
     if let Some(o) = world.get_mut(id) {
         o.active = active;
         o.load_rotation(turn);
+    }
+    id
+}
+
+/// A sound object of the area's own list (`CCArea::ReadSoundList` 0x0067DA40) as it is made: under the id it is read
+/// with, the `.are` entry's ObjectId (0x0067DBF2) or a save's field 0x17 (0x0067DB1C), which `CCSoundObject::CCSoundObject`
+/// (0x007C1F10) hands to `CCObject` (none for an entry without one, which takes a new id); its tag, place and quaternion;
+/// and its Active flag (+0x4A0) as read (the `.are`'s `SetActive`, a save's `LoadFromSaveStruct` 0x007C2BE0).
+pub struct SoundObject<'a> {
+    pub id: Option<u32>,
+    pub tag: &'a str,
+    pub at: Vec3,
+    pub turn: crate::math::Quat,
+    pub active: bool,
+}
+
+/// Makes a sound object of the area's own list an object of the area, which `ActivateSoundByTag` (`CCArea::ActivateSoundByTag`
+/// 0x0067C230, over the area's list), `PlaySoundObject` and `StopSoundObject` reach and a save writes; returns its id. Each one
+/// read is added to the area (`CCSoundObject::AddToArea` 0x007C3110, called at 0x0067DB6D and 0x0067DC65: `CCObject::SetLocation`
+/// 0x00696F90 and so `CCArea::AddObject`). Its playing flag (+0x4A1) is clear, as the constructor leaves it (0x007C1F10) and
+/// neither load sets it. It has no script and gets no SPAWN. A sounds region's objects are not made here:
+/// `CCTriggerAudioVolume::LoadSoundListFromSave` (0x0079A620) only places them (`CCObject::SetPosition`), never adding
+/// them to the area, so the area's list does not hold them.
+pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
+    let id = world.add_as(s.id, ObjectType::Sound, s.tag, "", area_object, s.at);
+    if let Some(o) = world.get_mut(id) {
+        o.load_rotation(s.turn);
+        o.state.insert(SOUND_ACTIVE, s.active.into());
+        o.state.insert(SOUND_PLAYING, 0);
     }
     id
 }

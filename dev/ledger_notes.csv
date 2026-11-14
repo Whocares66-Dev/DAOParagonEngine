@@ -7482,7 +7482,7 @@ gog,decision,note
 0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
 0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
 0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
-0x0067c230,replaced,CCArea::ActivateSoundByTag: audio/ambience.rs Ambience::set_active(tag)
+0x0067c230,replaced,"CCArea::ActivateSoundByTag: core's ActivateSoundByTag (interface/sound.rs) over the area's own sound objects in the script world (area_rules::add_sound); the audio host follows them by id (ambience.rs Ambience::set_active, follow)"
 0x0067c2e0,replaced,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
 0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it
 0x0067cba0,replaced,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
@@ -7496,7 +7496,7 @@ gog,decision,note
 0x0067d6d0,replaced,CCArea::RunAreaEventScript: vm/events.rs dispatch runs the area's script
 0x0067d6f0,replaced,CCArea::LoadPathfindExport: the walk grid is movement/walkgrid.rs over core's navigation::GridOf
 0x0067d850,replaced,"PhysX 5: PxPhysics::createRigidStatic + PxRigidActor::attachShape + PxScene::addActor (NXU collection read by core); Collision::add_level (dl_collision_add_level, collision.rs), ControllerScene::Add, native/physx_queries.cpp"
-0x0067da40,replaced,CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo) and audio/ambience.rs places it
+0x0067da40,replaced,"CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo), a save's list is laid over (savegame.rs overlay_area), level.rs makes each an object of the area under the id it was read with (area_rules::add_sound) and audio/ambience.rs plays them"
 0x0067de40,replaced,"CCArea::ReadWaypointList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067e0d0,replaced,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
 0x0067e350,replaced,CCArea::SelectFrameBufferEffects: the area's colour grade is render/ (the vanilla path's grade); the 2 s blend between lists is the renderer's
@@ -11897,7 +11897,7 @@ gog,decision,note
 0x007c2bc0,not-needed,"CCSoundObject::`scalar deleting destructor'`adjustor{24}': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 0x007c2bd0,not-needed,"CCSoundObject::`scalar deleting destructor'`adjustor{32}': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 0x007c2ec0,not-needed,"CCSoundObject::`scalar deleting destructor': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
-0x007c3110,replaced,"CCSoundObject::AddToArea: The area's sound objects are made and ended with the area shown (ambience.rs area_sounds), the sounds regions' with theirs."
+0x007c3110,replaced,"CCSoundObject::AddToArea: each sound object of the area's own list is an object of the area in the script world (core area_rules::add_sound, made by level.rs with the area's load); the audio host plays it while the area is shown (ambience.rs), the sounds regions' objects with their regions."
 0x007c3170,not-needed,"CCSoundObject::SaveTemplate: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
 0x007c3410,replaced,WeaponSetRecord::WeaponSetRecord stores a record's id and its two tree names; the core keeps the weapon-set record's id and style on the creature and the host names the trees from the id.
 0x007c34b0,left,"ClearTargetIfGone tests ForScript_IsDead (0x00695300: slot 0x120 returns an int in EAX, SETLE after TEST EAX,EAX, so health at most 0), the same as World::is_dead over an integer health; no fractional health reaches the test."

@@ -1817,19 +1817,20 @@ pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
 /// each area with its contents). The area shown gives its audio and rooms seen from the hosts, another area of the list its
 /// load's audio and the rooms seen when it was last shown. Answers the tags written.
 pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<String> {
+    // The shown area's audio is taken while the areas kept still name its sound objects.
+    let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
+    let shown_audio = crate::save::capture::AudioNow::of(world);
     let mut fixtures = world
         .remove_resource::<crate::world::area::Fixtures>()
         .unwrap_or_default();
     let mut kept = world
         .remove_resource::<crate::world::area::KeptAreas>()
         .unwrap_or_default();
-    let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
-    let shown_audio = crate::save::capture::AudioNow::of(world);
     let kept_audio: HashMap<u32, crate::save::capture::AudioNow> = kept
         .0
         .iter()
         .filter(|(id, _)| Some(**id) != shown && areas.contains(id))
-        .map(|(id, k)| (*id, crate::save::capture::AudioNow::of_kept(world, &k.area)))
+        .map(|(id, k)| (*id, crate::save::capture::AudioNow::of_kept(world, k)))
         .collect();
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
     let mut left = Vec::new();
@@ -1889,6 +1890,7 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
                                     | ObjectType::Store
                                     | ObjectType::Waypoint
                                     | ObjectType::AreaOfEffect
+                                    | ObjectType::Sound
                             )
                             && !travelling.contains(id)
                     })

@@ -1708,6 +1708,61 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     );
 }
 
+/// The area's load makes each sound object of its own list an object of the area (`CCArea::ReadSoundList` 0x0067DA40, each
+/// added by `CCSoundObject::AddToArea` 0x007C3110), so `ActivateSoundByTag` (0x0065D0C0 over `CCArea::ActivateSoundByTag`
+/// 0x0067C230, which walks the area's list) finds it under the id it was read with: the `.are`'s ObjectId or a save's.
+/// Read Active, a script's FALSE switches it off once and queues the host's stop. Read inactive, the same FALSE is no
+/// change (`SetActive` 0x007C2190) and nothing is queued.
+#[test]
+fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
+    const FILE_ID: u32 = 0x7F00_0010;
+    const SAVED_OFF_ID: u32 = 0x7F00_0011;
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
+    world.get_mut(hero).unwrap().area = area;
+    let sound = |id, active| crate::area_rules::SoundObject {
+        id: Some(id),
+        tag: "amb_fire",
+        at: Vec3::new(4.0, 5.0, 0.5),
+        turn: crate::math::Quat::IDENTITY,
+        active,
+    };
+    let lit = crate::area_rules::add_sound(&mut world, area, sound(FILE_ID, true));
+    let off = crate::area_rules::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
+    assert_eq!((lit, off), (FILE_ID, SAVED_OFF_ID), "the ids they were read with");
+    let state = |w: &World, id: u32, key| w.get(id).unwrap().state.get(key).copied();
+    assert_eq!(
+        (state(&world, lit, SOUND_ACTIVE), state(&world, lit, SOUND_PLAYING)),
+        (Some(1), Some(0)),
+        "Active as read, the playing flag clear (0x007C1F10)"
+    );
+    assert_eq!(world.get(lit).unwrap().area, area);
+    run(
+        &mut world,
+        vec![
+            int(0),
+            s("amb_fire"),
+            Op::Action {
+                command: ACTIVATE_SOUND_BY_TAG,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(
+        world.interface.sounds,
+        [SoundRequest::ActivateObject {
+            object: lit,
+            active: false
+        }]
+    );
+    assert_eq!(
+        (state(&world, lit, SOUND_ACTIVE), state(&world, off, SOUND_ACTIVE)),
+        (Some(0), Some(0))
+    );
+}
+
 #[test]
 fn plot_givers_names_stores_and_the_party_picker() {
     let mut world = World::default();

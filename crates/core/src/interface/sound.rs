@@ -162,10 +162,11 @@ impl Functions<'_> {
                 queue.push(SoundRequest::MusicIntensity(intensity as f32));
             }
             ACTIVATE_SOUND_BY_TAG => {
-                // ActivateSoundByTag (0x0065D0C0 over 0x007C2190): each sound object of the tag in
-                // the controlled creature's area given Active, any non-zero as 1, and played or
-                // stopped where that changes it; the same value again restarts nothing. Sound
-                // objects of other areas are not touched.
+                // ActivateSoundByTag (0x0065D0C0 over `CCArea::ActivateSoundByTag` 0x0067C230 and
+                // `SetActive` 0x007C2190): each sound object of the tag in the controlled creature's
+                // area (the area's own list, whose objects its load makes: `area_rules::add_sound`)
+                // given Active, any non-zero as 1, and played or stopped where that changes it; the
+                // same value again restarts nothing. Sound objects of other areas are not touched.
                 let tag = m.pop_string()?;
                 let active = m.pop_int()? != 0;
                 for id in self.in_players_area(ObjectType::Sound, &tag) {

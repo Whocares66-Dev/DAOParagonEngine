@@ -537,28 +537,24 @@ fn script_requests(
                     debug!("sound set: object {creature} entry {entry}: no voice for {set} {strref}");
                 }
             }
+            // The object's own: the scripts' sound commands name it by its id, an object of the area's own sound list
+            // that the area's load made (level.rs) and the audio host follows.
             SoundRequest::StartObject(o) => {
-                if let Some(tag) = world.0.get(o).map(|x| x.tag.clone()) {
-                    let n = ambience.play(&tag);
-                    info!("sound object {tag}: played ({n} objects)");
-                }
+                let n = ambience.play(o);
+                info!("sound object {o}: played ({n} objects)");
             }
             SoundRequest::StopObject(o) => {
-                if let Some(tag) = world.0.get(o).map(|x| x.tag.clone()) {
-                    for v in ambience.stop(&tag) {
-                        mixer.stop_event(v);
-                    }
-                    info!("sound object {tag}: stopped");
+                for v in ambience.stop(o) {
+                    mixer.stop_event(v);
                 }
+                info!("sound object {o}: stopped");
             }
             SoundRequest::ActivateObject { object, active } => {
-                if let Some(tag) = world.0.get(object).map(|x| x.tag.clone()) {
-                    let n = ambience.set_active(&tag, active);
-                    info!(
-                        "sound object {tag}: {} ({n} objects)",
-                        if active { "activated" } else { "deactivated" }
-                    );
-                }
+                let n = ambience.set_active(object, active);
+                info!(
+                    "sound object {object}: {} ({n} objects)",
+                    if active { "activated" } else { "deactivated" }
+                );
             }
         }
     }

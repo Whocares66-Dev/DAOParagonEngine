@@ -538,9 +538,10 @@ pub(crate) fn area_of(
     Some(out)
 }
 
-/// An area's audio carried from its earlier struct (`before`): what the script world does not hold, since the sound objects
-/// and the reverb and sounds regions are the audio host's, not script objects (a music region is, and takes its states and
-/// its kind from the earlier trigger of its id). The shown area's is then laid over from the host ([`AudioNow`]).
+/// An area's audio carried from its earlier struct (`before`): what the script world does not hold whole, since a sound
+/// object's fields (its event, volume, cones) and the reverb and sounds regions' are the audio host's (a music region is a
+/// script object, and takes its states and its kind from the earlier trigger of its id). The shown area's is then laid
+/// over from the host and the area's sound objects in the script world ([`AudioNow`]).
 pub(crate) fn keep_audio(saved: &mut SavedArea, before: &SavedArea) {
     saved.sound_objects.clone_from(&before.sound_objects);
     saved.sounds = saved.sound_objects.len();
@@ -613,14 +614,42 @@ pub(crate) struct AudioNow {
     triggers: Vec<AudioTrigger>,
 }
 
+/// The area's own sound objects as the save writes them (0x007C2970), each over its object in the script world (`objects`,
+/// the area's load's, in the list's order), which is what the scripts' sound commands change: its id and its Active flag
+/// (`SOUND_ACTIVE`). One with no such object is written as the list holds it.
+fn own_sounds_of(
+    script: Option<&paragon_core::World>,
+    list: &[daolib_sys::AreaSound],
+    objects: &[u32],
+) -> Vec<SavedSound> {
+    list.iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let mut saved = sound_of(s);
+            let object = objects
+                .get(i)
+                .and_then(|&id| script?.get(id))
+                .filter(|o| o.kind == ObjectType::Sound);
+            if let Some(o) = object {
+                saved.id = o.id;
+                saved.active = o.state.get(paragon_core::SOUND_ACTIVE).is_none_or(|&a| a != 0);
+            }
+            saved
+        })
+        .collect()
+}
+
 impl AudioNow {
-    /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states).
+    /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states) and its
+    /// own sound objects as the script world holds them (`objects`, `KeptArea::sounds`).
     fn of_area(
         world: &bevy::ecs::world::World,
         shown: &crate::world::area::Area,
         music: &[(usize, paragon_core::audio::MusicVolumeTrigger)],
+        objects: &[u32],
     ) -> Self {
         let ambience = world.get_resource::<crate::audio::ambience::Ambience>();
+        let script = world.get_resource::<crate::scripting::ScriptWorld>().map(|s| &s.0);
         let made = ambience.and_then(|a| a.saved(&shown.tag));
         let triggers = shown
             .triggers
@@ -681,8 +710,8 @@ impl AudioNow {
         Self {
             tag: shown.tag.clone(),
             unsaved: shown.saved_id.is_none(),
-            sounds: made.map(|(own, _)| own.iter().map(sound_of).collect()),
-            own_sounds: shown.sounds.iter().map(sound_of).collect(),
+            sounds: made.map(|(own, _)| own_sounds_of(script, &own, objects)),
+            own_sounds: own_sounds_of(script, &shown.sounds, objects),
             triggers,
         }
     }
@@ -695,13 +724,22 @@ impl AudioNow {
             .get_resource::<crate::audio::music::Music>()
             .map(|m| m.saved_regions())
             .unwrap_or_default();
-        Some(Self::of_area(world, shown, &music))
+        // Its own sound objects, the ones its load made (the area object shown, while it is this area).
+        let objects = world
+            .get_resource::<crate::world::level::ShownArea>()
+            .and_then(|s| s.0)
+            .and_then(|id| world.get_resource::<crate::world::area::KeptAreas>()?.0.get(&id))
+            .filter(|k| k.area.tag.eq_ignore_ascii_case(&shown.tag))
+            .map(|k| k.sounds.clone())
+            .unwrap_or_default();
+        Some(Self::of_area(world, shown, &music, &objects))
     }
 
     /// The audio of an area of the list in memory that is not shown: its load's, as the audio host holds only the area
-    /// shown's (every area of the list is built whole at the list's load, its sound objects too).
-    pub(crate) fn of_kept(world: &bevy::ecs::world::World, area: &crate::world::area::Area) -> Self {
-        Self::of_area(world, area, &[])
+    /// shown's (every area of the list is built whole at the list's load, its sound objects too), with its own sound
+    /// objects as the script world holds them.
+    pub(crate) fn of_kept(world: &bevy::ecs::world::World, kept: &crate::world::area::KeptArea) -> Self {
+        Self::of_area(world, &kept.area, &[], &kept.sounds)
     }
 
     /// Lays it over the area's saved struct, if it is the area shown.
@@ -1355,7 +1393,7 @@ pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std:
     if let Some(kept) = world.get_resource::<crate::world::area::KeptAreas>() {
         let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
         for (id, k) in kept.0.iter().filter(|(id, _)| Some(**id) != shown) {
-            let audio = AudioNow::of_kept(world, &k.area);
+            let audio = AudioNow::of_kept(world, k);
             for a in save.areas.iter_mut().filter(|a| a.id == *id) {
                 audio.apply(a);
                 // The rooms seen in it when it was last shown.
@@ -3066,6 +3104,68 @@ mod tests {
         let music = again.triggers[1].saved_music.expect("the music region's states");
         assert_eq!((music.enter_state, music.exit_state, music.enter_delay_s), (3, 1, 0.5));
         assert!(!again.sounds[0].active, "the object a script switched off stays off");
+    }
+
+    /// The area's own sound object is written as its object in the script world stands: the writer 0x007C2970 writes the
+    /// object's Active as a script's `ActivateSoundByTag` left it (`CCArea::ActivateSoundByTag` 0x0067C230 over the area's
+    /// list) and its id, the one it was read with (`CCArea::ReadSoundList` 0x0067DA40), for the area shown and for one the
+    /// list keeps in memory alike; the fields the save also holds are the audio host's.
+    #[test]
+    fn an_areas_sound_object_is_saved_as_its_object_in_the_script_world_stands() {
+        const READ_ID: u32 = 0x7F00_0020;
+        let mut script = paragon_core::World::default();
+        let module = script.module();
+        let area = script.add(
+            ObjectType::Area,
+            "tst100ar_audio",
+            "tst100ar_audio",
+            module,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let sound = paragon_core::area_rules::add_sound(
+            &mut script,
+            area,
+            paragon_core::area_rules::SoundObject {
+                id: Some(READ_ID),
+                tag: "amb_a",
+                at: paragon_core::math::Vec3::ZERO,
+                turn: paragon_core::math::Quat::IDENTITY,
+                active: true,
+            },
+        );
+        // ActivateSoundByTag("amb_a", FALSE), as core keeps it on the object.
+        script
+            .get_mut(sound)
+            .unwrap()
+            .state
+            .insert(paragon_core::SOUND_ACTIVE, 0);
+        let mut host = bevy::ecs::world::World::new();
+        host.insert_resource(crate::scripting::ScriptWorld(script));
+        host.insert_resource(crate::world::level::AreaToShow(Some(audio_area())));
+        host.insert_resource(crate::world::level::ShownArea(Some(area)));
+        let kept = crate::world::area::KeptArea {
+            area: audio_area(),
+            outlines: Vec::new(),
+            sounds: vec![sound],
+            rooms_viewed: Vec::new(),
+        };
+        let written = |now: AudioNow| {
+            let mut saved = SavedArea {
+                tag: "tst100ar_audio".into(),
+                whole: true,
+                ..Default::default()
+            };
+            now.apply(&mut saved);
+            saved.sound_objects
+        };
+        let of_kept = written(AudioNow::of_kept(&host, &kept));
+        host.insert_resource(crate::world::area::KeptAreas([(area, kept)].into_iter().collect()));
+        let shown = written(AudioNow::of(&host).expect("an area is shown"));
+        for sounds in [shown, of_kept] {
+            assert_eq!(sounds.len(), 1);
+            assert_eq!((sounds[0].id, sounds[0].active), (READ_ID, false));
+            assert_eq!(sounds[0].tag, "amb_a");
+        }
     }
 
     /// A save of Paragon's from before the sound objects and regions were kept has none of the fields, and leaves the

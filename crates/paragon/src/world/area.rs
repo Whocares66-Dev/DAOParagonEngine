@@ -156,8 +156,9 @@ pub struct Trigger {
 
 /// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their loads
 /// made it, for a save to keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id. Nothing changes
-/// them after the load. The audio of the regions and the sound objects are the audio host's for the area shown and the area's
-/// load's for the others (capture.rs `AudioNow`). `areas` are the area objects they are of.
+/// them after the load. The audio of the regions and the sound objects' fields are the audio host's for the area shown and
+/// the area's load's for the others, the sound objects' ids and Active flags their objects' in the script world (capture.rs
+/// `AudioNow`). `areas` are the area objects they are of.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Fixtures {
     pub areas: std::collections::HashSet<u32>,
@@ -177,6 +178,9 @@ pub struct KeptArea {
     pub area: Area,
     /// Its script triggers' outlines, by their objects: the regions a creature is sought in (`World::triggers`) while it is shown.
     pub outlines: Vec<(u32, Vec<paragon_core::math::Vec2>)>,
+    /// The objects its load made of its own sound list (`area.sounds`), in the list's order: what the scripts' sound
+    /// commands change and a save writes Active and the id from (`CCArea::ReadSoundList` 0x0067DA40).
+    pub sounds: Vec<u32>,
     /// The rooms seen in it, as its struct writes them (16018, `CCArea` +0x464), kept while it is not shown.
     pub rooms_viewed: Vec<u32>,
 }

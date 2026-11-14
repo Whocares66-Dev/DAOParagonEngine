@@ -1746,7 +1746,7 @@ Audio,0x007c2bd0,20334,CCSoundObject::`scalar deleting destructor'`adjustor{32}'
 Audio,0x007c2be0,20335,CCSoundObject::LoadFromSaveStruct,ported,crates/daolib-sys/src/save.rs,,
 Audio,0x007c2ec0,20336,CCSoundObject::`scalar deleting destructor',not-needed,,yes,"CCSoundObject::`scalar deleting destructor': Constructor, destructor or deleting thunk of an engine object; Rust's own types replace it."
 Audio,0x007c2ee0,20337,CCSoundObjectPannable::AIUpdate,ported,crates/core/src/audio.rs,,
-Audio,0x007c3110,20338,CCSoundObject::AddToArea,replaced,,yes,"CCSoundObject::AddToArea: The area's sound objects are made and ended with the area shown (ambience.rs area_sounds), the sounds regions' with theirs."
+Audio,0x007c3110,20338,CCSoundObject::AddToArea,ported,crates/core/src/interface/tests.rs,yes,"CCSoundObject::AddToArea: each sound object of the area's own list is an object of the area in the script world (core area_rules::add_sound, made by level.rs with the area's load); the audio host plays it while the area is shown (ambience.rs), the sounds regions' objects with their regions."
 Audio,0x007c3170,20339,CCSoundObject::SaveTemplate,not-needed,,yes,"CCSoundObject::SaveTemplate: Schema registration, data-class registry or toolset template save of an engine object; DAOLib reads the formats and Paragon saves its own."
 Audio,0x007c4a80,20388,Audio::ShouldPlayMovementSound,ported,crates/core/src/creature_update.rs,yes,
 Audio,0x00a2c560,32465,SoundOcclusionCache::Invalidate,ported,crates/paragon/src/audio/occlusion.rs,yes,
@@ -19057,7 +19057,7 @@ World,0x0067c070,13628,CCArea::SEffectsHolder_CreateVisual,ported,crates/paragon
 World,0x0067c0d0,13629,CCArea::RestoreStateOnObjects,ported,crates/core/src/world/doors.rs,yes,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
 World,0x0067c130,13630,CCArea::UnregisterFromWorld,replaced,,,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
 World,0x0067c160,13631,CCArea::SetSoundsAndMusicActive,ported,crates/core/src/audio.rs,,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
-World,0x0067c230,13632,CCArea::ActivateSoundByTag,replaced,,,CCArea::ActivateSoundByTag: audio/ambience.rs Ambience::set_active(tag)
+World,0x0067c230,13632,CCArea::ActivateSoundByTag,ported,crates/core/src/interface/sound.rs,,"CCArea::ActivateSoundByTag: core's ActivateSoundByTag (interface/sound.rs) over the area's own sound objects in the script world (area_rules::add_sound); the audio host follows them by id (ambience.rs Ambience::set_active, follow)"
 World,0x0067c2e0,13633,CCArea::SetMusicVolumeStateByTag,replaced,,,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
 World,0x0067c3b0,13634,CCArea::SetSceneActive,replaced,,,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it
 World,0x0067c3f0,13635,CCArea::LineOfSight,ported,crates/core/src/combat/attack.rs,,
@@ -19078,7 +19078,7 @@ World,0x0067d3b0,13655,CCArea::RegisterHandler_OnMinimapScaleChangedMessage,not-
 World,0x0067d6d0,13661,CCArea::RunAreaEventScript,ported,crates/core/src/vm/events.rs,yes,CCArea::RunAreaEventScript: vm/events.rs dispatch runs the area's script
 World,0x0067d6f0,13662,CCArea::LoadPathfindExport,replaced,,yes,CCArea::LoadPathfindExport: the walk grid is movement/walkgrid.rs over core's navigation::GridOf
 World,0x0067d850,13663,CCArea::LoadLevelPhysics,ported,crates/paragon/src/movement/ground.rs,yes,"PhysX 5: PxPhysics::createRigidStatic + PxRigidActor::attachShape + PxScene::addActor (NXU collection read by core); Collision::add_level (dl_collision_add_level, collision.rs), ControllerScene::Add, native/physx_queries.cpp"
-World,0x0067da40,13664,CCArea::ReadSoundList,ported,crates/daolib-sys/src/sound.rs,,CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo) and audio/ambience.rs places it
+World,0x0067da40,13664,CCArea::ReadSoundList,ported,crates/core/src/interface/tests.rs,,"CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo), a save's list is laid over (savegame.rs overlay_area), level.rs makes each an object of the area under the id it was read with (area_rules::add_sound) and audio/ambience.rs plays them"
 World,0x0067dcb0,13665,CCArea::GetReverbPresetAtPoint,ported,crates/core/src/audio.rs,yes,
 World,0x0067de40,13666,CCArea::ReadWaypointList,ported,crates/paragon/src/save/savegame.rs,,"CCArea::ReadWaypointList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 World,0x0067e0d0,13667,CCArea::ReadAreaEffectList,ported,crates/daolib-sys/src/save.rs,,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
