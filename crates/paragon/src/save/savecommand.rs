@@ -238,6 +238,57 @@ mod tests {
         assert_eq!(saved(record(&original)), original);
     }
 
+    /// `SubAction::Write` (0x00743C70) writes the sub-action's own fields as held: type 0x415B, core byte 0x415C,
+    /// interruptible byte 0x415D, TimeIndex 0x415E, LastTimeIndex 0x415F, Length 0x4160, delay 0x4161, and its data under
+    /// 0x4162.
+    #[test]
+    fn subaction_write_0x00743c70_writes_the_records_fields_as_held() {
+        let sub = Subaction {
+            kind: paragon_core::SUBACTION_WAIT,
+            flag: true,
+            interruptable: 3,
+            elapsed_ms: 100,
+            last_ms: 90,
+            length_ms: 2000,
+            delay_ms: 50,
+            ints: vec![2000, 7],
+            flags: vec![true, false],
+            floats: vec![1.5],
+            objects: vec![9],
+            strings: vec!["a".into()],
+            vectors: vec![paragon_core::math::Vec3::new(1.0, 2.0, 3.0)],
+            quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
+        };
+        let saved = subaction_to_saved(&sub);
+        assert_eq!(
+            (saved.kind, saved.flag, saved.interruptable),
+            (paragon_core::SUBACTION_WAIT, true, 3)
+        );
+        assert_eq!(
+            (saved.elapsed_ms, saved.last_ms, saved.length_ms, saved.delay_ms),
+            (100, 90, 2000, 50)
+        );
+        assert_eq!(saved.data.ints, [2000, 7]);
+        assert_eq!(saved.data.bools, [1, 0]);
+        assert_eq!(saved.data.floats, [1.5]);
+        assert_eq!(saved.data.objects, [9]);
+        assert_eq!(saved.data.strings, ["a"]);
+        assert_eq!(saved.data.vectors, [[1.0, 2.0, 3.0]]);
+        assert_eq!(saved.data.quaternions, [[0.0, 0.0, 0.0, 1.0]]);
+    }
+
+    /// `SubAction::Write` (0x00743C70) writes a move through places (0x34) with flag 0 clear and the live one kept.
+    #[test]
+    fn subaction_write_0x00743c70_a_saved_walk_has_flag_0_clear() {
+        let sub = Subaction {
+            kind: paragon_core::SUBACTION_MOVE_POINTS,
+            flags: vec![true, true],
+            ..Subaction::default()
+        };
+        assert_eq!(subaction_to_saved(&sub).data.bools, [0, 1]);
+        assert_eq!(sub.flags, [true, true]);
+    }
+
     /// A row with no object is saved with 0, as the original's rows are; an older Paragon save's 0xFFFFFFFF reads as none.
     #[test]
     fn a_tactic_row_without_an_object_is_saved_as_0() {

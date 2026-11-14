@@ -844,20 +844,77 @@ pub fn resumed_clip_plays(phase: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SUBACTION_PENDING;
     use crate::world::ObjectType;
+    use crate::{SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_PENDING};
 
-    /// `SubAction::Write` (0x00743C70): a move, an animation or a move through places is saved with its flag 0 (set up) clear, the
-    /// live sub-action keeping it; any other type is saved as it is.
+    /// The four types `SubAction::Write` (0x00743C70) compares at 0x00743D1E..0x00743D31: 0xE, 0xF, 4 and 0x34.
+    const CLEARED_TYPES: [u32; 4] = [
+        SUBACTION_APPROACH_POINT,
+        SUBACTION_APPROACH_OBJECT,
+        SUBACTION_APPROACH_MELEE,
+        SUBACTION_MOVE_POINTS,
+    ];
+
+    /// `SubAction::Write` (0x00743C70): a sub-action of type 0xE, 0xF, 4 or 0x34 is written with flag 0 clear
+    /// (`SetFlag(0, 0)` at 0x00743D49 before `WriteToSave`).
     #[test]
     fn subaction_write_0x00743c70_clears_flag_0_of_the_four_types() {
-        for kind in [4, 14, 15, 52] {
-            let flags = [true, true];
-            assert_eq!(saved_subaction_flags(kind, &flags), [0, 1], "type {kind}");
-            assert_eq!(flags, [true, true], "the live flag stays");
+        for kind in CLEARED_TYPES {
+            assert_eq!(saved_subaction_flags(kind, &[true])[0], 0, "type {kind}");
         }
-        assert_eq!(saved_subaction_flags(36, &[true]), [1]);
-        assert_eq!(saved_subaction_flags(4, &[]), [0], "the array reaches flag 0");
+    }
+
+    /// `SubAction::Write` (0x00743C70) clears flag 0 alone: the other flags of the four types are written as they are.
+    #[test]
+    fn subaction_write_0x00743c70_writes_the_other_flags_as_they_are() {
+        for kind in CLEARED_TYPES {
+            assert_eq!(
+                saved_subaction_flags(kind, &[true, true, false, true]),
+                [0, 1, 0, 1],
+                "type {kind}"
+            );
+        }
+    }
+
+    /// `SubAction::Write` (0x00743C70) puts the old flag 0 back after the write (0x00743D6A): the live sub-action keeps it.
+    #[test]
+    fn subaction_write_0x00743c70_the_live_flag_0_stays() {
+        for kind in CLEARED_TYPES {
+            let flags = vec![true, true];
+            let _ = saved_subaction_flags(kind, &flags);
+            assert_eq!(flags, [true, true], "type {kind}");
+        }
+    }
+
+    /// `SubAction::Write` (0x00743C70): any other type skips the clear (0x00743D33) and is written with its flags as they
+    /// are, flag 0 included.
+    #[test]
+    fn subaction_write_0x00743c70_other_types_keep_flag_0() {
+        for kind in [
+            SUBACTION_WAIT,
+            SUBACTION_ANIMATION,
+            crate::SUBACTION_EXECUTE_EFFECT,
+            SUBACTION_PENDING,
+            0,
+        ] {
+            assert_eq!(
+                saved_subaction_flags(kind, &[true, false, true]),
+                [1, 0, 1],
+                "type {kind}"
+            );
+        }
+        assert!(
+            saved_subaction_flags(SUBACTION_WAIT, &[]).is_empty(),
+            "no flag is added"
+        );
+    }
+
+    /// `SubAction::Write` (0x00743C70)'s `SetFlag(0, 0)` (0x00A5B890) grows an array that has no flag 0 to reach it.
+    #[test]
+    fn subaction_write_0x00743c70_an_empty_array_reaches_flag_0() {
+        for kind in CLEARED_TYPES {
+            assert_eq!(saved_subaction_flags(kind, &[]), [0], "type {kind}");
+        }
     }
 
     /// A door whose state 0 (locked) offers Unlock (5) and Destroy (4), state 1 (closed) Open (1).
