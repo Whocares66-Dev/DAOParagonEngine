@@ -22,8 +22,8 @@ use paragon_core::movement::transition::{
 };
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
-    FollowPathInput, Motion, MoveShare, aim_along_path, anim_move_flags, compute_move_flags, controller_ms,
-    follow_path, is_run_speed, move_rate, ms_seconds, step_length,
+    FollowPathInput, Motion, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed,
+    move_rate, ms_seconds, step_length,
 };
 use std::sync::{Arc, RwLock};
 
@@ -1450,18 +1450,13 @@ fn walk(
         // The move flags (`ComputeMoveFlags` 0x00A6A0B0) of the anim controller's input (`PushAnimInput` 0x00A63520, each frame
         // after the controller's step, whatever clip plays): the turn bits are on while the desired facing is not the facing;
         // the strafe's bits and weight come with a move target in combat (+0x6F). The input's height is kept for the next
-        // frame's (`SetInput` 0x00A6B180). A creature with no animation player has no anim controller: nothing is pushed or
-        // updated (`UpdateAnimController` 0x00A63CE0 tests +0x74 for both). The anim controller's combat byte (+0x6C) is the
-        // combat tree's: in combat with the strafe clips.
+        // frame's (`SetInput` 0x00A6B180). The input pushed and the anim controller's `Update` (0x00A6BF00) run by core's
+        // `update_anim_controller` (`UpdateAnimController` 0x00A63CE0): a creature with no animation player has no anim
+        // controller, and nothing is pushed or updated. The anim controller's combat byte (+0x6C) is the combat tree's: in
+        // combat with the strafe clips.
         let combat_tree = in_combat && walker.strafe.is_some();
-        let input = walker.push_anim_input(player.is_some(), at.translation.z, combat_tree);
+        let input = walker.update_anim_controller(player.is_some(), at.translation.z, combat_tree);
         let flags = input.as_ref().map(compute_move_flags);
-        // The anim controller's `Update` (0x00A6BF00): none in states 0 and 3; with a motion bit `UpdateMotion` (0x00A6BD80)
-        // forgets the stop clip named where the backward bit changed; the flags kept for the next frame.
-        if let Some(input) = &input {
-            let anim_flags = anim_move_flags(walker.motion, input);
-            walker.update_anim_flags(anim_flags);
-        }
 
         // The walk and run cycles (animmove, the engine's movement tree): both play at one rate
         // from the speed, and weigh in by it: the run as speed over Game_RunSpeed once the speed is

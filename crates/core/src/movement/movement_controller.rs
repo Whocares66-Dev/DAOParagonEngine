@@ -537,6 +537,16 @@ impl<N> MovementController<N> {
         self.kept_flags = flags;
     }
 
+    /// `MovementController::UpdateAnimController` (0x00A63CE0): the anim input pushed ([`Self::push_anim_input`], 0x00A63CE9),
+    /// then, only with an anim controller (`animated`, the byte +0x74 tested again at 0x00A63CEE), its `Update` (0x00A6BF00)
+    /// with the flags it acts on ([`super::anim_move_flags`]: none in states 0 and 3) kept ([`Self::update_anim_flags`]).
+    /// Without one nothing is pushed or updated. Answers the input pushed.
+    pub fn update_anim_controller(&mut self, animated: bool, z: f32, combat: bool) -> Option<super::MoveInput> {
+        let input = self.push_anim_input(animated, z, combat)?;
+        self.update_anim_flags(super::anim_move_flags(self.motion, &input));
+        Some(input)
+    }
+
     /// Whether its run weighs more than its walk (`OnAnimEvent`'s test for the run set's event 25, the motion class running:
     /// the blend above 0.5, 0x00A6A7E0; the blend `ComputeRunBlend` 0x00A69B50 of the speed the animation is given, 1 in
     /// combat).
@@ -2469,5 +2479,113 @@ mod push_anim_input_tests {
             let input = w.push_anim_input(true, 0.0, combat).unwrap();
             assert_eq!(input.strafing, strafing, "combat {combat}, target {target:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod update_anim_controller_tests {
+    //! `MovementController::UpdateAnimController` (0x00A63CE0): `PushAnimInput` (0x00A63520), then, with an anim controller,
+    //! `MovementAnimController::Update` (0x00A6BF00).
+    use super::*;
+    use crate::movement::{MoveFlags, compute_move_flags};
+
+    /// Fixture: a stop clip's row its clips' event 25 named.
+    const STOP_ROW: i32 = 74;
+
+    /// A controller running north-east, facing north, turning toward east, the flags it kept a backward move's.
+    fn running() -> MovementController<()> {
+        MovementController {
+            motion: Motion::Moving,
+            speed: 4.0,
+            move_dir: Vec2::new(0.6, 0.8),
+            desired_facing: Vec3::X,
+            orientation: Vec3::Y,
+            slope: Some(0.5),
+            anim_z: 1.0,
+            stop_row: STOP_ROW,
+            kept_flags: MoveFlags {
+                backward: true,
+                ..MoveFlags::NONE
+            },
+            ..Default::default()
+        }
+    }
+
+    /// No anim controller (+0x74 clear: 0x00A6352C in the push, the `JZ` at 0x00A63CF2 before `Update`): nothing is pushed
+    /// and nothing updated, the kept height, the kept flags and the stop clip named as they were.
+    #[test]
+    fn update_anim_controller_0x00a63ce0_does_nothing_without_an_anim_controller() {
+        let mut w = running();
+        assert_eq!(w.update_anim_controller(false, 3.0, false), None);
+        assert_eq!(w.anim_z, 1.0);
+        assert_eq!(
+            w.kept_flags,
+            MoveFlags {
+                backward: true,
+                ..MoveFlags::NONE
+            }
+        );
+        assert_eq!(w.stop_row, STOP_ROW);
+    }
+
+    /// With an anim controller the input is pushed (0x00A63CE9): the speed times the slope factor, the directions as they
+    /// are, and its height kept for the next frame.
+    #[test]
+    fn update_anim_controller_0x00a63ce0_pushes_the_input() {
+        let mut w = running();
+        let input = w.update_anim_controller(true, 3.0, false).expect("an anim controller");
+        assert_eq!(input.speed, 2.0);
+        assert_eq!(input.move_direction, Vec3::new(0.6, 0.8, 0.0));
+        assert_eq!(input.desired_facing, Vec3::X);
+        assert_eq!(input.facing, Vec3::Y);
+        assert_eq!((input.z, input.previous_z), (3.0, 1.0));
+        assert_eq!(w.anim_z, 3.0);
+    }
+
+    /// `Update` (0x00A63CFB) runs after the push: the flags kept (+0x44) are this frame's input's, not the last frame's.
+    #[test]
+    fn update_anim_controller_0x00a63ce0_keeps_this_frames_flags() {
+        let mut w = running();
+        let first = w.update_anim_controller(true, 0.0, false).unwrap();
+        assert_eq!(w.kept_flags, compute_move_flags(&first));
+        w.desired_facing = Vec3::new(-1.0, 0.0, 0.0);
+        w.move_dir = Vec2::new(-0.6, 0.8);
+        let second = w.update_anim_controller(true, 0.0, false).unwrap();
+        assert_ne!(compute_move_flags(&first), compute_move_flags(&second));
+        assert_eq!(w.kept_flags, compute_move_flags(&second));
+    }
+
+    /// `Update` keeps no flags standing or stopping (states 0 and 3, 0x00A6BF22), whatever the input; moving or turning it
+    /// keeps `ComputeMoveFlags`' (0x00A6A0B0).
+    #[test]
+    fn update_anim_controller_0x00a63ce0_keeps_no_flags_standing_or_stopping() {
+        for motion in [Motion::Idle, Motion::Stopping] {
+            let mut w = running();
+            w.motion = motion;
+            w.update_anim_controller(true, 0.0, false).unwrap();
+            assert_eq!(w.kept_flags, MoveFlags::NONE, "{motion:?}");
+        }
+        for motion in [Motion::Moving, Motion::Turning] {
+            let mut w = running();
+            w.motion = motion;
+            let input = w.update_anim_controller(true, 0.0, false).unwrap();
+            assert_eq!(w.kept_flags, compute_move_flags(&input), "{motion:?}");
+        }
+    }
+
+    /// A forward move after the kept backward one: `UpdateMotion` (0x00A6BD80) forgets the stop clip named (+0x60). Standing,
+    /// no motion bit: `UpdateNoMotion`, nothing forgotten.
+    #[test]
+    fn update_anim_controller_0x00a63ce0_forgets_the_stop_when_the_backward_bit_changes() {
+        let mut w = running();
+        let input = w.update_anim_controller(true, 0.0, false).unwrap();
+        let flags = compute_move_flags(&input);
+        assert!(flags.forward && !flags.backward, "{flags:?}");
+        assert_eq!(w.stop_row, 0);
+
+        let mut w = running();
+        w.motion = Motion::Idle;
+        w.update_anim_controller(true, 0.0, false).unwrap();
+        assert_eq!(w.stop_row, STOP_ROW);
     }
 }
