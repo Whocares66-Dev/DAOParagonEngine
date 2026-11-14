@@ -2157,7 +2157,7 @@ fn a_failed_or_cleared_move_and_any_turn_drop_the_walk_but_an_arrival_does_not()
         (WAIT, CLEARED, false),
     ] {
         w.walk_drops.clear();
-        w.command_completed(c, &done(kind), status);
+        w.command_completed(c, &done(kind), status, status != CLEARED);
         assert_eq!(w.walk_drops == [c], drops, "kind {kind} status {status}");
     }
 }

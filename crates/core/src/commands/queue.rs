@@ -539,7 +539,7 @@ impl World {
         // before `EndShared` and calls slot 0x140(0) after it.
         let pending = matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS | PLAY_ANIMATION)
             && self.get(object).is_some_and(|o| o.deactivating);
-        self.command_completed(object, done, status);
+        self.command_completed(object, done, status, immediate);
         // An immediate end (the step's head, a failure: 0x0073D377, 0x0073D436) has its COMMAND_COMPLETE run at once inside
         // `SendCommandComplete` (0x00743DD0, +0x4C = 1), before the creature's records are reset (0x00746A0C onward): the
         // reset waits for the event's delivery ([`World::finish_end`]). A clear's event is queued, run after the reset. A
@@ -640,7 +640,18 @@ impl World {
     /// 1 the status, 2 the ability for a use-ability command, else 0. Object 1 is what `rules_core`
     /// hands the AI as the last target of an attack or an ability (`GetEventObject(ev, 1)`), so the
     /// controlled creature's partial AI attacks it again after each swing (#294).
-    pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32) {
+    ///
+    /// How it is sent turns on the end's +0x4C (0x00743EED). `immediate` (1: the step's head, a failure), the exe runs it at
+    /// once on the object's script (`CCObject::RunEventScript` 0x00698960 at 0x00743EFA): it goes on the queue as one
+    /// delivered at once, which a held world still delivers, for the caller with the scripts to take straight back and run
+    /// (`events::end_finished_command`). Any other end (a clear's) goes through
+    /// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x00743F2C): due now, and waiting while the world is held
+    /// ([`World::queue_delayed`]).
+    ///
+    /// Left: a failure's end (`World::complete` with a status other than success, 0x0073D436) has no scripts where it
+    /// is called, the host's sub-actions, so its event is run by the next dispatch and not inside the end; the creature's
+    /// reset waits for it all the same ([`World::finish_end`]).
+    pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
         // The end handlers of the commands' table (0x00747480), run by every end, a clear's too (`Commands::End` from
         // ClearCurrentCommand 0x0073C730): UseAbility's (0x00746BA0, store 0x00746D32) clears a party member's target out
         // of combat; ExecuteEffect's (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900)
@@ -740,12 +751,16 @@ impl World {
         if status == PATH_ACTION_REQUIRED {
             event.objects[2] = self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID);
         }
-        let at = self.now;
-        self.queue(Queued {
-            at,
+        let queued = Queued {
+            at: self.now,
             event,
             script: None,
-        });
+        };
+        if immediate {
+            self.queue(queued); // run at once: RunEventScript, CALL 0x00698960 at 0x00743EFA
+        } else {
+            self.queue_delayed(queued); // CALL 0x0064ACE0 at 0x00743F2C
+        }
     }
 }
 
@@ -1997,6 +2012,30 @@ mod send_command_complete_tests {
         assert_eq!(queued.len(), 1);
         let q = queued.remove(0);
         assert_eq!((q.at, q.event.target, int(&q.event, 1)), (4.0, c, CLEARED));
+    }
+
+    /// 0x00743F2C against 0x00743EFA: a clear's event goes through `AddEventDeltaTime` (0x0064ACE0), which only the AI
+    /// master's update delivers, so it waits while the world is held and comes once it is let go; an immediate end's, run
+    /// by `RunEventScript` inside the end, waits for no hold.
+    #[test]
+    fn send_command_complete_0x00743dd0_a_held_world_keeps_a_clears_event_and_not_an_immediate_ends() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(c, command(WAIT, vec![], vec![]));
+        assert!(w.start_next(c).is_some());
+        let _ = completes(&mut w);
+        w.set_held(true);
+        w.clear_all_commands(c);
+        assert!(completes(&mut w).is_empty());
+        w.set_held(false);
+        assert_eq!(int(&complete_event(&mut w), 1), CLEARED);
+
+        w.add_command(c, command(WAIT, vec![], vec![]));
+        assert!(w.start_next(c).is_some());
+        let _ = completes(&mut w);
+        w.set_held(true);
+        w.complete(c, FAILURE);
+        assert_eq!(int(&complete_event(&mut w), 1), FAILURE);
     }
 }
 
