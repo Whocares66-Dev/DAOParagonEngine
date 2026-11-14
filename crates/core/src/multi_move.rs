@@ -1122,7 +1122,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(walker.path.get(0).copied(), Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(walker.path.first().copied(), Some(Vec3::new(1.0, 2.0, 3.0)));
         assert_eq!(walker.path.get(1).copied(), Some(Vec3::new(4.0, 5.0, 6.0)));
         assert_eq!(walker.path.get(2).copied(), Some(Vec3::new(7.0, 8.0, 9.0)));
     }
@@ -1142,7 +1142,7 @@ mod tests {
     #[test]
     fn an_empty_path_has_no_waypoint() {
         let walker = MovementController::<()>::default();
-        assert_eq!(walker.path.get(0), None);
+        assert_eq!(walker.path.first(), None);
         assert_eq!(walker.path.get(1), None);
     }
 
@@ -1155,7 +1155,7 @@ mod tests {
             ..Default::default()
         };
         let before = walker.path.clone();
-        assert_eq!(walker.path.get(0).copied(), Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(walker.path.first().copied(), Some(Vec3::new(1.0, 2.0, 3.0)));
         assert_eq!(walker.path.get(walker.next).copied(), Some(Vec3::new(4.0, 5.0, 6.0)));
         assert_eq!(walker.path, before);
         assert_eq!(walker.next, 1);
@@ -1288,7 +1288,7 @@ mod tests {
         let mut walker = walker_with_found_search(&open_grid());
         walker.stop_movement(false);
         assert!(walker.path.is_empty());
-        assert_eq!(walker.path.get(0), None);
+        assert_eq!(walker.path.first(), None);
     }
 
     /// A fresh path object's follower index (+0x88) is 0: after a reset the next waypoint is 0.
