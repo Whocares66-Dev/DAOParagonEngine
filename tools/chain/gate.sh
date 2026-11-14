@@ -311,6 +311,9 @@ train)
     # train_pick.py reads the commits' files in the gate's worktree: where that was not exported it found none, so no
     # tool-only line went alone and no batch was blamed (every train to 174134).
     export GATE_QUEUE GATE_WORKTREE
+    # The train is the critical path: its builds run Normal, above the agents' and slots' BelowNormal ones and below the
+    # games' AboveNormal (env.ps1). Under an audit run's six pairs its tests took 8 minutes for 2 (2026-11-14).
+    export PARAGON_BUILD_PRIORITY=${PARAGON_BUILD_PRIORITY:-Normal}
     mkdir "$GATE_QUEUE.lock" 2>/dev/null || { echo "a train is already running"; exit 0; }
     trap 'rmdir "$GATE_QUEUE.lock"' EXIT
     logs=$(dirname "$GATE_QUEUE")
