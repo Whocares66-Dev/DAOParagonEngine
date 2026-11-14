@@ -845,16 +845,17 @@ impl Object {
         }
     }
 
-    /// `CCObject::GetUnavailableLevels` (0x00695240): with a model (the holder's slot 0x60, `CCObject::GetAnimation`
-    /// 0x0069A000, answering one, 0x00695250) its unavailable levels as `AnimBase::UnavailableLevels` (0x00A5CB10) answers
-    /// them, level 1 always set; with none, 0 (0x0069525A). An object without a model is a placeable whose appearance has
-    /// none ([`NO_MODEL`]).
+    /// `CCObject::GetUnavailableLevels` (0x00695240): its model's unavailable levels (the holder's slot 0x60,
+    /// `CCObject::GetAnimation` 0x0069A000, answering the model, 0x00695250) as `AnimBase::UnavailableLevels` (0x00A5CB10)
+    /// answers them, level 1 always set.
+    ///
+    /// Left: the 0 it answers an object with no model (0x0069525A). Its one caller is `SaveLodState` (0x006952A0), whose one
+    /// caller is `Conversation::BindLookAt` (0x007F2460), and that cannot bind a placeable with no model ([`NO_MODEL`]): for
+    /// the object its slot 0x24 (`AsPlaceable`) answers it reads through `CCObject::GetModelObject` (0x006958D0), null
+    /// without a model, with no test (0x007F26A5..0x007F26AC). Any other kind without a model has no levels that anything
+    /// reads, and `SetUnavailableLevels` (0x00695220) stores none for it.
     pub fn get_unavailable_levels(&self) -> u8 {
-        if self.state.contains_key(NO_MODEL) {
-            0
-        } else {
-            self.unavailable_levels | LEVEL_1_UNAVAILABLE
-        }
+        self.unavailable_levels | LEVEL_1_UNAVAILABLE
     }
 
     /// `CCObject::SaveLodState` (0x006952A0), called by `Conversation::BindLookAt` (0x007F24C9): the unavailable levels as
@@ -4100,44 +4101,26 @@ mod lod_state_tests {
         for levels in [0b0001, 0b0100, 0b1000, 0b1101, 0b0010, 0b1111] {
             o.unavailable_levels = levels;
             assert_eq!(o.get_unavailable_levels(), levels | LEVEL_1_UNAVAILABLE, "{levels:#b}");
+            // A read: the stored levels stay as they were.
+            assert_eq!(o.unavailable_levels, levels, "{levels:#b}");
         }
     }
 
-    /// An object with no model (`GetAnimation` 0x0069A000 answering null, the JZ at 0x00695250) answers 0, whatever its levels
-    /// were set to: a placeable whose appearance has none.
-    #[test]
-    fn get_unavailable_levels_0x00695240_answers_0_without_a_model() {
-        let mut w = World::default();
-        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        let o = w.get_mut(p).unwrap();
-        o.state.insert(crate::NO_MODEL, 1);
-        assert_eq!(o.get_unavailable_levels(), 0);
-        o.force_model_level(-1);
-        assert_eq!(o.get_unavailable_levels(), 0);
-    }
-
-    /// `SaveLodState` (0x006952A0) keeps what the function answers at +0x420 and `RestoreLodState` (0x006952C0) sets it back:
-    /// a placeable with no model keeps 0, one with a model its levels with level 1.
+    /// `SaveLodState` (0x006952A0) keeps what the function answers and `RestoreLodState` (0x006952C0) sets it back: a
+    /// placeable's levels with level 1, as a creature's.
     #[test]
     fn get_unavailable_levels_0x00695240_is_what_save_lod_state_keeps() {
         let mut w = World::default();
-        let area = w.module();
-        let bare = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        let modelled = w.add(ObjectType::Placeable, "q", "q", area, Vec3::ZERO);
-        w.get_mut(bare).unwrap().state.insert(crate::NO_MODEL, 1);
-        for id in [bare, modelled] {
-            let o = w.get_mut(id).unwrap();
-            o.force_model_level(2);
-            o.save_lod_state();
-        }
-        assert_eq!(w.get(bare).unwrap().saved_unavailable_levels, 0);
-        assert_eq!(
-            w.get(modelled).unwrap().saved_unavailable_levels,
-            forced_unavailable_levels(2) | LEVEL_1_UNAVAILABLE
-        );
-        let o = w.get_mut(bare).unwrap();
+        let placeable = w.add(ObjectType::Placeable, "q", "q", w.module(), Vec3::ZERO);
+        let o = w.get_mut(placeable).unwrap();
+        // Forced to level 1, the one level the force leaves free and the answer takes away again.
+        o.force_model_level(1);
+        assert_eq!(o.unavailable_levels & LEVEL_1_UNAVAILABLE, 0);
+        o.save_lod_state();
+        assert_eq!(o.saved_unavailable_levels, o.get_unavailable_levels());
+        assert_eq!(o.saved_unavailable_levels, MODEL_LEVELS);
         o.restore_lod_state();
-        assert_eq!(o.unavailable_levels, 0);
+        assert_eq!(o.unavailable_levels, MODEL_LEVELS);
     }
 }
 
