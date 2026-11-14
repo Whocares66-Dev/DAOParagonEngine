@@ -725,7 +725,7 @@ mod tests {
             self.swing_events.get(&row).cloned()
         }
         fn pick_swing(&mut self, _random: &mut Randoms, _result: i32, _mask: u8) -> i32 {
-            ATTACK_SWING
+            self.picked.unwrap_or(ATTACK_SWING)
         }
         fn built_dual_wield(&self) -> bool {
             false
@@ -948,6 +948,56 @@ mod tests {
         assert!(swing.is_swing && swing.melee);
         assert!((swing.until - (1.0 + 1.6)).abs() < 1e-6, "{}", swing.until);
         assert_eq!(state.prepared, Some(1.0), "the draw is asked for once");
+    }
+
+    /// Drives an attack in reach, forcing a hit, through its draw and its turn to the swing, with `host`'s clips and pick;
+    /// answers the swing's state.
+    fn swing_played(host: &mut Recorded) -> AttackState {
+        let mut world = World::default();
+        let (attacker, _, mut state) = attacking(&mut world, 1);
+        state.turning = true;
+        host.stance = Some(1.0);
+        host.grid = Some(open_ground());
+        let mut f = Functions::new(&mut world);
+        let mut state = state.carry_out(&mut f, host, attacker).expect("the draw is waited for");
+        for now in [1.0, 1.0] {
+            host.now = now;
+            state = state.carry_out(&mut f, host, attacker).expect("the turn goes on");
+        }
+        state
+    }
+
+    /// `PlayAttackAnimationRow` (0x006A41A0): a picked row the creature has no node for (`HasAnimation` false, 0x006A41B4)
+    /// plays Attack v1 (row 0x6B) instead, timed by Attack v1's clip.
+    #[test]
+    fn a_swing_row_the_creature_lacks_plays_attack_v1_timed_by_its_clip() {
+        let mut host = Recorded {
+            picked: Some(ATTACK_SWING + 1),
+            ..host()
+        };
+        host.clips.insert(ATTACK_SWING, 2.0);
+        let state = swing_played(&mut host);
+        assert_eq!(host.played, [ATTACK_SWING]);
+        let swing = state.swing.as_ref().expect("a swing");
+        // Attack v1's 2000 ms less its fade of 400 ms, from the swing's start at 1.0 s.
+        assert!((swing.until - (1.0 + 1.6)).abs() < 1e-6, "{}", swing.until);
+    }
+
+    /// A picked row the creature has is played as given and timed by its own clip, not Attack v1's.
+    #[test]
+    fn a_swing_row_the_creature_has_plays_itself_timed_by_its_own_clip() {
+        let row = ATTACK_SWING + 1;
+        let mut host = Recorded {
+            picked: Some(row),
+            ..host()
+        };
+        host.clips.insert(ATTACK_SWING, 2.0);
+        host.clips.insert(row, 1.0);
+        let state = swing_played(&mut host);
+        assert_eq!(host.played, [row]);
+        let swing = state.swing.as_ref().expect("a swing");
+        // 1000 ms less its fade of 200 ms.
+        assert!((swing.until - (1.0 + 0.8)).abs() < 1e-6, "{}", swing.until);
     }
 
     /// A swing under way: a hand's miss asks its target's evade at the clip's reaction event (0x006AB040), its blow is

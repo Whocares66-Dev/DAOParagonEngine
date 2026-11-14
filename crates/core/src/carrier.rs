@@ -158,6 +158,8 @@ pub(crate) mod recorded {
         pub lines: Vec<String>,
         pub asked: Vec<&'static str>,
         pub played: Vec<i32>,
+        /// The row the swing's picker answers; Attack v1 where none is given.
+        pub picked: Option<i32>,
         /// The use's body handed back ([`crate::cast::use_ability::UseHost::hand_back`]).
         pub handed_back: Option<(bool, Option<(f32, i32)>)>,
         /// What `AnimationStepLength` answers for the creature's rows, milliseconds.

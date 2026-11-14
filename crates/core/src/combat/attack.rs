@@ -1847,6 +1847,7 @@ mod tests {
 
     use super::*;
     use crate::commands::{ATTACK, CommandData};
+    use crate::swing::SWING_SECONDS;
     use crate::vm::events::Scripts;
     use crate::vm::machine::{Op, Script};
     use crate::world::ObjectType;
@@ -3157,6 +3158,68 @@ mod tests {
         assert_eq!(swing_timing(None, None, 1.5).seconds, 1.5);
         assert_eq!(swing_timing(Some(0.0), None, 1.5).seconds, 1.5);
         assert_eq!(swing_timing(None, None, 1.5).fade, None);
+    }
+
+    /// 0x006A41A0 without the scripts' time (0x006A41F2 / 0x006A41FE): speed 1.0, the fade BlendLength(L, -2.0) and the
+    /// swing L less that fade.
+    #[test]
+    fn a_swing_without_a_duration_plays_at_speed_one_for_the_clip_less_its_fifth() {
+        let t = swing_timing(None, Some(2.5), SWING_SECONDS);
+        assert_eq!(t.speed, 1.0);
+        assert!((t.fade.unwrap() - 0.5).abs() < 1e-6, "{t:?}");
+        assert!((t.seconds - 2.0).abs() < 1e-6, "{t:?}");
+    }
+
+    /// 0x006A41A0 with the scripts' time D above 0: the fade is BlendLength(D), the speed (L - BlendLength(D)) / D, and the
+    /// swing lasts D whatever the clip's length, a clip shorter than D slowed to fit.
+    #[test]
+    fn a_swing_with_a_duration_lasts_it_and_fits_the_clip_to_it() {
+        let t = swing_timing(Some(1.5), Some(0.5), SWING_SECONDS);
+        assert!((t.seconds - 1.5).abs() < 1e-6, "{t:?}");
+        assert!((t.fade.unwrap() - 0.3).abs() < 1e-6, "{t:?}");
+        assert!((t.speed - 200.0 / 1500.0).abs() < 1e-6, "{t:?}");
+        let long = swing_timing(Some(1.5), Some(4.0), SWING_SECONDS);
+        assert!((long.seconds - 1.5).abs() < 1e-6, "{long:?}");
+        assert!((long.speed - 3700.0 / 1500.0).abs() < 1e-6, "{long:?}");
+    }
+
+    /// The gate is the duration's value alone (0x006A41FE `JLE`): 0 or below is no duration, the clip's own timing.
+    #[test]
+    fn a_duration_not_above_zero_is_no_duration() {
+        let none = swing_timing(None, Some(2.0), SWING_SECONDS);
+        assert_eq!(swing_timing(Some(0.0), Some(2.0), SWING_SECONDS), none);
+        assert_eq!(swing_timing(Some(-1.0), Some(2.0), SWING_SECONDS), none);
+        // A thousandth is a whole millisecond above 0: taken.
+        let d = swing_timing(Some(0.001), Some(2.0), SWING_SECONDS);
+        assert!((d.seconds - 0.001).abs() < 1e-6, "{d:?}");
+    }
+
+    /// The fade is handed over as the rate 1000.0 over its milliseconds (0x006A423E), so it lasts exactly the blend's
+    /// milliseconds; a clip of 4 ms has a blend of 0 ms, an instant fade.
+    #[test]
+    fn a_swings_fade_lasts_the_blends_milliseconds() {
+        let t = swing_timing(None, Some(1.0), SWING_SECONDS);
+        assert!(
+            (t.fade.unwrap() - blend_length_ms(1000) as f32 / 1000.0).abs() < 1e-6,
+            "{t:?}"
+        );
+        let tiny = swing_timing(None, Some(0.004), SWING_SECONDS);
+        assert_eq!(blend_length_ms(4), 0);
+        assert_eq!(tiny.fade, Some(0.0));
+        assert!((tiny.seconds - 0.004).abs() < 1e-6, "{tiny:?}");
+    }
+
+    /// The times are whole milliseconds and the fifth truncates toward 0 (0x00694FE0): a 1999 ms clip fades 399 ms and lasts
+    /// 1600 ms, as a 2000 ms clip does (400 and 1600).
+    #[test]
+    fn a_swings_fifth_truncates_in_whole_milliseconds() {
+        assert_eq!(blend_length_ms(1999), 399);
+        assert_eq!(blend_length_ms(2000), 400);
+        let odd = swing_timing(None, Some(1.9995), SWING_SECONDS);
+        assert!((odd.fade.unwrap() - 0.399).abs() < 1e-6, "{odd:?}");
+        assert!((odd.seconds - 1.6).abs() < 1e-6, "{odd:?}");
+        let even = swing_timing(None, Some(2.0), SWING_SECONDS);
+        assert!((even.seconds - 1.6).abs() < 1e-6, "{even:?}");
     }
 
     /// The deathblow's attacker takes the nearest of the large creature's sync spots within 1.5 m, and a spot table with no row (or
