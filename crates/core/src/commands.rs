@@ -133,14 +133,11 @@ impl Location {
         self.orientation.unwrap_or_else(|| Vec3::from_angle(self.facing))
     }
 
-    /// The engine angle in radians sub-action 42 turns to (`Turn` 0x007A6BA0 toward the command's vector 1,
-    /// `MoveToLocationStart` 0x00745630); none for a zero vector, which `TurnToward` 0x007A51F0 answers 1 at once.
-    pub fn turn(&self) -> Option<f32> {
-        match self.orientation {
-            None => Some(self.facing.to_radians()),
-            Some(v) if v.x == 0.0 && v.y == 0.0 => None,
-            Some(v) => Some((-v.x).atan2(v.y)),
-        }
+    /// The way sub-action 42 turns to (`Turn` 0x007A6BA0 toward the command's vector 1, `MoveToLocationStart` 0x00745630): its
+    /// orientation vector ([`Self::vector`]); none for one with no x and y, which `TurnToward` 0x007A51F0 answers 1 at once.
+    pub fn turn(&self) -> Option<Vec3> {
+        let v = self.vector();
+        (v.x != 0.0 || v.y != 0.0).then_some(v)
     }
 }
 

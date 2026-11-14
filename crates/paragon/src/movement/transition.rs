@@ -5,7 +5,7 @@
 //!
 //! - **The controller's state** ([`Motion`], `MovementController` +0xF0): idle (0), moving (1 walk, 2 run), stopping (3: a
 //!   stop clip carries the creature to its goal, speed 0, only the fast turn runs) and turning (4: a standing turn).
-//! - **The clip held** ([`Held`], `MovementAnimController` +0x5C while the root motion holds it): a start (mode 4), a stop
+//! - **The clip held** (core's `Held`, `MovementAnimController` +0x5C while the root motion holds it): a start (mode 4), a stop
 //!   (mode 8) or a turn (mode 0x10), each from the creature's movement tree's `Transition` node by its anim_base row
 //!   (`PlayTransition` 0x00A6A300); a row with no node there plays none and the mode falls back (`EndTransition`
 //!   0x00A6BF70). A human's tree has nodes for the run's starts and stops, `shuffle` and the two 90-degree turns; no walk's,
@@ -21,28 +21,8 @@ use daolib_sys::{Gad, Index};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-pub use paragon_core::movement::Motion;
-use paragon_core::movement::transition::STOP_TRAVEL_FLOOR;
-pub use paragon_core::movement::transition::{
-    fast_turn, start_row, start_translation_scale, stop_row, stop_translation_scale, turn_between, turn_rate, turn_row,
-    turn_yaw_scale,
-};
-
-/// Which transition a held clip is (the anim controller's mode while it plays).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Start,
-    Stop,
-    Turn,
-}
-
-/// A transition clip under way: its kind, its anim_base row and its node in the creature's graph.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Held {
-    pub kind: Kind,
-    pub row: i32,
-    pub node: AnimationNodeIndex,
-}
+use paragon_core::movement::Motion;
+use paragon_core::movement::transition::{Kind, STOP_TRAVEL_FLOOR, fast_turn};
 
 /// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument 0,
 /// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
@@ -104,25 +84,22 @@ pub fn stop_trigger_guard(install: &Index, tree: Option<&ClipTree>, in_combat: b
     end.map_or(0.0, |gad| STOP_TRAVEL_FLOOR * Vec3::from_array(gad.travel()).length())
 }
 
-/// The angle a desired facing must be off for a standing turn to begin, degrees (`SetDesiredFacing` 0x00A638B0, double
-/// 0x00B596E0): core's.
-pub const TURN_ANGLE: f32 = paragon_core::movement::TURN_ANGLE;
-
 /// `CSSubActionHandler::TurnToward` (0x007A51F0) runs one `MovementController::Update` (0x00A644E0) itself on a copy of the
 /// creature's frame, and sets the creature's orientation from it, when the byte at the movement controller's +0x74 is clear
 /// (`CMP byte ptr [EDI+0x74], 0` at 0x007A534A). That is the creature's +0xAA4 (the controller sits at creature +0xA30), the
 /// byte `CCCreature::SetVisible` stores its argument in (0x006AA8E2); the move update tests it too (0x007A94EC). A creature drawn has its
 /// controller stepped by its own update alone (the anim controller's, `walk`); one not drawn gets this step too, in the command's
-/// step. After `SetDesiredFacing` (0x00A638B0: state 4 from idle, the angle over [`TURN_ANGLE`]) the update's state 4 turns by
-/// `TurnTowardMovement` ([`fast_turn`]) for the creature's update milliseconds (`MoveUpdateFrame` +0x34, `ObjectTimer` +8,
-/// whole). Only the facing is written back: the step's place is dropped, as the exe's is. A creature moving (states 1, 2) or
-/// stopping (3) is turned toward its way by its own update, not toward the facing asked.
-pub fn turn_toward_update(walker: &mut Walker, drawn: bool, target: f32, update_ms: f32) {
+/// step. After `SetDesiredFacing` (0x00A638B0: state 4 from idle, the angle over `paragon_core::movement::TURN_ANGLE`) the
+/// update's state 4 turns by `TurnTowardMovement` ([`fast_turn`]) toward `toward`, the way asked, for the creature's update
+/// milliseconds (`MoveUpdateFrame` +0x34, `ObjectTimer` +8, whole). Only the orientation is written back: the step's place is
+/// dropped, as the exe's is. A creature moving (states 1, 2) or stopping (3) is turned toward its way by its own update, not
+/// toward the facing asked.
+pub fn turn_toward_update(walker: &mut Walker, drawn: bool, toward: paragon_core::math::Vec3, update_ms: f32) {
     if drawn || !matches!(walker.motion, Motion::Idle | Motion::Turning) {
         return;
     }
     let dt = paragon_core::movement::ms_seconds(update_ms as i32);
-    walker.facing = fast_turn(walker.facing, target, dt);
+    walker.orientation = fast_turn(walker.orientation, toward, dt);
 }
 
 /// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row), and whether the
@@ -239,6 +216,8 @@ impl ClipMotions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::movement::movement_controller::MovementController;
+    use paragon_core::movement::transition::Held;
 
     /// The human's clips from the install: the run stops' travel (the band's), the turns' end yaws by their side, and the
     /// event 25 names found as rows.
@@ -285,8 +264,11 @@ mod tests {
         let player = AnimationPlayer::default();
         // A run stop named (row 74): its whole travel, 0.0958 m.
         let walker = Walker {
-            speed: 3.0,
-            stop_row: 74,
+            controller: MovementController {
+                speed: 3.0,
+                stop_row: 74,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let named = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
@@ -299,8 +281,11 @@ mod tests {
             node,
         };
         let walker = Walker {
-            speed: 3.0,
-            held: Some(held),
+            controller: MovementController {
+                speed: 3.0,
+                held: Some(held),
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(
@@ -309,9 +294,12 @@ mod tests {
         );
         // None named, stopping: the held clip (pauserunf, 0.372 m) at its own time, less than the whole further on.
         let walker = Walker {
-            speed: 3.0,
-            held: Some(held),
-            motion: Motion::Stopping,
+            controller: MovementController {
+                speed: 3.0,
+                held: Some(held),
+                motion: Motion::Stopping,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let at_start = stop_clip_travel_left(&install, Some(&tree), false, &walker, Some(&player));
@@ -322,8 +310,11 @@ mod tests {
         assert!(further < at_start && further >= 0.0, "{further} against {at_start}");
         // A named id with no clip: 0.
         let walker = Walker {
-            speed: 3.0,
-            stop_row: 99_999,
+            controller: MovementController {
+                speed: 3.0,
+                stop_row: 99_999,
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(

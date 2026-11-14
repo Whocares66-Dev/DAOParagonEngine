@@ -292,7 +292,7 @@ pub(super) fn step_search(
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in `RequestPath`
                     // 0x0073EA80): the search's goal, not the path's last waypoint.
                     walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
-                    walker.path = points.glam();
+                    walker.path = points;
                     walker.next = 1;
                     // A new path starts the standing count again (0x007A9130).
                     performer.stall.restart();
@@ -305,7 +305,7 @@ pub(super) fn step_search(
                 return;
             }
             walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
-            walker.path = points.glam();
+            walker.path = points;
             walker.next = 1;
             performer.moving = true;
             performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
@@ -324,7 +324,7 @@ pub(super) fn step_search(
                 return;
             }
             walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
-            walker.path = points.glam();
+            walker.path = points;
             walker.next = 1;
             performer.moving = true;
             // ApproachMelee sets float 2 to 0 (0x007AA7B0): the band is the spot's alone.
@@ -345,7 +345,7 @@ pub(super) fn step_search(
                 begin_talk(&mut world.0, performer, target, object, file);
                 return;
             }
-            walker.path = points.glam();
+            walker.path = points;
             walker.next = 1;
             performer.moving = true;
             performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
@@ -359,7 +359,7 @@ pub(super) fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
-            walker.path = points.glam();
+            walker.path = points;
             walker.next = 1;
             performer.moving = true;
             // Sub-action 4 (a placeable) sets float 2 to 0, 15 to float 0 - float 1.
@@ -379,7 +379,7 @@ pub(super) fn step_search(
             );
             // Already there: no walk, and `interact` goes on to the turn.
             if points.len() >= 2 {
-                walker.path = points.glam();
+                walker.path = points;
                 walker.next = 1;
                 performer.moving = true;
                 performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
@@ -395,7 +395,7 @@ pub(super) fn step_search(
                 walker.next = 0;
             } else {
                 walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
-                walker.path = points.glam();
+                walker.path = points;
                 walker.next = 1;
                 performer.stall.restart();
             }
@@ -410,7 +410,7 @@ pub(super) fn step_search(
             // #277: a search afresh (state 2's forced flag 3, whose block resets the path as a retarget's does) decides again,
             // as a retarget does (0x007A935F).
             walker.running = runs(flag, fighting, points[0], search.goal.core(), &points);
-            walker.path = points.glam();
+            walker.path = points;
             walker.next = 1;
             performer.begin_move(walker, body.player, body.transitions);
         }
@@ -544,7 +544,7 @@ pub(super) fn grow_path(
         PathAnswer::Path { points, done } => {
             if points.len() > 1 {
                 body.walker.next = paragon_core::movement::grown_path_next(body.walker.next, points.len());
-                body.walker.path = points.glam();
+                body.walker.path = points;
             }
             if !done {
                 body.performer.growing = Some(growing);

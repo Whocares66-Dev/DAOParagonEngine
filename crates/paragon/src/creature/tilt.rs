@@ -120,9 +120,16 @@ fn height(world: &paragon_core::World, data: &InstallData, object: Option<u32>, 
     }
 }
 
-/// The (pitch, roll) in degrees of a creature at `at` heading `yaw` (Bevy's, radians about z), clamped to its limits: the
-/// rule is core's and takes the creature's orientation vector; the normals are the physics scene's.
-fn target(ground: &Ground, p: Params, at: Vec3, yaw: f32, limits: (f32, f32), precision: i32) -> (f32, f32) {
+/// The (pitch, roll) in degrees of a creature at `at` with the orientation vector `orientation` (the object's +0x130),
+/// clamped to its limits: the rule is core's; the normals are the physics scene's.
+fn target(
+    ground: &Ground,
+    p: Params,
+    at: Vec3,
+    orientation: paragon_core::math::Vec3,
+    limits: (f32, f32),
+    precision: i32,
+) -> (f32, f32) {
     tilt_rules::target(
         |a| {
             ground
@@ -131,7 +138,7 @@ fn target(ground: &Ground, p: Params, at: Vec3, yaw: f32, limits: (f32, f32), pr
         },
         p,
         at.core(),
-        paragon_core::math::Vec3::new(-yaw.sin(), yaw.cos(), 0.0),
+        orientation,
         limits,
         precision,
     )
@@ -217,11 +224,14 @@ fn tilt(
                 (0.0, 0.0)
             } else {
                 let height = height(&world.0, &data, object.map(|o| o.0), drawn.0);
+                // The walker's orientation where it has one (its controller's), else its transform's.
+                let orientation =
+                    walker.map_or_else(|| crate::vector::orientation_of(place.rotation), |w| w.orientation);
                 target(
                     &ground,
                     Params { height, ..p },
                     place.translation,
-                    yaw,
+                    orientation,
                     limits,
                     precision,
                 )

@@ -19,7 +19,7 @@
 
 use crate::input::KeyMessage;
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::vector::ToCore;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Player, Walker};
 use bevy::prelude::*;
 
@@ -175,19 +175,19 @@ pub(crate) fn mark_controlled(
 /// direction is the drive's, a walker's the way to its next waypoint; the direction a stopping creature keeps (+0xAB0 is never
 /// cleared) is not kept here, so its formation turns by its facing (INFERRED, #169).
 pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::Motion> {
-    use crate::movement::transition::Motion as State;
+    use paragon_core::movement::Motion as State;
     if !matches!(walker.motion, State::Moving | State::Stopping) {
         return None;
     }
     if let Some(direction) = walker.driving() {
         return Some(paragon_core::Motion {
             destination: at.core(),
-            direction: direction.core(),
+            direction,
         });
     }
     let (destination, direction) = if walker.path.len() > 1 && walker.next < walker.path.len() {
-        let way = (walker.path[walker.next] - at).truncate().normalize_or_zero();
-        (walker.path[walker.path.len() - 1], way)
+        let way = (walker.path[walker.next].glam() - at).truncate().normalize_or_zero();
+        (walker.path[walker.path.len() - 1].glam(), way)
     } else {
         (at, Vec2::ZERO)
     };
@@ -311,14 +311,17 @@ mod tests {
     /// end), a walking one from its path's end; a standing one (idle or turning) is not in the map.
     #[test]
     fn the_follow_reads_the_leaders_own_movement() {
-        use crate::movement::transition::Motion as State;
+        use paragon_core::movement::Motion as State;
         let at = Vec3::new(1.0, 2.0, 0.0);
         let mut walker = Walker {
-            motion: State::Moving,
-            driven: true,
-            desired: Some(Vec2::X),
-            path: vec![at, Vec3::new(9.0, 2.0, 0.0)],
-            next: 1,
+            controller: paragon_core::movement::movement_controller::MovementController {
+                motion: State::Moving,
+                driven: true,
+                desired: Some(Vec2::X.core()),
+                path: vec![at.core(), Vec3::new(9.0, 2.0, 0.0).core()],
+                next: 1,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let m = leader_motion(&walker, at).unwrap();
@@ -344,18 +347,21 @@ mod tests {
     /// keys' drive stops, a walk a click gave it goes on.
     #[test]
     fn control_leaving_a_creature_stops_its_drive() {
-        use crate::movement::transition::Motion;
+        use paragon_core::movement::Motion;
         let mut app = App::new();
         app.init_resource::<ScriptWorld>()
             .add_message::<crate::camera::CameraTarget>()
             .add_systems(Update, mark_controlled);
         let hero = app.world().resource::<ScriptWorld>().0.hero();
         let walking = |driven| Walker {
-            motion: Motion::Moving,
-            speed: 4.0,
-            path: vec![Vec3::ZERO, Vec3::X],
-            next: 1,
-            driven,
+            controller: paragon_core::movement::movement_controller::MovementController {
+                motion: Motion::Moving,
+                speed: 4.0,
+                path: vec![paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::X],
+                next: 1,
+                driven,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let driven = app

@@ -135,119 +135,39 @@ pub struct WarmUp(pub std::sync::Mutex<Option<std::thread::JoinHandle<()>>>);
 #[derive(Component)]
 pub struct LevelRoot;
 
-/// A creature walking the level, its place in the level's space (the game's): the path it follows,
-/// the waypoint it walks to next, its walk cycle in its animation graph, and its movement as the
-/// engine's mover keeps it (lib-agent's reading of 0x00A63120, 0x00A635D0 and 0x00A63B20): the
-/// speed it walks at (apr_base's Game_WalkSpeed for its appearance), the speed its walk cycle
-/// covers at its own rate (Anim_WalkSpeed), its speed now and its facing now (radians, a model
-/// looking along its +y at 0).
 /// The creature walked from clicks (spawn_character's), apart from the area's creatures, who
 /// walk as their commands say.
 #[derive(Component)]
 pub struct Player;
 
+/// A creature walking the level: its movement controller's state (core's
+/// [`MovementController`](paragon_core::movement::movement_controller::MovementController): its path and where it is along
+/// it, its speeds, its orientation vector, its state, the transition clip it holds) and the handles of its clips in its
+/// animation graph: its walk cycle, its pause (animation 1 from its trees, looped while it stands), its run cycle (#34:
+/// anim_base row 70, runf), its run's lean clips left and right (anim_base rows 66 runleanl and 65 runleanr, where its trees
+/// have both) and the combat movement tree's strafe leaves.
 #[derive(Component, Default)]
 pub struct Walker {
-    pub path: Vec<Vec3>,
-    pub next: usize,
+    pub controller: paragon_core::movement::movement_controller::MovementController<AnimationNodeIndex>,
     pub walk: Option<AnimationNodeIndex>,
-    /// Its pause (animation 1 from its trees), looped while it stands.
     pub pause: Option<AnimationNodeIndex>,
-    pub walk_speed: f32,
-    pub clip_speed: f32,
-    /// #34: its run cycle (anim_base row 70, runf), the speed it runs at (apr_base's Game_RunSpeed)
-    /// and the speed the cycle covers (Anim_RunSpeed); and whether its move now runs.
     pub run: Option<AnimationNodeIndex>,
-    pub run_speed: f32,
-    pub run_clip_speed: f32,
-    /// Its run's lean clips, left and right (anim_base rows 66 runleanl and 65 runleanr), where its trees have both,
-    /// and its lean into a turn (core movement::motion).
     pub run_lean: Option<(AnimationNodeIndex, AnimationNodeIndex)>,
-    pub lean: paragon_core::movement::motion::Lean,
-    pub running: bool,
-    pub speed: f32,
-    pub facing: f32,
-    /// A facing it turns to while it stands (a turn command's), until it faces it.
-    pub turning: Option<f32>,
-    /// Its movement controller's state (`MovementController` +0xF0: movement/transition.rs).
-    pub motion: crate::movement::transition::Motion,
-    /// Its start, stop or turn clip under way, which its root motion places (movement/transition.rs).
-    pub held: Option<crate::movement::transition::Held>,
-    /// The stop clip's row its clips' event 25 last named (`MovementAnimController` +0x60), 0 for none.
-    pub stop_row: i32,
-    /// Whether its run weighs at least its walk (`OnAnimEvent`'s test for the run set's event 25).
-    pub run_dominant: bool,
-    /// Where the next restart of its walk and run loops takes them up (`MovementAnimController` +0x64, set by a clip's event
-    /// 26, `MvmtSetOffset`).
-    pub leaf_phase: paragon_core::movement::LeafPhase,
-    /// Where it was going when its stop began, the facing its fast turn turns to while it stops
-    /// (`MovementController` +0x90).
-    pub heading: Option<f32>,
-    /// The slide its controller carries on ground too steep to stand on (creature+0x788, walk.rs).
-    pub slide: crate::movement::ground::controller::Slide,
-    /// Where its controller's capsule stands (its feet) when that is not where the creature is, with the creature's place
-    /// it belongs to: after a step that found no ground the creature keeps its z and the capsule is snapped (0x006B2220,
-    /// 0x006B1790); the next step starts from the capsule while the creature is still there.
-    pub capsule: Option<(Vec3, Vec3)>,
-    /// A stop asked of a walk under way ([`Walker::stop`]) whose stop clip the walk system has yet to play (`FollowPath`'s
-    /// `EnterStop` 0x00A6AD50 is the engine's, run in the controller's update).
-    pub stop_pending: bool,
-    /// Whether the keys drive it (`MovementController` +0xF4, `CCCreature` +0xB24): set by the drive sub-action
-    /// (`CSSubActionHandler::Drive`, 0x007A8E77) for the controlled creature, cleared by `SetState(0)` (0x00A63854,
-    /// [`Walker::set_state`]) and by the move update where its path has no waypoint or the controller is idle
-    /// (`CSSubActionHandler::MoveUpdate`, 0x007A937D). Its readers: `PlayerSteering::Update` (0x00764150) and
-    /// `StopIfNoInput` (0x00763C90) stop a drive only while it is set, `PlayerSteering::Reset` (0x00763830) likewise, and
-    /// `MovementController::Update` (0x00A644E0) steps along the desired direction where it is set, along the path where it
-    /// is not (the steering's one-metre waypoint stands in for that step: movement/steer.rs).
-    pub driven: bool,
-    /// The direction the drive gave the controller (`SetDesiredDirection` 0x007A23C0, +0x7C: a unit vector in the game's x and
-    /// y, from `Drive` 0x007A8C20), which `MovementController::StepPosition` (0x00A63D50) steps along while the creature is
-    /// driven and moving: the drive has no path. Dropped with the stop (state 3 steps nothing).
-    pub desired: Option<Vec2>,
-    /// The creature its controller faces and strafes toward (`MovementController` +0xD0 moveTargetId with +0xF8 hasMoveTarget):
-    /// set and cleared by `IsWithinCombatApproachRange` (`paragon_core::strafe::within_approach_range`) for the drive and a
-    /// move's walk, cleared with the controller's idle (`SetState(0)` calls `ClearMoveTarget`, 0x00A63841). Only a creature with
-    /// the strafe clips takes one (`strafe`).
-    pub move_target: Option<u32>,
-    /// The combat movement tree's strafe leaves and the speeds the controller picks from while it has a move target.
     pub strafe: Option<StrafeClips>,
-    /// The controller's move direction (`MovementController` +0x7C, a unit vector over the ground, zero before it has one): the
-    /// path follower's blended heading (`AdvanceAlongPath` 0x00A63F40, stored by `FollowPath` 0x00A64350) or the drive's
-    /// desired direction (`SetDesiredDirection` 0x007A23C0). Blended into by the next frame's.
-    pub move_dir: Vec2,
-    /// The desired facing (+0x8C, `SetDesiredFacing` 0x00A638B0: a unit vector, zero for none) its turn aims at.
-    pub desired_facing: Vec2,
-    /// The first point (the creature's start) of the path the follower last stepped along: a different one is a path new to the
-    /// follower, whose first call (`NextWaypoint` 0 with the flag at +8 clear) takes the aim whole, not blended.
-    pub followed: Option<Vec3>,
-    /// The slope factor of the last frame the controller stepped (`MovementController` +0xD8, `SlopeFactor` 0x00A63450, reset to 1
-    /// at each call, so cut only while it runs in state 2 out of combat); kept in the other states, where the anim input still
-    /// multiplies the speed by it (`PushAnimInput` 0x00A63520). None: not yet computed, 1.
-    pub slope: Option<f32>,
-    /// The height of the position the anim controller's input holds (`MovementAnimController::SetInput` 0x00A6B180 moves it to
-    /// the kept input, +0x88, as the next one comes), which `ComputeMoveFlags` (0x00A6A0B0) compares the next frame's with for
-    /// bit 0x40. The constructor (0x00A69EC0) sets it 0 (`FLDZ`, then `FST` to +0xE8 at 0x00A69FE0), so the first input is
-    /// compared with a height of 0.
-    pub anim_z: f32,
-    /// The movement tree's weights as the animation has them (`paragon_core::movement::MoveWeights`: each moves toward the
-    /// controller's target at 4 a second). Mode 8 (a stop) sets no weights, so they stand through it; they are zeroed once the
-    /// tree has faded in idle (`DeactivateWhenFaded` 0x00A69DF0 -> `ZeroTreeWeights` 0x00A69CF0; also `HardStop`, `SetCombat` and
-    /// the constructor), and `OnEnterMotionMode` 0x00A6A830 (whose `ActivateTree` 0x00A69CC0 sets the tree's own weight) leaves
-    /// them. Paragon blends by ratio, so the exe's rise from 0 shows as the mode's own fade-in: a walk begins at its targets.
-    pub weights: Option<paragon_core::movement::MoveWeights>,
-    /// The start clip is locked (`MovementAnimController` +0x6E: its event 23 `MvmtLock` until its 24 `MvmtUnlock`): the
-    /// controller stopping does not cut it.
-    pub start_locked: bool,
-    /// Its path's search between RequestPath's calls (the path object at `[creature+0xA40]`,
-    /// `crate::movement::walkgrid::PathSearch`): kept while it answers, cleared with the path ([`Walker::stop`]).
-    pub search: Option<crate::movement::walkgrid::PathSearch>,
-    /// The model's level of detail when it was last built (`MovementController` +0x2C, the params' +0xC, which
-    /// `CCCreature::SetupMovementPath` 0x006A2A40 writes at 0x006A2AB5 from the model holder's level, called at the end of
-    /// `CCCreature::BuildModel` 0x006BDC70 and by `CCCreature::SetLocation` 0x006B6BC0): the path search's far-goal byte asks
-    /// it ([`paragon_core::approach::goal_far_from_camera_focus`]). None is the holder's -1 (`AnimBase::AnimBase` 0x00A60C7C),
-    /// the level a holder has until a band pass gives it one: a creature's first figure is built with its spawn, before
-    /// Paragon's band pass (`lod_bands`) has run for it. A figure built again takes the level its band draws then.
-    pub model_lod: Option<i32>,
+}
+
+impl std::ops::Deref for Walker {
+    type Target = paragon_core::movement::movement_controller::MovementController<AnimationNodeIndex>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.controller
+    }
+}
+
+impl std::ops::DerefMut for Walker {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.controller
+    }
 }
 
 /// The six leaves of the combat movement tree (`walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`), apr_base's
@@ -261,102 +181,6 @@ pub struct StrafeClips {
 }
 
 impl Walker {
-    /// `MovementController::SetState` (0x00A63800): the state, and with it 0 (idle) the drive over (0x00A63854: +0xF4 cleared),
-    /// the move target cleared (`ClearMoveTarget`) and the speed zeroed (+0xE0, 0x00A6383F). A state equal to the current one
-    /// changes nothing at all (the compare and return at 0x00A6380D). Every change of `motion` goes through here, so the flag
-    /// never outlives the state it belongs to. Answers whether the state changed.
-    pub fn set_state(&mut self, to: crate::movement::transition::Motion) -> bool {
-        if to == self.motion {
-            return false; // CMP state,[+0xF0] / JZ at 0x00A6380D
-        }
-        self.motion = to;
-        if to == crate::movement::transition::Motion::Idle {
-            self.driven = false;
-            self.move_target = None;
-            self.speed = 0.0;
-        }
-        true
-    }
-
-    /// The direction `MovementController::Update` (0x00A644E0) steps the creature along this frame: its desired direction while
-    /// it is driven (the branch on +0xF4 calls `StepPosition`, not `FollowPath`), else none.
-    pub fn driving(&self) -> Option<Vec2> {
-        self.desired.filter(|_| self.driven)
-    }
-
-    /// The creature's movement state byte (+0xB20) as `UpdateMovementSoundState` (0x006AD8F0) reads it: 0 standing, 1 walking,
-    /// 2 running, 3 stopping, 4 a standing turn (DAOLib dev/AUDIO.md and PATHFINDING.md: "1 (walk) or 2 (run)", 0x006A3BDA). A
-    /// walk with a way to go but no step yet counts as under way, as `SetMoving` makes it at once.
-    pub fn sound_state(&self) -> u8 {
-        use crate::movement::transition::Motion;
-        // The states 0 to 4 of 0x006AD8F0's switch.
-        match self.motion {
-            Motion::Idle if !self.is_walking() => 0,
-            Motion::Idle | Motion::Moving => 1 + u8::from(self.running),
-            // The controller's state 3 (`SetState` 0x00A63800; 0x006AD8F0's case 3 takes the gait to 0).
-            Motion::Stopping => 3,
-            // 0x006AD8F0's case 4.
-            Motion::Turning => 4,
-        }
-    }
-
-    /// Whether it has a way to go: a path left, or a drive.
-    pub fn is_walking(&self) -> bool {
-        self.next < self.path.len() || self.driving().is_some()
-    }
-
-    /// `PlayerSteering::Reset` (0x00763830, from `CCParty::SetSelection` 0x00636A61 for the creature the selection leaves):
-    /// a creature the keys drive is stopped (`StopMoving`, 0x00763810), as the keys let go. The camera-turn latch it also clears
-    /// (+0x3C) is steer.rs's own.
-    pub fn reset_steering(&mut self) {
-        if self.driven {
-            self.stop_movement(true);
-        }
-    }
-
-    /// `CCCreature::StopMovement` (0x006A9430): the path dropped (`MovementPath::Reset`) and, with `request_stop`
-    /// (StopMovement(true)), `MovementController::RequestStop` (0x00A63AC0): a state 1 or 2 goes to 3, a 4 to 0. A
-    /// walk's stop clip is then played by the walk system (`stop_pending`), a standing turn simply ends. Every place that
-    /// drops a walk calls this one, so the controller never keeps a state with no path (`Motion::Moving` forever).
-    pub fn stop_movement(&mut self, request_stop: bool) {
-        self.path.clear();
-        // `MovementPath::Clear` (0x00A62F30) zeroes the search's record with the waypoints.
-        self.search = None;
-        self.next = 0;
-        self.desired = None;
-        if !request_stop {
-            return;
-        }
-        match self.motion {
-            crate::movement::transition::Motion::Moving => {
-                self.set_state(crate::movement::transition::Motion::Stopping);
-                self.speed = 0.0;
-                self.heading = None;
-                self.stop_pending = self.held.is_none();
-            }
-            crate::movement::transition::Motion::Turning => {
-                self.set_state(crate::movement::transition::Motion::Idle);
-                self.turning = None;
-            }
-            _ => {}
-        }
-    }
-
-    /// `CCCreature::DropWalk` (0x006A2A20): the path cleared (`MovementPath::Clear`) and `SetState(0)`, the speed zeroed with it
-    /// (0x00A6383F). Unlike [`Walker::stop`] it asks for no stop clip: a stop asked before it (state 3, `stop_pending`) is gone,
-    /// and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0). A clip already begun
-    /// is not cut. Its callers read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end
-    /// handlers (0x00746D7D, 0x00746DED: a move that did not end in success; the turn's end, 0x00746E10; `World::walk_drops` says which).
-    pub fn drop_walk(&mut self) {
-        self.stop_movement(false);
-        // `SetState(0)` (CALL from 0x006A2A20) zeroes the speed and clears the move target only where the state changes
-        // (0x00A6380D): a move target set while idle is kept.
-        self.set_state(crate::movement::transition::Motion::Idle);
-        self.stop_pending = false;
-        self.turning = None;
-        self.heading = None;
-    }
-
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its path, its
     /// facing, its speed now); a transition clip of the old graph's is dropped.
     fn refigure(&mut self, figure: Walker) {
@@ -5562,11 +5386,15 @@ impl Drawing<'_, '_, '_, '_> {
             ctree,
             performer,
             Walker {
-                walk_speed,
-                clip_speed,
+                controller: paragon_core::movement::movement_controller::MovementController {
+                    walk_speed,
+                    clip_speed,
+                    run_speed,
+                    run_clip_speed,
+                    orientation: crate::vector::orientation_of(placed.turn),
+                    ..Default::default()
+                },
                 run: run_at.map(|i| nodes[i]),
-                run_speed,
-                run_clip_speed,
                 run_lean: lean_at.map(|(l, r)| (nodes[l], nodes[r])),
                 strafe: strafe_at
                     .zip(speed_of("Game_CbtStrFSpeed").filter(|v| *v > 0.0))
@@ -5575,7 +5403,6 @@ impl Drawing<'_, '_, '_, '_> {
                         speed,
                         clip_speed: speed_of("Anim_CbtStrFSpeed").filter(|v| *v > 0.0).unwrap_or(speed),
                     }),
-                facing: placed.turn.to_euler(EulerRot::ZYX).0,
                 ..Walker::default()
             },
         ));
@@ -7612,21 +7439,21 @@ pub fn spawn_character(
     let mut state = Walker::default();
     // Turned as the waypoint it arrives at is, as a creature an area places is (not one drawn again: it keeps its turn).
     if let Some(turn) = turn.filter(|_| redraw.is_none()) {
-        state.facing = turn.to_euler(EulerRot::ZXY).0;
+        state.orientation = crate::vector::orientation_of(turn);
         commands
             .entity(walker)
-            .insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_z(state.facing)));
+            .insert(Transform::from_translation(at).with_rotation(crate::vector::yaw_rotation(state.orientation)));
     }
     // PARAGON_FACING: the game's facing in degrees (0 along -y, 90 along -x, as Eluvian reads a
-    // creature's); the model looks along its +y at a turn of 0, so the turn is 180 less it.
+    // creature's); the model looks along its +y at a bearing of 0, so the bearing is 180 less it.
     if let Some(facing) = std::env::var("PARAGON_FACING")
         .ok()
         .and_then(|f| f.trim().parse::<f32>().ok())
     {
-        state.facing = std::f32::consts::PI - facing.to_radians();
+        state.orientation = paragon_core::math::Vec3::from_angle(paragon_core::math::angle::HALF_TURN - facing);
         commands
             .entity(walker)
-            .insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_z(state.facing)));
+            .insert(Transform::from_translation(at).with_rotation(crate::vector::yaw_rotation(state.orientation)));
     }
     // The walk cycle and the pause (animation 1 from the creature's trees), each a clip on the
     // skeleton's rest translations as posed (the face's the head's), for their deltas.
@@ -8381,121 +8208,6 @@ mod set_root_node_scale_tests {
         let at = hook_under_root(|_| None);
         assert!(at.scale().abs_diff_eq(Vec3::ONE, 1e-6));
         assert!(at.translation().abs_diff_eq(Vec3::ONE, 1e-6));
-    }
-}
-
-#[cfg(test)]
-mod set_state_tests {
-    use super::Walker;
-    use crate::movement::transition::Motion;
-
-    /// Fixture: an object id a move target names.
-    const TARGET: u32 = 7;
-    /// Fixture: a walking speed in metres a second.
-    const SPEED: f32 = 1.5;
-
-    /// A walker in `from` with a move target, the drive set and a speed.
-    fn walker_in(from: Motion) -> Walker {
-        Walker {
-            motion: from,
-            move_target: Some(TARGET),
-            driven: true,
-            speed: SPEED,
-            ..Default::default()
-        }
-    }
-
-    fn kept(w: &Walker) -> (Option<u32>, bool, f32) {
-        (w.move_target, w.driven, w.speed)
-    }
-
-    /// `MovementController::SetState` (0x00A63800): a state equal to the current one changes nothing (CMP and JZ at
-    /// 0x00A6380D), even state 0 given to an idle controller: its move target, drive and speed stay.
-    #[test]
-    fn set_state_0x00a63800_changes_nothing_for_the_same_state() {
-        for s in [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning] {
-            let mut w = walker_in(s);
-            w.set_state(s);
-            assert_eq!(w.motion, s);
-            assert_eq!(kept(&w), (Some(TARGET), true, SPEED), "{s:?} given {s:?}");
-        }
-    }
-
-    /// 0x00A63817: a different state is stored (+0xF0), from and to each of the four.
-    #[test]
-    fn set_state_0x00a63800_stores_a_new_state() {
-        let all = [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning];
-        for from in all {
-            for to in all.into_iter().filter(|&t| t != from) {
-                let mut w = walker_in(from);
-                w.set_state(to);
-                assert_eq!(w.motion, to, "{from:?} to {to:?}");
-            }
-        }
-    }
-
-    /// 0x00A6382D: the not-idle flag (+0x76, `IsMoving` 0x00A630E0) is the new state != 0: set for 1/2, 3 and 4, clear
-    /// for 0.
-    #[test]
-    fn set_state_0x00a63800_not_idle_follows_the_state() {
-        for to in [Motion::Moving, Motion::Stopping, Motion::Turning] {
-            let mut w = walker_in(Motion::Idle);
-            w.set_state(to);
-            assert_ne!(w.motion, Motion::Idle, "{to:?}");
-            w.set_state(Motion::Idle);
-            assert_eq!(w.motion, Motion::Idle, "{to:?} back to 0");
-        }
-    }
-
-    /// The case for state 0 (0x00A6383F): `ClearMoveTarget` (0x00742D30) drops the move target, +0xF4 (the drive) is cleared
-    /// and the speed +0xE0 zeroed, from each of the other states.
-    #[test]
-    fn set_state_0x00a63800_to_idle_clears_target_drive_and_speed() {
-        for from in [Motion::Moving, Motion::Stopping, Motion::Turning] {
-            let mut w = walker_in(from);
-            w.set_state(Motion::Idle);
-            assert_eq!(kept(&w), (None, false, 0.0), "{from:?} to 0");
-        }
-    }
-
-    /// The case for state 3 (0x00A63865) writes only +0xF6 and the target speed: the move target, the drive and the speed
-    /// +0xE0 stay, from walking or turning.
-    #[test]
-    fn set_state_0x00a63800_to_stopping_keeps_target_drive_and_speed() {
-        for from in [Motion::Moving, Motion::Turning] {
-            let mut w = walker_in(from);
-            w.set_state(Motion::Stopping);
-            assert_eq!(kept(&w), (Some(TARGET), true, SPEED), "{from:?} to 3");
-        }
-    }
-
-    /// The cases for states 1 and 4 (0x00A63878) and 2 (0x00A63883) write only +0xF6: the move target, the drive and the
-    /// speed stay.
-    #[test]
-    fn set_state_0x00a63800_to_moving_or_turning_keeps_target_drive_and_speed() {
-        for (from, to) in [
-            (Motion::Idle, Motion::Moving),
-            (Motion::Stopping, Motion::Moving),
-            (Motion::Turning, Motion::Moving),
-            (Motion::Idle, Motion::Turning),
-            (Motion::Moving, Motion::Turning),
-            (Motion::Stopping, Motion::Turning),
-        ] {
-            let mut w = walker_in(from);
-            w.set_state(to);
-            assert_eq!(kept(&w), (Some(TARGET), true, SPEED), "{from:?} to {to:?}");
-        }
-    }
-
-    /// A stop that runs its course (walk.rs: state 3, then 0 when the stop clip ends): the stop keeps the move target and
-    /// drive, the idle that follows clears them, as `SetState(3)` then `SetState(0)` do.
-    #[test]
-    fn set_state_0x00a63800_stop_then_idle_clears_only_at_the_idle() {
-        let mut w = walker_in(Motion::Moving);
-        w.set_state(Motion::Stopping);
-        assert_eq!(kept(&w), (Some(TARGET), true, SPEED));
-        w.set_state(Motion::Idle);
-        assert_eq!(kept(&w), (None, false, 0.0));
     }
 }
 

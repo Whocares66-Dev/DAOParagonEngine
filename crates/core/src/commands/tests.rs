@@ -1943,7 +1943,7 @@ fn command_turn_0x0066e9d0_turns_to_180_minus_the_script_facing() {
         (-90.0, -90.0),
         (180.0, 0.0),
     ] {
-        let got = crate::carry_out::turn_to(&command_turn(script)).to_degrees();
+        let got = crate::carry_out::turn_to(&command_turn(script)).to_angle();
         let off = (got - engine).rem_euclid(360.0);
         assert!(off < 1e-3 || off > 360.0 - 1e-3, "{script}: {got} for {engine}");
         assert!((-180.0..=180.0).contains(&got), "{script}: {got}");

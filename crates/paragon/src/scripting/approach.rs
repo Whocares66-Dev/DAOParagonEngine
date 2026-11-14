@@ -128,7 +128,7 @@ pub(super) enum Walk {
 /// walk starts (#277; the update decides again where the path's next waypoint index is 0 or the controller is not moving,
 /// 0x007A935F: `MovementPath::NextWaypoint` 0x00A625E0 answers the follower's index +0x88, and `MovementController::IsMoving`
 /// 0x00A630E0 is the state +0x76 (`SetState` 0x00A63800: state != 0; +0x75 is set by the constructor alone, 0x00A63322),
-/// [`crate::movement::transition::Motion`]'s not `Idle`).
+/// [`paragon_core::movement::Motion`]'s not `Idle`).
 pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bool) -> Walk {
     if approach.timed_out() {
         return Walk::Ended(TIMEOUT);
@@ -156,7 +156,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
         && let Some(grid) = cx.grid.as_deref()
     {
         let mover = mover_of(cx.install, cx.world, cx.object);
-        let mut path: Vec<paragon_core::math::Vec3> = cx.walker.path.iter().map(|p| p.core()).collect();
+        let mut path: Vec<paragon_core::math::Vec3> = cx.walker.path.clone();
         let z = path.last().map_or(cx.z, |p| p.z);
         // `Pathfinding::World::CanWalkStraightInArea` 0x00A46760 with flags 1, 1 (`Pathfinder::CanWalkStraight` 0x00A4BB80:
         // the creature stamps, kinds 5 and 6, and the placeable counter not minded). The budget's timer is a stand-in that never runs out: the grid's searches count
@@ -179,7 +179,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             || 0.0,
         );
         if cut {
-            cx.walker.path = path.into_iter().map(|p| p.glam()).collect();
+            cx.walker.path = path;
             approach.goal = Some(goal.core());
             chosen = false;
         }
@@ -272,7 +272,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                         cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
                     }
                     cx.walker.next = paragon_core::movement::grown_path_next(cx.walker.next, path.len());
-                    cx.walker.path = path.glam();
+                    cx.walker.path = path;
                 }
             }
             PathAnswer::Path { points: path, done } if path.len() > 1 => {
@@ -297,7 +297,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
                     points: path.len(),
                 });
                 approach.goal = Some(goal.core());
-                cx.walker.path = path.glam();
+                cx.walker.path = path;
                 cx.walker.next = 1;
             }
             // A search found before (a walk walked out, asked again with no new goal): the 1 at RequestPath's head, the
@@ -311,14 +311,14 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
     // the facing not checked), else it is cleared. With one the controller's speed is Game_CbtStrFSpeed and not
     // Game_CbtSpeed (GetSpeed 0x00A63120), and it faces its target and strafes. The attack's own approach is such a move.
     if cx.walker.strafe.is_some() {
-        let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
+        let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0).core());
         let data = crate::scripting::install_data::InstallData::new(cx.install, None);
         let mut f = paragon_core::Functions::new(cx.world);
         f.data = Some(&data);
         cx.walker.move_target = paragon_core::strafe::within_approach_range(
             &f,
             cx.object,
-            end.core(),
+            end,
             false,
             cx.walker.move_target.is_some(),
         );
@@ -337,7 +337,7 @@ pub(super) fn walk(approach: &mut Approach, mut cx: Cx<'_>, goal: Vec2, flag: bo
             &mut f,
             cx.object,
             at.core(),
-            (next - at).core(),
+            next - at.core(),
             false,
             fight,
             cx.blocked,

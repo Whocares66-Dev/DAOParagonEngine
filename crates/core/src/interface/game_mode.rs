@@ -590,13 +590,12 @@ mod game_modes_tests {
     /// vertical one by its plane part.
     #[test]
     fn direction_to_target_faces_plus_x_only_below_a_squared_millionth_in_three_axes() {
-        use crate::strafe::aim_yaw;
-        let plus_x = f32::atan2(-1.0, 0.0);
-        assert_eq!(aim_yaw(Vec3::ZERO, Vec3::ZERO), plus_x);
-        assert_eq!(aim_yaw(Vec3::ZERO, Vec3::new(0.0005, 0.0, 0.0005)), plus_x);
-        assert_eq!(aim_yaw(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0)), 0.0, "along +y");
+        use crate::strafe::direction_to_target;
+        assert_eq!(direction_to_target(Vec3::ZERO, Vec3::ZERO), Vec3::X);
+        assert_eq!(direction_to_target(Vec3::ZERO, Vec3::new(0.0005, 0.0, 0.0005)), Vec3::X);
+        assert_eq!(direction_to_target(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0)), Vec3::Y, "along +y");
         assert_eq!(
-            aim_yaw(Vec3::ZERO, Vec3::new(0.0, 0.0001, 3.0)),
+            direction_to_target(Vec3::ZERO, Vec3::new(0.0, 0.0001, 3.0)).to_angle(),
             0.0,
             "a delta nearly vertical keeps its plane direction"
         );

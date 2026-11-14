@@ -469,7 +469,7 @@ impl Body<'_> {
     /// stop clip and then hands to the pause.
     pub(super) fn stand(&mut self) {
         self.walker.stop_movement(!self.walker.driven);
-        if self.walker.motion == crate::movement::transition::Motion::Idle {
+        if self.walker.motion == paragon_core::movement::Motion::Idle {
             let pause = self.performer.pause;
             self.transitions.play(self.player, PAUSE_ROW, pause, BLEND).repeat();
         }

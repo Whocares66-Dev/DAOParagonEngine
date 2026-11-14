@@ -124,12 +124,12 @@ pub(super) fn after_walk(
             // The turn to the partner is `TurnToObject`'s (0x007A69E0): its position for a ranged owner, else its strike point
             // ([`paragon_core::turn_goal`]); none where the partner is gone or the owner dead (-1).
             let partner = partner_goal.map(|g| g.xy());
-            let Some(angle) = interact::turn_angle(st.turn, partner, Vec2::new(here.x, here.y).core()) else {
+            let Some(way) = interact::turn_way(st.turn, partner, Vec2::new(here.x, here.y).core()) else {
                 // Sub-action 39: the object gone, -1.
                 world.0.complete(object, FAILED);
                 return;
             };
-            match angle {
+            match way {
                 Some(a) => {
                     st.stage = Stage::Turning;
                     performer.moving = true;

@@ -9,7 +9,7 @@
 //! carries each to the one system here.
 //!
 //! The walk/run parameter is ramped by the creature's movement state (`UpdateMovementSoundState` 0x006AD8F0, read from the
-//! creature's controller: [`crate::world::level::Walker::sound_state`]), not from its speed.
+//! creature's controller: [`paragon_core::movement::movement_controller::MovementController::sound_state`]), not from its speed.
 //!
 //! Here the weapon emitter is the creature's body, where the engine's is the wield slot's place, and the hit of an ability
 //! cast (`|PlayHit`) takes the creature's attack target.
@@ -454,7 +454,7 @@ fn gait_and_vegetation(
         let at = game_at(g);
         let v = voices.0.entry(entity).or_default();
         // `UpdateMovementSoundState` (0x006AD8F0) by the mover's state byte (+0xB20): the controller's, 0 for a creature with none.
-        let state = walker.map_or(0, crate::world::level::Walker::sound_state);
+        let state = walker.map_or(0, |w| w.sound_state());
         v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
         let veg = sound_tables::vegetation_of(surface_byte(grid.as_deref(), at)); // 0x006A5510
         let rustle = v.rustle.get_or_insert_with(paragon_core::Rustle::default);
@@ -899,7 +899,7 @@ mod tests {
     /// The movement state byte the walk/run parameter ramps by (0x006AD8F0): 1 walking, 2 running, 0 standing.
     #[test]
     fn the_sound_state_is_the_controllers() {
-        use crate::movement::transition::Motion;
+        use paragon_core::movement::Motion;
         use crate::world::level::Walker;
         let mut w = Walker::default();
         assert_eq!(w.sound_state(), 0);

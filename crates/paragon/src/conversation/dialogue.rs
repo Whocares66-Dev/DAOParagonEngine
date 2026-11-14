@@ -600,7 +600,7 @@ fn entry_acts(
                     continue;
                 };
                 match act.step {
-                    EntryStep::Face(way) => walker.turning = Some(f32::atan2(-way.x, way.y)),
+                    EntryStep::Face(way) => walker.turning = Some(way),
                     // `MovementController::SetState(0)` alone (0x006913E0, step 5): the controller idle with its target and speed
                     // zeroed, and the animation controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
                     EntryStep::StopControlled => {
@@ -2600,7 +2600,7 @@ mod tests {
     /// stop clip to the animation controller; the owner's is a `HardStop` (0x00A63AF0), which lets every clip go.
     #[test]
     fn the_controlled_creature_is_set_to_state_zero_and_the_owner_hard_stopped() {
-        use crate::movement::transition::Motion;
+        use paragon_core::movement::Motion;
         use crate::scripting::performer::{Performer, PlayRowNow};
         use crate::world::level::Walker;
         use paragon_core::staging::EntryStep;
@@ -2609,10 +2609,13 @@ mod tests {
             .add_message::<PlayRowNow>()
             .add_systems(Update, entry_acts);
         let running = || Walker {
-            motion: Motion::Moving,
-            speed: 1.0,
-            stop_row: 4,
-            running: true,
+            controller: paragon_core::movement::movement_controller::MovementController {
+                motion: Motion::Moving,
+                speed: 1.0,
+                stop_row: 4,
+                running: true,
+                ..Default::default()
+            },
             ..Default::default()
         };
         let creature = |app: &mut App, id: u32| {

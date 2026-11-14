@@ -88,14 +88,13 @@ pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Option<Vec3> {
     Some(crate::combat::melee_ring::striking_point(f, target, from))
 }
 
-/// The yaw (the walker's: `atan2(-x, y)`, 0 along +y) a creature faces for the direction `delta` from it to its aim point
-/// (`DirectionToTarget` 0x00A63770: the 3D delta from `from` to `to` normalised by `Vector3::Normalized`, which gives (1, 0, 0)
-/// where its squared length is at most [`crate::math::NO_DIRECTION_SQUARED`], 0x00A637E2), so a creature standing on its
-/// target's point turns to +x, and a delta that is nearly vertical keeps the direction its plane part has.
-pub fn aim_yaw(from: Vec3, to: Vec3) -> f32 {
+/// The direction a creature with a move target turns toward (`MovementController::DirectionToTarget` 0x00A63770): the 3D delta
+/// from `from` to its aim point `to` normalised by `Vector3::Normalized`, which gives (1, 0, 0) where its squared length is at
+/// most [`crate::math::NO_DIRECTION_SQUARED`] (0x00A637E2), so a creature standing on its target's point turns to +x, and a
+/// delta that is nearly vertical keeps the bearing its plane part has (`TurnTowardMovement` reads it by `Vector3::ToAngle`).
+pub fn direction_to_target(from: Vec3, to: Vec3) -> Vec3 {
     let (Vec3 { x: fx, y: fy, z: fz }, Vec3 { x: tx, y: ty, z: tz }) = (from, to);
-    let Vec3 { x, y, z: _ } = Vec3::new(tx - fx, ty - fy, tz - fz).normalized();
-    f32::atan2(-x, y)
+    Vec3::new(tx - fx, ty - fy, tz - fz).normalized()
 }
 
 /// The strafe's reading of the angle between the move direction and the facing (`ComputeMoveFlags`, 0x00A6A0B0): which way

@@ -331,7 +331,7 @@ fn turn_figure(
     for (mut at, walker) in &mut figures {
         at.rotation = stage.turn();
         if let Some(mut walker) = walker {
-            walker.facing = at.rotation.to_euler(EulerRot::ZYX).0;
+            walker.orientation = crate::vector::orientation_of(at.rotation);
         }
     }
 }

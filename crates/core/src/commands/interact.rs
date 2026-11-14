@@ -276,16 +276,12 @@ pub fn partner_rows(world: &crate::world::World, actor: u32, data: &dyn Data) ->
     Some((partner, clips_of(data, TABLE_SYNC_CREATURE, !own_side, row)))
 }
 
-/// A facing vector (the game's x and y) as the walker's angle: its model looks along +y at 0, as a use takes a front.
-pub fn angle_of(direction: Vec2) -> f32 {
-    (-direction.x).atan2(direction.y)
-}
-
 /// Where the creature is turned once it has walked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Turn {
-    /// To a facing (sub-action 42), radians in the walker's frame.
-    Facing(f32),
+    /// To a facing (sub-action 42): the way on the ground (the facing's x and y, its z dropped), as `TurnToward` (0x007A51F0)
+    /// takes it.
+    Facing(Vec3),
     /// To the partner (sub-action 39).
     Partner,
 }
@@ -305,20 +301,20 @@ pub fn plan_start(choice: Reposition, partner: Vec3) -> (Stage, Option<Turn>, Op
         Reposition::Nothing => (Stage::Playing, None, None),
         Reposition::Spot { spot, facing } => (
             Stage::Walking,
-            Some(Turn::Facing(angle_of(Vec2::new(facing.x, facing.y)))),
+            Some(Turn::Facing(Vec3::new(facing.x, facing.y, 0.0))),
             Some(spot),
         ),
         Reposition::Approach => (Stage::Walking, Some(Turn::Partner), Some(partner)),
     }
 }
 
-/// The angle the walk's end turns the creature to (`here` its place): none for no turn; for the partner, the way to its position
-/// (`partner`), or the outer none where the object is gone (sub-action 39: the object gone, -1).
-pub fn turn_angle(turn: Option<Turn>, partner: Option<Vec2>, here: Vec2) -> Option<Option<f32>> {
+/// The way the walk's end turns the creature to (`here` its place), on the ground: none for no turn; for the partner, the way
+/// to its position (`partner`), or the outer none where the object is gone (sub-action 39: the object gone, -1).
+pub fn turn_way(turn: Option<Turn>, partner: Option<Vec2>, here: Vec2) -> Option<Option<Vec3>> {
     match turn {
         None => Some(None),
-        Some(Turn::Facing(a)) => Some(Some(a)),
-        Some(Turn::Partner) => partner.map(|p| Some(angle_of(Vec2::new(p.x - here.x, p.y - here.y)))),
+        Some(Turn::Facing(way)) => Some(Some(way)),
+        Some(Turn::Partner) => partner.map(|p| Some(Vec3::new(p.x - here.x, p.y - here.y, 0.0))),
     }
 }
 
@@ -332,10 +328,6 @@ mod tests {
             angle_targ: targ,
             distance,
         }
-    }
-
-    fn near(a: Vec2, b: Vec2) -> bool {
-        (a.x - b.x).abs() < 1e-4 && (a.y - b.y).abs() < 1e-4
     }
 
     fn near3(a: Vec3, b: Vec3) -> bool {
@@ -496,6 +488,19 @@ mod tests {
         );
     }
 
+    /// Sub-action 39 (`TurnToObject` 0x007A69E0): the way to the partner from where the walk ended, on the ground; none
+    /// where the partner is gone; no turn where none was planned.
+    #[test]
+    fn the_turn_to_the_partner_is_the_way_to_it() {
+        let here = Vec2::new(1.0, 1.0);
+        assert_eq!(
+            turn_way(Some(Turn::Partner), Some(Vec2::new(4.0, 5.0)), here),
+            Some(Some(Vec3::new(3.0, 4.0, 0.0)))
+        );
+        assert_eq!(turn_way(Some(Turn::Partner), None, here), None);
+        assert_eq!(turn_way(None, None, here), Some(None));
+    }
+
     #[test]
     fn the_turn_after_the_walk_is_the_angle_of_the_facings_x_and_y() {
         // A tilted orientation (0, 0.6, 0.8): the facing (0, -0.6, 0.8) turns the creature to face -y, its z ignored.
@@ -508,11 +513,12 @@ mod tests {
         assert!(near3(facing, Vec3::new(0.0, -0.6, 0.8)));
         let (stage, turn, goal) = plan_start(choice, Vec3::ZERO);
         assert_eq!((stage, goal), (Stage::Walking, Some(spot)));
-        let Some(Turn::Facing(a)) = turn else {
+        let Some(Turn::Facing(way)) = turn else {
             panic!("the walk ends with a turn to the facing");
         };
-        // Facing -y is a half turn from the model's +y.
-        assert!(near(Vec2::new(a.sin(), a.cos()), Vec2::new(0.0, -1.0)));
+        // Facing -y on the ground, a half turn from the model's +y.
+        assert!(near3(way, Vec3::new(0.0, -0.6, 0.0)));
+        assert!((way.to_angle().abs() - 180.0).abs() < 1e-3);
     }
 
     /// `Commands::InteractStart` (0x00743690) compares `Distance2D` (CALL 0x0067A000 at 0x00743768) from the spot to

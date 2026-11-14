@@ -31,7 +31,7 @@ const FROM_LOOK_AHEAD: u32 = 8;
 /// calls, and the in-the-way state the path object carries.
 #[derive(Debug, Default)]
 pub(super) struct SlotPath {
-    path: Vec<Vec3>,
+    path: Vec<paragon_core::math::Vec3>,
     next: usize,
     /// The slot's search ([`crate::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
     search: Option<crate::movement::walkgrid::PathSearch>,
@@ -176,7 +176,7 @@ impl Host<'_, '_> {
                                 runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
                         }
                         slot.next = paragon_core::movement::grown_path_next(slot.next, points.len());
-                        slot.path = points.glam();
+                        slot.path = points;
                     }
                 }
                 // 1 clears flag 4; 2, 3 and 7 walk with it set, the later calls making the path longer.
@@ -194,13 +194,13 @@ impl Host<'_, '_> {
                         self.body.walker.running =
                             runs(flag, fighting(&self.world.0, self.object), start, goal, &points);
                     }
-                    if self.body.walker.motion != crate::movement::transition::Motion::Moving {
+                    if self.body.walker.motion != paragon_core::movement::Motion::Moving {
                         self.body
                             .performer
                             .begin_move(self.body.walker, self.body.player, self.body.transitions);
                     }
                     slot.next = 1.min(points.len());
-                    slot.path = points.glam();
+                    slot.path = points;
                 }
             }
         }

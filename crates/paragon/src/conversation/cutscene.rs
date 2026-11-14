@@ -2969,7 +2969,7 @@ pub(crate) fn settle(
             continue;
         }
         if let Some(mut walker) = walker {
-            walker.facing = at.rotation.to_euler(EulerRot::ZYX).0;
+            walker.orientation = crate::vector::orientation_of(at.rotation);
             walker.path.clear();
             walker.next = 0;
             walker.speed = 0.0;

@@ -383,7 +383,11 @@ fn apply(
                 motion.from = lerp_toward(motion.from, target, update.lerp_ms, lerp.time_ms, lerp.end_ms);
             }
             if let Some(yaw) = lerp.yaw {
-                motion.facing = lerp_yaw(motion.facing, yaw, update.lerp_ms, lerp.time_ms, lerp.end_ms); // 0x00A65F63
+                // The root motion's facing is Bevy's yaw here; core's ease (0x00A65F63) is the exe's, on its quaternion and
+                // degrees.
+                let from = paragon_core::math::Quat::from_yaw_pitch_roll(motion.facing.to_degrees(), 0.0, 0.0);
+                let eased = lerp_yaw(from, yaw.to_degrees(), update.lerp_ms, lerp.time_ms, lerp.end_ms);
+                motion.facing = paragon_core::math::angle::degrees_to_radians(eased.yaw());
             }
             motion.lerp = Some(lerp);
         }
@@ -403,6 +407,9 @@ fn apply(
             continue;
         }
         let (place, facing) = motion.at(t);
+        let turn = Quat::from_rotation_z(facing);
+        // The creature takes the root motion's turn as its orientation vector (`ApplyRootMotion` 0x006A3150).
+        let orientation = crate::vector::orientation_of(turn);
         let plain = object.is_some_and(|o| {
             paragon_core::movement::plain_placed(
                 &mut script.bypass_change_detection().0,
@@ -421,7 +428,7 @@ fn apply(
             // game keeps it at its placement.
             (g, Some(object), walker) if plain => {
                 if let Some(mut walker) = walker {
-                    walker.facing = facing;
+                    walker.orientation = orientation;
                 }
                 let here = transform.translation;
                 // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F):
@@ -454,19 +461,19 @@ fn apply(
                     &mut walker,
                     dt,
                 );
-                walker.facing = facing;
+                walker.orientation = orientation;
                 positions.insert(object.0, stepped.core());
                 stepped
             }
             (_, _, walker) => {
                 if let Some(mut walker) = walker {
-                    walker.facing = facing;
+                    walker.orientation = orientation;
                 }
                 place
             }
         };
         transform.translation = place;
-        transform.rotation = Quat::from_rotation_z(facing);
+        transform.rotation = turn;
     }
 }
 
@@ -521,9 +528,11 @@ fn apply_sync(
             continue;
         };
         let start = transform.translation;
-        // The creature's orientation vector (the object's +0x130), from the yaw Bevy's transform holds.
-        let yaw = transform.rotation.to_euler(EulerRot::ZYX).0;
-        let orientation = paragon_core::math::Vec3::new(-yaw.sin(), yaw.cos(), 0.0);
+        // The creature's orientation vector (the object's +0x130): the walker's, which its controller turns; a creature with
+        // none, its transform's.
+        let orientation = walker
+            .as_deref()
+            .map_or_else(|| crate::vector::orientation_of(transform.rotation), |w| w.orientation);
         let model = (start.core(), transform.rotation.core());
         let Some(step) =
             script
@@ -558,14 +567,13 @@ fn apply_sync(
             ),
             _ => goal,
         };
-        // The walker and Bevy's transform hold the orientation as its bearing in radians.
-        let facing = f32::atan2(-step.orientation.x, step.orientation.y);
+        // The walker holds the orientation the step leaves as it is; Bevy's transform its bearing.
         if let Some(walker) = walker.as_deref_mut() {
-            walker.facing = facing;
+            walker.orientation = step.orientation;
         }
         positions.insert(object.0, placed.core());
         transform.translation = placed;
-        transform.rotation = Quat::from_rotation_z(facing);
+        transform.rotation = crate::vector::yaw_rotation(step.orientation);
         let ground_z = ground.as_deref().map_or(placed.z, |g| g.height(placed.to_array()));
         script
             .bypass_change_detection()

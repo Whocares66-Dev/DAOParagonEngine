@@ -347,7 +347,7 @@ pub(crate) fn carry_out_frame(
         {
             // A move keeps its goal for the search after; an approach (an attack's, an ability's) keeps its own.
             if performer.moving {
-                performer.held = walker.path.last().copied();
+                performer.held = walker.path.last().copied().glam();
             }
             trace_lines.push(format!(
                 "{now:.2} s: object {} waits for a creature in its way",
@@ -817,7 +817,7 @@ pub(crate) fn carry_out(
             // count kept (0x007A9250 resets it only for another state).
             if performer.points.is_none()
                 && performer.blocked == paragon_core::in_way::Blocked::Repath
-                && let Some(goal) = performer.held.take().or_else(|| walker.path.last().copied())
+                && let Some(goal) = performer.held.take().or_else(|| walker.path.last().copied().glam())
                 && let Some(command) = world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id)
             {
                 trace_lines.push(format!("{now:.2} s: object {} searches its way again", object.0));
@@ -880,7 +880,7 @@ pub(crate) fn carry_out(
                     &mut f,
                     object.0,
                     at.translation.core(),
-                    (next - at.translation).core(),
+                    next - at.translation.core(),
                     follow,
                     in_combat,
                     &mut performer.blocked,
@@ -907,11 +907,11 @@ pub(crate) fn carry_out(
                 // of the move's goal (0x007A9430: `IsWithinCombatApproachRange` with the goal, the facing not checked), else
                 // clears it; a creature with the strafe clips only.
                 if walker.strafe.is_some() {
-                    let goal = walker.path.last().copied().unwrap_or(at.translation);
+                    let goal = walker.path.last().copied().unwrap_or(at.translation.core());
                     walker.move_target = paragon_core::strafe::within_approach_range(
                         &f,
                         object.0,
-                        goal.core(),
+                        goal,
                         false,
                         walker.move_target.is_some(),
                     );
@@ -1027,7 +1027,7 @@ pub(crate) fn carry_out(
                         &mut cache,
                         talks.as_deref(),
                         object.0,
-                        walker.facing,
+                        walker.orientation,
                         target,
                     ) {
                         paragon_core::TurnRun::Done => walker.turning = None,
@@ -1079,8 +1079,7 @@ pub(crate) fn carry_out(
                     // Sub-action 40 after the walk to the spot (0x007452A0): TurnToPoint (0x007A6AF0) turns toward the
                     // target's place, `TurnToward` (0x007A51F0) on the normalised way to it, and the talk follows the turn.
                     Some(point) => {
-                        let way = point - at.translation;
-                        let facing = (-way.x).atan2(way.y);
+                        let facing = (point - at.translation).core();
                         // Its first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
                         match turn_run(
                             &mut world,
@@ -1088,7 +1087,7 @@ pub(crate) fn carry_out(
                             &mut cache,
                             talks.as_deref(),
                             object.0,
-                            walker.facing,
+                            walker.orientation,
                             facing,
                         ) {
                             paragon_core::TurnRun::Disabled => {
@@ -1139,7 +1138,7 @@ pub(crate) fn carry_out(
                     &mut cache,
                     talks.as_deref(),
                     object.0,
-                    walker.facing,
+                    walker.orientation,
                     location,
                 ) {
                     paragon_core::TurnRun::Disabled => {
@@ -1470,7 +1469,7 @@ pub(crate) fn carry_out(
                 &mut cache,
                 talks.as_deref(),
                 object.0,
-                walker.facing,
+                walker.orientation,
                 target,
             ) {
                 paragon_core::TurnRun::Disabled => {
@@ -1574,8 +1573,8 @@ pub(crate) fn carry_out(
                     paragon_core::carry_out::Fly::Done => {}
                     paragon_core::carry_out::Fly::Play { .. } => {
                         at.translation = l.position.glam();
-                        walker.facing = l.facing.to_radians();
-                        at.rotation = Quat::from_rotation_z(walker.facing);
+                        walker.orientation = paragon_core::math::Vec3::from_angle(l.facing);
+                        at.rotation = crate::vector::yaw_rotation(walker.orientation);
                         walker.stop_movement(true);
                     }
                 }
@@ -1822,7 +1821,7 @@ pub(crate) fn carry_out(
                     performer.band = path
                         .last()
                         .map(|g| move_update::Band::ranged(g.truncate(), range, least));
-                    walker.path = path;
+                    walker.path = path.core();
                     walker.next = 1;
                     performer.moving = true;
                     performer.approach_timer = timer;
@@ -1893,7 +1892,8 @@ pub(crate) fn carry_out(
                         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                             match paragon_core::jump_point_of_placeable(f.world, f.data, to) {
                                 Some((spot, way)) => {
-                                    face = (way.x != 0.0 || way.y != 0.0).then(|| f32::atan2(-way.x, way.y));
+                                    face = (way.x != 0.0 || way.y != 0.0)
+                                        .then(|| paragon_core::math::Vec3::from_angle(way.to_angle()));
                                     Some(spot)
                                 }
                                 None => paragon_core::jump_spot(f, object.0, to),
@@ -1988,20 +1988,19 @@ pub(crate) fn carry_out(
                 if command.kind == JUMP_TO_LOCATION
                     && let Some(l) = command.location
                 {
-                    let v = l.vector();
-                    face = Some(f32::atan2(-v.x, v.y));
+                    face = Some(l.vector());
                 }
                 if let Some(o) = world.0.get_mut(object.0) {
                     o.position = target.core();
                     match (command.kind, command.location, face) {
                         (JUMP_TO_LOCATION, Some(l), _) => o.orientation = l.vector(),
-                        (_, _, Some(facing)) => o.set_facing(facing.to_degrees()),
+                        (_, _, Some(facing)) => o.orientation = facing,
                         _ => {}
                     }
                 }
                 if let Some(facing) = face {
-                    walker.facing = facing;
-                    at.rotation = Quat::from_rotation_z(facing);
+                    walker.orientation = facing;
+                    at.rotation = crate::vector::yaw_rotation(facing);
                 }
                 // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib
                 // dev/script_commands/aoe.md): they are set where it landed, as walking never does.
@@ -2144,7 +2143,7 @@ pub(crate) fn carry_out(
                         row,
                         length,
                         at.translation,
-                        walker.facing,
+                        crate::vector::yaw_radians(walker.orientation),
                         Some(placement),
                     );
                 }
@@ -2162,7 +2161,7 @@ pub(crate) fn carry_out(
                     .entity(entity)
                     .insert(crate::creature::root_motion::RootMotion::lunge(
                         at.translation,
-                        walker.facing,
+                        crate::vector::yaw_radians(walker.orientation),
                         to,
                         paragon_core::LUNGE_MS,
                         rate,
@@ -2185,7 +2184,7 @@ pub(crate) fn carry_out(
                         row,
                         seconds,
                         at.translation,
-                        walker.facing,
+                        crate::vector::yaw_radians(walker.orientation),
                         Some(placement),
                     );
                 }
@@ -2250,12 +2249,11 @@ fn turn_run(
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
     object: u32,
-    facing: f32,
-    target: f32,
+    orientation: paragon_core::math::Vec3,
+    way: paragon_core::math::Vec3,
 ) -> paragon_core::TurnRun {
-    let way = paragon_core::math::Vec3::new(-target.sin(), target.cos(), 0.0);
     with_functions(world, install, cache, talks, |f| {
-        paragon_core::turn_toward_run(f, object, way, facing.to_degrees())
+        paragon_core::turn_toward_run(f, object, way, orientation.to_angle())
     })
 }
 

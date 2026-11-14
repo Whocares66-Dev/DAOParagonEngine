@@ -2,6 +2,9 @@
 //! motion is scaled, as `MovementController` and `MovementAnimController` choose them (DAOLib dev/ANIMATION.md, "Transition
 //! clips"). The app's movement/transition.rs keeps the clips read from the install and the walker they are played on.
 
+use crate::math::angle::{HALF_TURN, wrap_degrees};
+use crate::math::{Quat, Vec3};
+
 /// The stop clip's row as the chooser gives it to `EnterStop` (`GetTransitionClipId` 0x00A69BA0 with argument 1): the last one
 /// event 25 named, none for none or the pause. s_startStopEnabled (0x00C1CFAC) is on and the strafing byte (+0x6F) off.
 pub fn stop_row(named: i32) -> Option<i32> {
@@ -90,19 +93,46 @@ pub fn turn_yaw_scale(angle: f32, end_yaw: f32) -> f32 {
     }
 }
 
-/// The controller's fast turn (`TurnTowardMovement` 0x00A63B20), run in every state but idle: toward `target` by at
-/// most dt x 180 degrees / (0.4 - 0.28 |angle| / 180) seconds (doubles 0x00AE7128, 0x00B596E8), never past it. Radians.
-pub fn fast_turn(facing: f32, target: f32, dt: f32) -> f32 {
-    let angle = turn_between(facing, target);
-    if angle.abs() <= EPSILON {
-        return facing;
-    }
-    facing + crate::staging::turn_step(angle.to_degrees(), dt).to_radians()
+/// Which transition a held clip is (the anim controller's mode while it plays: 4 a start, 8 a stop, 0x10 a turn).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Start,
+    Stop,
+    Turn,
 }
 
-/// The angle from one facing to another, radians, -pi to pi (positive to the left).
-pub fn turn_between(from: f32, to: f32) -> f32 {
-    (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+/// A transition clip under way: its kind, its anim_base row (`MovementAnimController` +0x5C) and `node`, where the app's
+/// animation graph plays it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Held<N = ()> {
+    pub kind: Kind,
+    pub row: i32,
+    pub node: N,
+}
+
+/// The controller's fast turn (`MovementController::TurnTowardMovement` 0x00A63B20), run in every state but idle: the
+/// creature's `orientation` (its frame's +0x10) turned toward the desired facing `toward`. A zero `toward` turns nothing
+/// (0x00A63B6A..0x00A63B9C). The angle is `Angle::Wrap` (0x004EDD70, to -180 and 180) of the two's `Vector3::ToAngle`
+/// (0x004EE570) bearings' difference; at or under 1e-6 (the float at 0x00B596B8) nothing turns. Else the turn is at most dt x
+/// 180 degrees / (0.4 - 0.28 |angle| / 180) seconds ([`crate::staging::turn_step`]), never past the angle, made by
+/// `Quaternion::FromYawPitchRoll` (0x004EE200) of it, `RotateVector` (0x004CB6D0) of the orientation and `Vector3::Normalized`
+/// (0x00451A30), which the frame keeps (0x00A63CC3..0x00A63CD1).
+pub fn fast_turn(orientation: Vec3, toward: Vec3, dt: f32) -> Vec3 {
+    if toward == Vec3::ZERO {
+        return orientation;
+    }
+    let angle = wrap_degrees(toward.to_angle() - orientation.to_angle(), -HALF_TURN, HALF_TURN);
+    if angle.abs() <= EPSILON {
+        return orientation;
+    }
+    let step = crate::staging::turn_step(angle, dt);
+    Quat::from_yaw_pitch_roll(step, 0.0, 0.0).rotate(orientation).normalized()
+}
+
+/// The side a transition turns to (`MovementAnimController::ComputeMoveFlags` 0x00A6A0B0, 0x00A6A0BD..0x00A6A127): to the
+/// left, bit 4, where the z of `facing` x `toward` (`Vector3::Cross` 0x00451AF0) is above 0; else to the right, bit 8.
+pub fn turns_left(facing: Vec3, toward: Vec3) -> bool {
+    facing.cross(toward).z > 0.0
 }
 
 #[cfg(test)]
@@ -168,14 +198,46 @@ mod tests {
     #[test]
     fn the_fast_turn_never_overshoots() {
         let dt = 1.0 / 60.0;
-        // 90 degrees: 692 degrees a second at first.
-        let after = fast_turn(0.0, std::f32::consts::FRAC_PI_2, dt);
-        assert!((after.to_degrees() - 692.3 * dt).abs() < 0.1, "{}", after.to_degrees());
-        let mut f = 0.0;
+        // 90 degrees to the left: 692 degrees a second at first (0x00A63C04..0x00A63C81).
+        let after = fast_turn(Vec3::Y, Vec3::from_angle(90.0), dt);
+        assert!((after.to_angle() - 692.3 * dt).abs() < 0.1, "{}", after.to_angle());
+        let target = Vec3::from_angle(57.0);
+        let mut o = Vec3::Y;
         for _ in 0..60 {
-            f = fast_turn(f, 1.0, dt);
+            o = fast_turn(o, target, dt);
         }
-        assert!((f - 1.0).abs() < 1e-6);
+        assert!(o.angle_between(target) < 1e-3, "{o:?}");
+    }
+
+    /// 0x00A63B20: the turn is the orientation turned by `FromYawPitchRoll` and normalised (0x00451A30): it stays on the
+    /// ground and unit, whichever way it turns.
+    #[test]
+    fn turn_toward_movement_0x00a63b20_keeps_the_orientation_unit_on_the_ground() {
+        let dt = 1.0 / 30.0;
+        for (from, to) in [(0.0, 170.0), (10.0, -150.0), (-179.0, 179.0)] {
+            let o = fast_turn(Vec3::from_angle(from), Vec3::from_angle(to), dt);
+            assert!((o.length() - 1.0).abs() < 1e-6, "{from} to {to}: {o:?}");
+            assert!(o.z.abs() < 1e-6, "{o:?}");
+        }
+        // Across the half turn the shorter way: from -179 to 179 is 2 degrees to the right, not 358 to the left.
+        let o = fast_turn(Vec3::from_angle(-179.0), Vec3::from_angle(179.0), dt);
+        assert!(wrap_degrees(o.to_angle() + 179.0, -HALF_TURN, HALF_TURN) < 0.0);
+    }
+
+    /// 0x00A63B6A..0x00A63B9C: a desired facing of zero turns nothing; 0x00A63C17: within 1e-6 degrees, nothing either.
+    #[test]
+    fn turn_toward_movement_0x00a63b20_turns_nothing_toward_zero_or_along_the_facing() {
+        let o = Vec3::from_angle(33.0);
+        assert_eq!(fast_turn(o, Vec3::ZERO, 1.0), o);
+        assert_eq!(fast_turn(o, o, 1.0), o);
+    }
+
+    /// 0x00A6A0BD..0x00A6A127: bit 4 (left) for a positive cross z, bit 8 otherwise, straight behind included.
+    #[test]
+    fn compute_move_flags_0x00a6a0b0_turns_left_for_a_positive_cross() {
+        assert!(turns_left(Vec3::Y, Vec3::from_angle(30.0)));
+        assert!(!turns_left(Vec3::Y, Vec3::from_angle(-30.0)));
+        assert!(!turns_left(Vec3::Y, -Vec3::Y));
     }
 
     /// Fixture: a run stop's travel, metres.

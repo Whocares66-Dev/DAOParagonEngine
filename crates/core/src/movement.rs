@@ -5,8 +5,10 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::math::Quat;
 pub mod controller;
 pub mod motion;
+pub mod movement_controller;
 pub mod path_search;
 pub mod transition;
 pub mod walkgrid;
@@ -698,14 +700,21 @@ pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32)
     from + (target - from) * share
 }
 
-/// The same for the yaw (radians): the shortest turn to the target (`Quaternion::Yaw` of target x conjugate) by the share.
-pub fn lerp_yaw(from: f32, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> f32 {
+/// The same for the turn (`RootMotion::Update` 0x00A65ED0 with the yaw flag +0x69): the root motion's orientation `from`
+/// (+0x10) eased toward the target yaw `target` (+0x60, degrees) by the share. The turn left is `Quaternion::Yaw`
+/// (0x004EE310) of `FromYawPitchRoll(target)` times `from`'s conjugate (`Quaternion::Multiply` 0x004CB640, `Conjugate`), the
+/// shorter way; at or under 1e-6 degrees `from` stays, else it is made `FromYawPitchRoll` (0x004EE200) of `from`'s yaw plus
+/// that share of the turn left, its pitch and roll dropped.
+pub fn lerp_yaw(from: Quat, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> Quat {
     if time_ms >= end_ms {
         return from;
     }
     let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
-    let delta = (target - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-    if delta.abs() < 1e-6 { from } else { from + delta * share }
+    let left = (Quat::from_yaw_pitch_roll(target, 0.0, 0.0) * from.conjugate()).yaw();
+    if left.abs() <= 1e-6 {
+        return from;
+    }
+    Quat::from_yaw_pitch_roll(left * share + from.yaw(), 0.0, 0.0)
 }
 
 /// `CCObject::SetPosition` without the controller (0x006A3150's `+0x420` set branch): the root motion's x and y at the ground's z,
@@ -2109,8 +2118,21 @@ mod tests {
 
     #[test]
     fn the_yaw_takes_the_shortest_way() {
-        let y = lerp_yaw(3.0, -3.0, 50, 50, 100);
-        assert!((y - (std::f32::consts::TAU - 3.0)).abs() < 1e-4, "{y}");
+        // 0x00A65ED0: from 170 to -170 degrees is 20 to the left across the half turn, not 340 to the right; half the
+        // share is half of it.
+        let from = Quat::from_yaw_pitch_roll(170.0, 0.0, 0.0);
+        let half = lerp_yaw(from, -170.0, 25, 50, 100);
+        assert!((half.yaw() + 180.0).abs() < 1e-3 || (half.yaw() - 180.0).abs() < 1e-3, "{}", half.yaw());
+        let whole = lerp_yaw(from, -170.0, 50, 50, 100);
+        assert!((whole.yaw() + 170.0).abs() < 1e-3, "{}", whole.yaw());
+    }
+
+    /// 0x00A65ED0: at or past the end the orientation stays; a turn left of 1e-6 degrees or less leaves it as it is.
+    #[test]
+    fn root_motion_update_0x00a65ed0_eases_nothing_past_the_end_or_when_faced() {
+        let from = Quat::from_yaw_pitch_roll(40.0, 0.0, 0.0);
+        assert_eq!(lerp_yaw(from, -90.0, 10, 100, 100), from);
+        assert_eq!(lerp_yaw(from, 40.0, 10, 0, 100), from);
     }
 
     /// The loops take up where the last event 26 said, once; loops already running are left alone (0x00A69AD0).

@@ -25,7 +25,7 @@
 use crate::movement::walkgrid::CreatureStamp;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::vector::ToCore;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::Walker;
 use bevy::prelude::*;
 use paragon_core::Data;
@@ -110,7 +110,7 @@ pub fn sync(
         let mut soft = walker.is_some_and(|w| w.is_walking());
         if soft {
             if let Some(end) = walker.and_then(|w| w.path.last()) {
-                ends.insert(id, (end.truncate(), true));
+                ends.insert(id, (end.xy().glam(), true));
             }
         } else if let Some((end, was_moving)) = ends.remove(&id)
             && placed.is_some_and(|p| p.soft && (was_moving || p.position == position.core()))

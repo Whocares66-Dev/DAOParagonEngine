@@ -7,9 +7,7 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
-    ClipMotions, Held, Kind, Motion, MvmtLock, SetOffset, SetTransition, TURN_ANGLE, fast_turn, start_row,
-    start_translation_scale, stop_clip_travel_left, stop_translation_scale, stop_trigger_guard, turn_between,
-    turn_rate, turn_row, turn_yaw_scale,
+    ClipMotions, MvmtLock, SetOffset, SetTransition, stop_clip_travel_left, stop_trigger_guard,
 };
 use crate::movement::walkgrid::WalkGrid;
 use crate::vector::{ToCore, ToGlam};
@@ -18,9 +16,13 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
+use paragon_core::movement::transition::{
+    Held, Kind, fast_turn, start_row, start_translation_scale, stop_translation_scale, turn_rate, turn_row, turn_yaw_scale,
+    turns_left,
+};
 use paragon_core::movement::{
-    FollowPathInput, MoveInput, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed,
-    move_rate, ms_seconds, step_length, update_speed,
+    FollowPathInput, Motion, MoveInput, TURN_ANGLE, aim_along_path, compute_move_flags, controller_ms, follow_path,
+    is_run_speed, move_rate, ms_seconds, step_length, update_speed,
 };
 use std::sync::{Arc, RwLock};
 
@@ -507,7 +509,7 @@ pub(crate) fn click_route(
             Some(path) => {
                 route.path = path.clone().glam();
                 route.start = None;
-                walker.path = path.glam();
+                walker.path = path;
                 walker.next = 1;
             }
             None => info!("no route to {hit:?}"),
@@ -582,7 +584,7 @@ fn distance_to_end(walker: &Walker, at: Vec3) -> f32 {
     walker
         .path
         .last()
-        .map_or(0.0, |end| end.truncate().distance(at.truncate()))
+        .map_or(0.0, |end| end.xy().glam().distance(at.truncate()))
 }
 
 /// The nodes the move plays as the main clip or beside it: the walk and run cycles, the run's lean pair and the transition
@@ -640,7 +642,7 @@ fn clear_transition(
 
 /// The stop clip's row the chooser gives (`GetTransitionClipId` 0x00A69BA0), 0 for none.
 fn stop_row_of(walker: &Walker) -> i32 {
-    crate::movement::transition::stop_row(walker.stop_row).unwrap_or(0)
+    paragon_core::movement::transition::stop_row(walker.stop_row).unwrap_or(0)
 }
 
 /// The stop's clip begun (`EnterStop` 0x00A6AD50, mode 8): the clip named, its translation made the distance left (a
@@ -667,7 +669,10 @@ fn enter_stop(
     );
     commands
         .entity(entity)
-        .insert(RootMotion::start(gad, at.translation, walker.facing, scale, 1.0, 1.0).of_row(row));
+        .insert(
+            RootMotion::start(gad, at.translation, crate::vector::yaw_radians(walker.orientation), scale, 1.0, 1.0)
+                .of_row(row),
+        );
     transitions.play_movement(player, node, crate::scripting::performer::MOVE_BLEND);
     walker.held = Some(Held {
         kind: Kind::Stop,
@@ -802,25 +807,21 @@ fn walk(
         let dt = ms_seconds(ms);
         // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
         // +0xF4 is set, `FollowPath` where not); the drive has no path.
-        let drive = walker.driving();
+        let drive = walker.driving().glam();
         let mut moving = walker.next < walker.path.len() || drive.is_some();
-        // A clip's turn leaves the facing past a half turn: kept in -pi to pi once it is the controller's again.
-        if root.is_none() {
-            walker.facing = turn_between(0.0, walker.facing);
-        }
         let here = at.translation.truncate();
         let way = drive.unwrap_or_else(|| {
             walker
                 .path
                 .get(walker.next)
-                .map(|t| t.truncate() - here)
+                .map(|t| t.xy().glam() - here)
                 .unwrap_or(Vec2::ZERO)
         });
         // The path's points over the ground, for the follower (`AdvanceAlongPath` 0x00A63F40).
         let points: Vec<paragon_core::math::Vec2> = if drive.is_some() {
             Vec::new()
         } else {
-            walker.path.iter().map(|p| p.truncate().core()).collect()
+            walker.path.iter().map(|p| p.xy()).collect()
         };
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
@@ -861,7 +862,7 @@ fn walk(
                 held.kind,
                 held.row,
                 at.translation,
-                walker.facing.to_degrees()
+                walker.facing()
             );
             match held.kind {
                 // Its run takes up where a clip's MvmtSetOffset said (`StartLeafClips` 0x00A69AD0).
@@ -964,25 +965,27 @@ fn walk(
                     walker.next,
                     0.0,
                     pace * ms_seconds(ms),
-                    walker.move_dir.core(),
+                    walker.move_dir,
                 )
                 .direction
                 .glam()
             };
-            // `EnterStart` (0x00A6AE30) takes the angle between the move direction and the facing with no test for a zero one.
-            let angle = turn_between(walker.facing, f32::atan2(-aimed.x, aimed.y));
-            let (row, yaw_scale) = start_row(angle.abs().to_degrees(), angle > 0.0, run);
+            // `EnterStart` (0x00A6AE30) takes the angle between the move direction and the facing (`Vector3::AngleBetween`
+            // 0x004D4C90) with no test for a zero one, its side the turn bit (`ComputeMoveFlags` 0x00A6A0B0).
+            let aimed = aimed.extend(0.0).core();
+            let angle = walker.orientation.angle_between(aimed);
+            let (row, yaw_scale) = start_row(angle, turns_left(walker.orientation, aimed), run);
             match (clip_of(row), player.as_deref_mut(), transitions.as_deref_mut()) {
                 (Some((node, gad, totals)), Some(player), Some(transitions)) => {
                     let scale = start_translation_scale(distance_to_end(&walker, at.translation), totals.travel);
                     debug!(
-                        "start row {row} at {:.3?}: angle {:.1}, translation x{scale:.3}, yaw x{yaw_scale:.3}",
+                        "start row {row} at {:.3?}: angle {angle:.1}, translation x{scale:.3}, yaw x{yaw_scale:.3}",
                         at.translation,
-                        angle.to_degrees()
                     );
-                    commands.entity(entity).insert(
-                        RootMotion::start(gad, at.translation, walker.facing, scale, yaw_scale, 1.0).of_row(row),
-                    );
+                    let facing = crate::vector::yaw_radians(walker.orientation);
+                    commands
+                        .entity(entity)
+                        .insert(RootMotion::start(gad, at.translation, facing, scale, yaw_scale, 1.0).of_row(row));
                     transitions.play_movement(player, node, crate::scripting::performer::MOVE_BLEND);
                     walker.held = Some(Held {
                         kind: Kind::Start,
@@ -1014,35 +1017,32 @@ fn walk(
             && walker.motion == Motion::Idle
             && let Some(target) = walker.turning
         {
-            let along = |a: f32| {
-                let v = Vec2::from_angle(a + std::f32::consts::FRAC_PI_2);
-                Vec3::new(v.x, v.y, 0.0).core()
-            };
             let drawn = object.is_some_and(|o| paragon_core::drawn(&script.0, o.0));
             let held_clip = root.as_deref().is_some_and(RootMotion::is_root_motion_clip_held);
             let set = paragon_core::movement::set_desired_facing(
-                along(target),
-                along(walker.facing),
+                target,
+                walker.orientation,
                 walker.motion == Motion::Idle,
                 drawn,
                 held_clip,
             );
-            let paragon_core::math::Vec3 { x: dx, y: dy, .. } = set.desired();
-            walker.desired_facing = Vec2::new(dx, dy);
-            let angle = turn_between(walker.facing, target);
-            let degrees = angle.abs().to_degrees();
+            walker.desired_facing = set.desired().xy();
+            // `EnterTurnInPlace` (0x00A6AFF0): `Vector3::AngleBetween` (0x004D4C90) of the facing and the desired facing, its
+            // side the turn bit (`ComputeMoveFlags` 0x00A6A0B0).
+            let degrees = walker.orientation.angle_between(target);
             if let paragon_core::movement::DesiredFacing::Turn(_) = set {
                 walker.set_state(Motion::Turning);
-                if let Some(row) = turn_row(degrees, angle > 0.0)
+                if let Some(row) = turn_row(degrees, turns_left(walker.orientation, target))
                     && let (Some((node, gad, totals)), Some(player), Some(transitions)) =
                         (clip_of(row), player.as_deref_mut(), transitions.as_deref_mut())
                 {
                     let rate = turn_rate(totals.length, degrees, performer.is_some_and(|p| p.in_combat()));
                     let yaw_scale = turn_yaw_scale(degrees, totals.end_yaw);
                     debug!("turn row {row}: {degrees:.1} degrees, rate {rate:.3}, yaw x{yaw_scale:.3}");
-                    commands.entity(entity).insert(
-                        RootMotion::start(gad, at.translation, walker.facing, 1.0, yaw_scale, rate).of_row(row),
-                    );
+                    let facing = crate::vector::yaw_radians(walker.orientation);
+                    commands
+                        .entity(entity)
+                        .insert(RootMotion::start(gad, at.translation, facing, 1.0, yaw_scale, rate).of_row(row));
                     transitions
                         .play_movement(player, node, crate::scripting::performer::MOVE_BLEND)
                         .set_speed(rate);
@@ -1100,7 +1100,7 @@ fn walk(
                     .and_then(|g| g.ground_height(at.translation.to_array()))
                     .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
                 // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
-                let heading = drive.unwrap_or_else(|| Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2));
+                let heading = drive.unwrap_or_else(|| walker.orientation.xy().glam());
                 slope_factor(normal, heading.extend(0.0))
             } else {
                 1.0
@@ -1157,16 +1157,16 @@ fn walk(
                         stop_radius: 0.0,
                         step: step_length(walker.speed, ms),
                         slope,
-                        previous: walker.move_dir.core(),
-                        fresh: fresh || walker.move_dir == Vec2::ZERO,
+                        previous: walker.move_dir,
+                        fresh: fresh || walker.move_dir == paragon_core::math::Vec2::ZERO,
                         target_direction,
                     });
                     stopped = follow.stop;
                     match follow.step {
                         Some(followed) => {
                             walker.followed = first;
-                            walker.move_dir = followed.move_dir.glam();
-                            walker.desired_facing = followed.desired_facing.glam();
+                            walker.move_dir = followed.move_dir;
+                            walker.desired_facing = followed.desired_facing;
                             // `SlopeFactor` (0x00A63450) leaves 1 on the frame the band stopped the controller.
                             walker.slope = Some(followed.slope);
                             (followed.position.glam(), followed.passed)
@@ -1194,8 +1194,8 @@ fn walk(
                 walker.set_state(Motion::Stopping);
                 walker.speed = 0.0;
                 // `TurnTowardMovement` (0x00A63B20) returns where the desired facing is exactly zero.
-                walker.heading = (walker.desired_facing != Vec2::ZERO)
-                    .then(|| f32::atan2(-walker.desired_facing.x, walker.desired_facing.y));
+                walker.heading =
+                    (walker.desired_facing != paragon_core::math::Vec2::ZERO).then(|| walker.desired_facing.extend(0.0));
                 if !starting {
                     began |= enter_stop(
                         &mut commands,
@@ -1254,7 +1254,7 @@ fn walk(
         let aim = walker.move_target.filter(|_| strafe.is_some()).and_then(|target| {
             let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
             let from = at.translation.core();
-            paragon_core::strafe::aim_point(&f, target, from).map(|p| paragon_core::strafe::aim_yaw(from, p))
+            paragon_core::strafe::aim_point(&f, target, from).map(|p| paragon_core::strafe::direction_to_target(from, p))
         });
         let toward = match walker.motion {
             // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike
@@ -1263,8 +1263,8 @@ fn walk(
             Motion::Moving | Motion::Stopping | Motion::Turning if aim.is_some() => aim,
             // `TurnTowardMovement` turns toward the desired facing (+0x8C), which `FollowPath` set from the blended heading and the
             // drive from its facing.
-            Motion::Moving if walker.desired_facing != Vec2::ZERO => {
-                Some(f32::atan2(-walker.desired_facing.x, walker.desired_facing.y))
+            Motion::Moving if walker.desired_facing != paragon_core::math::Vec2::ZERO => {
+                Some(walker.desired_facing.extend(0.0))
             }
             Motion::Stopping => walker.heading,
             Motion::Turning => walker.turning,
@@ -1272,12 +1272,18 @@ fn walk(
         };
         let held_now = root.is_some() || began;
         if let Some(target) = toward {
-            let turned = fast_turn(walker.facing, target, dt);
+            let turned = fast_turn(walker.orientation, target, dt);
             if let Some(root) = root.as_deref_mut() {
-                root.facing_delta = turned - walker.facing;
+                // The root motion holds its facing as Bevy's yaw: the turn as an angle, the shorter way.
+                let turn = paragon_core::math::angle::wrap_degrees(
+                    turned.to_angle() - walker.facing(),
+                    -paragon_core::math::angle::HALF_TURN,
+                    paragon_core::math::angle::HALF_TURN,
+                );
+                root.facing_delta = paragon_core::math::angle::degrees_to_radians(turn);
             } else if !began {
-                walker.facing = turned;
-                at.rotation = Quat::from_rotation_z(walker.facing);
+                walker.orientation = turned;
+                at.rotation = crate::vector::yaw_rotation(walker.orientation);
             }
         } else if !moving
             && matches!(walker.motion, Motion::Idle | Motion::Moving)
@@ -1286,9 +1292,9 @@ fn walk(
         {
             // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
             // target, attack.rs), is drawn too.
-            let drawn = at.rotation.to_euler(EulerRot::ZYX).0;
-            if turn_between(drawn, walker.facing).abs() > 1e-3 {
-                at.rotation = Quat::from_rotation_z(walker.facing);
+            let facing = crate::vector::yaw_rotation(walker.orientation);
+            if at.rotation.angle_between(facing) > 1e-3 {
+                at.rotation = facing;
             }
         }
         // A standing turn ends once faced, its clip done (`MovementController::Update`, 0x00A645B3..0x00A645FD).
@@ -1296,7 +1302,7 @@ fn walk(
             && !held_now
             && walker
                 .turning
-                .is_none_or(|t| turn_between(walker.facing, t).abs().to_degrees() < TURN_ANGLE)
+                .is_none_or(|t| walker.orientation.angle_between(t) < TURN_ANGLE)
         {
             walker.set_state(Motion::Idle);
             walker.turning = None;
@@ -1379,15 +1385,14 @@ fn walk(
             // speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades out over
             // the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1) whatever the
             // flag, which the old rule kept.
-            let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
             // The move flags (`ComputeMoveFlags` 0x00A6A0B0) of the anim controller's input (`PushAnimInput` 0x00A63520): the
             // turn bits are on while the desired facing is not the facing; the strafe's bits and weight come with a move target
             // in combat (+0x6F).
             let z = at.translation.z;
             let flags = compute_move_flags(&MoveInput {
-                move_direction: walker.move_dir.extend(0.0).core(),
-                desired_facing: walker.desired_facing.extend(0.0).core(),
-                facing: heading.extend(0.0).core(),
+                move_direction: walker.move_dir.extend(0.0),
+                desired_facing: walker.desired_facing.extend(0.0),
+                facing: walker.orientation,
                 speed: anim_speed,
                 z,
                 previous_z: walker.anim_z,
@@ -1402,6 +1407,7 @@ fn walk(
             // (EnterIdle 0x00A6ABF0, 0x00A6AD50).
             let lean_asked = walker.run_lean.is_some() && is_run_speed(anim_speed, walker.run_speed);
             let (walk_speed, run_speed) = (walker.walk_speed, walker.run_speed);
+            let heading = walker.orientation.xy();
             let set = paragon_core::movement::motion::update_motion_weights(
                 &flags,
                 combat,
@@ -1410,7 +1416,7 @@ fn walk(
                 run_speed,
                 || {
                     if lean_asked {
-                        walker.lean.update(dt, heading.core())
+                        walker.lean.update(dt, heading)
                     } else {
                         0.0
                     }
@@ -1644,8 +1650,8 @@ pub(crate) fn controller_move(
     let start = walker
         .capsule
         .take()
-        .filter(|(was, _)| *was == at)
-        .map_or(at, |(_, c)| c);
+        .filter(|(was, _)| was.glam() == at)
+        .map_or(at, |(_, c)| c.glam());
     let mut slide = walker.slide;
     let stepped = ground.controller_step(start.to_array(), [next.x, next.y], capsule, &others, &mut slide, dt);
     walker.slide = slide;
@@ -1658,7 +1664,7 @@ pub(crate) fn controller_move(
             .is_some_and(|v| *v != 0)
     });
     if manual {
-        walker.capsule = Some((at, stepped.feet.glam()));
+        walker.capsule = Some((at.core(), stepped.feet));
         return at;
     }
     if stepped.grounded {
@@ -1674,7 +1680,7 @@ pub(crate) fn controller_move(
         } else {
             kept
         };
-        walker.capsule = Some((creature, snapped));
+        walker.capsule = Some((creature.core(), snapped.core()));
         creature
     }
 }
@@ -1685,7 +1691,7 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
         return;
     }
     if let Ok(mut walker) = walkers.single_mut() {
-        walker.path = route.path.clone();
+        walker.path = route.path.clone().core();
         walker.next = 1;
     }
 }
@@ -1883,11 +1889,11 @@ mod physics_tests {
             )
         };
         assert_eq!(step(STEP, &mut walker), at, "the creature does not move");
-        let (was, capsule) = walker.capsule.expect("the capsule apart from the creature");
+        let (was, capsule) = walker.capsule.map(|(w, c)| (w.glam(), c.glam())).expect("the capsule apart from the creature");
         assert_eq!(was, at);
         assert!((capsule.x - STEP).abs() < 0.01, "the capsule moved: {capsule:?}");
         assert_eq!(step(2.0 * STEP, &mut walker), at);
-        let (_, capsule) = walker.capsule.expect("still apart");
+        let (_, capsule) = walker.capsule.map(|(w, c)| (w.glam(), c.glam())).expect("still apart");
         assert!(
             (capsule.x - 2.0 * STEP).abs() < 0.01,
             "on from where it was: {capsule:?}"
@@ -1944,7 +1950,7 @@ mod physics_tests {
         );
         assert!((placed.x - STEP).abs() < 0.01 && placed.y.abs() < 0.01, "{placed:?}");
         assert_eq!(placed.z, START_Z, "its own z, not the capsule's");
-        let (was, capsule) = walker.capsule.expect("the capsule snapped apart");
+        let (was, capsule) = walker.capsule.map(|(w, c)| (w.glam(), c.glam())).expect("the capsule snapped apart");
         assert_eq!(was, placed);
         assert_eq!(
             capsule,
@@ -1987,7 +1993,7 @@ mod order_tests {
 #[cfg(test)]
 mod clear_transition_tests {
     use super::*;
-    use crate::movement::transition::{Held, Kind};
+    use paragon_core::movement::transition::{Held, Kind};
     use bevy::ecs::system::RunSystemOnce;
 
     /// Fixture: the row of the transition clip held.
@@ -1999,13 +2005,16 @@ mod clear_transition_tests {
     /// Fixture: the lunge's rate.
     const RATE: f32 = 1.0;
 
-    fn clear(held: Option<Held>, motion: RootMotion) -> (bool, bool) {
+    fn clear(held: Option<Held<AnimationNodeIndex>>, motion: RootMotion) -> (bool, bool) {
         let mut world = World::new();
         let entity = world
             .spawn((
                 motion,
                 Walker {
-                    held,
+                    controller: paragon_core::movement::movement_controller::MovementController {
+                        held,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
             ))
@@ -2025,7 +2034,7 @@ mod clear_transition_tests {
         )
     }
 
-    fn held() -> Held {
+    fn held() -> Held<AnimationNodeIndex> {
         Held {
             kind: Kind::Stop,
             row: HELD_ROW,

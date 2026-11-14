@@ -827,7 +827,7 @@ pub(super) fn deathblow(
                 cast,
                 step_seconds,
                 c.8.translation,
-                c.4.facing,
+                crate::vector::yaw_radians(c.4.orientation),
                 placed,
             );
             // The cast clip hands back to the pause when it is done (0x00696C50, at 3.0), the command ending with it.
@@ -854,7 +854,7 @@ pub(super) fn deathblow(
                 },
             );
             if let Some(to) = to {
-                c.4.facing = f32::atan2(-(to.x - from.x), to.y - from.y);
+                c.4.orientation = paragon_core::math::Vec3::from_angle((to - from).extend(0.0).core().to_angle());
             }
         }
         // The cast added: the time scale held, the camera's follow at a placement, the controller out of the way.
@@ -941,7 +941,7 @@ pub(crate) fn state_zero(performer: &mut Performer, walker: &mut crate::world::l
 pub(crate) fn stop_controller_hard(performer: &mut Performer, walker: &mut crate::world::level::Walker) {
     performer.moving = false;
     walker.stop_movement(false);
-    walker.set_state(crate::movement::transition::Motion::Idle);
+    walker.set_state(paragon_core::movement::Motion::Idle);
     walker.held = None;
     walker.stop_row = 0;
     walker.stop_pending = false;
@@ -1654,7 +1654,7 @@ impl Performer {
         player: &mut AnimationPlayer,
         transitions: &mut ClipSet,
     ) {
-        if walker.motion != crate::movement::transition::Motion::Moving {
+        if walker.motion != paragon_core::movement::Motion::Moving {
             return;
         }
         if let Some((cycle, rate)) = self.cycle(walker.running)
@@ -2028,7 +2028,7 @@ pub(super) fn places_to_world(
             at.translation = o.position.glam();
             at.rotation = Quat::from_rotation_z(o.facing().to_radians());
             if let Some(mut walker) = walker {
-                walker.facing = o.facing().to_radians();
+                walker.orientation = o.orientation;
             }
             continue;
         }
@@ -2091,7 +2091,7 @@ pub(super) fn place_early(
         at.translation = o.position.glam();
         at.rotation = Quat::from_rotation_z(o.facing().to_radians());
         if let Some(mut walker) = walker {
-            walker.facing = o.facing().to_radians();
+            walker.orientation = o.orientation;
         }
     }
 }
@@ -2525,15 +2525,18 @@ mod run_tests {
             "the row is kept for the next build"
         );
         let mut walker = crate::world::level::Walker {
-            path: vec![Vec3::ZERO, Vec3::X],
-            next: 1,
-            motion: crate::movement::transition::Motion::Moving,
+            controller: paragon_core::movement::movement_controller::MovementController {
+                path: vec![paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::X],
+                next: 1,
+                motion: paragon_core::movement::Motion::Moving,
+                ..Default::default()
+            },
             ..Default::default()
         };
         performer.moving = true;
         stop_controller_hard(&mut performer, &mut walker);
         assert!(!performer.moving && !walker.is_walking());
-        assert_eq!(walker.motion, crate::movement::transition::Motion::Idle);
+        assert_eq!(walker.motion, paragon_core::movement::Motion::Idle);
     }
 }
 

@@ -326,7 +326,7 @@ pub(in crate::scripting) fn effect_poses(
                         next,
                         length,
                         at.translation,
-                        walker.facing,
+                        crate::vector::yaw_radians(walker.orientation),
                         None,
                     );
                     performer.pose = Some(Pose {
@@ -482,7 +482,7 @@ pub(in crate::scripting) fn effect_poses(
                         animation,
                         step_seconds,
                         at.translation,
-                        walker.facing,
+                        crate::vector::yaw_radians(walker.orientation),
                         placed,
                     );
                     performer.pose = Some(Pose {
@@ -536,7 +536,7 @@ pub(in crate::scripting) fn effect_poses(
                         end,
                         length,
                         at.translation,
-                        walker.facing,
+                        crate::vector::yaw_radians(walker.orientation),
                         None,
                     );
                     performer.pose = Some(Pose {

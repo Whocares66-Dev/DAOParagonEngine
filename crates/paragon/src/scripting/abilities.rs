@@ -349,9 +349,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 
     fn orientation(&self) -> paragon_core::math::Vec3 {
-        // The walker's facing is the bearing atan2(-x, y) of this vector, in radians.
-        let facing = self.body.walker.facing;
-        paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0)
+        self.body.walker.orientation
     }
 
     fn clip(&self, row: i32) -> Option<f32> {
@@ -479,10 +477,8 @@ impl<X> CarrierHost for Host<'_, '_, X> {
     }
 
     fn turn_toward(&mut self, way: CoreVec3, drawn: bool, ms: f32) {
-        // The walker's measure of the way: radians, 0 along +y.
-        let desired = f32::atan2(-way.x, way.y);
-        self.body.walker.turning = Some(desired);
-        crate::movement::transition::turn_toward_update(self.body.walker, drawn, desired, ms); // 0x007A534E
+        self.body.walker.turning = Some(way);
+        crate::movement::transition::turn_toward_update(self.body.walker, drawn, way, ms); // 0x007A534E
     }
 
     fn turn_done(&mut self) {
