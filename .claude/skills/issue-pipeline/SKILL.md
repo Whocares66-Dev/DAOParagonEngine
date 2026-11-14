@@ -1,0 +1,38 @@
+---
+name: issue-pipeline
+description: The issue kind, the repository's open GitHub issues investigated, then fixed, closed or brought to the user, through the one driver. Use when running drive.py over issues or briefing an agent on one.
+driver:
+  agents: single
+  model: opus
+  effort: high
+  batch: 4
+  gather: "python tools/chain/kinds/issue.py gather {payload}"
+  record: "python tools/chain/kinds/issue.py record {payload} {result}"
+  ref: "(#{payload})"
+---
+
+The principles every job keeps, and the driver that runs any kind, are the pipeline skill's (`.claude/skills/pipeline/SKILL.md`). This is the issue kind: one item is one issue of https://github.com/Whocares66-Dev/DAOParagonEngine, its payload the issue's number.
+
+`python tools/chain/drive.py add issue 497 501 504` queues issues; `drive.py run` takes them through the stages below. The gather prints the issue (body, comments, labels), the files it names, and the commits whose changes mention its key terms. The record posts the outcome on the issue: a fixed issue gets the diagnosis, the commit on master and the checks it passed, and is closed once the train has pushed it; a closed one gets its reason and is closed; one for the user gets the question and stays open, listed by `drive.py list` for the keeper to bring to the user.
+
+## Stage: investigate
+
+You are given one GitHub issue of Paragon, the Rust and Bevy reimplementation of Dragon Age: Origins, and a worktree of master as it stands. Find out what the issue is now.
+
+- Read the issue whole, then the code it is about as it stands today, and where that code ports an exe function, the function's decompile (`python tools/chain/packet.py <addr>` prints it with the Rust that cites it). The exe's code is the spec, not the issue's account of it.
+- Look for a later commit that fixed it already (`git log`, the gathered hits).
+- Answer `close` when it is fixed already, superseded, or no longer applies: say which commit, or why, in the summary.
+- Answer `user` when it needs the user's decision (a product choice, a vanilla bug kept or fixed, anything that costs money), with the question in `question`, standing alone.
+- Else answer `next`, with the diagnosis in the summary: the cause, from the code, and the files the fix will touch.
+
+Change nothing in this stage.
+
+## Stage: fix
+
+Fix the issue as you diagnosed it.
+
+- The whole fix: the cause, from the exe's code where the behaviour is the game's, ported whole, values in the exe's units, each number a reader would wonder about named with its source. No change shaped to pass a check.
+- A regression test at the level that would have caught it, asserting what the game does, not what the code happens to do.
+- Write everything (code, tests, the ledger's rows where an exe function's state changes) before anything builds: you do not build or run tests; the driver checks the batch once you are done and sends you its whole report.
+- Answer `fixed` with the commit's subject in `commit`: one line in the project's voice saying what changed, not who did it; the driver adds the issue's number. The summary is the diagnosis and the fix, as the issue's closing comment will say it.
+- If the fix turns out to need the user after all, answer `user` with the question; if it turns out not to be needed, `close` with why. Either leaves the worktree as it was.
