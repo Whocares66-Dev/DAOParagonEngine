@@ -7,7 +7,7 @@
 #   together).
 # - Asks watchdog.py whether the run should be restarted, and if so restarts it: the run is stopped, and once no build
 #   is left running in the slots, the repository is moved to master (a failure logged), a RESTART mark written to the run's log and its
-#   marker touched, and `port.py run --pairs 6` started on the run list. The run is restarted by nothing else.
+#   marker touched, and `port.py run --pairs $PORT_PAIRS` started on the run list. The run is restarted by nothing else.
 # - Reports in its log, once each, what the watchdog says to wait on: a restart that finished nothing, a running pair
 #   with no write for 40 minutes.
 # - Every 30 minutes, appends to the rate log the functions finished and landed in the last hour.
@@ -22,6 +22,8 @@ SLOTS=$(unix 2)
 PORT_LOG=$(unix 3)
 LOGS=$(dirname "$GATE_QUEUE")
 PORT_RUN_LIST=${PORT_RUN_LIST:-$LOGS/run-list.txt}
+# Pairs at work: 9 since one reading made an audit pair one agent (the CPU at 77% with six; the overseer, 2026-11-14).
+PORT_PAIRS=${PORT_PAIRS:-9}
 KEEPER_LOG=${KEEPER_LOG:-$LOGS/keeper.log}
 export GATE_QUEUE PORT_LOG
 say() { echo "$(date +%H:%M) $*" >> "$KEEPER_LOG"; }
@@ -57,7 +59,7 @@ restart() {  # <why>
     fi
     touch "$PORT_LOG.restart"
     echo "=== RESTART $(date +%H:%M) ===" >> "$PORT_LOG"
-    (cd "$REPO" && python tools/chain/port.py run --pairs 6 $(cat "$PORT_RUN_LIST") >> "$PORT_LOG" 2>&1 &)
+    (cd "$REPO" && python tools/chain/port.py run --pairs "$PORT_PAIRS" $(cat "$PORT_RUN_LIST") >> "$PORT_LOG" 2>&1 &)
     say "restarted on $(git -C "$REPO" log -1 --format=%h)"
 }
 
