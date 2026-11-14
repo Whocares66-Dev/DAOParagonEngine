@@ -1699,22 +1699,11 @@ pub(super) fn lod_bands(
     // followers, 1 once removed from either or given an appearance, the constructor's 2 else).
     let mut gather = |w: &paragon_core::World, eye: Vec3| -> Option<Vec<Candidate>> {
         let mut list = Vec::new();
-        for id in w.ids() {
-            let Some(o) = w.get(id).filter(|o| {
-                matches!(
-                    o.kind,
-                    paragon_core::ObjectType::Creature | paragon_core::ObjectType::Placeable
-                )
-            }) else {
-                continue;
-            };
+        // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an inactive
+        // object, so the pass gives it no band and no AI level change while it is inactive.
+        for id in paragon_core::scene_controlled_list(w, |id| shown.contains_key(&id)) {
+            let Some(o) = w.get(id) else { continue };
             let creature = o.kind == paragon_core::ObjectType::Creature;
-            // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
-            // inactive object: `SetSceneControlled` (0x00698E50, 0x00698E6E) takes it off the list, so the pass gives it no
-            // band and no AI level change while it is inactive.
-            if (!creature && !shown.contains_key(&id)) || !o.active {
-                continue;
-            }
             let distance = match shown.get(&id) {
                 Some((look, model)) if Some(o.area) == area => {
                     let size = creature.then(|| {

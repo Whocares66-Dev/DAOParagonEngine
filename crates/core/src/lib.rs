@@ -241,6 +241,7 @@ pub use interface::panels;
 pub use party::PARTY_GROUP;
 pub use party::is_pickable;
 pub use party::restore_state;
+pub use party::scene_controlled_list;
 pub use party::take_input_group_refreshes;
 // The game modes' tables and the fly-cam, fixed and movie modes (GameModes triage): the app's wiring calls them.
 pub use interface::mode_effects::{LoadKind, LoadRequest, accepts_load_request};

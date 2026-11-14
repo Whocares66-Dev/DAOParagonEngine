@@ -976,6 +976,29 @@ pub fn set_visibility_immediate(world: &mut World, o: u32, shown: bool) {
 /// pass gives (the last: [`band_of`]'s fall-through).
 pub(crate) const DEACTIVATED_BAND: i32 = 3;
 
+/// The scene-controlled objects' list (0x00C33C6C) that `CCObject::SetSceneControlled` (0x00698E50) keeps, which the LodManager's
+/// band pass walks. An object is on it, once, while it is scene-controlled (+0x23E, set at 0x00698E59) and active (vtable slot
+/// +0x6C `IsActive`, 0x00698E6A; 0x00698E9A pushes it unless `VectorIndexOf` finds it, 0x00698E8E); otherwise
+/// it is off the list (`VectorRemoveValue` at 0x00698EB9). A creature is scene-controlled once it has an appearance
+/// (`CCCreature::SetAppearance`, the call at 0x006C149C), and a placeable once its model loads (`CCPlaceable::LoadModel`, the call
+/// at 0x00752679, `model_loaded`). No other kind of object is. The list follows the world's order of ids.
+pub fn scene_controlled_list(world: &World, model_loaded: impl Fn(u32) -> bool) -> Vec<u32> {
+    world
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            world.get(id).is_some_and(|o| {
+                o.active
+                    && match o.kind {
+                        ObjectType::Creature => true,
+                        ObjectType::Placeable => model_loaded(id),
+                        _ => false,
+                    }
+            })
+        })
+        .collect()
+}
+
 /// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a deactivation is
 /// `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)` only for an object
 /// that is not scene-controlled, or is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): any other
@@ -2306,6 +2329,68 @@ mod tests {
         assert_eq!(objects_of_area(&w, area), [hero, second, first, moved]);
         w.get_mut(moved).unwrap().position = Vec3::new(NEAR_X, 0.0, 0.0);
         assert_eq!(objects_of_area(&w, area), [hero, moved, second, first]);
+    }
+
+    /// `SetSceneControlled` (0x00698E59): the flag is a creature's from its appearance (0x006C149C) and a placeable's from its
+    /// model's load (0x00752679); no other kind of object is scene-controlled, and a placeable whose model is not loaded is not.
+    #[test]
+    fn set_scene_controlled_0x00698e50_the_flag_is_a_creature_or_a_loaded_placeable() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let loaded = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let unloaded = w.add(ObjectType::Placeable, "q", "q", area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        for o in [c, loaded, unloaded, item, trigger] {
+            w.get_mut(o).unwrap().active = true;
+        }
+        let list = scene_controlled_list(&w, |id| id == loaded);
+        assert!(list.contains(&c));
+        assert!(list.contains(&loaded));
+        assert!(!list.contains(&unloaded));
+        assert!(!list.contains(&item));
+        assert!(!list.contains(&trigger));
+    }
+
+    /// 0x00698E6A and 0x00698E9A: a scene-controlled object that is active is put on the list.
+    #[test]
+    fn set_scene_controlled_0x00698e50_an_active_object_is_on_the_list() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().active = true;
+        assert_eq!(scene_controlled_list(&w, |_| true), [c]);
+    }
+
+    /// 0x00698E86 and 0x00698E8E: an object already on the list is not added a second time, however many times it is asked
+    /// for (here a placeable whose model is loaded and that is also asked for as a creature would be).
+    #[test]
+    fn set_scene_controlled_0x00698e50_an_object_is_on_the_list_once() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p] {
+            w.get_mut(o).unwrap().active = true;
+        }
+        let list = scene_controlled_list(&w, |_| true);
+        assert_eq!(list.iter().filter(|&&o| o == c).count(), 1);
+        assert_eq!(list.iter().filter(|&&o| o == p).count(), 1);
+        assert_eq!(list.len(), 2, "the inactive hero is not on it");
+    }
+
+    /// 0x00698EB9: an inactive scene-controlled object is taken off the list, and back on it when it is active again
+    /// (`SetActive` 0x00698CD0: the deactivation's removal, the activation's band pass).
+    #[test]
+    fn set_scene_controlled_0x00698e50_an_inactive_object_is_off_the_list() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().active = false;
+        w.get_mut(p).unwrap().active = false;
+        assert!(scene_controlled_list(&w, |_| true).is_empty());
+        w.get_mut(c).unwrap().active = true;
+        assert_eq!(scene_controlled_list(&w, |_| true), [c]);
+        w.get_mut(c).unwrap().active = false;
+        assert!(scene_controlled_list(&w, |_| true).is_empty());
     }
 
     /// The visible byte (+0x1AC) `CCObject::SetVisible` writes (0x0069A985): an object in the scene has it, one loaded out of it
