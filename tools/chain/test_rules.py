@@ -39,6 +39,18 @@ class Rules(unittest.TestCase):
         widened = diff("crates/core/src/a.rs", ["-#[allow(dead_code)]", "+#[allow(dead_code, unused)]"])
         self.assertEqual(len(found(widened)), 1)
 
+    def test_a_suppressions_reason_names_its_file_so_a_trains_blame_finds_the_batch(self):
+        import train_pick
+        reason = found(diff("crates/core/src/movement/walkgrid.rs", ["+#[allow(clippy::too_many_arguments)]"]))[0]
+        self.assertIn("in crates/core/src/movement/walkgrid.rs", reason)
+        log = "PASS fmt (1 s)
+FAIL no change to what counts as an error outside a rules- line (0 s)
+rules: %s
+" % reason
+        rows = [["b4", "c1"], ["b3", "c2"]]
+        files = {"c1": {"crates/core/src/movement/walkgrid.rs"}, "c2": {"crates/core/src/ai.rs"}}
+        self.assertEqual(train_pick.blame(log, rows, files=lambda c: files[c]), [["b4", "c1"]])
+
     def test_a_lints_table_change_fails_and_other_cargo_changes_do_not(self):
         cargo = diff("Cargo.toml", ["+x"])
         self.assertEqual(found(cargo, before="[workspace.lints.clippy]\nall = \"warn\"\n",

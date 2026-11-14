@@ -118,8 +118,10 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     say "no DAOLib pin change outside an urgent line" $?
     # Principle 14: only the keeper's `rules-` lines (GATE_RULES, set by the train for such lines alone) change what
     # counts as an error. Anyone else meets this at their own check.
-    [ "$GATE_RULES" = 1 ] || python "$CHAIN/rules.py" "$base" "$log/patch.diff"
-    say "no change to what counts as an error outside a rules- line" $?
+    # Its reasons printed after its FAIL line, where a train's blame reads the errors' files.
+    local rules=0
+    [ "$GATE_RULES" = 1 ] || { python "$CHAIN/rules.py" "$base" "$log/patch.diff" > "$log/rules.log" 2>&1; rules=$?; }
+    say "no change to what counts as an error outside a rules- line" $rules; [ $rules = 0 ] || cat "$log/rules.log"
     # Nothing personal goes out: the commits' messages and every added line, by the PII guard. Seconds, no build, so it
     # runs at every check point (a batch's own check as well as the train), where its author can still fix it.
     { git log --format=%B "$base"..HEAD; grep -aE '^\+' "$log/patch.diff"; } > "$log/outgoing.txt"

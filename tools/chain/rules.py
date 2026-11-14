@@ -66,7 +66,13 @@ def reasons(base, patch, before=show, after=read):
     # code cancels, its text being the same.
     lines = lambda sign: Counter(t.strip() for p, s, t in rows if s == sign and p.endswith(".rs") and SUPPRESS.search(t))
     new = lines("+") - lines("-")
-    out += ["adds %s" % t for t in sorted(new.elements())]
+    # Each with the file it is added in, so a train's blame finds the batch by its file and does not bisect (train 112512
+    # built four times to find one batch's two dead allows).
+    where = {}
+    for p, s, t in rows:
+        if s == "+" and p.endswith(".rs"):
+            where.setdefault(t.strip(), p)
+    out += ["adds %s in %s" % (t, where.get(t, "?")) for t in sorted(new.elements())]
     return out
 
 
