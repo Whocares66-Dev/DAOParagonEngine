@@ -1326,6 +1326,9 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             floats: Vec::new(),
             texts: Vec::new(),
             importance: Some(c.importance),
+            // A saved creature is made by `CCCreature::Load` with no .are instance (`CCArea::ReadCreatureList` 0x00683820,
+            // its save list's loop), and its save struct has no WeaponsDrawn (`LoadFromStruct` 0x006BE980), so combat data
+            // +0xA is its template's, which no shipped template sets: false.
             weapons_drawn: false,
             state: 0,
             rooms: (-1, -1),

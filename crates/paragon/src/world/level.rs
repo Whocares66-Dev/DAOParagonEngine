@@ -7166,9 +7166,9 @@ fn make_area_contents(
             if let Some(r) = placed.fields.interact_radius {
                 o.interaction_radius = r;
             }
-            // Its WeaponsDrawn (the instance's, combat data +0xA): read at its load (0x006C04C0), which then draws its
-            // weapons at once with no clip (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check
-            // (`scripting::idle_twitch`).
+            // Its WeaponsDrawn (the instance's, combat data +0xA): read by `CCCreature::ReadFields` (0x006C06F0, the store at
+            // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip
+            // (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check (`scripting::idle_twitch`).
             if placed.weapons_drawn {
                 o.state.insert(paragon_core::TEMPLATE_DRAWN, 1);
             }

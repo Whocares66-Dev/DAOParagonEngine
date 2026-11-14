@@ -1680,8 +1680,9 @@ impl Performer {
 
 /// The blend from one animation into the next: a play call's rate in weight a second, so a fade
 /// lasts 1 / rate, and the commands' default rate is 2.5, 0.4 s (lib-agent-2, animfade: sub-action 37
-/// at 0x007A4558; the .tbi's per-pair Bezier curves, 0.43 to 0.6 s over seven pairs, are not
-/// played yet).
+/// at 0x007A4558). A .tbi's per-pair Bezier curve (`AnimBase` 0x00A5F350, core's `WeightTween::set_curve`)
+/// never replaces it in the shipped game: the pairs are keyed by clip file names no readable tree holds
+/// (DAOLib dev/ANIMATION.md, "The .tbi files"), so every fade is linear.
 pub(super) const BLEND: Duration = Duration::from_millis(400);
 
 /// A clip's TransitionTo when it is done (the animation set's Done handler, 0x00696C50): blend 3.0, 1/3 s. Seen in play

@@ -517,8 +517,9 @@ pub struct ShotPlan {
 }
 
 /// A ranged attacker's shot once in range and the scripts have answered: `Aim` (249) for the scripts' attack time where they
-/// set one (SetAttackDuration, for a humanoid), else at its own length; the aim wait, SetAimLoopDuration's seconds
-/// (`aim_loop`); then `Fire` (243) at its own length. A creature with no clip for a step spends no time on it.
+/// set one (SetAttackDuration, for a humanoid) and the creature has the clip, else at its own length; the aim wait,
+/// SetAimLoopDuration's seconds (`aim_loop`); then `Fire` (243) at its own length. A creature with no clip for a step
+/// spends no time on it, the Aim too whatever the attack time.
 /// Stand-in: the impact is made at Fire's ProjectileFire event (else half of it) rather than by an arrow in flight (the
 /// weapon's ammunition is not read for its projectile). The arrow is made at the shot's ProjectileLoad event (9), Aim's
 /// (played at its speed) or else Fire's, and held at Prop01 until ProjectileFire (0x007E6F70; DAOLib dev/COMBAT.md, "An
@@ -532,17 +533,18 @@ pub fn plan_shot(
     clips: &ShotClips,
     events: &ShotEvents,
 ) -> ShotPlan {
-    let duration = duration.filter(|d| *d > 0.0);
-    let aim_seconds = match (duration, clips.aim) {
-        (Some(d), _) => d,
-        (None, Some(length)) => length,
-        (None, None) => 0.0,
-    };
-    let aim_speed = match (duration, clips.aim) {
-        // `QueueAimFireIfSeen` (0x007A4DD0): the speed is the Aim clip's length over the duration (`FIDIV` at 0x007A4E95, taken
-        // for a duration above 0: 0x007A4E7C), with no lower bound.
-        (Some(d), Some(length)) => length / d,
-        _ => 1.0,
+    // The Aim clip's length, 0 for a creature with none (`CCCreature::AnimationLength` and `AnimationStepLength` of
+    // a row with no clip: `AnimBase::GetNodeLengthById` 0x00A5F7A0).
+    let aim_length = clips.aim.unwrap_or(0.0);
+    // `QueueAimFireIfSeen` (0x007A4DD0): the Aim step's float 3 is the clip's length over the attack time (`FIDIV`
+    // at 0x007A4E95), set only for a time above 0 (0x007A4E7C), with no lower bound; with no clip it is 0.
+    let speed = duration.filter(|d| *d > 0.0).map(|d| (d, aim_length / d));
+    // `PlayAnimation` (0x007A4390) applies float 3 only above 0 (`FCOMP` with 0 at 0x007A4485, `JNZ` at
+    // 0x007A4490): the step's length over it (`FIDIV` at 0x007A44A3), the attack time. Else the step is the clip's
+    // own length at speed 1, so a creature with no Aim clip spends no time on the Aim, whatever time the scripts set.
+    let (aim_seconds, aim_speed) = match speed {
+        Some((d, s)) if s > 0.0 => (d, s),
+        _ => (aim_length, 1.0),
     };
     let wait = aim_loop.unwrap_or(0.0).max(0.0);
     let fire_at = now + aim_seconds + wait;
@@ -1224,6 +1226,45 @@ mod tests {
             },
         );
         assert!((plan.aim_speed - 0.05).abs() < 1e-6, "{}", plan.aim_speed);
+    }
+
+    /// A shooter with no Aim clip (a staff's wielder without one) spends no time on the Aim, even with an attack time
+    /// set: `QueueAimFireIfSeen` (0x007A4DD0) makes its speed 0 over the time (0x007A4E95), and `PlayAnimation`
+    /// (0x007A4390) takes a speed only above 0 (0x007A4485), so the step keeps the clip's length, 0. The wait and Fire
+    /// follow at once.
+    #[test]
+    fn with_no_aim_clip_the_aim_takes_no_time_whatever_the_attack_time() {
+        let clips = ShotClips {
+            aim: None,
+            aim_loop: false,
+            fire: Some(0.8),
+            withdraw: Some(0.4),
+        };
+        let events = ShotEvents {
+            aim_load: None,
+            fire_load: None,
+            fire_launch: None,
+        };
+        let now = 3.0;
+        for duration in [None, Some(1.5)] {
+            let plan = plan_shot(now, duration, Some(0.25), &clips, &events);
+            assert_eq!(plan.aim_seconds, 0.0, "{duration:?}");
+            assert_eq!(plan.aim_speed, 1.0, "{duration:?}");
+            assert_eq!(plan.fire_at, now + 0.25, "{duration:?}: the wait, then Fire");
+        }
+        // With the clip, the attack time is the Aim's.
+        let plan = plan_shot(
+            now,
+            Some(1.5),
+            None,
+            &ShotClips {
+                aim: Some(1.0),
+                ..clips
+            },
+            &events,
+        );
+        assert_eq!(plan.aim_seconds, 1.5);
+        assert_eq!(plan.fire_at, now + 1.5);
     }
 
     /// A shot's arrow is made at its load event (Aim's, scaled by the aim's speed, else Fire's) before the string is let go, the
