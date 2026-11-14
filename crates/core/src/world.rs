@@ -3826,9 +3826,18 @@ impl World {
     /// and the next save writes it again ([`World::write_event_queue`]); the world timer is the save's already
     /// ([`World::set_clocks`]).
     ///
-    /// A script event's caller is its creator, which this queue keeps for it (see [`World::write_event_queue`]); an event
-    /// that names no target of its own takes the object it is delivered to, which `CCObject::DeliverEventScript`
+    /// An event that names no target of its own takes the object it is delivered to, which `CCObject::DeliverEventScript`
     /// (0x006985F0) gives it when it runs.
+    ///
+    /// Left: the caller of a record read with its script event (field 0x40F9, the node's +0xC, which `ReadBaseFromSave`
+    /// reads for ids 10 and 0x18 as for the rest) is not kept. The queue holds no caller apart from the event's creator
+    /// (see [`World::write_event_queue`]), so the next save writes the creator there; a plain record's caller is its
+    /// creator and is kept. Keeping it apart needs a caller on every queued event, which is each queueing function's to
+    /// give (`AIMaster::AddEvent` 0x0064ACE0 and its callers), not this read's alone.
+    ///
+    /// The list reader's null checks (0x0064AB5E, 0x0064AB84) and the failed allocation (0x0064AB9A) have no case here: the
+    /// records come parsed. The exe answers a constant true (0x0064ABEB) that its caller does not read; this answers the
+    /// count kept, for the load's log.
     pub fn load(&mut self, records: impl IntoIterator<Item = ReadEvent>) -> usize {
         let mut kept = 0;
         for record in records {
