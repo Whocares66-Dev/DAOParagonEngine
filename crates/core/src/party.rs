@@ -1832,8 +1832,19 @@ impl Functions<'_> {
         // state as it was (RemoveFromPartyPool refuses); membership is the follower state alone here, so that pairing has no
         // form and the set is refused whole (a structural difference, listed on the hand-back).
         let removed = !was_member || members(self.world).len() > 1;
+        // `RemoveFromPartyPool` (0x0063B8B0, unforced from here) refuses any creature whose CharType (+0x7D4) is 1, the
+        // world's hero or another (`CMP byte ptr [ESI+0x7d4],0x1 / JNZ` at 0x0063B90E), and the pool's only member
+        // (`CMP EAX,0x1 / JBE` at 0x0063B905). The exe's list holds no destroyed creature (`~CCCreature` 0x006BAFE0 takes it
+        // out, forced), so a member whose object is gone, the hero's too, is not counted.
+        let pool_of_one = || {
+            pool(self.world)
+                .into_iter()
+                .filter(|&p| is_creature(self.world, p))
+                .count()
+                < 2
+        };
         let refused = match state {
-            0 => !removed || !was_in_pool || o == hero,
+            0 => !removed || !was_in_pool || o == hero || self.world.is_hero(o) || pool_of_one(),
             AVAILABLE | UNAVAILABLE | SUSPENDED => !removed,
             _ => false,
         };
@@ -5795,6 +5806,137 @@ mod add_to_pool_tests {
         set_follower_state(&mut w, dog, super::AVAILABLE);
         assert_eq!(w.party_state.names.first, "Rex");
         assert_eq!(w.party_state.names.dog, "");
+    }
+}
+
+/// `CCParty::RemoveFromPartyPool` (0x0063B8B0), as SetFollowerState's INVALID (0) reaches it, unforced.
+#[cfg(test)]
+mod remove_from_party_pool_tests {
+    use super::{AVAILABLE, follower_state, in_pool, pool};
+    use crate::math::Vec3;
+    use crate::test_support::world;
+    use crate::{ObjectType, World, set_follower_state};
+
+    /// A pool member of `area`, AVAILABLE.
+    fn pooled(w: &mut World, area: u32, tag: &str) -> u32 {
+        let c = w.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
+        set_follower_state(w, c, AVAILABLE);
+        assert!(in_pool(w, c));
+        c
+    }
+
+    /// A creature not in the pool is refused (VectorContains at 0x0063B8CB, JNZ at 0x0063B8D2): nothing of it changes.
+    #[test]
+    fn remove_from_party_pool_0x0063b8b0_refuses_a_creature_not_in_the_pool() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.num_tactics = 9;
+        w.get_mut(c).unwrap().state.insert("follower_substate", 3);
+        set_follower_state(&mut w, c, 0);
+        assert!(!in_pool(&w, c));
+        let o = w.get(c).unwrap();
+        assert_eq!(o.creature.num_tactics, 9);
+        assert_eq!(o.state.get("follower_substate"), Some(&3));
+    }
+
+    /// The hero (CharType 1) is refused (0x0063B90E): it stays in the pool, ACTIVE, with its party data.
+    #[test]
+    fn remove_from_party_pool_0x0063b8b0_refuses_the_hero() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let a = pooled(&mut w, area, "a");
+        assert!(w.interface.quickbars.contains_key(&hero));
+        set_follower_state(&mut w, hero, 0);
+        assert_eq!(pool(&w), [hero, a]);
+        assert_eq!(follower_state(&w, hero), super::ACTIVE);
+        assert!(w.interface.quickbars.contains_key(&hero));
+    }
+
+    /// Any creature whose CharType (+0x7D4) is 1 is refused alike (`CMP byte ptr [ESI+0x7d4],0x1` at 0x0063B90E), not the
+    /// world's hero only: it keeps its place, its state and its party data.
+    #[test]
+    fn remove_from_party_pool_0x0063b8b0_refuses_any_char_type_1_creature() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let a = pooled(&mut w, area, "a");
+        w.get_mut(a).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
+        set_follower_state(&mut w, a, 0);
+        assert_eq!(pool(&w), [hero, a]);
+        assert_eq!(follower_state(&w, a), AVAILABLE);
+        assert!(w.interface.quickbars.contains_key(&a));
+    }
+
+    /// The pool's only member is refused (`CMP EAX,0x1 / JBE` at 0x0063B905). The exe's pool holds no destroyed creature
+    /// (`~CCCreature` 0x006BAFE0 takes it out), so with the hero gone the one left is the only member.
+    #[test]
+    fn remove_from_party_pool_0x0063b8b0_refuses_the_pools_only_member() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let a = pooled(&mut w, area, "a");
+        w.destroy(hero);
+        set_follower_state(&mut w, a, 0);
+        assert!(in_pool(&w, a));
+        assert_eq!(follower_state(&w, a), AVAILABLE);
+    }
+
+    /// A creature taken out leaves the pool's order (VectorRemoveValue at 0x0063B92E) and its follower map entry (0x0063B93E):
+    /// no state, and the others keep their order.
+    #[test]
+    fn remove_from_party_pool_0x0063b8b0_takes_the_creature_out_of_the_order() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let a = pooled(&mut w, area, "a");
+        let b = pooled(&mut w, area, "b");
+        let c = pooled(&mut w, area, "c");
+        set_follower_state(&mut w, b, 0);
+        assert!(!in_pool(&w, b));
+        assert_eq!(follower_state(&w, b), 0);
+        assert_eq!(pool(&w), [hero, a, c]);
+        assert!(!w.party_state.pooled.contains(&b));
+        let at = |o: u32| w.party_state.pooled.iter().position(|&p| p == o);
+        assert!(at(a) < at(c));
+    }
+
+    /// A creature taken out loses its party tactics (DestroyTactics 0x006A3710 at 0x0063B949: its rows and follower entry
+    /// are not kept) and its party data (UnregisterAttributes 0x00719B70 at 0x0063B962): quick bars, item-ability instances
+    /// and auto level-up. The abilities it holds itself stay.
+    #[test]
+    fn remove_from_party_pool_0x0063b8b0_drops_tactics_and_party_data() {
+        let (mut w, area) = world();
+        let a = pooled(&mut w, area, "a");
+        {
+            let c = w.get_mut(a).unwrap();
+            c.creature.num_tactics = 9;
+            c.state.insert("follower_substate", 3);
+            c.abilities.add_ability(5);
+        }
+        w.interface.auto_level_up.insert(a, 1);
+        w.party_state.item_abilities.insert(a, Vec::new());
+        assert!(w.interface.quickbars.contains_key(&a));
+        set_follower_state(&mut w, a, 0);
+        let c = w.get(a).unwrap();
+        assert_eq!(c.creature.num_tactics, crate::combat::tactics::TACTICS_AT_FIRST);
+        assert_eq!(c.state.get("follower_substate"), None);
+        assert!(c.abilities.contains(&5));
+        assert!(!w.interface.quickbars.contains_key(&a));
+        assert!(!w.interface.auto_level_up.contains_key(&a));
+        assert!(!w.party_state.item_abilities.contains_key(&a));
+    }
+
+    /// A creature taken out has a new empty backpack of its own (CreateBackpack 0x006A29A0 at 0x0063B950): the party's
+    /// money and items stay the party's, and its own purse starts at 0.
+    #[test]
+    fn remove_from_party_pool_0x0063b8b0_gives_the_creature_an_empty_backpack() {
+        let (mut w, area) = world();
+        let party = w.party();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        w.get_mut(a).unwrap().state.insert(crate::world::MONEY, 50);
+        set_follower_state(&mut w, a, AVAILABLE);
+        assert_eq!(w.money(a), 50, "a pool member's purse is the party's");
+        set_follower_state(&mut w, a, 0);
+        assert_eq!(w.money(party), 50);
+        assert_eq!(w.money(a), 0);
+        assert!(w.get(a).unwrap().inventory.is_empty());
     }
 }
 
