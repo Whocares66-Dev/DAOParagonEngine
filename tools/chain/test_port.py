@@ -541,6 +541,15 @@ class OntoMaster(unittest.TestCase):
         self.git("commit", "-q", "-m", msg)
         return self.git("rev-parse", "HEAD")
 
+    def test_commit_formats_only_the_files_it_changed(self):
+        """Not `cargo fmt --all` (23 to 27 s after every function): rustfmt on the changed files alone."""
+        self.write("crates/core/src/untouched.rs", "fn   untouched( ) {}\n")
+        self.commit("an unformatted file nobody edits")
+        self.write("crates/core/src/x.rs", "fn   edited( ) {}\n")
+        self.assertTrue(port.commit(self.d, dict(os.environ), "the edit"))
+        self.assertEqual(self.read("crates/core/src/x.rs"), "fn edited() {}\n")
+        self.assertEqual(self.read("crates/core/src/untouched.rs"), "fn   untouched( ) {}\n")
+
     def master(self, rel, text):
         """Master's new commit, on the base; the worktree goes back to the base."""
         self.write(rel, text)

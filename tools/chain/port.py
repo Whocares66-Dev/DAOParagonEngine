@@ -202,7 +202,15 @@ def cargo(*args, cwd, env):
     spent every pass on one, and the linker's message was never kept)."""
     build = lambda: sh("pwsh", "-NoProfile", "-File", os.path.join("tools", "build.ps1"), *args, cwd=cwd, env=env)
     declared = lambda s: re.fullmatch(r"\w+", s) and sh("git", "grep", "-q", "-w", "-F", s, "--", "crates", cwd=cwd)[0] == 0
+    t0 = time.time()
     rc, out = build()
+    # One line a call, its command and seconds: where a batch check's three or four minutes go is kept nowhere else.
+    try:
+        with open(os.path.join(RECORDS, "cargo-times.log"), "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%.0f\t%s\t%s\n" % (time.strftime("%m-%d %H:%M:%S"), os.path.basename(cwd), time.time() - t0, rc,
+                                               " ".join(args)))
+    except OSError:
+        pass
     if fails_by_itself(out, declared) and "linking with" in out and env.get("CARGO_TARGET_DIR"):
         shutil.rmtree(os.path.join(env["CARGO_TARGET_DIR"], "debug", "incremental"), ignore_errors=True)
         rc, out = build()
@@ -401,11 +409,20 @@ def message(name, addr, a, fallback):
     return "\n".join([subject(name, addr, a, fallback)] + body)
 
 
+def fmt_changed(wt, env):
+    """rustfmt on the worktree's changed .rs files alone. `cargo fmt --all` formatted the whole workspace after every
+    function, judge pass and fix pass, 23 to 27 s each, where the changed files take under a second (2026-11-14)."""
+    changed = [l[3:].strip().strip('"') for l in sh("git", "status", "--porcelain", "--", "crates", cwd=wt)[1].splitlines()
+               if l[:2].strip() != "D" and l.rstrip().endswith(".rs")]
+    if changed:
+        sh("rustfmt", "--edition", "2024", *changed, cwd=wt, env=env)
+
+
 def commit(wt, env, message):
     """What the worktree holds under crates and dev, formatted and committed; the commit's hash, or None when nothing
     changed. Anything an agent left elsewhere (a scratch file at the root was once committed) is thrown away."""
-    cargo("fmt", "--all", cwd=wt, env=env)
-    sh("git", "add", "-A", "--", "crates", "dev", cwd=wt)
+    fmt_changed(wt, env)
+    sh("git", "add", "-A", "--", *(d for d in ("crates", "dev") if os.path.isdir(os.path.join(wt, d))), cwd=wt)
     sh("git", "checkout", "-q", "--", ".", cwd=wt)
     sh("git", "clean", "-fdq", cwd=wt)
     if sh("git", "diff", "--cached", "--quiet", cwd=wt)[0] == 0:

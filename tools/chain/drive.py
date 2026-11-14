@@ -306,7 +306,7 @@ def subject(answer, rec, k):
 
 def commit_item(wt, env, message):
     """Everything the item changed, formatted and committed: the commit's hash, or None when nothing changed."""
-    port.cargo("fmt", "--all", cwd=wt, env=env)
+    port.fmt_changed(wt, env)
     sh("git", "add", "-A", cwd=wt)
     if sh("git", "diff", "--cached", "--quiet", cwd=wt)[0] == 0:
         return None
@@ -431,7 +431,7 @@ def fold(wt, env, recs, owner=None):
     commit of the item it belongs to: `owner`, else the last item that touched the file, else the last item."""
     if not changed(wt):
         return
-    port.cargo("fmt", "--all", cwd=wt, env=env)
+    port.fmt_changed(wt, env)
     files = changed(wt)
     by = {}
     for f in files:
