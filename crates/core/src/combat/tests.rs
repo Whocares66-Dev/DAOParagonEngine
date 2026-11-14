@@ -130,6 +130,15 @@ impl crate::world::game::Data for AbilityRows {
         };
         Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
     }
+    /// The rows `AbilityChains::Build` (0x0062E050) reads in order.
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        (table == 1).then_some(ABILITY_ROW_IDS.len() as i32)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        (table == 1)
+            .then(|| ABILITY_ROW_IDS.get(usize::try_from(index).ok()?).copied())
+            .flatten()
+    }
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None
     }
@@ -145,6 +154,9 @@ impl crate::world::game::Data for AbilityRows {
         Some(kind.into())
     }
 }
+
+/// Fixture: the ids of [`AbilityRows`]' abi_base rows, in table order.
+const ABILITY_ROW_IDS: [i32; 9] = [100, 101, 102, 110, 111, 112, 113, 114, 115];
 
 /// `call` with the abilities' table at hand.
 fn call_abi(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
@@ -269,6 +281,20 @@ impl crate::world::game::Data for ChainRows {
             _ => 0,
         })
     }
+    /// [`CHAIN_ROWS`] in order, then the hidden run and its leaf.
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        (table == 1).then_some(CHAIN_ROWS.len() as i32 + HIDDEN_RUN + 1)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        if table != 1 || index < 0 {
+            return None;
+        }
+        let listed = CHAIN_ROWS.len() as i32;
+        if index < listed {
+            return Some(CHAIN_ROWS[index as usize].0);
+        }
+        (index - listed <= HIDDEN_RUN).then_some(400 + index - listed)
+    }
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None
     }
@@ -278,16 +304,159 @@ impl crate::world::game::Data for ChainRows {
 }
 
 /// The lowest combat-training rank (0 to 4, the skills 100100..=100103 giving 1 to 4) at which `IsAbilityAvailable`'s
-/// test passes for a talent: its tree depth (+0x1F8, written by 0x0062DB40) when that is at most 4. The creature has every
-/// prerequisite and no rank skill above the one asked.
-fn rank_needed(ability: i32) -> Option<i32> {
+/// test passes for a talent of these tables: its tree depth (+0x1F8, written by 0x0062DB40) when that is at most 4. The
+/// creature has every prerequisite and no rank skill above the one asked.
+fn rank_needed_in(d: &dyn crate::world::game::Data, ability: i32) -> Option<i32> {
     (0..=4).find(|&rank| {
         let has = |id: i32| match id {
             100_100..=100_103 => id - 100_099 == rank,
             _ => true,
         };
-        ability_open(&ChainRows, 100.0, has, |_| 0.0, ability)
+        ability_open(d, 100.0, has, |_| 0.0, ability)
     })
+}
+
+/// [`rank_needed_in`] of [`ChainRows`].
+fn rank_needed(ability: i32) -> Option<i32> {
+    rank_needed_in(&ChainRows, ability)
+}
+
+/// Fixture: an abi_base (table 1) read in the order given, for `AbilityChains::Build` (0x0062E050). Each row is (ID,
+/// AbilityType, UseType, GUIType, PrereqAbility); a `None` cell is one that does not read. guitypes (111) as
+/// [`ChainRows`]'.
+struct Scan(&'static [(i32, i32, Option<i32>, Option<i32>, i32)]);
+
+impl crate::world::game::Data for Scan {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        if table == 111 {
+            return crate::world::game::Data::m2da_int(&ChainRows, table, column, row, file);
+        }
+        if table != 1 {
+            return None;
+        }
+        let &(_, kind, use_type, gui, prereq) = self.0.iter().find(|r| r.0 == row)?;
+        match column {
+            "AbilityType" => Some(kind),
+            "UseType" => use_type,
+            "GUIType" => gui,
+            "PrereqAbility" => Some(prereq),
+            _ => Some(0),
+        }
+    }
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        (table == 1).then_some(self.0.len() as i32)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        (table == 1)
+            .then(|| self.0.get(usize::try_from(index).ok()?).map(|r| r.0))
+            .flatten()
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A row with an ID above 0, UseType not 0, a GUI record and AbilityType 1 goes into the talents' tree
+/// (0x0062E170..0x0062E1CC); with PrereqAbility 0 it hangs from the root, walked with depth 1 (0x0062E1DC), and a row
+/// under it is 2.
+#[test]
+fn build_puts_a_qualifying_row_in_its_tree() {
+    let d = Scan(&[(5, 1, Some(1), Some(TRAINED), 0), (6, 1, Some(1), Some(TRAINED), 5)]);
+    assert_eq!(rank_needed_in(&d, 5), Some(1));
+    assert_eq!(rank_needed_in(&d, 6), Some(2));
+}
+
+/// UseType 0 (0x0062E17F): no tree, depth 0, and the row under it is never reached either.
+#[test]
+fn build_leaves_out_a_row_with_use_type_0() {
+    let d = Scan(&[(5, 1, Some(0), Some(TRAINED), 0), (6, 1, Some(1), Some(TRAINED), 5)]);
+    assert_eq!(rank_needed_in(&d, 5), Some(0));
+    assert_eq!(rank_needed_in(&d, 6), Some(0));
+}
+
+/// An ID not above 0 (`JLE` at 0x0062E178): no tree, and the row under it is never reached.
+#[test]
+fn build_leaves_out_a_row_whose_id_is_not_above_0() {
+    let d = Scan(&[(-3, 1, Some(1), Some(TRAINED), 0), (6, 1, Some(1), Some(TRAINED), -3)]);
+    assert_eq!(rank_needed_in(&d, -3), Some(0));
+    assert_eq!(rank_needed_in(&d, 6), Some(0));
+}
+
+/// No GUI record (`Find` null, 0x0062E190; GUIType 7 has no guitypes row): no tree, so the row under it is never reached.
+#[test]
+fn build_leaves_out_a_row_without_a_gui_record() {
+    let d = Scan(&[
+        (5, 1, Some(1), Some(NO_RECORD_GUI), 0),
+        (6, 1, Some(1), Some(TRAINED), 5),
+    ]);
+    assert_eq!(rank_needed_in(&d, 6), Some(0));
+}
+
+/// An AbilityType outside 1..=3 (0x0062E1A7): no tree, so the talent under it is never reached; 0 and 4 alike.
+#[test]
+fn build_leaves_out_a_row_of_another_ability_type() {
+    for kind in [0, 4] {
+        let d = Scan(match kind {
+            0 => &[(5, 0, Some(1), Some(TRAINED), 0), (6, 1, Some(1), Some(TRAINED), 5)],
+            _ => &[(5, 4, Some(1), Some(TRAINED), 0), (6, 1, Some(1), Some(TRAINED), 5)],
+        });
+        assert_eq!(rank_needed_in(&d, 6), Some(0), "AbilityType {kind}");
+    }
+}
+
+/// The scan stops at the first row whose UseType or GUIType does not read (0x0062E1B4, 0x0062E120): that row and every one
+/// after it are in no tree, though they qualify; the rows before it are built.
+#[test]
+fn build_stops_at_the_first_row_that_does_not_read() {
+    let d = Scan(&[
+        (5, 1, Some(1), Some(TRAINED), 0),
+        (6, 1, None, Some(TRAINED), 0),
+        (7, 1, Some(1), Some(TRAINED), 0),
+        (8, 1, Some(1), Some(TRAINED), 5),
+    ]);
+    assert_eq!(rank_needed_in(&d, 5), Some(1), "before the stop");
+    assert_eq!(rank_needed_in(&d, 7), Some(0), "a root after it");
+    assert_eq!(rank_needed_in(&d, 8), Some(0), "a row after it under a built one");
+    let d = Scan(&[
+        (5, 1, Some(1), Some(TRAINED), 0),
+        (6, 1, Some(1), None, 0),
+        (7, 1, Some(1), Some(TRAINED), 0),
+    ]);
+    assert_eq!(rank_needed_in(&d, 5), Some(1));
+    assert_eq!(rank_needed_in(&d, 7), Some(0), "after an unread GUIType");
+}
+
+/// A row left out by the tests (`MOV BL, 0x1` at 0x0062E176 before them) does not stop the scan: the rows after it are
+/// still built.
+#[test]
+fn build_reads_on_past_a_row_it_leaves_out() {
+    let d = Scan(&[
+        (4, 1, Some(0), Some(TRAINED), 0),
+        (-3, 1, Some(1), Some(TRAINED), 0),
+        (9, 1, Some(1), Some(NO_RECORD_GUI), 0),
+        (8, 4, Some(1), Some(TRAINED), 0),
+        (5, 1, Some(1), Some(TRAINED), 0),
+        (6, 1, Some(1), Some(TRAINED), 5),
+    ]);
+    assert_eq!(rank_needed_in(&d, 5), Some(1));
+    assert_eq!(rank_needed_in(&d, 6), Some(2));
+}
+
+/// Each AbilityType has its own tree (0x0062E1A9..0x0062E1CC, walked apart at 0x0062E1DC..0x0062E20A): a talent under a
+/// skill (type 3) is never reached, while one under a talent is.
+#[test]
+fn build_keeps_each_ability_type_in_its_own_tree() {
+    let d = Scan(&[
+        (5, 3, Some(1), Some(TRAINED), 0),
+        (6, 1, Some(1), Some(TRAINED), 5),
+        (7, 1, Some(1), Some(TRAINED), 0),
+        (8, 1, Some(1), Some(TRAINED), 7),
+    ]);
+    assert_eq!(rank_needed_in(&d, 6), Some(0));
+    assert_eq!(rank_needed_in(&d, 8), Some(2));
 }
 
 /// A record whose PrereqAbility is 0 hangs from the type's root, which has no record and does not raise the depth
