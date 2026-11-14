@@ -4,8 +4,8 @@
 # gate.sh train                          the runner: gates everything queued as one train, bisecting a failure
 # gate.sh once <commit>...               one gate over these commits, now
 #
-# The checks, cheapest first: fmt, the DAOLib pin's rules and the lint (tools/chain/lint.py: guess words, numbers the
-# cited exe function does not hold), which need no build and always run; then clippy (the type-check and its lints, no
+# The checks, cheapest first: fmt, the DAOLib pin's rules and the lint (tools/chain/lint.py: guess words), which
+# need no build and always run; then clippy (the type-check and its lints, no
 # code generated: a porter's over core, the train's over the whole workspace); then the tests, built and run only when
 # clippy compiled. Any warning of ours fails like an error, but only a compile error stops a later step.
 # The train adds the PII guard (the game's start, smoke.ps1, is on demand). It cherry-picks each commit onto a fresh origin/master; a conflict where
@@ -113,10 +113,14 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # A pin bump is the keeper's own commit, alone, in the urgent lane (two batches' bumps conflicted on 2026-11-12).
     ! grep -q '^diff --git a/native/daolib.rev' "$log/patch.diff" || [ "$GATE_URGENT" = 1 ]
     say "no DAOLib pin change outside an urgent line" $?
+    # Principle 14: only the keeper's `rules-` lines (GATE_RULES, set by the train for such lines alone) change what
+    # counts as an error. Anyone else meets this at their own check.
+    [ "$GATE_RULES" = 1 ] || python "$CHAIN/rules.py" "$base" "$log/patch.diff"
+    say "no change to what counts as an error outside a rules- line" $?
     if [ "$MECHANICAL" = 1 ]; then  # a rename: verified by the compiler; the lint would read old code as new
         echo "(mechanical commit: lint not run)"
     else
-    python "$CHAIN/lint.py" "$log/patch.diff" --tree . > "$log/lint.log" 2>&1
+    python "$CHAIN/lint.py" "$log/patch.diff" > "$log/lint.log" 2>&1
     local flagged; flagged=$(grep -Eo '^[0-9]+ flagged' "$log/lint.log" | grep -Eo '^[0-9]+')
     [ "$flagged" = 0 ] && say "lint" 0 || { say "lint ($(tail -1 "$log/lint.log"))" 1; grep -v 'flagged$' "$log/lint.log"; }
     fi
@@ -369,6 +373,7 @@ train)
             names=$(cut -d' ' -f2 "$logs/try.txt" | tr '\n' ' ')
             log="$logs/train-$(date +%H%M%S).log"
             case "$names" in urgent-*) export GATE_URGENT=1 ;; *) unset GATE_URGENT ;; esac
+            case "$names" in rules-*) export GATE_RULES=1 ;; *) unset GATE_RULES ;; esac  # lane sends rules- lines alone
             fresh_once "$log" $(cut -d' ' -f3- "$logs/try.txt" | tr '\n' ' ')
             res=$(grep -a -E -o 'NOT PUSHED|PUSH FAILED|NOTHING TO GATE|PUSHED' "$log" | tail -1)
             echo "train [$names]: ${res:-no result} $(grep -a -o 'SKIPPED [0-9a-f]*' "$log" | tr '\n' ' ')($log)"

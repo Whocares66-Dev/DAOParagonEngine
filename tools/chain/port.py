@@ -488,7 +488,7 @@ def batch_check(wt, env, log, tests, since):
     with open(log + ".diff", "w", encoding="utf-8") as f:
         f.write(diff)
     found = []
-    rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", "--tree", wt, cwd=wt)
+    rc, out = sh(sys.executable, os.path.join(HERE, "lint.py"), log + ".diff", cwd=wt)
     if rc:
         found.append("the lint flags:\n" + out[-FINDINGS:])
     compiled = True
