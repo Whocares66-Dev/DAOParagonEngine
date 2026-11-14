@@ -148,13 +148,14 @@ impl EngineHeap {
     /// `Pathfinding::AStarSearch::IsWorse` (0x00A52350), on the x87 stack, so in double against the double at 0x00AE7118
     /// ([`HEAP_TOLERANCE`]): x is worse where its f is above y's f + tolerance (`TEST AH, 0x41` at 0x00A52368); else not
     /// where its f is at or below y's f - tolerance (0x00A52383) or at or above y's f + tolerance (0x00A52390), both bounds
-    /// strict; else where its g is below y's g - tolerance (0x00A523A1).
-    fn worse(x: &HeapItem, y: &HeapItem) -> bool {
+    /// strict; else where its g is below y's g - tolerance (0x00A523A1). Each `JP` is taken on an unordered compare too, so
+    /// an f that is not a number is never worse, and a g that is not a number decides not worse.
+    pub fn worse(x: &HeapItem, y: &HeapItem) -> bool {
         let (xf, yf, xg, yg) = (f64::from(x.f), f64::from(y.f), f64::from(x.g), f64::from(y.g));
         if xf > yf + HEAP_TOLERANCE {
             return true;
         }
-        if xf <= yf - HEAP_TOLERANCE || xf >= yf + HEAP_TOLERANCE {
+        if !(yf - HEAP_TOLERANCE < xf && xf < yf + HEAP_TOLERANCE) {
             return false;
         }
         xg < yg - HEAP_TOLERANCE
@@ -315,6 +316,46 @@ mod tests {
         const NEAR: f32 = 0.0005;
         assert!(!EngineHeap::worse(&item(NEAR, HIGH_G, 0), &item(0.0, 0.0, 1)));
         assert!(EngineHeap::worse(&item(NEAR, 0.0, 0), &item(0.0, HIGH_G, 1)));
+    }
+
+    /// `IsWorse` (0x00A52350): an f over the other's by more than the tolerance is worse whatever the g's (0x00A52368).
+    #[test]
+    fn is_worse_0x00a52350_takes_a_higher_f_as_worse_whatever_the_g() {
+        assert!(EngineHeap::worse(&item(2.0, 100.0, 0), &item(1.0, 0.0, 1)));
+        assert!(EngineHeap::worse(&item(1.002, 100.0, 0), &item(1.0, 0.0, 1)));
+        // Within the tolerance above: not decided by f.
+        assert!(!EngineHeap::worse(&item(1.0005, 100.0, 0), &item(1.0, 0.0, 1)));
+    }
+
+    /// `IsWorse` (0x00A52350): an f at or below the other's less the tolerance is not worse, whatever the g's (0x00A52383):
+    /// a g far below the other's, which would be worse among equal f, does not count.
+    #[test]
+    fn is_worse_0x00a52350_takes_a_lower_f_as_not_worse_whatever_the_g() {
+        assert!(!EngineHeap::worse(&item(1.0, 0.0, 0), &item(2.0, 100.0, 1)));
+        assert!(!EngineHeap::worse(&item(0.998, 0.0, 0), &item(1.0, 100.0, 1)));
+        // Within the tolerance below: g decides, and the lower g is worse.
+        assert!(EngineHeap::worse(&item(0.9995, 0.0, 0), &item(1.0, 100.0, 1)));
+    }
+
+    /// `IsWorse` (0x00A52350): among f's within the tolerance, worse only where g is below the other's g less the tolerance,
+    /// strictly (0x00A523A1): an equal g, or one within the tolerance, is not worse.
+    #[test]
+    fn is_worse_0x00a52350_decides_a_tie_of_f_by_a_strictly_lower_g() {
+        assert!(EngineHeap::worse(&item(1.0, 1.0, 0), &item(1.0, 2.0, 1)));
+        assert!(EngineHeap::worse(&item(1.0, 1.998, 0), &item(1.0, 2.0, 1)));
+        assert!(!EngineHeap::worse(&item(1.0, 2.0, 0), &item(1.0, 2.0, 1)));
+        assert!(!EngineHeap::worse(&item(1.0, 1.9995, 0), &item(1.0, 2.0, 1)));
+        assert!(!EngineHeap::worse(&item(1.0, 3.0, 0), &item(1.0, 2.0, 1)));
+    }
+
+    /// `IsWorse` (0x00A52350): every compare's `JP` is taken on unordered, so an f that is not a number, either side, is not
+    /// worse even with a g that would be (0x00A52383, 0x00A52390), and a g that is not a number is not worse (0x00A523A1).
+    #[test]
+    fn is_worse_0x00a52350_answers_not_worse_on_a_value_that_is_not_a_number() {
+        assert!(!EngineHeap::worse(&item(f32::NAN, 0.0, 0), &item(1.0, 100.0, 1)));
+        assert!(!EngineHeap::worse(&item(1.0, 0.0, 0), &item(f32::NAN, 100.0, 1)));
+        assert!(!EngineHeap::worse(&item(1.0, f32::NAN, 0), &item(1.0, 100.0, 1)));
+        assert!(!EngineHeap::worse(&item(1.0, 0.0, 0), &item(1.0, f32::NAN, 1)));
     }
 
     #[test]
