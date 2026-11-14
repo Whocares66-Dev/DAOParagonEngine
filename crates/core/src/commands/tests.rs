@@ -2161,3 +2161,34 @@ fn set_flag_0x00a5b890_a_first_write_makes_the_list_up_to_the_index() {
     c.set_flag(FLAG_REGOAL, true);
     assert_eq!(c.flags, vec![false, false, false, true]);
 }
+
+/// `SubAction::SubAction` (0x00742120) stores 0 in the type at +0.
+#[test]
+fn sub_action_0x00742120_a_new_record_has_type_zero() {
+    assert_eq!(Subaction::default().kind, 0);
+}
+
+/// `SubAction::SubAction` (0x00742120) clears the byte at +4, the core flag.
+#[test]
+fn sub_action_0x00742120_a_new_record_has_its_core_byte_clear() {
+    assert!(!Subaction::default().flag);
+}
+
+/// `SubAction::SubAction` (0x00742120) zeroes the dwords at +8..+0x1C: no interruptible byte, TimeIndex, LastTimeIndex,
+/// Length or delay.
+#[test]
+fn sub_action_0x00742120_a_new_record_has_its_times_zero() {
+    let s = Subaction::default();
+    assert_eq!(
+        (s.interruptable, s.elapsed_ms, s.last_ms, s.length_ms, s.delay_ms),
+        (0, 0, 0, 0, 0)
+    );
+}
+
+/// `SubAction::SubAction` (0x00742120) nulls the data pointer: a new record carries no data.
+#[test]
+fn sub_action_0x00742120_a_new_record_carries_no_data() {
+    let s = Subaction::default();
+    assert!(s.ints.is_empty() && s.flags.is_empty() && s.floats.is_empty() && s.objects.is_empty());
+    assert!(s.strings.is_empty() && s.vectors.is_empty() && s.quaternions.is_empty());
+}
