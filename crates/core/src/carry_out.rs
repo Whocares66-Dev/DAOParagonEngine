@@ -1115,6 +1115,24 @@ mod tests {
         assert_eq!(live_subactions(&of(ATTACK), None, None, None, 0.0, &saved), None);
     }
 
+    /// `PlayAnimationStart` (0x00744870) passes GetFlag(7) == 0 as `AddSubAction`'s (0x0073D4D0) byte, stored at +4: a new
+    /// animation's record has its core byte set, and the rest of its own fields as `SubAction::SubAction` (0x00742120)
+    /// cleared them.
+    #[test]
+    fn add_sub_action_0x0073d4d0_a_new_animation_has_its_core_byte_set() {
+        let play = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 1, 0, 1],
+            ..CommandData::default()
+        };
+        let playing = PlayingAnimation::resumed(&play, 5, 0);
+        let subs = live_subactions(&play, None, Some((&playing, (1.0, 2.0))), None, 1.0, &saved)
+            .expect("an animation is kept");
+        assert_eq!(subs[0].kind, SUBACTION_ANIMATION);
+        assert!(subs[0].flag);
+        assert_eq!((subs[0].interruptable, subs[0].last_ms, subs[0].delay_ms), (0, 0, 0));
+    }
+
     /// A resumed animation is saved again as it was read but for the time that has passed: its Length stays, its TimeIndex
     /// goes on from the record's, and the other fields stand (the file kept CoreSubaction 1 and LastTimeIndex 0).
     #[test]

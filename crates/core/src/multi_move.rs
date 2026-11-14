@@ -854,6 +854,83 @@ mod tests {
         );
     }
 
+    /// A MoveToPoints command through three places on the x axis, with an object and a string in its data.
+    fn points_command() -> crate::CommandData {
+        crate::CommandData {
+            kind: crate::commands::MOVE_TO_POINTS,
+            ints: vec![0, 0, 0, 0, 3, 0, 0],
+            objects: vec![7],
+            strings: vec!["s".into()],
+            locations: [5.0, 10.0, 15.0]
+                .iter()
+                .map(|x| crate::Location {
+                    position: Vec3::new(*x, 0.0, 0.0),
+                    ..crate::Location::default()
+                })
+                .collect(),
+            flags: vec![false; 16],
+            ..crate::CommandData::default()
+        }
+    }
+
+    /// `AddSubAction` (0x0073D4D0) stores the type its caller passes at +0: `MoveToPointsStart` (0x007457C0) passes 0x34, so
+    /// the walk's record is sub-action 52.
+    #[test]
+    fn add_sub_action_0x0073d4d0_stores_the_type_the_start_passes() {
+        let command = points_command();
+        let (walk, _) = MultiMove::of_command(&command).expect("a walk");
+        assert_eq!(walk.saved(&command, 0).kind, crate::commands::SUBACTION_MOVE_POINTS);
+    }
+
+    /// `AddSubAction` (0x0073D4D0) stores the data its caller passes at +0x1C as it is: `MoveToPointsStart` passes a copy of
+    /// the command's data, so the record holds the command's ints, objects and strings.
+    #[test]
+    fn add_sub_action_0x0073d4d0_keeps_the_data_the_start_passes() {
+        let command = points_command();
+        let (walk, _) = MultiMove::of_command(&command).expect("a walk");
+        let saved = walk.saved(&command, 0);
+        assert_eq!(saved.ints[4], 3);
+        assert_eq!(saved.objects, vec![7]);
+        assert_eq!(saved.strings, vec!["s".to_string()]);
+    }
+
+    /// `AddSubAction` (0x0073D4D0) stores the caller's byte at +4: `MoveToPointsStart` passes 0, so the walk's core byte is
+    /// clear.
+    #[test]
+    fn add_sub_action_0x0073d4d0_stores_the_core_byte_the_start_passes() {
+        let command = points_command();
+        let (walk, _) = MultiMove::of_command(&command).expect("a walk");
+        assert!(!walk.saved(&command, 0).flag);
+    }
+
+    /// `AddSubAction` (0x0073D4D0) stores the caller's Length at +0x14: `MoveToPointsStart` passes 0, an untimed record
+    /// whose TimeIndex the runner (0x0073CB60) never moves, even after the walk has run.
+    #[test]
+    fn add_sub_action_0x0073d4d0_stores_the_length_the_start_passes() {
+        let command = points_command();
+        let (mut walk, _) = MultiMove::of_command(&command).expect("a walk");
+        let mut line = Line::new();
+        walk.first_run(&mut line, |p| p);
+        for _ in 0..5 {
+            walk.run(&mut line);
+        }
+        let saved = walk.saved(&command, 0);
+        assert_eq!((saved.length_ms, saved.elapsed_ms), (0, 0));
+    }
+
+    /// The record's other fields are as `SubAction::SubAction` (0x00742120) cleared them: no TimeIndex, LastTimeIndex,
+    /// interruptible byte or delay.
+    #[test]
+    fn add_sub_action_0x0073d4d0_leaves_the_records_other_fields_zero() {
+        let command = points_command();
+        let (walk, _) = MultiMove::of_command(&command).expect("a walk");
+        let saved = walk.saved(&command, 0);
+        assert_eq!(
+            (saved.elapsed_ms, saved.last_ms, saved.interruptable, saved.delay_ms),
+            (0, 0, 0, 0)
+        );
+    }
+
     /// The controller's alternate slot: adopted, it is the primary and the old primary's slot is empty and not in use.
     #[test]
     fn an_adopted_alternate_path_becomes_the_primary() {
