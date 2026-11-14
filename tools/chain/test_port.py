@@ -297,5 +297,110 @@ class Rules(unittest.TestCase):
             (["0x00000015"], "end of 0x00000014"), (["0x00000021", "0x00000022"], "base"), (["0x00000031"], "base")])
 
 
+TESTS_OF = "fn go() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn there_before() {}\n}\n"
+
+
+class OntoMaster(unittest.TestCase):
+    """onto_master over a real repository: master gains a commit while the batch's commit was written on the old base."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.git("init", "-q")
+        for k, v in (("user.name", "t"), ("user.email", "t@t"), ("core.autocrlf", "false")):
+            self.git("config", k, v)
+        self.write("crates/core/src/x.rs", TESTS_OF)
+        self.base = self.commit("base")
+
+    def git(self, *a):
+        return port.sh("git", *a, cwd=self.d)[1].strip()
+
+    def write(self, rel, text):
+        path = os.path.join(self.d, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def read(self, rel):
+        with open(os.path.join(self.d, *rel.split("/")), encoding="utf-8") as f:
+            return f.read()
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", msg)
+        return self.git("rev-parse", "HEAD")
+
+    def master(self, rel, text):
+        """Master's new commit, on the base; the worktree goes back to the base."""
+        self.write(rel, text)
+        m = self.commit("master gains")
+        self.git("checkout", "-q", "--detach", self.base)
+        return m
+
+    def batch(self, rel, text, session="s1"):
+        """The batch's one function, its commit on the base."""
+        self.write(rel, text)
+        return {"0x1": {"commits": [self.commit("0x1: its port")], "session": session, "slot": "a1", "folder": self.d,
+                        "model": "m", "failed": None}}
+
+    def onto(self, m, results, ask=lambda *a, **k: None):
+        with mock.patch.multiple(port, fetch=lambda wt: m, ask=ask):
+            return port.onto_master(self.d, {}, [results], "m", os.path.join(self.d, "log"))
+
+    def test_a_clean_rebase_reads_the_commits_again(self):
+        m = self.master("crates/core/src/y.rs", "fn y() {}\n")
+        results = self.batch("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let _ = 1; }"))
+        old = results["0x1"]["commits"][0]
+        self.assertEqual(self.onto(m, results), m)
+        new = results["0x1"]["commits"]
+        self.assertEqual(len(new), 1)
+        self.assertNotEqual(new[0], old)
+        self.assertEqual(self.git("rev-parse", new[0] + "~1"), m)
+        self.assertIsNone(results["0x1"]["failed"])
+
+    def test_two_appends_to_one_test_module_are_kept_both(self):
+        add = lambda name: TESTS_OF.replace("    fn there_before() {}\n", "    fn there_before() {}\n\n    #[test]\n    fn %s() {}\n" % name)
+        m = self.master("crates/core/src/x.rs", add("master_s"))
+        results = self.batch("crates/core/src/x.rs", add("the_batchs"))
+        self.onto(m, results)
+        text = self.read("crates/core/src/x.rs")
+        self.assertIn("fn master_s()", text)
+        self.assertIn("fn the_batchs()", text)
+        self.assertEqual(len(results["0x1"]["commits"]), 1)
+
+    def test_a_real_conflict_goes_to_the_session_that_wrote_the_commit(self):
+        m = self.master("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let a = 1; }"))
+        results = self.batch("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let b = 2; }"))
+        asked = []
+
+        def ask(prompt, wt, env, model, log, session=None, *rest, **kw):
+            asked.append(session)
+            self.write("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let a = 1; let b = 2; }"))
+
+        self.onto(m, results, ask)
+        self.assertEqual(asked, ["s1"])
+        self.assertEqual(len(results["0x1"]["commits"]), 1)
+        self.assertIsNone(results["0x1"]["failed"])
+        self.assertIn("let a = 1; let b = 2;", self.read("crates/core/src/x.rs"))
+
+    def test_a_conflict_left_unresolved_fails_its_function_and_drops_its_commit(self):
+        m = self.master("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let a = 1; }"))
+        results = self.batch("crates/core/src/x.rs", TESTS_OF.replace("fn go() {}", "fn go() { let b = 2; }"))
+        self.onto(m, results)  # the session answers and leaves the markers
+        self.assertEqual(results["0x1"]["commits"], [])
+        self.assertIn("conflicts with master", results["0x1"]["failed"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), m)
+
+    def test_a_commit_master_already_holds_is_dropped(self):
+        same = TESTS_OF.replace("fn go() {}", "fn go() { let a = 1; }")
+        m = self.master("crates/core/src/x.rs", same)
+        results = self.batch("crates/core/src/x.rs", same)
+        self.onto(m, results)
+        self.assertEqual(results["0x1"]["commits"], [])
+        self.assertIsNone(results["0x1"]["failed"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), m)
+
+
 if __name__ == "__main__":
     unittest.main()

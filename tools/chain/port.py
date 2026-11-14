@@ -112,6 +112,12 @@ Put right everything here that is yours, all of it in this one pass: the next ch
 script runs it once you answer. For a failing test, work out from the exe's code which is wrong, the port or the test, and fix
 that one. Never bend either to make the other pass. Answer with the contract as it now stands, and with `commit`: what
 this fix changes, as one line of the project's history (the same form as before).""",
+    "rebase": """STAGE: REBASE. Before the batch's check, the script brings the batch onto master as it now stands, one commit
+at a time. Your commit "{subject}" conflicts with what master has gained since the batch began, in: {files}. The files
+in the worktree hold the conflict with its three sections (`<<<<<<<` yours as master has it, `|||||||` the base,
+`=======`, then your commit's, `>>>>>>>`). Resolve every one of them in place: keep what master gained and put your
+change on top of it, as the exe's code has it; remove every marker. Nothing else changes, nothing is built. Answer with
+the contract as it stands and with `commit` as before.""",
 }
 JUDGE = """Two agents were given this function independently and their outcomes differ. Their changes are below (an
 empty diff means that agent judged Paragon already the same); agent A's is in the worktree now. Decide from the
@@ -552,6 +558,87 @@ def settle(wt, env, results, model, log, since):
             r["commits"] += [c] if c else []
 
 
+def fetch(wt):
+    sh("git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "fetch", "-q", "origin", "master", cwd=wt)
+    return sh("git", "rev-parse", "origin/master", cwd=wt)[1].strip()
+
+
+def unmerged(wt):
+    return sh("git", "diff", "--name-only", "--diff-filter=U", cwd=wt)[1].split()
+
+
+MARKER = re.compile(r"^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)( |$)", re.M)
+
+
+def marked(path):
+    """Whether a file still holds a conflict's markers."""
+    if not os.path.exists(path):
+        return False
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return bool(MARKER.search(f.read()))
+
+
+def onto_master(wt, env, groups, model, log):
+    """The batch brought onto master as it now stands, before its one check (the overseer, 2026-11-14: of the day's 11
+    skipped port commits, 9 met a change master gained while their batch ran, found only by the train after the porter's
+    session had ended). The batch's commits are picked one by one onto origin/master, as the train picks them, under
+    diff3: a conflict where both sides only added is kept whole (resolve_appends.py); any other goes, whole, to the
+    session that wrote the commit, which resolves it in place; one still unresolved, or with no session to ask, drops
+    the commit and fails its function with the conflict as its why. A pick that changes nothing is already on master and
+    is dropped. `groups` are the batch's results by address (A's and the judge's, the ones whose commits are on `wt`):
+    each one's commits are read again, in their new ids. The new base, which the check and the batch's commit list
+    then go from; None when the run is stopping (nothing is changed then)."""
+    owner = {c: r for g in groups for r in g.values() for c in r.get("commits") or []}
+    end = head(wt)
+    new_base = fetch(wt)
+    # Every commit of the batch's line not on master: its own, and a predecessor's in its file that has not landed yet
+    # (one master has in another form is dropped by its empty pick; one with no owner here that conflicts is dropped).
+    olds = sh("git", "rev-list", "--reverse", new_base + ".." + end, cwd=wt)[1].split()
+    sh("git", "checkout", "-q", "--detach", "-f", new_base, cwd=wt)
+    new = {}
+    for c in olds:
+        rc, _ = sh("git", "-c", "merge.conflictStyle=diff3", "-c", "core.autocrlf=true", "cherry-pick", c, cwd=wt)
+        if rc:
+            files = unmerged(wt)
+            if not files and sh("git", "diff", "--cached", "--quiet", cwd=wt)[0] == 0:
+                sh("git", "cherry-pick", "--skip", cwd=wt)  # already on master in another form
+                new[c] = None
+                continue
+            ok = files and sh(sys.executable, os.path.join(HERE, "resolve_appends.py"), *files, cwd=wt)[0] == 0
+            r = owner.get(c)
+            if not ok and r and r.get("session") and not STOP:
+                subj = sh("git", "log", "-1", "--format=%s", c, cwd=wt)[1].strip()
+                ask(STAGES["rebase"].format(subject=subj, files=" ".join(files)), wt, env, r.get("model", model),
+                    os.path.join(r["folder"], "%s.rebase.jsonl" % r["slot"]), r["session"])
+                ok = not STOP and not any(marked(os.path.join(wt, f)) for f in files)
+            if not ok:
+                sh("git", "cherry-pick", "--abort", cwd=wt)
+                if STOP:  # the batch is put back as it was: the same command goes on from its saved head
+                    sh("git", "checkout", "-q", "--detach", "-f", end, cwd=wt)
+                    return None
+                new[c] = None
+                if r:
+                    r["failed"] = "its commit %s conflicts with master in %s, and was not resolved" % (c[:8], " ".join(files))
+                continue
+            sh("git", "add", "-A", "--", *files, cwd=wt)
+            if sh("git", "-c", "core.editor=true", "cherry-pick", "--continue", cwd=wt)[0] != 0:
+                sh("git", "cherry-pick", "--skip", cwd=wt)  # resolved to nothing: master holds it already
+                new[c] = None
+                continue
+        elif sh("git", "diff", "--quiet", "HEAD~1", "HEAD", cwd=wt)[0] == 0:  # picked, but empty in effect
+            sh("git", "reset", "-q", "--hard", "HEAD~1", cwd=wt)
+            new[c] = None
+            continue
+        new[c] = head(wt)
+    for g in groups:
+        for r in g.values():
+            # One not among the picked is on master already (it landed): its id stands.
+            r["commits"] = [new.get(c, c) for c in r.get("commits") or [] if new.get(c, c)]
+    with open(log + ".rebase.txt", "w", encoding="utf-8") as f:
+        f.write("onto %s\n%s\n" % (new_base, "\n".join("%s -> %s" % (c, new[c] or "dropped") for c in olds)))
+    return new_base
+
+
 STATE_LOCK = threading.Lock()
 
 
@@ -760,6 +847,14 @@ def run_batch(addrs, k, model, judge, start):
         save(st)
     # The batch's one settle, over what lands: A's results where the two agreed, and the judge's where they differed.
     final = {addr: st["judged"].get(addr) or ra.get(addr) for addr in addrs if st["judged"].get(addr) or ra.get(addr)}
+    if not STOP and not st["judged_settled"]:
+        # Onto master as it now stands, then the one check on what the train will pick (onto_master).
+        new_base = onto_master(wa, ea, [ra, st["judged"]], model, os.path.join(RECORDS, st["batch"]))
+        if new_base:
+            with STATE_LOCK:
+                st["base"] = new_base
+                st["slots"]["a%d" % k]["head"] = head(wa)
+            save(st)
     if not STOP and not st["judged_settled"]:
         settle(wa, ea, final, model, os.path.join(RECORDS, st["batch"]), st["base"])
         if not STOP:
