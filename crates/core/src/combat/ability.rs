@@ -2946,13 +2946,9 @@ mod item_tests {
         assert!(why.contains("not valid"), "{why}");
     }
 
-    /// `GetAbilityGuiInfo` (0x00719A70), which `Refresh` (0x007FB9CB) gives each entry as its AbilityInstance: none for a
-    /// creature without party data (+0x1B4 null, 0x00719A78); else `FindInstance` (0x0062AF90) for the ability and the
-    /// item's tag, an item ability's instance being the one of that tag, given by its SourceItem.
-    #[test]
-    fn an_entrys_ability_instance_is_the_creatures_for_the_items_ability_and_tag() {
+    /// A hero holding the poultice's item instance (tag `gen_im_cns_pot_hlt_01`), without party data.
+    fn gui_info_scene() -> (World, u32, u32) {
         let (mut world, hero, item) = scene(1);
-        let data: Option<&dyn Data> = Some(&ItemRows);
         world.party_state.item_abilities.insert(
             hero,
             vec![crate::party::item_abilities::ItemInstance {
@@ -2961,11 +2957,29 @@ mod item_tests {
                 item,
             }],
         );
+        (world, hero, item)
+    }
+
+    /// `GetAbilityGuiInfo` (0x00719A70): a creature whose stats have no party data (+0x1B4 null, 0x00719A78) gets none
+    /// (0x00719A7F), FindInstance not asked, though it holds an instance of that ability and tag.
+    #[test]
+    fn gui_info_is_none_without_party_data() {
+        let (world, hero, _) = gui_info_scene();
+        let data: Option<&dyn Data> = Some(&ItemRows);
         assert_eq!(
             get_ability_gui_info(&world, data, hero, POULTICE, "gen_im_cns_pot_hlt_01"),
-            None,
-            "no party data"
+            None
         );
+        assert_eq!(get_ability_gui_info(&world, data, hero, POULTICE, ""), None);
+    }
+
+    /// `GetAbilityGuiInfo` (0x00719A70): with party data, what `FindInstance` (0x0062AF90, the JMP at 0x00719A7A) finds
+    /// for the ability and tag: an item ability's instance of that tag, given by its SourceItem; the tag compared without
+    /// case, and an empty tag taking the ability's first.
+    #[test]
+    fn gui_info_with_party_data_is_find_instances_item_for_the_tag() {
+        let (mut world, hero, item) = gui_info_scene();
+        let data: Option<&dyn Data> = Some(&ItemRows);
         world.interface.quickbars.entry(hero).or_default();
         assert_eq!(
             get_ability_gui_info(&world, data, hero, POULTICE, "gen_im_cns_pot_hlt_01"),
@@ -2976,6 +2990,20 @@ mod item_tests {
             Some(item),
             "tags compare without case"
         );
+        assert_eq!(
+            get_ability_gui_info(&world, data, hero, POULTICE, ""),
+            Some(item),
+            "no tag"
+        );
+    }
+
+    /// `GetAbilityGuiInfo` (0x00719A70): with party data, none where `FindInstance` finds none: a tag no instance of the
+    /// ability has, or an ability with no AbilityType (0x0062AF9C).
+    #[test]
+    fn gui_info_with_party_data_is_none_where_find_instance_finds_none() {
+        let (mut world, hero, _) = gui_info_scene();
+        let data: Option<&dyn Data> = Some(&ItemRows);
+        world.interface.quickbars.entry(hero).or_default();
         assert_eq!(
             get_ability_gui_info(&world, data, hero, POULTICE, "other"),
             None,
