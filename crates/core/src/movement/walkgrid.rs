@@ -472,14 +472,20 @@ impl WalkGrid {
             .map_or(0, |b| (b >> 4) & 3)
     }
 
-    /// A cell's crowding counter as the host's debugging shows it.
+    /// A cell's crowding counter, bits 6 and 7, 0 to 3, as the host's debugging shows it: 0 off the grid.
     pub fn ring_of(&self, row: i32, column: i32) -> u8 {
-        self.crowd_counter(row, column)
+        self.index(row, column)
+            .and_then(|i| self.bytes.get(i))
+            .map_or(0, |b| b >> 6)
     }
 
-    /// A cell's crowding counter, bits 6 and 7 (0x00A49240, which answers whether it is set).
+    /// `Pathfinding::Grid::CellRingCounter` (0x00A49240): whether a cell's crowding counter, bits 6 and 7, is set, as 0
+    /// or 1. A counter over 1 answers 1 (`AND CL, 0xc0; CMP CL, 0x40; JBE` at 0x00A49271, `MOV EAX, 0x1` at 0x00A4927A),
+    /// a counter of 0 or 1 itself (`SHR EAX, 0x6` at 0x00A49286), so the costs that weigh it (`Cost` 0x00A45AA0) add one
+    /// weight for any count. 0 off the grid (0x00A4924F-0x00A49265) and on a grid holding no cells (its array null,
+    /// 0x00A49246).
     fn crowd_counter(&self, row: i32, column: i32) -> u8 {
-        self.index(row, column).map_or(0, |i| self.bytes[i] >> 6)
+        u8::from(self.ring_of(row, column) != 0)
     }
 
     /// Open ground in the plain sense (kind under 7: a creature's stamp, 5 and 6, is not a wall): for what is not the engine's own test, the
@@ -3161,6 +3167,66 @@ pub(crate) mod tests {
     fn cell_counter_0x00a49160_no_cells_is_zero() {
         let g = make(Vec::new(), 3);
         assert_eq!([g.placeable_counter(0, 0), g.placeable_counter(1, 2)], [0, 0]);
+    }
+
+    /// `CellRingCounter` (0x00A49240): a ring counter of 0 answers 0, one of 1 answers 1.
+    #[test]
+    fn cell_ring_counter_0x00a49240_zero_and_one_answer_themselves() {
+        let g = make(vec![0x00, 0x40, 0x00, 0x40], 2);
+        assert_eq!([g.crowd_counter(0, 0), g.crowd_counter(0, 1)], [0, 1]);
+    }
+
+    /// `CellRingCounter` (0x00A49240): a ring counter of 2 or 3 answers 1, not the count; the debugging read still shows it.
+    #[test]
+    fn cell_ring_counter_0x00a49240_two_and_three_answer_one() {
+        let g = make(vec![0x80, 0xC0, 0x00, 0x00], 2);
+        assert_eq!([g.crowd_counter(0, 0), g.crowd_counter(0, 1)], [1, 1]);
+        assert_eq!([g.ring_of(0, 0), g.ring_of(0, 1)], [2, 3]);
+    }
+
+    /// `CellRingCounter` (0x00A49240): the kind and the placeable counter (the low six bits) never change the answer.
+    #[test]
+    fn cell_ring_counter_0x00a49240_ignores_the_low_six_bits() {
+        let g = make(vec![0x3F, 0x37, 0x7F, 0xBF], 2);
+        assert_eq!(
+            [
+                g.crowd_counter(0, 0),
+                g.crowd_counter(0, 1),
+                g.crowd_counter(1, 0),
+                g.crowd_counter(1, 1)
+            ],
+            [0, 0, 1, 1]
+        );
+    }
+
+    /// `CellRingCounter` (0x00A49240): cell (row, column) is byte row * columns + column, the columns the stride.
+    #[test]
+    fn cell_ring_counter_0x00a49240_reads_row_major_by_the_columns() {
+        let bytes = vec![0, 0, 0x40, 0, 0, 0];
+        let mut g = filled(2, 3, 0);
+        g.bytes = bytes.clone();
+        assert_eq!([g.crowd_counter(0, 2), g.crowd_counter(1, 0)], [1, 0]);
+        let mut g = filled(3, 2, 0);
+        g.bytes = bytes;
+        assert_eq!([g.crowd_counter(0, 2), g.crowd_counter(1, 0)], [0, 1]);
+    }
+
+    /// `CellRingCounter` (0x00A49240): a cell off the grid answers 0, not the row before's last cell nor the next row's
+    /// first; the last row and column read their byte.
+    #[test]
+    fn cell_ring_counter_0x00a49240_off_grid_is_zero() {
+        let g = filled(3, 4, 0xC0);
+        for (r, c) in [(-1, 0), (0, -1), (1, -1), (3, 0), (0, 4), (1, 4), (4, 5)] {
+            assert_eq!(g.crowd_counter(r, c), 0, "({r}, {c})");
+        }
+        assert_eq!([g.crowd_counter(2, 3), g.crowd_counter(0, 0)], [1, 1]);
+    }
+
+    /// `CellRingCounter` (0x00A49240): a grid holding no cells answers 0, even inside its rows and columns.
+    #[test]
+    fn cell_ring_counter_0x00a49240_no_cells_is_zero() {
+        let g = make(Vec::new(), 3);
+        assert_eq!([g.crowd_counter(0, 0), g.crowd_counter(1, 2)], [0, 0]);
     }
 
     /// `GetLightSubset` (0x00A49010): 255 is none in the 16-bit list as in the 8-bit one; any other entry, 0xFFFF
