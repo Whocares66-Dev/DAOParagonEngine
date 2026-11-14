@@ -964,13 +964,15 @@ mod search_tests {
     }
 
     /// `SetGoal` (0x00A629C0) is called only by the call that finds no search under way (0x0073ED5C); the later calls read
-    /// the stored goal back (+0x30): a to point that has moved meanwhile is not taken, and the path the search gives ends on
-    /// the goal it was set with.
+    /// the stored goal back (+0x30): a to point that has moved meanwhile is not taken. Moved to a point the start walks to
+    /// straight, the later call would answer the straight pair at once (`Direct` 0x00A626F0 of +0x60 and +0x30); it goes on
+    /// with the detour to the stored goal instead, never a path ending on the moved point.
     #[test]
     fn set_goal_0x00a629c0_a_search_under_way_keeps_the_goal_it_stored() {
         let mut g = walled(Some((8, 20)));
         let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
-        let moved = g.centre(4, 22).xy();
+        // On the start's side of the wall, in a straight line from it.
+        let moved = g.centre(2, 5).xy();
         let mut search = None;
         assert_eq!(
             call(&mut g, &mut search, 0, a, b),
@@ -979,15 +981,18 @@ mod search_tests {
         );
         for _ in 0..30 {
             match call(&mut g, &mut search, 0, a, moved) {
-                Answer::Searching | Answer::Path { done: false, .. } => {}
-                Answer::Path { points, done: true } => {
-                    assert_eq!(points.last().map(|p| p.xy()), Some(b));
+                Answer::Searching => {}
+                Answer::Path { points, done } => {
+                    assert_ne!(points.last().map(|p| p.xy()), Some(moved), "{points:?}");
+                    if done {
+                        assert_eq!(points.last().map(|p| p.xy()), Some(b));
+                    }
                     return;
                 }
                 other => panic!("{other:?}"),
             }
         }
-        panic!("no whole path in 30 calls");
+        panic!("no path in 30 calls");
     }
 
     /// `IsLongPath` (0x00A62E00) measures the stored start against the stored goal (+0x30, `SetGoal` 0x00A629C0; `MOVAPS` at
