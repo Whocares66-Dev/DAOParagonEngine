@@ -1283,8 +1283,9 @@ pub fn chr_path(players: &std::path::Path, folder: &str, hero_name: Option<&str>
 /// hero deleted where there is one (its deleting destructor, slot 0, at 0x0069E14B; none skips it, 0x0069E141), the pool and
 /// the party deleted (`DestroyParty` 0x0069DDA0) and a new party made (`CreateParty(-1)` 0x0069D200), then the hero made
 /// afresh as a new game makes it (`LoadFromSavegame(NULL)` 0x0069DBB0 with no game loading: `CreateHero(-1, no record,
-/// NULL)` 0x0069D910, whose template `load_template` lays over the new creature, then `RaiseEntryEvents` 0x0069DA70).
-/// Answers the new hero.
+/// NULL)` 0x0069D910, whose template `load_template` lays over the new creature, then
+/// [`crate::party::selection::load_from_savegame`]: `RaiseEntryEvents` 0x0069DA70 where the party's hero is there, none
+/// where the template's load left none). Answers the new hero.
 pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&mut crate::World, u32)) -> u32 {
     world.reset_play_time();
     let old = world.hero();
@@ -1295,7 +1296,9 @@ pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&
     world.create_party();
     let hero = world.create_hero();
     load_template(world, hero);
-    crate::party::selection::raise_entry_events(world, hero);
+    // The rest of `LoadFromSavegame(NULL)` (0x0069E161): the party's hero must be there for its entry events; the answer
+    // is dropped (the exe's call returns nothing, 0x0069E166).
+    crate::party::selection::load_from_savegame(world);
     hero
 }
 
@@ -4114,6 +4117,109 @@ mod tests {
             }
         ));
         assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(ENTER_EVENT));
+    }
+
+    /// `ResetForCharGen` (0x0069E120): `ResetPlayTime` (0x0069E124) puts the play time back to 0, whatever was played.
+    #[test]
+    fn reset_for_char_gen_0x0069e124_resets_the_play_time() {
+        let mut w = crate::World::default();
+        w.tick(30.0);
+        assert!(w.play_time() as i32 > 0);
+        reset_for_char_gen(&mut w, |_, _| {});
+        assert_eq!(w.play_time() as i32, 0);
+    }
+
+    /// `ResetForCharGen` (0x0069E120): the party's hero is deleted (0x0069E14B) and a new one made in its place.
+    #[test]
+    fn reset_for_char_gen_0x0069e14b_deletes_the_old_hero() {
+        let mut w = crate::World::default();
+        let old = w.hero();
+        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        assert!(w.get(old).is_none());
+        assert_ne!(hero, old);
+    }
+
+    /// `ResetForCharGen` (0x0069E120): with no hero creature (0x0069E141 taken) the party and the hero are still made afresh.
+    #[test]
+    fn reset_for_char_gen_0x0069e141_without_a_hero_still_makes_party_and_hero() {
+        let mut w = crate::World::default();
+        let (old, party) = (w.hero(), w.party());
+        w.destroy(old);
+        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        assert!(w.get(hero).is_some() && w.is_hero(hero));
+        assert_eq!(w.hero(), hero);
+        assert_ne!(w.party(), party);
+    }
+
+    /// `ResetForCharGen` (0x0069E120): `DestroyParty` (0x0069E14F) deletes the pool's followers and the party object.
+    #[test]
+    fn reset_for_char_gen_0x0069e14f_deletes_followers_and_party() {
+        let mut w = crate::World::default();
+        let follower = w.add(crate::ObjectType::Creature, "follower", "follower", 1, Vec3::ZERO);
+        crate::restore_follower_state(&mut w, follower, STATE_ACTIVE);
+        let party = w.party();
+        reset_for_char_gen(&mut w, |_, _| {});
+        assert!(w.get(follower).is_none());
+        assert!(w.get(party).is_none());
+    }
+
+    /// `ResetForCharGen` (0x0069E120): `CreateParty(-1)` (0x0069E158) makes a new party: empty purse, no plots, map zoom 1,
+    /// no legend.
+    #[test]
+    fn reset_for_char_gen_0x0069e158_makes_a_new_party() {
+        let mut w = crate::World::default();
+        let party = w.party();
+        w.get_mut(party).unwrap().state.insert("money", 250);
+        w.restore_plot("plot", [1, 0, 0, 0]);
+        w.map_zoom = 0.5;
+        w.legend_visible = true;
+        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let new = w.party();
+        assert_ne!(new, party);
+        assert!(w.get(new).is_some_and(|p| p.kind == crate::ObjectType::Party));
+        assert_eq!(w.money(hero), 0);
+        assert!(w.plots_stored().is_empty());
+        assert_eq!((w.map_zoom, w.legend_visible), (1.0, false));
+    }
+
+    /// `ResetForCharGen` (0x0069E120): `LoadFromSavegame(NULL)` (0x0069E161) makes a fresh hero with its template laid
+    /// over it: the party's hero, its only member, CharType 1.
+    #[test]
+    fn reset_for_char_gen_0x0069e161_makes_a_fresh_hero_with_its_template() {
+        let mut w = crate::World::default();
+        let mut laid_on = None;
+        let hero = reset_for_char_gen(&mut w, |_, h| laid_on = Some(h));
+        assert_eq!(laid_on, Some(hero));
+        assert_eq!(w.hero(), hero);
+        assert_eq!(crate::party_members(&w), [hero]);
+        assert!(w.is_hero(hero));
+    }
+
+    /// `ResetForCharGen` (0x0069E120): the new hero's ENTER is queued to the module, from the hero (`LoadFromSavegame` ->
+    /// `RaiseEntryEvents`).
+    #[test]
+    fn reset_for_char_gen_0x0069e161_raises_the_heros_enter() {
+        let mut w = crate::World::default();
+        w.truncate_queue(0);
+        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let module = w.module();
+        assert!(
+            w.pending_events()
+                .iter()
+                .any(|(to, q)| *to == module && q.event.kind == ENTER_EVENT && q.event.creator == hero)
+        );
+    }
+
+    /// `ResetForCharGen` (0x0069E120): where the template's load leaves no hero, `LoadFromSavegame` fails (0x0069DD41) and no
+    /// ENTER is raised.
+    #[test]
+    fn reset_for_char_gen_0x0069dd41_no_hero_left_raises_nothing() {
+        let mut w = crate::World::default();
+        w.truncate_queue(0);
+        reset_for_char_gen(&mut w, |w, h| {
+            w.destroy(h);
+        });
+        assert!(!w.has_queued(ENTER_EVENT));
     }
 
     /// `CCParty::LoadFromSave` (0x0062F320) with no party block (0x0062F32E taken) loads neither the plot manager nor the
