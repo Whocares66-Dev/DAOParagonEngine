@@ -3077,6 +3077,13 @@ fn ccparty_0x0063a3c0_max_level_is_the_last_row_index_under_the_cap() {
 fn ccparty_0x0063a3c0_max_level_is_0_without_a_cap_or_a_row_under_it() {
     assert_eq!(max_level(&[Some(0), Some(100)], None), [Value::Int(0)]);
     assert_eq!(max_level(&[Some(500), Some(600)], Some(300.0)), [Value::Int(0)]);
+    // No rows (`JLE` at 0x0063B7C1).
+    assert_eq!(max_level(&[], Some(300.0)), [Value::Int(0)]);
+    // The cap is truncated to an int (`_ftol2_sse` at 0x0063B7E6): 300.9 passes 300 and stops at 301.
+    assert_eq!(
+        max_level(&[Some(0), Some(300), Some(301)], Some(300.9)),
+        [Value::Int(1)]
+    );
 }
 
 /// An achievement unlocks when its count reaches the threshold the table gives, once, and its count stops there

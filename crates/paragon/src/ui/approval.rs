@@ -95,6 +95,9 @@ pub fn refresh(
         })
         .collect();
     let mut tree = tree.0.lock().unwrap();
+    // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
+    // constructor built empty (`Tree::set_party`).
+    tree.set_party(w.party());
     tree.approvals = approvals;
     for (follower, amount) in notices {
         info!("gui: approval notice {follower} {amount:+}");
