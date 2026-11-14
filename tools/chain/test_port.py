@@ -405,6 +405,28 @@ NL = chr(10)
 TESTS_OF = "fn go() {}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn there_before() {}\n}\n"
 
 
+class NoStart(unittest.TestCase):
+    def test_an_agent_that_never_starts_stops_the_run_not_its_function(self):
+        """0xC0000142, an empty log and no result: the machine failing (1,244 functions were recorded cannot)."""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "STOP", []), mock.patch.object(
+                port.subprocess, "run", return_value=mock.Mock(returncode=3221225794)):
+            answer = port.ask("p", d, {}, "m", os.path.join(d, "a1.port.jsonl"))[0]
+            self.assertIn("could not start", port.STOP[0])
+            self.assertEqual(answer["verdict"], "cannot")
+
+    def test_an_agent_that_answered_does_not_stop_the_run(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(port, "STOP", []):
+            log = os.path.join(d, "a1.port.jsonl")
+
+            def run(cmd, stdout=None, **kw):
+                stdout.write('{"type":"result","structured_output":{"verdict":"ported"},"num_turns":3}\n')
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(port.subprocess, "run", run):
+                port.ask("p", d, {}, "m", log)
+            self.assertEqual(port.STOP, [])
+
+
 class OntoMaster(unittest.TestCase):
     """onto_master over a real repository: master gains a commit while the batch's commit was written on the old base."""
 

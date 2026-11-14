@@ -314,7 +314,13 @@ def ask(prompt, wt, env, model, log, session=None, schema=SCHEMA, effort=None, t
     for line in open(log, encoding="utf-8", errors="replace"):
         if line.startswith("{") and '"type":"result"' in line.replace(" ", ""):
             last = json.loads(line)
-    why = cut_short(last, open(log, encoding="utf-8", errors="replace").read()[-4000:])
+    text = open(log, encoding="utf-8", errors="replace").read()
+    why = cut_short(last, text[-4000:])
+    # An agent that never started (no result, nothing in its log, a failing exit: 0xC0000142 when the console it would
+    # inherit is closing) is the machine failing, not the function: the run stops, as for a limit. On 2026-11-14 the
+    # audit run's console closed under it and it recorded 1,244 functions `cannot` in two minutes, each an empty log.
+    if not why and not last and not text.strip() and rc not in (0, None):
+        why = "an agent could not start (exit %s, nothing in %s): the machine, not the function" % (rc, log)
     if why:
         STOP.append(why)
     answer = last.get("structured_output") or {"verdict": "cannot", "summary": "no answer (exit %s)" % rc, "commit": "",
