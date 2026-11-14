@@ -1740,14 +1740,45 @@ impl WalkGrid {
         (e.row, e.column)
     }
 
+    /// `Pathfinding::MapAbstractionSearchEnvironment::Cost` (0x00A457E0): the first level's cost of a step between two nodes
+    /// at their cells `from` and `to` (row, column; `EntranceCell` 0x00A49E30's second out the row, its first the column),
+    /// `to_block` the block of the node stepped onto. The octile distance ([`Self::octile`]); and, onto a node that is not
+    /// the goal (`onto_goal`, 0x00A45896) and at a distance (0x00A458AA-0x00A458B3): 1 more where its block's entrance
+    /// count is other than 1 (`EntranceCount` 0x00A49CC0, -1 for a block off the level; the double 1.0 at 0x00ADE218), then
+    /// [`Self::coarse_penalty`] with the side twice the first level's block cells (0x00A458FE, 0x00A45A43) and the wide
+    /// mover's neighbour scan (the environment's byte +4, 0x00A45955; `CanStepOnto` 0x00A455A0 on the eight neighbours).
+    pub fn map_abstraction_cost(
+        &self,
+        from: (i32, i32),
+        to: (i32, i32),
+        to_block: u32,
+        onto_goal: bool,
+        m: Mover,
+    ) -> f32 {
+        let mut cost = Self::octile(from, to);
+        if onto_goal || cost == 0.0 {
+            return cost;
+        }
+        let Some(level) = self.levels.first() else {
+            return cost;
+        };
+        if level
+            .blocks
+            .get(to_block as usize)
+            .is_none_or(|entrances| entrances.len() != 1)
+        {
+            cost += 1.0;
+        }
+        let side = (level.block_cells * 2) as f32; // ADD ECX, ECX at 0x00A458FE
+        self.coarse_penalty(cost, to, side, m, true)
+    }
+
     /// The first level's A* (0x00A53440 over MapAbstractionSearchEnvironment) between two nodes, `from_cell` and
     /// `to_cell` the cells the engine has overwritten their places with for the search (0x00A4A840, undone by
     /// 0x00A4A260; a node not overwritten is at its entrance's own cell), `mask` the route mask's words it keeps to
     /// ([`Self::set_route_mask`]; the successor function, [`Self::get_successors`], drops a neighbour whose parent
-    /// entrance's bit is not set). A step costs the octile
-    /// distance between the two nodes' cells (a diagonal the square root of two, the estimate the same) and, onto a node
-    /// that is not the goal (the cost, slot 2 0x00A457E0): 1 more if its block has regions other than one, and
-    /// [`Self::coarse_penalty`]. The route's nodes, the start first.
+    /// entrance's bit is not set). A step costs [`Self::map_abstraction_cost`] (slot 2, 0x00A457E0); the estimate is the
+    /// octile distance to the goal's cell. The route's nodes, the start first.
     fn first_level_route(
         &self,
         from: (u32, u8),
@@ -1757,7 +1788,7 @@ impl WalkGrid {
         mask: Option<&HashMap<u32, u32>>,
         m: Mover,
     ) -> Option<Vec<(u32, u8)>> {
-        let level = self.levels.first()?;
+        self.levels.first()?;
         let place = |n: (u32, u8)| -> (i32, i32) {
             if n == from {
                 from_cell
@@ -1767,21 +1798,11 @@ impl WalkGrid {
                 self.node_cell(n)
             }
         };
-        let side = 2.0 * level.block_cells as f32;
         coarse_astar(
             from,
             to,
             |n| self.get_successors(n, mask),
-            |a, b| {
-                let mut cost = Self::octile(place(a), place(b));
-                if b != to && cost != 0.0 {
-                    if level.blocks[b.0 as usize].len() != 1 {
-                        cost += 1.0;
-                    }
-                    cost = self.coarse_penalty(cost, place(b), side, m, true);
-                }
-                cost
-            },
+            |a, b| self.map_abstraction_cost(place(a), place(b), b.0, b == to, m),
             |n| Self::octile(place(n), to_cell),
             m.budget,
             &self.clock,
@@ -5413,6 +5434,253 @@ pub(crate) mod tests {
             "the detour is longer"
         );
         assert!(detour < charged);
+    }
+
+    /// Fixture: the first level's block side in cells for the first-level cost's tests.
+    const FIRST_TEST_BLOCK_CELLS: i32 = 5;
+    /// Fixture: a block with one entrance.
+    const ONE_ENTRANCE: u32 = 0;
+    /// Fixture: a block with two entrances.
+    const TWO_ENTRANCES: u32 = 1;
+    /// Fixture: a block past the level's.
+    const OFF_LEVEL: u32 = 99;
+
+    /// A 10 by 10 open grid, its first level 2 by 2 blocks of [`FIRST_TEST_BLOCK_CELLS`]: [`ONE_ENTRANCE`] with one
+    /// entrance, the others with two.
+    fn first_cost_grid() -> WalkGrid {
+        let mut g = make(vec![0u8; 100], 10);
+        let entrance = Entrance {
+            column: 0,
+            row: 0,
+            edges: Vec::new(),
+            parent: -1,
+        };
+        let mut blocks = vec![vec![entrance.clone(); 2]; 4];
+        blocks[ONE_ENTRANCE as usize] = vec![entrance];
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: FIRST_TEST_BLOCK_CELLS,
+            columns: 2,
+            rows: 2,
+            blocks,
+        }]);
+        g
+    }
+
+    /// The charge 0x00A457E0 adds: twice the first level's block cells (0x00A458FE, 0x00A45A43).
+    const FIRST_SIDE: f32 = (2 * FIRST_TEST_BLOCK_CELLS) as f32;
+
+    /// A mover whose stamp radius is the cell's (0.6 x PersonalSpace), not wide.
+    fn narrow_mover(g: &WalkGrid) -> Mover {
+        Mover {
+            size: g.cell / 0.6,
+            class: 0,
+            budget: None,
+        }
+    }
+
+    /// A mover a little wider than [`narrow_mover`]: wide.
+    fn wide_mover(g: &WalkGrid) -> Mover {
+        Mover {
+            size: g.cell / 0.6 + 0.1,
+            class: 0,
+            budget: None,
+        }
+    }
+
+    /// 0x00A457E0: the octile distance, the diagonals times the double sqrt(2) at 0x00B55040 plus the straight steps,
+    /// rounded to a float once (0x00A4589C); either way round.
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_is_the_octile_distance_rounded_once() {
+        let g = first_cost_grid();
+        let m = narrow_mover(&g);
+        let expected = (3.0 * std::f64::consts::SQRT_2 + 2.0) as f32;
+        assert_eq!(g.map_abstraction_cost((1, 1), (4, 6), ONE_ENTRANCE, false, m), expected);
+        assert_eq!(g.map_abstraction_cost((4, 6), (1, 1), ONE_ENTRANCE, false, m), expected);
+        assert_eq!(g.map_abstraction_cost((2, 0), (2, 4), ONE_ENTRANCE, false, m), 4.0);
+    }
+
+    /// 0x00A457E0: a step onto the goal (0x00A45896) is the bare distance, whatever its cell and block hold.
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_onto_the_goal_is_the_bare_distance() {
+        let mut g = first_cost_grid();
+        let to = (2, 4);
+        g.set_kind(to.0, to.1, KIND_WALL);
+        set_placeable_counter(&mut g, to);
+        let m = wide_mover(&g);
+        assert_eq!(g.map_abstraction_cost((2, 0), to, TWO_ENTRANCES, true, m), 4.0);
+    }
+
+    /// 0x00A457E0: a step of no distance (0x00A458AA-0x00A458B3) costs 0, whatever its cell and block hold.
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_no_distance_costs_nothing() {
+        let mut g = first_cost_grid();
+        let at = (2, 4);
+        g.set_kind(at.0, at.1, KIND_WALL);
+        set_placeable_counter(&mut g, at);
+        let m = wide_mover(&g);
+        assert_eq!(g.map_abstraction_cost(at, at, TWO_ENTRANCES, false, m), 0.0);
+    }
+
+    /// 0x00A457E0: 1 more onto a block whose `EntranceCount` (0x00A49CC0) is other than 1 (0x00A458D0): two entrances, or a
+    /// block off the level (-1); none for one entrance.
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_adds_1_unless_the_block_has_one_entrance() {
+        let g = first_cost_grid();
+        let m = narrow_mover(&g);
+        let (from, to) = ((2, 0), (2, 4));
+        assert_eq!(g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, m), 4.0);
+        assert_eq!(g.map_abstraction_cost(from, to, TWO_ENTRANCES, false, m), 5.0);
+        assert_eq!(g.map_abstraction_cost(from, to, OFF_LEVEL, false, m), 5.0);
+    }
+
+    /// 0x00A457E0: a placeable counter on the cell stepped onto adds twice the block cells (0x00A458F0-0x00A4590C).
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_a_placeable_counter_adds_twice_the_block_cells() {
+        let mut g = first_cost_grid();
+        let to = (2, 4);
+        set_placeable_counter(&mut g, to);
+        let m = narrow_mover(&g);
+        assert_eq!(
+            g.map_abstraction_cost((2, 0), to, ONE_ENTRANCE, false, m),
+            4.0 + FIRST_SIDE
+        );
+    }
+
+    /// 0x00A457E0: kind 8 and up, kind 6, or a crowd ring on the cell (0x00A4592A, 0x00A45932, 0x00A4594D) adds twice the
+    /// block cells once, together too; kinds 5 and 7 and the rest nothing.
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_a_wall_a_stamp_or_a_ring_adds_once() {
+        let (from, to) = ((2, 0), (2, 4));
+        for kind in 0..16u8 {
+            let mut g = first_cost_grid();
+            let m = narrow_mover(&g);
+            g.set_kind(to.0, to.1, kind);
+            let charged = kind >= KIND_WALL || kind == 6;
+            let expected = if charged { 4.0 + FIRST_SIDE } else { 4.0 };
+            assert_eq!(
+                g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, m),
+                expected,
+                "kind {kind}"
+            );
+        }
+        let mut g = first_cost_grid();
+        let m = narrow_mover(&g);
+        set_ring(&mut g, to);
+        assert_eq!(
+            g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, m),
+            4.0 + FIRST_SIDE,
+            "a ring"
+        );
+        g.set_kind(to.0, to.1, 6);
+        assert_eq!(
+            g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, m),
+            4.0 + FIRST_SIDE,
+            "a ring on a stamp"
+        );
+        g.set_kind(to.0, to.1, KIND_WALL);
+        assert_eq!(
+            g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, m),
+            4.0 + FIRST_SIDE,
+            "a ring on a wall"
+        );
+    }
+
+    /// 0x00A457E0: for a wide mover (the environment's byte +4, 0x00A45955) any of the eight neighbours that `CanStepOnto`
+    /// (0x00A455A0) refuses, kind 8 and up or off the grid, adds the charge; a narrow mover's are not read, and a
+    /// neighbour of kind 7 or under is no charge.
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_a_wide_mover_minds_each_blocked_neighbour() {
+        let (from, to) = ((5, 1), (5, 5));
+        for (dr, dc) in [(-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1)] {
+            let mut g = first_cost_grid();
+            let (wide, narrow) = (wide_mover(&g), narrow_mover(&g));
+            g.set_kind(to.0 + dr, to.1 + dc, KIND_DOOR);
+            assert_eq!(
+                g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, wide),
+                4.0,
+                "({dr}, {dc}) a door"
+            );
+            g.set_kind(to.0 + dr, to.1 + dc, KIND_WALL);
+            assert_eq!(
+                g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, wide),
+                4.0 + FIRST_SIDE,
+                "({dr}, {dc})"
+            );
+            assert_eq!(
+                g.map_abstraction_cost(from, to, ONE_ENTRANCE, false, narrow),
+                4.0,
+                "({dr}, {dc}) narrow"
+            );
+        }
+        // A cell on the grid's edge: its neighbours off the grid are kind 9.
+        let g = first_cost_grid();
+        let edge = (0, 5);
+        assert_eq!(
+            g.map_abstraction_cost((0, 1), edge, ONE_ENTRANCE, false, wide_mover(&g)),
+            4.0 + FIRST_SIDE
+        );
+        assert_eq!(
+            g.map_abstraction_cost((0, 1), edge, ONE_ENTRANCE, false, narrow_mover(&g)),
+            4.0
+        );
+    }
+
+    /// 0x00A457E0: a wide mover's blocked neighbour and the cell's own wall are one charge (both to 0x00A45A3E).
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_the_neighbour_and_the_cell_are_one_charge() {
+        let mut g = first_cost_grid();
+        let to = (5, 5);
+        g.set_kind(to.0, to.1, KIND_WALL);
+        g.set_kind(to.0, to.1 + 1, KIND_WALL);
+        set_ring(&mut g, to);
+        let m = wide_mover(&g);
+        assert_eq!(
+            g.map_abstraction_cost((5, 1), to, ONE_ENTRANCE, false, m),
+            4.0 + FIRST_SIDE
+        );
+    }
+
+    /// 0x00A457E0 adds and rounds to a float in turn: the entrance's 1 (0x00A458DF), the counter's side (0x00A4590C), the
+    /// cell's (0x00A45A51).
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_adds_its_charges_in_turn() {
+        let mut g = first_cost_grid();
+        let (from, to) = ((1, 1), (4, 6));
+        set_placeable_counter(&mut g, to);
+        g.set_kind(to.0, to.1, KIND_WALL);
+        let m = narrow_mover(&g);
+        let distance = (3.0 * std::f64::consts::SQRT_2 + 2.0) as f32;
+        let entrance = distance + 1.0;
+        let counter = entrance + FIRST_SIDE;
+        assert_eq!(
+            g.map_abstraction_cost(from, to, TWO_ENTRANCES, false, m),
+            counter + FIRST_SIDE
+        );
+    }
+
+    /// 0x00A457E0 reads the cell stepped onto (0x00A458BE pushes its column then its row), not the one stepped from, and
+    /// as (row, column): a wall at (2, 7) is not read for a node at (7, 2).
+    #[test]
+    fn map_abstraction_cost_0x00a457e0_reads_the_to_cell_alone() {
+        let mut g = first_cost_grid();
+        let charged = (2, 7);
+        g.set_kind(charged.0, charged.1, KIND_WALL);
+        let m = narrow_mover(&g);
+        assert_eq!(
+            g.map_abstraction_cost(charged, (2, 3), ONE_ENTRANCE, false, m),
+            4.0,
+            "leaving it"
+        );
+        assert_eq!(
+            g.map_abstraction_cost((2, 3), charged, ONE_ENTRANCE, false, m),
+            4.0 + FIRST_SIDE,
+            "onto it"
+        );
+        assert_eq!(
+            g.map_abstraction_cost((7, 6), (7, 2), ONE_ENTRANCE, false, m),
+            4.0,
+            "the transposed cell"
+        );
     }
 
     fn block_at(g: &WalkGrid, column: i32, row: i32) -> u32 {
