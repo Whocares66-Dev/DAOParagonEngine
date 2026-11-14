@@ -588,6 +588,34 @@ mod tests {
         }
     }
 
+    /// `CCObject::IsRootMotionClipHeld` (0x00695670): with no animation (`GetAnimation` answering null, the `JZ` at
+    /// 0x0069567D) no clip is held; the callers ask through the creature's optional root motion.
+    #[test]
+    fn is_root_motion_clip_held_0x00695670_is_false_without_an_animation() {
+        let none: Option<&RootMotion<Straight>> = None;
+        assert!(!none.is_some_and(RootMotion::is_root_motion_clip_held));
+    }
+
+    /// `CCObject::IsRootMotionClipHeld` (0x00695670): the animation's +0xC0 set (`SETNZ` at 0x00695687) is a clip held; a
+    /// clip started is held until `Reset` (0x00A65CF0) clears it.
+    #[test]
+    fn is_root_motion_clip_held_0x00695670_is_true_with_a_clip() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        assert!(motion.is_root_motion_clip_held());
+        assert!(Some(&motion).is_some_and(RootMotion::is_root_motion_clip_held));
+        motion.reset();
+        assert!(!motion.is_root_motion_clip_held());
+    }
+
+    /// `CCObject::IsRootMotionClipHeld` (0x00695670): a lunge's root motion runs with no clip at +0xC0, so none is held, even
+    /// while it runs.
+    #[test]
+    fn is_root_motion_clip_held_0x00695670_is_false_for_a_lunge() {
+        let lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, 100, 1.0);
+        assert!(lunge.runs());
+        assert!(!lunge.is_root_motion_clip_held());
+    }
+
     /// `RootMotion::Update` (0x00A65ED0, the +0x69 branch): a placement's yaw eases the base, and the translation is in the
     /// target yaw's frame.
     #[test]
