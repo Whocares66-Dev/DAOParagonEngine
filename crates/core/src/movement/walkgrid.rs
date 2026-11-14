@@ -4942,6 +4942,69 @@ pub(crate) mod tests {
         assert_eq!(found.cells.last(), Some(&(2, 23)));
     }
 
+    /// A 15 by 15 open grid, its first level 3 by 3 blocks of 5 cells: block 0's one entrance has an edge to block 1's
+    /// entrance `through`, which has an edge to block 2's one entrance; block 1's entrances sit at `middle`, in order.
+    /// The other blocks have none.
+    fn three_blocks(middle: &[(i32, i32)], through: u8) -> WalkGrid {
+        let mut g = make(vec![0u8; 225], 15);
+        let entrance = |(row, column): (i32, i32), edges: Vec<(u32, u8)>| Entrance {
+            column,
+            row,
+            edges,
+            parent: -1,
+        };
+        let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
+        blocks[0] = vec![entrance((2, 4), vec![(1, through)])];
+        blocks[1] = middle
+            .iter()
+            .enumerate()
+            .map(|(k, &cell)| {
+                let edges = if k == usize::from(through) {
+                    vec![(0, 0), (2, 0)]
+                } else {
+                    Vec::new()
+                };
+                entrance(cell, edges)
+            })
+            .collect();
+        blocks[2] = vec![entrance((2, 10), vec![(1, through)])];
+        g.levels = Arc::new(vec![GridLevel {
+            block_cells: 5,
+            columns: 3,
+            rows: 3,
+            blocks,
+        }]);
+        g
+    }
+
+    /// `EntranceCell` (0x00A49E30, 0x00A49E9F-0x00A49ED4): a node between the ends stands at its entrance's own cell in
+    /// the grid, the row from block / columns and the column from block % columns. Swapped, (6, 3) would be in another
+    /// block.
+    #[test]
+    fn entrance_cell_0x00a49e30_is_the_entrances_cell_row_and_column() {
+        let g = three_blocks(&[(3, 6)], 0);
+        let Coarse::Route(cells) = g.coarse_route((2, 1), (2, 13)) else {
+            panic!("a route through the three blocks");
+        };
+        assert_eq!(cells, vec![(2, 1), (3, 6), (2, 13)]);
+    }
+
+    /// 0x00A49E85: the entrance index picks the block's entrance whose cell is answered: through entrance 1 of a block
+    /// of two the node stands at entrance 1's cell, not entrance 0's.
+    #[test]
+    fn entrance_cell_0x00a49e30_the_entrance_index_picks_the_cell() {
+        let g = three_blocks(&[(1, 5), (3, 8)], 1);
+        let Coarse::Route(cells) = g.coarse_route((2, 1), (2, 13)) else {
+            panic!("a route through the three blocks");
+        };
+        assert_eq!(cells, vec![(2, 1), (3, 8), (2, 13)]);
+        let g = three_blocks(&[(1, 5), (3, 8)], 0);
+        let Coarse::Route(cells) = g.coarse_route((2, 1), (2, 13)) else {
+            panic!("a route through the three blocks");
+        };
+        assert_eq!(cells, vec![(2, 1), (1, 5), (2, 13)]);
+    }
+
     /// RequestPath's time limit (#300): each A* call stops when its stopwatch runs out. Spent at once, the coarse level
     /// has no route (the answer 5) and a fine leg falls short at the node it kept; with no limit both go to the goal.
     #[test]
