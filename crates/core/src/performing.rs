@@ -1097,9 +1097,11 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
 }
 
 /// `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight (`AnimBase::GetWeightById` above 0): the animation playing in the
-/// main node, or the draw or sheathe overlay that has run any time (it rises from 0, as `performing::overlay_blocked` has it).
+/// main node, or the draw or sheathe overlay that has run any time (it rises from 0, as `performing::overlay_blocked` has it). The row 0
+/// is never active: `GetWeightById` gives 0 for it without looking (0x00A5F817), though the movement controller records 0 as playing
+/// while it walks.
 pub fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usize)>, row: i32, now: f32) -> bool {
-    playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began)
+    row != 0 && (playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began))
 }
 
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
@@ -1121,6 +1123,45 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `IsAnimationActive` 0x00694E20: row 0 has no weight (`GetWeightById` 0x00A5F817), even as the movement controller's recorded 0.
+    #[test]
+    fn row_zero_is_never_active() {
+        assert!(!is_animation_active(Some(0), None, 0, 1.0));
+        assert!(!is_animation_active(Some(0), Some((0.0, 0, 0)), 0, 1.0));
+    }
+
+    /// The row playing in the main node has weight and is active.
+    #[test]
+    fn playing_row_is_active() {
+        assert!(is_animation_active(
+            Some(crate::carry_out::ENTER),
+            None,
+            crate::carry_out::ENTER,
+            1.0
+        ));
+    }
+
+    /// The overlay's row is active once begun, not at its start instant: weight strictly above 0 (0x00694E32 to 0x00694E3D).
+    #[test]
+    fn overlay_row_is_active_after_its_start_only() {
+        let row = crate::carry_out::OVERLAY_SHEATHE;
+        assert!(is_animation_active(None, Some((2.0, row, 0)), row, 2.5));
+        assert!(!is_animation_active(None, Some((2.0, row, 0)), row, 2.0));
+    }
+
+    /// A row neither playing nor the overlay's has no weight.
+    #[test]
+    fn other_row_is_not_active() {
+        let drawing = Some((0.0, crate::carry_out::OVERLAY_DRAW, 0));
+        assert!(!is_animation_active(
+            Some(crate::carry_out::ENTER),
+            drawing,
+            crate::carry_out::OVERLAY_SHEATHE,
+            1.0
+        ));
+        assert!(!is_animation_active(None, None, crate::carry_out::ENTER, 1.0));
+    }
 
     /// Fixture: a frame of no time outside explore and cutscenes.
     fn pass() -> PassContext {
