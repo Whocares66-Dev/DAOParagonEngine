@@ -3805,12 +3805,55 @@ mod combat_tests {
         assert_eq!((state.ranged, range(&mut w, Some(&PLAIN), me)), (Some(45.0), None));
     }
 
-    /// `CCCreature::PersonalSpace` (0x006A21A0, the record there: 0x006A21A8 not taken) is the radius `SizeFromAprBase` (0x00748A40)
-    /// stored: apr_base's `PerSpace` as the cell holds it, a 0 too, and 0.6 where the row has none.
+    /// apr_base (2) of `PerSpace` alone: row 5 0.45, row 3 0, no other row a cell.
+    struct Spaces;
+
+    impl Data for Spaces {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (2, "PerSpace", 5) => Some(0.45),
+                (2, "PerSpace", 3) => Some(0.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `CCCreature::PersonalSpace` (0x006A21A0, the record there: 0x006A21A8 not taken, `FLD [EAX + 0x60]` at 0x006A21AA) is the
+    /// radius `SizeFromAprBase` (0x00748A40) stored through `SetRadius` (0x007484A7): apr_base's `PerSpace` as the cell holds it,
+    /// a found 0 kept as 0.
     #[test]
-    fn personal_space_is_the_cell_as_stored() {
+    fn personal_space_0x006a21a0_is_the_per_space_cell_as_stored() {
+        assert_eq!(per_space_of(Some(&Spaces), 5), 0.45);
+        assert_eq!(per_space_of(Some(&Spaces), 3), 0.0);
         assert_eq!(per_space_of(Some(&PLAIN), 3), 0.0);
+    }
+
+    /// `CCCreature::PersonalSpace` (0x006A21A0): where the row has no `PerSpace` cell, or there are no tables, the record keeps
+    /// its preset (`SizeFromAprBase` 0x00748A40), [`APPEARANCE_RADIUS`].
+    #[test]
+    fn personal_space_0x006a21a0_with_no_cell_is_the_preset() {
+        assert_eq!(per_space_of(Some(&Spaces), 1), APPEARANCE_RADIUS);
         assert_eq!(per_space_of(Some(&PLAIN), 1), APPEARANCE_RADIUS);
+        assert_eq!(per_space_of(None, 5), APPEARANCE_RADIUS);
+    }
+
+    /// `CCCreature::PersonalSpace` (0x006A21A0) asked of a creature (slot 0x9C) reads its own appearance's row: two creatures of
+    /// different appearances in one world answer their own rows' radii.
+    #[test]
+    fn personal_space_0x006a21a0_reads_the_creatures_own_appearance() {
+        let (mut w, area) = world();
+        let wide = armed(&mut w, area, 5, None);
+        let plain = armed(&mut w, area, 1, None);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Spaces);
+        assert_eq!(crate::per_space(&f, wide), 0.45);
+        assert_eq!(crate::per_space(&f, plain), APPEARANCE_RADIUS);
     }
 
     /// `CSSubActionHandler::TurnToward` (0x007A51F0), each run: a way of no length is done (0x007A522A); within 1.0 degree (the
