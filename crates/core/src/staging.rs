@@ -221,8 +221,8 @@ pub fn skip_takes_reply(offered: usize, first_empty: bool) -> bool {
 }
 
 /// The post-skip lockout (`+0x258`): set to [`SKIP_LOCKOUT`] by the update's own taking of a lone continue, run down by the frame,
-/// and `Skip` returns at once while it is above 0 (0x0068DC3A). A reply chosen is not held back by it (`QueueReply` 0x0068D020
-/// tests only the index).
+/// and `Skip` returns at once while it is above 0 (0x0068DC3A), as a reply chosen does (`HandleMessage_SelectResponseMessage`
+/// 0x0068D050 tests it before `QueueReply`, 0x0068D0A6).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lockout(f32);
 
@@ -237,9 +237,14 @@ impl Lockout {
         self.0 -= dt;
     }
 
-    /// Whether `Skip` is ignored now.
+    /// Whether `Skip` and a reply chosen are ignored now.
     pub fn locked(&self) -> bool {
         self.0 > 0.0
+    }
+
+    /// The seconds left (+0x258 itself), as `HandleMessage_SelectResponseMessage` compares them with 0 (0x0068D0A6).
+    pub fn left(&self) -> f32 {
+        self.0
     }
 }
 

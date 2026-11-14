@@ -414,11 +414,16 @@ impl Dialogue {
         })
     }
 
-    /// Whether the line's replies are on offer, so a reply can be chosen: past the line's offer time, not held back by its
-    /// cut. In the game they are not shown before, so there is nothing to choose. The post-skip lockout does not hold a reply
-    /// back (`QueueReply` 0x0068D020 tests the index alone); only Skip waits it out.
-    pub fn offering(&self, held: bool, _now: f32) -> bool {
+    /// Whether the line's replies are on offer: past the line's offer time, not held back by its cut. In the game they are
+    /// not shown before, so there is nothing to choose.
+    pub fn offering(&self, held: bool) -> bool {
         self.0.as_ref().is_some_and(|p| p.state.offering(held))
+    }
+
+    /// Whether a reply chosen now is taken by the next update (core's `Playing::accepts_reply`): on offer, and the lockout
+    /// after a continue taken not running (0x0068D0A6).
+    pub fn accepts_reply(&self, held: bool) -> bool {
+        self.0.as_ref().is_some_and(|p| p.state.accepts_reply(held))
     }
 
     /// Who speaks, the line, and the replies offered, as shown.
@@ -1652,48 +1657,18 @@ fn choose(
     let dialogue = &mut *dialogue;
     let Some(playing) = dialogue.0.as_mut() else { return };
     let dt = time.delta_secs();
-    // The post-skip lockout runs down with the frame (0x0068DE0C).
-    playing.lockout.tick(dt);
     // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs, and its
-    // finish offers them, `cut_finished`), and the line's timer runs down as the update's tail has it on the cut's path too
-    // (0x0068DE6E and 0x0068DF6C reach 0x0068E1C7; #436).
+    // finish offers them, `cut_finished`), and the lockout (0x0068DE0C) and the line's timer run down as the update has them
+    // on the cut's path too (0x0068DE6E and 0x0068DF6C reach 0x0068E1C7; #436).
     if held.0 {
+        playing.lockout.tick(dt);
         playing.timer.tick(dt);
         return;
     }
-    let owner = playing.owner;
-    let mut scripts = Installed {
-        install: &install.0,
-        cache: &mut cache,
-        talks: Some(&talks),
-    };
-    let mut run = Runner {
-        world: &mut world,
-        scripts: &mut scripts,
-        talks: &talks,
-        owner,
-        passed: playing.passed,
-    };
-    let now = time.elapsed_secs();
     let given = input.0.take();
-    let first_empty = playing.first_reply_empty(&talks);
-    // The update begins by taking the reply the last one queued (`Update` 0x0068DDD0, 0x0068DDF7: `TakeReply`).
-    let mut take = playing.queued.take();
-    // `SkipDialogMessage` (0x0068DC10): ignored for a second after the update took a lone continue (0x0068DC3A). Otherwise it
-    // sets the cancel-fade flag (0x0068DC67), offers the replies now where the timer has not (0x0068DCE6), and takes a first
-    // reply that is empty (`TakeReply(0)`, 0x0068DD20); with none to take it clears the flag again (0x0068DDA3).
-    let skip = !playing.lockout.locked() && (skipped || given == Some(0));
-    if skip {
-        dialogue.1.skip();
-        playing.timer.offer();
-        if !playing.replies.is_empty() && first_empty {
-            take = take.or(Some(0));
-        } else {
-            dialogue.1.skip_took_nothing();
-        }
-    }
-    // `SelectResponseMessage` (0x0068D050): a reply chosen by key or by the movie is queued (`QueueReply` 0x0068D020) unless the
-    // lockout runs, or it is empty and the line shows no "(Continue.)" (+0x1B4); that one is taken by Skip or by itself.
+    // `SelectResponseMessage` (0x0068D050): a reply chosen by key or by the remote control is handled as the message is,
+    // before the update: refused while the lockout runs, else queued (`QueueReply` 0x0068D020) over any reply queued, for
+    // the update below to take (`Playing::select_reply`). The movie shows no reply before the offer, so none is chosen.
     let selected = response.or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
     if let Some(index) = selected.filter(|_| playing.timer.offered()) {
         let cut_runs_on = cutscenes
@@ -1709,15 +1684,38 @@ fn choose(
                     .then(|| line(&playing.conversation, r).is_some_and(|r| !talks.text(r.text).is_empty()))
             })
             .collect();
-        let lockout = if playing.lockout.locked() { 1.0 } else { 0.0 };
-        if rules::handle_select_response_message(false, lockout, continue_text, &texts, index)
-            && index < playing.replies.len()
-        {
-            if take.is_none() {
-                take = Some(index);
-            } else {
-                playing.queued = Some(index);
-            }
+        playing.select_reply(continue_text, &texts, index);
+    }
+    // The post-skip lockout runs down with the frame (0x0068DE0C).
+    playing.lockout.tick(dt);
+    let owner = playing.owner;
+    let mut scripts = Installed {
+        install: &install.0,
+        cache: &mut cache,
+        talks: Some(&talks),
+    };
+    let mut run = Runner {
+        world: &mut world,
+        scripts: &mut scripts,
+        talks: &talks,
+        owner,
+        passed: playing.passed,
+    };
+    let now = time.elapsed_secs();
+    let first_empty = playing.first_reply_empty(&talks);
+    // The update begins by taking the reply the last one queued (`Update` 0x0068DDD0, 0x0068DDF7: `TakeReply`).
+    let mut take = playing.queued.take();
+    // `SkipDialogMessage` (0x0068DC10): ignored for a second after the update took a lone continue (0x0068DC3A). Otherwise it
+    // sets the cancel-fade flag (0x0068DC67), offers the replies now where the timer has not (0x0068DCE6), and takes a first
+    // reply that is empty (`TakeReply(0)`, 0x0068DD20); with none to take it clears the flag again (0x0068DDA3).
+    let skip = !playing.lockout.locked() && (skipped || given == Some(0));
+    if skip {
+        dialogue.1.skip();
+        playing.timer.offer();
+        if !playing.replies.is_empty() && first_empty {
+            take = take.or(Some(0));
+        } else {
+            dialogue.1.skip_took_nothing();
         }
     }
     // What the update does of a voice that has ended, a line with no cut (0x0068DDD0): the lone continue of a speaker that has a

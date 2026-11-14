@@ -1583,14 +1583,23 @@ fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if !world.resource::<Dialogue>().is_playing() {
         return Err(bad("no conversation is playing"));
     }
-    // A reply is refused, not kept, while none is on offer (the line still playing, its cut holding them): the game shows
-    // none to choose, and a choice silently dropped hid a driver's mistake. Going on (no reply) is always taken.
+    // A reply is refused, not kept, unless the next update takes it as this line's (#258): while none is on offer (the line
+    // still playing, its cut holding them) the game shows none to choose, and in the lockout after a continue was taken it
+    // ignores a reply (0x0068D0A6). A choice answered as chosen and then dropped made a driver send it again, onto the next
+    // line. Going on (no reply) is always taken.
     let held = world
         .get_resource::<crate::conversation::dialogue::RepliesHeld>()
         .is_some_and(|h| h.0);
-    let now = world.resource::<Time>().elapsed_secs();
-    if reply.is_some() && !world.resource::<Dialogue>().offering(held, now) {
-        return Err(bad("the line is still playing: no reply is offered yet"));
+    if reply.is_some() {
+        let dialogue = world.resource::<Dialogue>();
+        if !dialogue.offering(held) {
+            return Err(bad("the line is still playing: no reply is offered yet"));
+        }
+        if !dialogue.accepts_reply(held) {
+            return Err(bad(
+                "a continue was just taken: no reply is taken until its lockout has run out (a second)",
+            ));
+        }
     }
     world.resource_mut::<DialogueInput>().0 = Some(reply.map_or(0, |r| r.max(1)));
     Ok(json!({ "chosen": reply }))

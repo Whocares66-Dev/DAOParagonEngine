@@ -384,11 +384,31 @@ impl Playing {
         }
     }
 
-    /// Whether the line's replies are on offer, so a reply can be chosen: past the line's offer time, not held back by its
-    /// cut. In the game they are not shown before, so there is nothing to choose. The post-skip lockout does not hold a reply
-    /// back (`QueueReply` 0x0068D020 tests the index alone); only Skip waits it out.
+    /// Whether the line's replies are on offer: past the line's offer time, not held back by its cut. In the game they are
+    /// not shown before, so there is nothing to choose.
     pub fn offering(&self, held: bool) -> bool {
         !self.replies.is_empty() && self.timer.offered() && !held
+    }
+
+    /// Whether a reply chosen now would be taken ([`Playing::select_reply`]): the replies on offer, and the lockout after
+    /// a continue taken not running (`HandleMessage_SelectResponseMessage` 0x0068D050 returns while +0x258 is above 0,
+    /// 0x0068D0A6).
+    pub fn accepts_reply(&self, held: bool) -> bool {
+        self.offering(held) && !self.lockout.locked()
+    }
+
+    /// A reply chosen, index `index` of the offered ones (`HandleMessage_SelectResponseMessage` 0x0068D050): refused while
+    /// the lockout runs (0x0068D0A6), or where the reply has no text and the line shows no "(Continue.)" (`continue_text`,
+    /// +0x1B4; `offered` as [`super::handle_select_response_message`] takes it); else `QueueReply` (0x0068D020) writes it to
+    /// the slot the next update takes (+0x254, 0x0068D03D), over any reply already there, so one choice is one reply taken.
+    /// An index past the offered replies is refused (0x0068D03B). Answers whether it was queued.
+    pub fn select_reply(&mut self, continue_text: bool, offered: &[Option<bool>], index: usize) -> bool {
+        let queued = super::handle_select_response_message(false, self.lockout.left(), continue_text, offered, index)
+            && index < self.replies.len();
+        if queued {
+            self.queued = Some(index);
+        }
+        queued
     }
 }
 
@@ -736,6 +756,40 @@ mod tests {
         );
         playing.cut_finished(false, true);
         assert!(playing.continue_now);
+    }
+
+    /// `HandleMessage_SelectResponseMessage` 0x0068D050 and `QueueReply` 0x0068D020: a reply chosen while the lockout after a
+    /// continue runs is ignored (0x0068D0A6), and accepted once it has run out; one chosen writes the slot the next update
+    /// takes (+0x254), in place of a reply already queued, so it is taken once and never carried to the next line (#258).
+    #[test]
+    fn select_response_0x0068d050_waits_out_the_lockout_and_replaces_the_queued_reply() {
+        let worded = [Some(true), Some(true)];
+        let mut playing = playing_of(9, 1);
+        playing.replies = vec![3, 4];
+        playing.timer.offer();
+        assert!(playing.accepts_reply(false));
+        assert!(!playing.accepts_reply(true), "held back by the line's cut");
+        playing.lockout.start();
+        assert!(!playing.accepts_reply(false), "the lockout runs");
+        assert!(
+            !playing.select_reply(false, &worded, 1),
+            "ignored while the lockout runs"
+        );
+        assert_eq!(playing.queued, None);
+        playing.lockout.tick(crate::staging::SKIP_LOCKOUT);
+        assert!(playing.accepts_reply(false), "run out at 0");
+        playing.queued = Some(0);
+        assert!(playing.select_reply(false, &worded, 1));
+        assert_eq!(playing.queued, Some(1), "the choice replaces the reply queued");
+        assert!(!playing.select_reply(false, &worded, 2), "past the offered replies");
+        assert_eq!(playing.queued, Some(1));
+        // An empty reply is not chosen this way unless the line shows "(Continue.)".
+        let empty = [Some(false)];
+        playing.replies = vec![3];
+        playing.queued = None;
+        assert!(!playing.select_reply(false, &empty, 0));
+        assert!(playing.select_reply(true, &empty, 0));
+        assert_eq!(playing.queued, Some(0));
     }
 
     /// `Conversation::BuildVoiceOverName` 0x007F2B70: the `_f` voice is asked for when the party leader's gender is 2
