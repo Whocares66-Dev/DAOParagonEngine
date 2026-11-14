@@ -2055,6 +2055,200 @@ mod tests {
         });
     }
 
+    /// A condition (137) row for `ListConditions`: for the follower AI, of `base`, shown on Self, not per follower.
+    fn condition(id: i32, base: i32) -> Row {
+        Row {
+            id,
+            follower_ai: 1,
+            base,
+            show_on_self: true,
+            ..Row::default()
+        }
+    }
+
+    /// `PartyTactics::ListConditions` (0x007AEB50) over `conditions`, with the pool `pool` and the hero `hero`.
+    fn list_conditions(conditions: Vec<Row>, pool: &[u32], hero: u32, base: i32, target: i32) -> (Vec<i32>, Vec<i32>) {
+        let tables = Tables {
+            conditions,
+            ..Tables::default()
+        };
+        let ability = |a| ability_columns(a);
+        let pool: Vec<(u32, String)> = pool.iter().map(|&m| (m, String::new())).collect();
+        Lists {
+            ability: &ability,
+            tables: &tables,
+            members: &[],
+            pool: &pool,
+            hero,
+            party_items: &[],
+        }
+        .conditions(base, target)
+    }
+
+    /// 0x007AEB50: a row whose FollowerAI is 0 (0x007AEC2E) is never offered, whatever else it is.
+    #[test]
+    fn party_tactics_list_conditions_skips_rows_not_for_the_follower_ai() {
+        let rows = vec![
+            Row {
+                follower_ai: 0,
+                ..condition(1, 3)
+            },
+            Row {
+                follower_ai: 0,
+                per_follower: true,
+                ..condition(2, 3)
+            },
+            condition(3, 3),
+        ];
+        assert_eq!(list_conditions(rows.clone(), &[1, 7], 1, 3, 2), (vec![3], vec![-1]));
+        assert_eq!(list_conditions(rows, &[1, 7], 1, 3, TARGET_SELF), (vec![3], vec![-1]));
+    }
+
+    /// 0x007AEB50: only the rows whose ConditionBase is the base asked for (0x007AEC3C).
+    #[test]
+    fn party_tactics_list_conditions_offers_only_the_base_asked_for() {
+        let rows = vec![condition(1, 3), condition(2, 4), condition(3, 3), condition(4, 0)];
+        assert_eq!(list_conditions(rows.clone(), &[], 0, 3, 2).0, vec![1, 3]);
+        assert_eq!(list_conditions(rows.clone(), &[], 0, 4, 2).0, vec![2]);
+        assert_eq!(list_conditions(rows.clone(), &[], 0, 0, 2).0, vec![4]);
+        assert_eq!(list_conditions(rows, &[], 0, 5, 2).0, Vec::<i32>::new());
+    }
+
+    /// 0x007AEB50: on target type 1 (Self) only rows ShowOnSelf 1 (0x007AEC42, 0x007AEC49); on any other target type
+    /// ShowOnSelf does not count.
+    #[test]
+    fn party_tactics_list_conditions_on_self_offers_only_show_on_self() {
+        let rows = vec![
+            condition(1, 3),
+            Row {
+                show_on_self: false,
+                ..condition(2, 3)
+            },
+        ];
+        assert_eq!(list_conditions(rows.clone(), &[], 0, 3, TARGET_SELF).0, vec![1]);
+        for target in [0, 2, TARGET_ENEMY, 5, -1] {
+            assert_eq!(
+                list_conditions(rows.clone(), &[], 0, 3, target).0,
+                vec![1, 2],
+                "target {target}"
+            );
+        }
+    }
+
+    /// 0x007AEB50: a row not per follower is offered once with creature -1 (0x007AED18), however large the pool.
+    #[test]
+    fn party_tactics_list_conditions_offers_a_plain_row_once_with_no_creature() {
+        for pool in [&[][..], &[1][..], &[1, 7, 8][..]] {
+            assert_eq!(
+                list_conditions(vec![condition(5, 3)], pool, 1, 3, 2),
+                (vec![5], vec![-1]),
+                "{pool:?}"
+            );
+        }
+    }
+
+    /// 0x007AEB50: a per-follower row once for each pool member but the hero (0x007AECAB), in the pool's order, each with its id
+    /// (0x007AECD5); the hero is left out wherever it stands in the pool, and a pool of the hero alone offers it not at all.
+    #[test]
+    fn party_tactics_list_conditions_offers_a_per_follower_row_for_each_member_but_the_hero() {
+        let rows = vec![Row {
+            per_follower: true,
+            ..condition(5, 3)
+        }];
+        assert_eq!(
+            list_conditions(rows.clone(), &[8, 1, 7], 1, 3, 2),
+            (vec![5, 5], vec![8, 7])
+        );
+        assert_eq!(list_conditions(rows.clone(), &[1], 1, 3, 2), (vec![], vec![]));
+        assert_eq!(list_conditions(rows, &[], 1, 3, 2), (vec![], vec![]));
+    }
+
+    /// 0x007AEB50: the table's row order, each row's entries together, the two lists parallel.
+    #[test]
+    fn party_tactics_list_conditions_keeps_row_order_and_parallel_lists() {
+        let rows = vec![
+            condition(30, 3),
+            Row {
+                per_follower: true,
+                ..condition(10, 3)
+            },
+            condition(20, 3),
+        ];
+        let (list, ids) = list_conditions(rows, &[1, 7, 8], 1, 3, 2);
+        assert_eq!(list, vec![30, 10, 10, 20]);
+        assert_eq!(ids, vec![-1, 7, 8, -1]);
+        assert_eq!(list.len(), ids.len());
+    }
+
+    /// 0x007AEB50's answer (0x007AED36) is whether anything is offered: `ListBaseConditions` (0x007AF570) offers a base only
+    /// where it has a condition for the target type, so a base whose only condition is per follower is lost with the hero
+    /// alone, and one not shown on Self is lost on Self.
+    #[test]
+    fn party_tactics_list_conditions_decides_which_bases_are_offered() {
+        let base = |id| Row {
+            id,
+            follower_ai: 1,
+            mask: 1,
+            ..Row::default()
+        };
+        let tables = Tables {
+            conditions: vec![
+                condition(1, 10),
+                Row {
+                    per_follower: true,
+                    ..condition(2, 20)
+                },
+                Row {
+                    show_on_self: false,
+                    ..condition(3, 30)
+                },
+            ],
+            bases: vec![base(10), base(20), base(30), base(40)],
+            targets: vec![
+                Row {
+                    id: TARGET_SELF,
+                    follower_ai: 1,
+                    mask: 1,
+                    ..Row::default()
+                },
+                Row {
+                    id: 2,
+                    follower_ai: 1,
+                    mask: 1,
+                    ..Row::default()
+                },
+            ],
+            ..Tables::default()
+        };
+        let ability = |a| ability_columns(a);
+        for (pool, target, offered) in [
+            (vec![1, 7], 2, vec![10, 20, 30]),
+            (vec![1], 2, vec![10, 30]),
+            (vec![1, 7], TARGET_SELF, vec![10, 20]),
+        ] {
+            let pool: Vec<(u32, String)> = pool.into_iter().map(|m| (m, String::new())).collect();
+            let lists = Lists {
+                ability: &ability,
+                tables: &tables,
+                members: &[],
+                pool: &pool,
+                hero: 1,
+                party_items: &[],
+            };
+            assert_eq!(lists.base_conditions(target), offered, "target {target}, pool {pool:?}");
+        }
+    }
+
+    /// 0x007AEB50 with no table 137 (0x007AEB72): nothing offered.
+    #[test]
+    fn party_tactics_list_conditions_offers_nothing_without_the_table() {
+        assert_eq!(list_conditions(Vec::new(), &[1, 7], 1, 0, 2), (vec![], vec![]));
+        assert_eq!(
+            list_conditions(Vec::new(), &[1, 7], 1, 3, TARGET_SELF),
+            (vec![], vec![])
+        );
+    }
+
     #[test]
     fn any_other_target_type_maps_to_bit_2() {
         for target in [0, 2, 4, 5, -1, i32::MIN, i32::MAX] {
