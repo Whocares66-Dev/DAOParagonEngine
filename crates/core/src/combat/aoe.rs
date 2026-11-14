@@ -435,8 +435,15 @@ pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
 
 /// A creature's position set (`OnPositionChanged`, called by `SetPosition(p, 0)`): where the second argument is 0 the creature's
 /// regions are refreshed inside the call, so a script that reads `IsInTrigger` straight after `SetPosition` sees the new set and
-/// the EXIT and ENTER are queued by then. Nothing for an object that is no creature.
+/// the EXIT and ENTER are queued by then. Before that, for any kind of object, `CCObject::OnPositionChanged` (0x00697AE0, which
+/// each kind's own runs: CCCreature 0x006B5EF0, CCPlaceable 0x0074BB70, CCSoundObject 0x007C2010, CCAreaOfEffectObject
+/// 0x007E64A0) takes the areas of effect attached to it to its new place inside the call ([`move_linked_objects`], CALL at
+/// 0x00697AE3), so a placeable's area of effect follows a script's SetPosition of it as a creature's does. The rest of it is
+/// kept elsewhere: the area's list by x (`ResortObjectByX` 0x0067F660, the CALL at 0x00697B0C, only where `CCObject::Area`
+/// finds one) is [`crate::world::creature::area_by_x`], built from the current positions; the model's place (`AnimBase::SetPosition`
+/// 0x00A5CD50) is the host's; the x and y attributes (+0x88, +0x98) are `Object::position` itself.
 pub(crate) fn position_set(world: &mut World, object: u32) {
+    move_linked_objects(world, object); // CALL 0x006969F0 at 0x00697AE3
     if world.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
         refresh_trigger_membership(world, object); // CALL 0x006B2F70 at 0x006B610A, the end of OnPositionChanged
     }
@@ -1415,6 +1422,69 @@ mod tests {
         move_linked_objects(&mut w, owner);
         assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
         assert!(!listed(&w, near, aoe));
+    }
+
+    /// An area with a placeable at the origin owning a round area of effect (radius 3) there and a creature at (11, 0, 0),
+    /// the first scan's events run: (area, placeable, creature, area of effect).
+    fn placeable_with_aoe(w: &mut World) -> (u32, u32, u32, u32) {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(11.0, 0.0, 0.0));
+        w.set_dead_for_test(near, false);
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().script = "plate".into();
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 3.0,
+            heartbeat_pending: false,
+            owner: plate,
+            ..AoeData::default()
+        });
+        scan_area_of_effect(w, aoe, None, None);
+        crate::vm::events::dispatch(w, &mut Table, Some(&Persistent));
+        (area, plate, near, aoe)
+    }
+
+    /// `CCObject::OnPositionChanged` (0x00697AE0), which a placeable's runs (0x0074BB70), first takes the areas of effect
+    /// attached to the object to its new place (`MoveLinkedObjects`, CALL at 0x00697AE3) inside `SetPosition` (0x00695540):
+    /// a placeable's area of effect is at the new place straight after the call, and its scan enters a creature now inside.
+    #[test]
+    fn on_position_changed_0x00697ae0_takes_a_placeables_area_of_effect_along_at_once() {
+        let mut w = World::default();
+        let (_, plate, near, aoe) = placeable_with_aoe(&mut w);
+        Functions::new(&mut w).set_position(plate, Vec3::new(10.0, 0.0, 0.0), false);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
+        assert!(listed(&w, near, aoe));
+        let log = crate::vm::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        assert_eq!(log, printed(ENTER, OBJECT_INVALID, near, 0, aoe, true));
+    }
+
+    /// `OnPositionChanged` (0x00697AE0) re-sorts the area's list by x for the moved object (`ResortObjectByX` 0x0067F660, the
+    /// CALL at 0x00697B0C, the object being in an area): a placeable moved from before the creature to past it comes after it.
+    #[test]
+    fn on_position_changed_0x00697ae0_resorts_the_areas_list_by_x() {
+        let mut w = World::default();
+        let (area, plate, near, _) = placeable_with_aoe(&mut w);
+        let order = |w: &World| {
+            crate::world::creature::area_by_x(w, area)
+                .into_iter()
+                .filter(|&id| id == plate || id == near)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(&w), [plate, near]);
+        Functions::new(&mut w).set_position(plate, Vec3::new(20.0, 0.0, 0.0), false);
+        assert_eq!(order(&w), [near, plate]);
+    }
+
+    /// `OnPositionChanged` (0x00697AE0) writes the new x and y to the object's attributes (+0x120 into +0x88 at 0x00697B2A,
+    /// +0x124 into +0x98 at 0x00697B45): the object reads the place it was set to.
+    #[test]
+    fn on_position_changed_0x00697ae0_leaves_the_object_reading_its_new_place() {
+        let mut w = World::default();
+        let (_, plate, _, _) = placeable_with_aoe(&mut w);
+        Functions::new(&mut w).set_position(plate, Vec3::new(4.0, 5.0, 0.0), false);
+        let at = w.get(plate).unwrap().position;
+        assert_eq!((at.x, at.y), (4.0, 5.0));
     }
 
     fn walk(world: &mut World, creature: u32, to: Vec3) {
