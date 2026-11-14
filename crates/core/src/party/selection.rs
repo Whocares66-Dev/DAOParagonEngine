@@ -549,7 +549,7 @@ mod tests {
         assert_eq!(
             waiting(&w).len(),
             2,
-            "the controlled creature's DEATH setting is not read"
+            "IsEventEnabled(4) is asked of the entering creature (ECX = EBX at 0x0069DB2B), whose DEATH is enabled"
         );
     }
 
