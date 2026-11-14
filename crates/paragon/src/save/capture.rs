@@ -1020,7 +1020,9 @@ pub fn capture(
             .unwrap_or(0),
         max_items: Some(world.max_slots(hero)), // CALL 0x007CA82B
         recipes: world.recipes.clone(),
-        selected: paragon_core::selection(world).first().copied().unwrap_or(hero),
+        // The controlled creature (`CCParty::WriteToSave` 0x006343A0: `GetControlledCreatureId` 0x005D5CA0 at 0x0063463A, field
+        // 0x3F8E), OBJECT_INVALID (the engine's -1) where none is controlled; never the hero in its place.
+        selected: paragon_core::controlled(world),
         leader: paragon_core::leader(world),
         approval: approvals.iter().map(|r| (r.0, r.1)).collect(),
         approval_desc: approvals.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
@@ -2801,6 +2803,150 @@ mod tests {
         };
         assert_eq!(settings(&second.party), settings(&first.party));
         assert_eq!(second.hero.auto_level_up, 2);
+    }
+
+    /// A world with the party in an area, and a creature of each tag in it with its follower state.
+    fn party_world(members: &[(&str, i32)]) -> (World, Vec<u32>) {
+        let mut world = World::default();
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
+        paragon_core::adopt_party(&mut world, area);
+        let ids = members
+            .iter()
+            .map(|&(tag, state)| {
+                let id = world.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
+                paragon_core::restore_follower_state(&mut world, id, state);
+                id
+            })
+            .collect();
+        (world, ids)
+    }
+
+    fn captured(world: &World) -> Save {
+        let tree = savegame::SaveTree::default();
+        capture(world, None, &tree, &Default::default(), &|_, _| None).expect("capture")
+    }
+
+    /// The saved selection (0x3F8E) is the controlled creature (`GetControlledCreatureId` at 0x0063463A), not the hero.
+    #[test]
+    fn the_saved_selection_is_the_controlled_creature() {
+        let (mut world, ids) = party_world(&[("sten", 1)]);
+        world.party_state.selection = vec![ids[0]];
+        assert_eq!(captured(&world).party.selected, ids[0]);
+    }
+
+    /// With none controlled the saved selection is -1 (0x0063462D), never the hero in its place.
+    #[test]
+    fn no_controlled_creature_saves_an_invalid_selection() {
+        let (mut world, _) = party_world(&[("sten", 1)]);
+        world.party_state.selection.clear();
+        let saved = captured(&world);
+        assert_eq!(saved.party.selected, paragon_core::OBJECT_INVALID);
+        assert_ne!(saved.party.selected, world.hero());
+    }
+
+    /// The pool list: the active party in its order (the leader moved to its head), the hero left out, then the pool's
+    /// others; none twice.
+    #[test]
+    fn the_pool_is_the_active_party_in_order_then_the_rest() {
+        let (mut world, ids) = party_world(&[("sten", 1), ("morrigan", 2), ("wynne", 1)]);
+        paragon_core::set_leader(&mut world, ids[2]);
+        let saved = captured(&world);
+        let tags: Vec<&str> = saved.party.pool.iter().map(|m| m.tag.as_str()).collect();
+        assert_eq!(tags, ["wynne", "sten", "morrigan"]);
+    }
+
+    /// The leader saved (0x3F96) is the party's leader.
+    #[test]
+    fn the_saved_leader_is_the_partys() {
+        let (mut world, ids) = party_world(&[("sten", 1), ("wynne", 1)]);
+        paragon_core::set_leader(&mut world, ids[1]);
+        assert_eq!(captured(&world).party.leader, ids[1]);
+    }
+
+    /// The stored items (0x3FA0) in the map's key order, each with its owner, slot and weapon set.
+    #[test]
+    fn stored_items_are_written_in_item_order() {
+        let (mut world, _) = party_world(&[]);
+        let hero = world.hero();
+        for (item, slot) in [(30, 3), (10, 1), (20, 2)] {
+            let stored = paragon_core::StoredItem {
+                owner: hero,
+                slot,
+                weapon_set: 1,
+            };
+            world.party_state.stored_items.insert(item, stored);
+        }
+        let saved = captured(&world);
+        let got: Vec<(u32, u32, u32, u32)> = saved
+            .party
+            .stored_items
+            .iter()
+            .map(|s| (s.item, s.owner, s.slot, s.weapon_set))
+            .collect();
+        assert_eq!(got, [(10, hero, 1, 1), (20, hero, 2, 1), (30, hero, 3, 1)]);
+    }
+
+    /// The new-item list (0x3FA2): the backpack's flagged items, then the plot items', the unflagged left out.
+    #[test]
+    fn new_items_are_the_backpacks_then_the_plot_items() {
+        let (mut world, _) = party_world(&[]);
+        let party = world.party();
+        let item = |resref: &str| paragon_core::SavedItem {
+            resref: resref.into(),
+            stack: 1,
+            ..Default::default()
+        };
+        let [plot, pack, old] = {
+            let mut f = paragon_core::Functions::new(&mut world);
+            ["gen_im_plot", "gen_im_new", "gen_im_old"]
+                .map(|r| paragon_core::restore_item(&mut f, party, &item(r), paragon_core::Holding::Pack).unwrap())
+        };
+        for (id, is_plot, new) in [(plot, true, true), (pack, false, true), (old, false, false)] {
+            let data = world.get_mut(id).unwrap().item.as_mut().unwrap();
+            data.plot = is_plot;
+            data.newly_acquired = new;
+        }
+        assert_eq!(captured(&world).party.new_items, vec![pack, plot]);
+    }
+
+    /// The party's settings are saved as they stand.
+    #[test]
+    fn the_partys_settings_are_saved_as_they_stand() {
+        let (mut world, _) = party_world(&[]);
+        world.interface.party_picker = 1;
+        world.party_state.backpack_sort = 2;
+        world.party_state.auto_level_default = true;
+        world.party_state.quickbar_locked = true;
+        world.party_state.hold = true;
+        world.party_state.run = true;
+        world.party_state.quickbar_expand = 40.0;
+        let p = captured(&world).party;
+        assert_eq!(p.picker_gui_status, 1);
+        assert_eq!(p.backpack_sort, 2);
+        assert_eq!(p.auto_level_default, Some(true));
+        assert_eq!(p.quickbar_locked, Some(true));
+        assert_eq!(p.hold_positions, Some(true));
+        assert_eq!(p.run_in_drive_mode, Some(true));
+        assert_eq!(p.quickbar_expand, 40.0);
+    }
+
+    /// Each approval record: the follower's id, its approval and its description.
+    #[test]
+    fn approval_records_keep_id_value_and_description() {
+        let (mut world, ids) = party_world(&[("sten", 2)]);
+        let state = &mut world.get_mut(ids[0]).unwrap().state;
+        state.insert("approval_enabled", 1);
+        state.insert("approval", -12);
+        state.insert("approval_description", 371);
+        let p = captured(&world).party;
+        assert!(p.approval.contains(&(ids[0] as i32, -12)));
+        assert!(p.approval_desc.contains(&(ids[0] as i32, 371)));
     }
 
     /// Fixture: how long after the world's time the door's destroy is due (seconds).
