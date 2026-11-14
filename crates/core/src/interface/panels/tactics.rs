@@ -2177,6 +2177,160 @@ mod tests {
         assert_eq!(list_tactic_targets(false, "7"), (Vec::new(), Vec::new()));
     }
 
+    /// Fixture: the Hero target type (140 row 5), which `ListTargets` never offers the hero (0x007B0C0E).
+    const HERO_TARGET: i32 = 5;
+    /// Fixture: the hero of the `ListTargets` tests.
+    const LIST_TARGETS_HERO: u32 = 2;
+
+    /// A target type (140) row with FollowerAI set.
+    fn listed_target_row(id: i32, mask: i32, per_follower: bool) -> Row {
+        Row {
+            id,
+            follower_ai: 1,
+            mask,
+            per_follower,
+            ..Row::default()
+        }
+    }
+
+    /// A UseType 0 command type for the follower AI valid for these target bits.
+    fn always_command(mask: i32) -> Row {
+        Row {
+            id: 1,
+            follower_ai: 1,
+            mask,
+            ..Row::default()
+        }
+    }
+
+    /// `PartyTactics::ListTargets` (0x007B0A80) of `creature` over these tables and pool (hero [`LIST_TARGETS_HERO`]),
+    /// abi_base per [`ability_columns`].
+    fn list_targets(tables: &Tables, members: &[Member], pool: &[u32], creature: u32) -> (Vec<i32>, Vec<i32>) {
+        let ability = |a| ability_columns(a);
+        let pool: Vec<(u32, String)> = pool.iter().map(|&m| (m, String::new())).collect();
+        Lists {
+            ability: &ability,
+            tables,
+            members,
+            pool: &pool,
+            hero: LIST_TARGETS_HERO,
+            party_items: &[],
+        }
+        .targets(creature)
+    }
+
+    /// 0x007B0AE0 to 0x007B0C5F: the target types in the table's row order, a per-follower one's members in the pool's
+    /// order; the types and ids in step.
+    #[test]
+    fn party_tactics_list_targets_lists_in_row_order_and_the_pools_order() {
+        let tables = Tables {
+            targets: vec![
+                listed_target_row(3, 1, false),
+                listed_target_row(4, 1, true),
+                listed_target_row(1, 1, false),
+            ],
+            commands: vec![always_command(1)],
+            ..Tables::default()
+        };
+        let (types, ids) = list_targets(&tables, &[], &[9, 7], CREATURE);
+        assert_eq!(types, [3, 4, 4, 1]);
+        assert_eq!(ids, [-1, 9, 7, -1]);
+    }
+
+    /// 0x007B0B37: a target type whose FollowerAI is 0 is not listed, per follower or not.
+    #[test]
+    fn party_tactics_list_targets_skips_a_target_type_not_for_the_follower_ai() {
+        let tables = Tables {
+            targets: vec![
+                Row {
+                    follower_ai: 0,
+                    ..listed_target_row(3, 1, false)
+                },
+                Row {
+                    follower_ai: 0,
+                    ..listed_target_row(4, 1, true)
+                },
+                listed_target_row(1, 1, false),
+            ],
+            commands: vec![always_command(1)],
+            ..Tables::default()
+        };
+        assert_eq!(list_targets(&tables, &[], &[7], CREATURE), (vec![1], vec![-1]));
+    }
+
+    /// 0x007B0C13 to 0x007B0C4F: a type not per follower, with a command, once with the id -1.
+    #[test]
+    fn party_tactics_list_targets_lists_a_plain_target_type_once_with_id_minus_1() {
+        let tables = Tables {
+            targets: vec![listed_target_row(3, 1, false)],
+            commands: vec![always_command(1)],
+            ..Tables::default()
+        };
+        assert_eq!(list_targets(&tables, &[], &[7, 8], CREATURE), (vec![3], vec![-1]));
+    }
+
+    /// 0x007B0C04/0x007B0C0E: the hero is not offered the Hero target type; any other creature is, and the hero the
+    /// others.
+    #[test]
+    fn party_tactics_list_targets_never_offers_the_hero_the_hero_target() {
+        let tables = Tables {
+            targets: vec![listed_target_row(HERO_TARGET, 1, false), listed_target_row(3, 1, false)],
+            commands: vec![always_command(1)],
+            ..Tables::default()
+        };
+        assert_eq!(list_targets(&tables, &[], &[], LIST_TARGETS_HERO).0, [3]);
+        assert_eq!(list_targets(&tables, &[], &[], CREATURE).0, [HERO_TARGET, 3]);
+    }
+
+    /// 0x007B0B91/0x007B0B9D: a per-follower type once for each pool member but the hero and the creature, with its id.
+    #[test]
+    fn party_tactics_list_targets_lists_a_per_follower_type_for_each_other_follower() {
+        let tables = Tables {
+            targets: vec![listed_target_row(4, 1, true)],
+            commands: vec![always_command(1)],
+            ..Tables::default()
+        };
+        let pool = [LIST_TARGETS_HERO, 7, CREATURE, 8];
+        assert_eq!(list_targets(&tables, &[], &pool, CREATURE), (vec![4, 4], vec![7, 8]));
+        assert_eq!(
+            list_targets(&tables, &[], &pool, 7),
+            (vec![4, 4], vec![CREATURE as i32, 8])
+        );
+        assert!(list_targets(&tables, &[], &[], CREATURE).0.is_empty(), "no pool");
+    }
+
+    /// 0x007B0BB3/0x007B0C21: a type `ListCommands` has no command for is not listed, in either form.
+    #[test]
+    fn party_tactics_list_targets_skips_a_target_type_without_a_command() {
+        let tables = Tables {
+            targets: vec![
+                listed_target_row(3, 8, false),
+                listed_target_row(4, 8, true),
+                listed_target_row(1, 1, false),
+                listed_target_row(6, 1, true),
+            ],
+            commands: vec![always_command(1)],
+            ..Tables::default()
+        };
+        assert_eq!(list_targets(&tables, &[], &[7], CREATURE), (vec![1, 6], vec![-1, 7]));
+    }
+
+    /// 0x007B0BA3/0x007B0C13: `ListCommands` asked with base 0, so an ability with no AOE_Type offers a Use Ability
+    /// command, and so the target type.
+    #[test]
+    fn party_tactics_list_targets_asks_list_commands_with_no_base() {
+        let tables = Tables {
+            targets: vec![listed_target_row(1, 1, false)],
+            commands: vec![Row {
+                use_type: 4,
+                ..always_command(1)
+            }],
+            ..tables()
+        };
+        assert_eq!(list_targets(&tables, &[member(&[1])], &[], CREATURE).0, [1]);
+        assert!(list_targets(&tables, &[member(&[6])], &[], CREATURE).0.is_empty());
+    }
+
     /// Target types (140) for `ListTacticBaseConditions`, each with its own Type mask: 4, 0, 40, -3 and the long's ends,
     /// and 5, which no base condition is valid for.
     const BASES_TARGET: i32 = 4;
