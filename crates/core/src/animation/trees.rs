@@ -800,6 +800,49 @@ mod tests {
         assert_eq!(s.ask("", has).as_deref(), Some("explore"));
     }
 
+    /// The trees that hold a node for a row, as `AnimBase::GetNodeById` (0x00A5E390) finds them.
+    const NODES: &[(&str, i32)] = &[("own", 5), ("combat", 5), ("combat", 7)];
+
+    /// `CCCreature::HasAnimation` (0x00694E70) asked through the set: the row's own node in any tree, from index 0.
+    fn has_animation(s: &TreeSet, row: i32) -> bool {
+        s.ask("", |tree| NODES.contains(&(tree, row)).then_some(())).is_some()
+    }
+
+    /// 0x00694E7A: a creature with no animation base (+0x154 is 0) has no trees, so it has no row and no tree is asked.
+    #[test]
+    fn has_animation_0x00694e70_no_base_has_no_row() {
+        let s = TreeSet::default();
+        let asked = std::cell::Cell::new(false);
+        let found = s.ask("", |_| {
+            asked.set(true);
+            Some(())
+        });
+        assert_eq!(found, None);
+        assert!(!asked.get());
+        assert!(!has_animation(&s, 5));
+    }
+
+    /// 0x00694E81 and 0x00694E88: with a base, a row is had exactly when some tree holds its node, whichever tree that is.
+    #[test]
+    fn has_animation_0x00694e70_a_node_in_any_tree() {
+        let s = set(&["own", "combat"]);
+        assert!(has_animation(&s, 5));
+        assert!(has_animation(&s, 7), "only the second tree has it");
+        assert!(!has_animation(&s, 8), "no tree has it");
+        let first = s.ask("", |tree| NODES.contains(&(tree, 5)).then(|| tree.to_owned()));
+        assert_eq!(first.as_deref(), Some("own"), "the search runs from index 0");
+    }
+
+    /// 0x00694E81: the row is passed on unchanged; a row the trees lack is not had, even where its Replacement is (following it
+    /// is `CCObject::Play`'s, 0x0069B3D0).
+    #[test]
+    fn has_animation_0x00694e70_asks_only_the_row_itself() {
+        let s = set(&["own"]);
+        // Row 6 lacks a node; say its Replacement is row 5, which "own" has.
+        assert!(!has_animation(&s, 6));
+        assert!(has_animation(&s, 5));
+    }
+
     #[test]
     fn the_facade_asks_all_trees_only_without_a_name() {
         let s = set(&["a", "b"]);
