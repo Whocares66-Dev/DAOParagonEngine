@@ -1283,10 +1283,11 @@ pub fn chr_path(players: &std::path::Path, folder: &str, hero_name: Option<&str>
 /// hero deleted where there is one (its deleting destructor, slot 0, at 0x0069E14B; none skips it, 0x0069E141), the pool and
 /// the party deleted (`DestroyParty` 0x0069DDA0) and a new party made (`CreateParty(-1)` 0x0069D200), then the hero made
 /// afresh as a new game makes it (`LoadFromSavegame(NULL)` 0x0069DBB0 with no game loading: `CreateHero(-1, no record,
-/// NULL)` 0x0069D910, whose template `load_template` lays over the new creature, then
+/// NULL)` 0x0069D910, [`crate::party::selection::create_hero`]: `load_template` lays [`crate::party::selection::DEFAULT_PLAYER`]
+/// over the new creature and answers whether it could, the hero deleted where it could not; then
 /// [`crate::party::selection::load_from_savegame`]: `RaiseEntryEvents` 0x0069DA70 where the party's hero is there, none
-/// where the template's load left none). Answers the new hero.
-pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&mut crate::World, u32)) -> u32 {
+/// where the template's load left none). Answers the new hero's id, which is no object once a failed load has deleted it.
+pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&mut crate::World, u32) -> bool) -> u32 {
     world.reset_play_time();
     let old = world.hero();
     if world.get(old).is_some() {
@@ -1294,8 +1295,8 @@ pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&
     }
     crate::party::destroy_party(world);
     world.create_party();
-    let hero = world.create_hero();
-    load_template(world, hero);
+    crate::party::selection::create_hero(world, load_template);
+    let hero = world.hero();
     // The rest of `LoadFromSavegame(NULL)` (0x0069E161): the party's hero must be there for its entry events; the answer
     // is dropped (the exe's call returns nothing, 0x0069E166).
     crate::party::selection::load_from_savegame(world);
@@ -1402,8 +1403,9 @@ pub struct SavedHero {
 /// - The save must have the hero's record and the party's (0x0069DF57, 0x0069DF70), else nothing is done.
 /// - The hero is deleted where there is one (0x0069DF90), the pool and the party deleted and a new party made
 ///   (`DestroyParty` 0x0069DDA0, `CreateParty(-1)` 0x0069D200), and the hero made from the record (`CreateHero(-1, record,
-///   NULL)` 0x0069D910: `load_hero` lays the template and the saved creature over the new one, and answers whether that
-///   worked; a hero that failed is deleted, 0x0069DFCA).
+///   NULL)` 0x0069D910, [`crate::party::selection::create_hero`]: `load_hero` lays the template, the record's
+///   ([`crate::party::selection::hero_template`]), and the saved creature over the new one and answers whether that worked;
+///   `CreateHero` deletes a hero that failed, and 0x0069DFCA tests what it answered).
 /// - A party left with no member (`CCParty` 0x0062F9D0 at 0x0069DFC1: the record's follower state did not make the hero
 ///   one) gets the hero as one: its script player_core (0x0069DFCE, creature +0x26C) and `SetFollowerState(hero, ACTIVE)`
 ///   (0x0069E015); one still empty fails (0x0069E023). The world's hero counts as ACTIVE until a state is set, which the
@@ -1429,11 +1431,8 @@ pub fn create_hero_from_chargen(
     }
     crate::party::destroy_party(world);
     world.create_party();
-    let hero = world.create_hero();
-    let made = load_hero(world, hero);
-    if !made {
-        world.destroy(hero);
-    }
+    let made = crate::party::selection::create_hero(world, load_hero).is_some();
+    let hero = world.hero();
     let joined = |w: &crate::World| {
         let set = w.get(hero).is_some_and(|h| h.state.contains_key("follower_state"));
         crate::party_members(w)
@@ -3643,7 +3642,10 @@ mod tests {
         w.map_zoom = 0.5;
         w.legend_visible = true;
         let mut laid_on = None;
-        let hero = reset_for_char_gen(&mut w, |_, h| laid_on = Some(h));
+        let hero = reset_for_char_gen(&mut w, |_, h| {
+            laid_on = Some(h);
+            true
+        });
         assert_eq!(laid_on, Some(hero), "the template is laid over the new hero");
         assert_eq!(w.hero(), hero);
         assert_ne!(hero, old, "a new creature, not the old one kept");
@@ -3669,7 +3671,7 @@ mod tests {
         let mut w = crate::World::default();
         let old = w.hero();
         w.destroy(old);
-        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let hero = reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(hero).is_some_and(|_| w.is_hero(hero)));
     }
 
@@ -3809,7 +3811,7 @@ mod tests {
     fn create_party_0x0069d200_makes_a_new_party_the_players() {
         let mut w = crate::World::default();
         let old = w.party();
-        reset_for_char_gen(&mut w, |_, _| {});
+        reset_for_char_gen(&mut w, |_, _| true);
         let party = w.party();
         assert_ne!(party, old);
         assert!(w.get(party).is_some_and(|p| p.kind == crate::ObjectType::Party));
@@ -3824,7 +3826,7 @@ mod tests {
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 40);
         w.recipes.push(9);
-        reset_for_char_gen(&mut w, |_, _| {});
+        reset_for_char_gen(&mut w, |_, _| true);
         assert_eq!(w.get(w.party()).unwrap().state.get("money").copied().unwrap_or(0), 0);
         assert!(w.recipes.is_empty());
     }
@@ -3835,7 +3837,7 @@ mod tests {
     fn create_party_0x0069d200_makes_a_fresh_plot_manager() {
         let mut w = crate::World::default();
         w.restore_plot("old_plot", [3, 0, 0, 0]);
-        reset_for_char_gen(&mut w, |_, _| {});
+        reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.plots_stored().is_empty());
         w.restore_plot("new_plot", [1, 0, 0, 0]);
         assert_eq!(w.plots_stored(), [("new_plot".to_owned(), [1, 0, 0, 0])]);
@@ -3847,7 +3849,7 @@ mod tests {
         let mut w = crate::World::default();
         w.map_zoom = 0.25;
         w.legend_visible = true;
-        reset_for_char_gen(&mut w, |_, _| {});
+        reset_for_char_gen(&mut w, |_, _| true);
         assert_eq!(w.map_zoom, 1.0);
         assert!(!w.legend_visible);
     }
@@ -4125,7 +4127,7 @@ mod tests {
         let mut w = crate::World::default();
         w.tick(30.0);
         assert!(w.play_time() as i32 > 0);
-        reset_for_char_gen(&mut w, |_, _| {});
+        reset_for_char_gen(&mut w, |_, _| true);
         assert_eq!(w.play_time() as i32, 0);
     }
 
@@ -4134,7 +4136,7 @@ mod tests {
     fn reset_for_char_gen_0x0069e14b_deletes_the_old_hero() {
         let mut w = crate::World::default();
         let old = w.hero();
-        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let hero = reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(old).is_none());
         assert_ne!(hero, old);
     }
@@ -4145,7 +4147,7 @@ mod tests {
         let mut w = crate::World::default();
         let (old, party) = (w.hero(), w.party());
         w.destroy(old);
-        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let hero = reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(hero).is_some() && w.is_hero(hero));
         assert_eq!(w.hero(), hero);
         assert_ne!(w.party(), party);
@@ -4158,7 +4160,7 @@ mod tests {
         let follower = w.add(crate::ObjectType::Creature, "follower", "follower", 1, Vec3::ZERO);
         crate::restore_follower_state(&mut w, follower, STATE_ACTIVE);
         let party = w.party();
-        reset_for_char_gen(&mut w, |_, _| {});
+        reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(follower).is_none());
         assert!(w.get(party).is_none());
     }
@@ -4173,7 +4175,7 @@ mod tests {
         w.restore_plot("plot", [1, 0, 0, 0]);
         w.map_zoom = 0.5;
         w.legend_visible = true;
-        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let hero = reset_for_char_gen(&mut w, |_, _| true);
         let new = w.party();
         assert_ne!(new, party);
         assert!(w.get(new).is_some_and(|p| p.kind == crate::ObjectType::Party));
@@ -4188,7 +4190,10 @@ mod tests {
     fn reset_for_char_gen_0x0069e161_makes_a_fresh_hero_with_its_template() {
         let mut w = crate::World::default();
         let mut laid_on = None;
-        let hero = reset_for_char_gen(&mut w, |_, h| laid_on = Some(h));
+        let hero = reset_for_char_gen(&mut w, |_, h| {
+            laid_on = Some(h);
+            true
+        });
         assert_eq!(laid_on, Some(hero));
         assert_eq!(w.hero(), hero);
         assert_eq!(crate::party_members(&w), [hero]);
@@ -4201,7 +4206,7 @@ mod tests {
     fn reset_for_char_gen_0x0069e161_raises_the_heros_enter() {
         let mut w = crate::World::default();
         w.truncate_queue(0);
-        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let hero = reset_for_char_gen(&mut w, |_, _| true);
         let module = w.module();
         assert!(
             w.pending_events()
@@ -4210,15 +4215,14 @@ mod tests {
         );
     }
 
-    /// `ResetForCharGen` (0x0069E120): where the template's load leaves no hero, `LoadFromSavegame` fails (0x0069DD41) and no
-    /// ENTER is raised.
+    /// `ResetForCharGen` (0x0069E120): where the template's load fails, `CreateHero` deletes the hero (0x0069DA38), so
+    /// `LoadFromSavegame` fails (0x0069DD41) and no ENTER is raised.
     #[test]
     fn reset_for_char_gen_0x0069dd41_no_hero_left_raises_nothing() {
         let mut w = crate::World::default();
         w.truncate_queue(0);
-        reset_for_char_gen(&mut w, |w, h| {
-            w.destroy(h);
-        });
+        let hero = reset_for_char_gen(&mut w, |_, _| false);
+        assert!(w.get(hero).is_none());
         assert!(!w.has_queued(ENTER_EVENT));
     }
 
@@ -4737,7 +4741,10 @@ mod chargen_tests {
         w.legend_visible = true;
 
         let mut laid_on = None;
-        let hero = reset_for_char_gen(&mut w, |_, h| laid_on = Some(h));
+        let hero = reset_for_char_gen(&mut w, |_, h| {
+            laid_on = Some(h);
+            true
+        });
 
         assert_eq!(laid_on, Some(hero), "the new hero's template is laid over it");
         assert_eq!(w.hero(), hero);
@@ -4760,7 +4767,7 @@ mod chargen_tests {
         let mut w = World::default();
         let old = w.hero();
         w.destroy(old);
-        let hero = reset_for_char_gen(&mut w, |_, _| {});
+        let hero = reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(hero).is_some() && w.is_hero(hero));
     }
 

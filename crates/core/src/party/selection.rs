@@ -256,6 +256,37 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
     }
 }
 
+/// The template a hero is made from when it has no saved record: `CCPlayer::CreateHero`'s `L"default_player"` (the wide
+/// string at 0x00B0F21C, pushed at 0x0069D953).
+pub const DEFAULT_PLAYER: &str = "default_player";
+
+/// The resref of the template `CCPlayer::CreateHero` (0x0069D910) makes the hero from. With no record it is
+/// [`DEFAULT_PLAYER`] (0x0069D968 taken). With a record it is the record's string field 3, empty included, made a `CResRef`
+/// and lowered (`GetStringById` at 0x0069D97C, `CResRef::FromWString` 0x00A2A2B0, `CopyLowered` 0x00A2A090): lower case, at
+/// most 32 characters, as [`crate::world::pool::pool_key`] makes it.
+pub fn hero_template(record_template: Option<&str>) -> String {
+    match record_template {
+        None => DEFAULT_PLAYER.to_owned(),
+        Some(t) => crate::world::pool::pool_key(t),
+    }
+}
+
+/// `CCPlayer::CreateHero` (0x0069D910): a new creature made the hero ([`World::create_hero`]: `CCCreature(id, 1, 1)`,
+/// `SetIsPlayerCharacter(true)` at 0x0069DA05), then `load` lays its template, and the record where there is one, over it
+/// (`LoadCreatureFromTemplate` 0x0069D790, called at 0x0069DA1E), answering whether that worked. That load answers 0 when
+/// `CCCreature::Load` succeeds (0x0069D8DC) and 0xF917 when the template cannot be opened or loaded (0x0069D8E8). On a failure
+/// the hero is deleted (its deleting destructor, slot 0, at 0x0069DA38) and none is answered (0x0069DA3A). The
+/// `SetControlled(NULL)` before it (0x0069DA2B) does nothing: `SetControlled` returns at once for no creature (0x0069D554).
+pub fn create_hero(world: &mut World, load: impl FnOnce(&mut World, u32) -> bool) -> Option<u32> {
+    let hero = world.create_hero();
+    if load(world, hero) {
+        Some(hero)
+    } else {
+        world.destroy(hero);
+        None
+    }
+}
+
 /// `CCPlayer::LoadFromSavegame` (0x0069DBB0), the game load's step 0xB (`GameModeLoading::UpdateGameLoad` 0x006C76F0, the
 /// call at 0x006C7F2B), after the module's load (`CCModule::Load` 0x00605430, step 8) and the new party (`CreateParty`
 /// 0x0069D200, step 10), before any area is loaded; once a game load, not on an area's.
@@ -618,6 +649,97 @@ mod tests {
         assert_eq!((to, q.event.kind), (module, ENTER));
         let (to, q) = w.next_due_to().unwrap();
         assert_eq!((to, q.event.kind), (hero, DEATH));
+    }
+
+    /// `CCPlayer::CreateHero` 0x0069D910 with no record (0x0069D968 taken): the template is default_player (0x00B0F21C).
+    #[test]
+    fn create_hero_0x0069d910_without_a_record_uses_default_player() {
+        assert_eq!(hero_template(None), DEFAULT_PLAYER);
+        assert_eq!(DEFAULT_PLAYER, "default_player");
+    }
+
+    /// With a record, its field 3 made a `CResRef` and lowered (0x00A2A2B0, 0x00A2A090): lower case, at most 32 characters;
+    /// an empty one stays empty, not default_player.
+    #[test]
+    fn create_hero_0x0069d910_takes_the_records_template_lowered() {
+        assert_eq!(hero_template(Some("My_Hero")), "my_hero");
+        let long = "A".repeat(40);
+        assert_eq!(hero_template(Some(&long)), "a".repeat(32));
+        assert_eq!(hero_template(Some("")), "");
+    }
+
+    /// A new creature (0x0069D9E6), made the world's hero with CharType 1 (0x0069DA05) before its template is loaded
+    /// (0x0069DA1E): the load sees it as the hero already. A load that works answers it (0x0069DA3E).
+    #[test]
+    fn create_hero_0x0069d910_makes_a_new_creature_the_hero_before_the_load() {
+        let mut w = World::default();
+        let old = w.hero();
+        let mut seen = None;
+        let made = create_hero(&mut w, |w, h| {
+            seen = Some((w.hero() == h, w.is_hero(h)));
+            true
+        });
+        let hero = made.expect("a load that works answers the hero");
+        assert_ne!(hero, old, "a new creature");
+        assert_eq!(w.get(hero).map(|c| c.kind), Some(ObjectType::Creature));
+        assert_eq!(w.hero(), hero);
+        assert_eq!(
+            seen,
+            Some((true, true)),
+            "the hero, with CharType 1, as its template is laid"
+        );
+    }
+
+    /// A load that fails (0xF917 from `LoadCreatureFromTemplate`, 0x0069D8E8; tested at 0x0069DA25): the new hero is deleted
+    /// (slot 0 at 0x0069DA38) and none is answered (0x0069DA3A).
+    #[test]
+    fn create_hero_0x0069d910_deletes_the_hero_whose_load_fails() {
+        let mut w = World::default();
+        let mut tried = None;
+        let made = create_hero(&mut w, |_, h| {
+            tried = Some(h);
+            false
+        });
+        assert_eq!(made, None);
+        let tried = tried.unwrap();
+        assert!(w.get(tried).is_none(), "the hero made is deleted");
+    }
+
+    /// The callers after a failed load: creation's reset raises no ENTER (`LoadFromSavegame` 0x0069DD3D finds no hero), and
+    /// an import answers false without giving the deleted hero player_core or ACTIVE (0x0069DFCA).
+    #[test]
+    fn create_hero_0x0069d910_failed_hero_leaves_its_callers_none() {
+        let mut w = World::default();
+        w.truncate_queue(0);
+        let hero = crate::chargen::reset_for_char_gen(&mut w, |_, _| false);
+        assert!(w.get(hero).is_none());
+        assert!(waiting(&w).iter().all(|e| e.1 != ENTER), "no ENTER");
+
+        let mut w = World::default();
+        w.truncate_queue(0);
+        let saved = crate::chargen::SavedHero {
+            has_hero: true,
+            has_party: true,
+        };
+        let mut party_loaded = false;
+        let made =
+            crate::chargen::create_hero_from_chargen(&mut w, saved, false, |_, _| false, |_| party_loaded = true);
+        assert!(!made);
+        assert!(
+            !party_loaded,
+            "an empty party fails before the party's load (0x0069E023)"
+        );
+        assert!(w.get(w.hero()).is_none());
+        assert!(
+            crate::party_members(&w).iter().all(|&m| w.get(m).is_none()),
+            "no member made"
+        );
+        assert!(
+            waiting(&w)
+                .iter()
+                .all(|e| e.1 != ENTER && e.1 != crate::chargen::IMPORT_HERO),
+            "no ENTER and no IMPORT_HERO"
+        );
     }
 
     /// `CCPlayer::LoadFromSavegame` 0x0069DBB0: with the party's hero made (0x0069DD3D, 0x0069DD41) the load goes on (true,

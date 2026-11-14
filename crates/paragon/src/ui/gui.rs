@@ -3950,8 +3950,12 @@ fn chargen_message(
         // published again as the new hero (0x007384CB: the tree's `chargen_creature`, the world's hero each frame).
         "GUICharGen.CharGenResetCreature" => {
             let hero = paragon_core::chargen::reset_for_char_gen(&mut world.0, |w, hero| {
-                crate::scripting::hero_template_script(w, install, hero, "default_player");
+                let template = paragon_core::hero_template(None);
+                if !crate::scripting::hero_template_script(w, install, hero, &template) {
+                    return false;
+                }
                 crate::ui::stage::dress_as_default_player(w, install, hero);
+                true
             });
             tree.chargen_creature = None;
             state.preset_at = 0.0;

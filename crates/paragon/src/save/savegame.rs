@@ -1131,12 +1131,9 @@ pub fn import_hero(
     };
     let mut cache = crate::scripting::ScriptCache::default();
     let load_hero = |w: &mut World, hero: u32| {
-        let template = if save.hero.template.is_empty() {
-            "default_player"
-        } else {
-            save.hero.template.as_str()
-        };
-        if !crate::scripting::hero_template_script(w, install, hero, template) {
+        // The record's template (`CreateHero` 0x0069D910 with the record), empty included.
+        let template = paragon_core::hero_template(Some(&save.hero.template));
+        if !crate::scripting::hero_template_script(w, install, hero, &template) {
             return false;
         }
         crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {

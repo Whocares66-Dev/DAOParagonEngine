@@ -314,11 +314,11 @@ pub use party::names::{
     BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, PartyNames, background_defaults_index, set_hero as set_party_hero,
 };
 pub use party::selection::{
-    PARTY_MONEY_CHANGED, PickerEntry, STAGE_NO_ROW_KEY, StoredItem, adjacent_member, announce_money,
-    append_to_selection, attack_target, common_attack_target, controlled_area, crust_step, current_area, event_passed,
-    forget_stored_item, is_object_in_member_room, load_from_savegame, member_rooms, order_stage_entries,
-    party_picker_entries, raise_entry_events, rebuild_drag_selection, select_all_controllable, selection_filtered,
-    set_selection_list, take_money_changed,
+    DEFAULT_PLAYER, PARTY_MONEY_CHANGED, PickerEntry, STAGE_NO_ROW_KEY, StoredItem, adjacent_member, announce_money,
+    append_to_selection, attack_target, common_attack_target, controlled_area, create_hero, crust_step, current_area,
+    event_passed, forget_stored_item, hero_template, is_object_in_member_room, load_from_savegame, member_rooms,
+    order_stage_entries, party_picker_entries, raise_entry_events, rebuild_drag_selection, select_all_controllable,
+    selection_filtered, set_selection_list, take_money_changed,
 };
 pub use party::{
     BAND_PERIOD, CYCLE_NEXT, CYCLE_PREVIOUS, GIFT_ITEM, ON_SELECT, PartyBar, PartyWritten, SELECTION_CLICK,
