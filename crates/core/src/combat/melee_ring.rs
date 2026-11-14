@@ -3971,6 +3971,75 @@ mod tests {
         assert!(refresh(true).iter().all(|n| !*n));
     }
 
+    /// The places of `target`'s ring 0 whose `field` is `who`.
+    fn held_by(world: &World, target: u32, who: u32, field: fn(&Ring) -> [u32; PLACES]) -> Vec<usize> {
+        // A target whose rings have no claimant left is not kept: its places are all nobody's.
+        let ring = world
+            .melee
+            .by_target
+            .get(&target)
+            .map_or_else(Ring::default, |r| r[0].clone());
+        field(&ring)
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| **h == who)
+            .map(|(p, _)| p)
+            .collect()
+    }
+
+    /// `MeleeRing::ClearClaimMargin` 0x007CB1C0 (0x007CB1D4, 0x007CB1ED), from `ReleaseClaim` 0x007CC000: the released
+    /// attacker's margin (two places beyond each end of its run 39 to 1: 37, 38, 2, 3) goes back to nobody, every place.
+    #[test]
+    fn clear_claim_margin_frees_every_margin_place_of_the_id() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        ask(&mut world, a, target, true).unwrap();
+        let margin = |r: &Ring| r.margin;
+        assert_eq!(held_by(&world, target, a, margin), [2, 3, 37, 38]);
+        world.melee.release(a, Some(target));
+        assert!(held_by(&world, target, a, margin).is_empty());
+        assert_eq!(held_by(&world, target, OBJECT_INVALID, margin).len(), PLACES);
+    }
+
+    /// 0x007CB1D7: a margin another attacker holds is not the id's and stays: one due east (run 9 to 11, margin 7, 8, 12,
+    /// 13) keeps its margin when the one due north is released.
+    #[test]
+    fn clear_claim_margin_leaves_another_attackers_margin() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::ZERO);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let b = of_row(&mut world, PLAIN_ROW, Vec3::new(5.0, 0.0, 0.0));
+        ask(&mut world, a, target, true).unwrap();
+        ask(&mut world, b, target, true).unwrap();
+        let margin = |r: &Ring| r.margin;
+        assert_eq!(held_by(&world, target, b, margin), [7, 8, 12, 13]);
+        world.melee.release(a, Some(target));
+        assert!(held_by(&world, target, a, margin).is_empty());
+        assert_eq!(held_by(&world, target, b, margin), [7, 8, 12, 13]);
+    }
+
+    /// 0x007CB1ED is the only store, to +0x1C: the id's body and guard marks are not its to clear, so an attacker that is also
+    /// a perceived body on the ring keeps them through its release (another claimant, due south, keeps the ring in use).
+    #[test]
+    fn clear_claim_margin_leaves_the_ids_body_and_guard_marks() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        let a = world.melee.holders(target, 0)[0].0;
+        let other = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
+        spot(&mut world, other, target, &|_| true).unwrap();
+        world.get_mut(a).unwrap().position = Vec3::new(-1.8, 0.0, 0.0);
+        world.get_mut(target).unwrap().creature.perceived = vec![a];
+        refresh_open(&mut world, target);
+        let (body, guard) = (|r: &Ring| r.body, |r: &Ring| r.guard);
+        let (bodies, guards) = (held_by(&world, target, a, body), held_by(&world, target, a, guard));
+        assert!(!bodies.is_empty() && !guards.is_empty(), "{bodies:?} {guards:?}");
+        world.melee.release(a, Some(target));
+        assert!(held_by(&world, target, a, |r| r.margin).is_empty());
+        assert_eq!(held_by(&world, target, a, body), bodies);
+        assert_eq!(held_by(&world, target, a, guard), guards);
+    }
+
     /// `MeleeRing::ClearNearOnly` 0x007CB1A0 reads no disabled byte (0x007CB1A7..0x007CB1B9): a place the arc closes loses its
     /// mark too, where the wall pass would have let it keep it. [`Tables`]' row 2 closes places 8 to 32 facing +Y and 28 to
     /// 12 facing -Y; marked under both facings, the clear ring then takes every mark off, those inside the arc included.
