@@ -945,6 +945,93 @@ mod search_tests {
         assert!(!crate::performing::runs(true, false, start, path[1], &path));
     }
 
+    /// `MovementPath::SetGoal` (0x00A629C0, from RequestPath 0x0073EDC3): a straight walk's path ends on the to point the call
+    /// stored as the walk's goal (+0x30, `MOVAPS` at 0x00A629D2).
+    #[test]
+    fn set_goal_0x00a629c0_a_straight_paths_last_point_is_the_goal() {
+        let mut g = row_of_blocks();
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let mut search = None;
+        match call(&mut g, &mut search, 0, a, b) {
+            Answer::Path { points, done: true } => {
+                assert_eq!(points.len(), 2, "the straight walk's two ends");
+                assert_eq!(points.last().map(|p| p.xy()), Some(b));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `SetGoal` (0x00A629C0) is called only by the call that finds no search under way (0x0073ED5C); the later calls read
+    /// the stored goal back (+0x30): a to point that has moved meanwhile is not taken, and the path the search gives ends on
+    /// the goal it was set with.
+    #[test]
+    fn set_goal_0x00a629c0_a_search_under_way_keeps_the_goal_it_stored() {
+        let mut g = walled(Some((8, 20)));
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let moved = g.centre(4, 22).xy();
+        let mut search = None;
+        assert_eq!(
+            call(&mut g, &mut search, 0, a, b),
+            Answer::Searching,
+            "the setup's call"
+        );
+        for _ in 0..30 {
+            match call(&mut g, &mut search, 0, a, moved) {
+                Answer::Searching | Answer::Path { done: false, .. } => {}
+                Answer::Path { points, done: true } => {
+                    assert_eq!(points.last().map(|p| p.xy()), Some(b));
+                    return;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        panic!("no whole path in 30 calls");
+    }
+
+    /// `IsLongPath` (0x00A62E00) measures the stored start against the stored goal (+0x30, `SetGoal` 0x00A629C0; `MOVAPS` at
+    /// 0x00A62E54), strictly over the limit (2 m): a two-point path of 1 m is short with its goal 2 m from its start and long
+    /// with its goal 2.5 m off, whatever its last waypoint.
+    #[test]
+    fn set_goal_0x00a629c0_the_stored_goal_decides_a_short_paths_run() {
+        let start = Vec3::ZERO;
+        let path = [start, Vec3::new(1.0, 0.0, 0.0)];
+        assert!(!crate::performing::runs(
+            true,
+            false,
+            start,
+            Vec3::new(2.0, 0.0, 0.0),
+            &path
+        ));
+        assert!(crate::performing::runs(
+            true,
+            false,
+            start,
+            Vec3::new(2.5, 0.0, 0.0),
+            &path
+        ));
+    }
+
+    /// ChooseAwayGoal (0x007A5450) sets each free candidate as the goal (`SetGoal` at 0x007A5783) and `Direct` (0x00A626F0)
+    /// tests the straight walk from the start (+0x60) to it (+0x30): a free candidate whose straight walk fails is not the
+    /// away goal, and the one taken is one whose straight walk passed.
+    #[test]
+    fn set_goal_0x00a629c0_the_away_goal_is_a_candidate_direct_passes() {
+        let (mover, target) = (Vec2::new(5.0, 0.0), Vec2::ZERO);
+        let ahead = Vec2::new(4.0, 0.0);
+        let direct = |p: Vec2| p.distance(ahead) > 0.01;
+        let goal = crate::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &direct)
+            .expect("a candidate the straight walk reaches");
+        assert!(direct(goal));
+        assert!(
+            goal.distance(ahead) > 0.01,
+            "the first candidate, free, is barred: {goal:?}"
+        );
+        assert!((goal.distance(target) - 4.0).abs() < 1e-4);
+        // The same fan with every straight walk passing takes the first candidate, straight away from the target.
+        let first = crate::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &|_| true);
+        assert!(first.is_some_and(|p| p.distance(ahead) < 1e-4), "{first:?}");
+    }
+
     /// `MovementPath::Cancel` (0x00A62960): the held pair (+0x18 = 2) is walked while the search answers 4, and the first
     /// later call whose search is set up (the path object's byte 0, set by the setup at 0x00A4DD2F) drops the two
     /// (`RemoveWaypoints(0, 2)` at 0x00A62975) before its leg runs: the walker's path is the search's alone, from its start,
