@@ -2312,13 +2312,21 @@ impl World {
     /// set back and its keeping cleared ([`Object::restore_lod_state`]), and between the two the kept model level handed to
     /// slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands it to the model as
     /// a band, [`crate::party::set_band`], as the band pass does). The model level comes back on the restored levels; an
-    /// object with no model ([`World::model_levels`] without it) takes nothing (the null holder at 0x00695E2B).
+    /// object with no model ([`World::model_levels`] without it) takes nothing (the null model at 0x00695E2B). A kept
+    /// [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band 0's row (`LodManager::LevelOrderRow`
+    /// 0x00617024), as [`crate::model_node::lod_of_band`] reads no band.
+    ///
+    /// Left: slot 0x144 of an object that is not a creature (`CCObject::SetModelLodLevel` 0x00695E00, a bound placeable's),
+    /// which sets its model's level with no AI level to choose. Paragon keeps no band for a placeable
+    /// ([`crate::party::set_band`] stores a creature's only, as in [`crate::party::active_changed`]) and draws its model at
+    /// one level, so nothing would read it.
     pub fn restore_lod_state(&mut self, object: u32) {
         let Some(model_level) = self.get_mut(object).map(Object::restore_lod_state) else {
             return;
         };
         if self.model_levels.contains_key(&object) {
-            crate::party::set_band(self, object, Some(model_level));
+            let band = (model_level != NO_MODEL_LEVEL).then_some(model_level);
+            crate::party::set_band(self, object, band);
         }
     }
 
@@ -4242,18 +4250,34 @@ mod lod_state_tests {
     }
 
     /// The kept model level goes to slot 0x144 (0x006952E0, `CCCreature::SetModelLodLevel` 0x0069F180): the creature's band
-    /// is that level again, and its AI level is chosen anew on it (`UpdateAILevel` at 0x0069F1BA).
+    /// is that level again, whatever the band pass handed it since.
     #[test]
     fn restore_lod_state_0x006952c0_hands_the_kept_level_back_as_the_band() {
+        let mut w = World::default();
+        for kept in [0, 2, 3] {
+            let c = modelled_creature(&mut w, kept);
+            let level = w.get_model_lod_level(c);
+            w.get_mut(c).unwrap().save_lod_state(level);
+            crate::party::set_band(&mut w, c, Some(if kept == 3 { 0 } else { 3 }));
+            w.restore_lod_state(c);
+            assert_eq!(crate::party::band(&w, c), Some(kept), "kept {kept}");
+        }
+    }
+
+    /// Where the hand-over changed the level, `CCCreature::SetModelLodLevel` runs `UpdateAILevel` at once (0x0069F1BA): a
+    /// creature in combat kept at level 0 and since handed band 3 has its AI level chosen anew on band 0
+    /// (`AdjustAILevelForBand` 0x007C49B0: base 2, +2 for level 0).
+    #[test]
+    fn restore_lod_state_0x006952c0_chooses_the_ai_level_anew() {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 0);
         let level = w.get_model_lod_level(c);
         w.get_mut(c).unwrap().save_lod_state(level);
         crate::party::set_band(&mut w, c, Some(3));
         let far = crate::party::ai_level(&w, c);
+        assert_eq!(far, 2);
         w.restore_lod_state(c);
-        assert_eq!(crate::party::band(&w, c), Some(0));
-        assert_ne!(crate::party::ai_level(&w, c), far);
+        assert_eq!(crate::party::ai_level(&w, c), 4);
         assert_eq!(crate::party::ai_level(&w, c), crate::party::chosen_ai_level(&w, c));
     }
 
@@ -4274,8 +4298,8 @@ mod lod_state_tests {
         assert_eq!(drawn, 2);
     }
 
-    /// After handing over, +0x424 goes to 0 (0x006952E2) and +0x428 to -1 (0x006952EC): a second restore with no save
-    /// sets no level unavailable but level 1 and hands -1 over.
+    /// After handing over, +0x424 goes to 0 (0x006952E2) and +0x428 to -1 (0x006952EC), the levels and the band it put
+    /// back left as they are.
     #[test]
     fn restore_lod_state_0x006952c0_clears_what_it_kept() {
         let mut w = World::default();
@@ -4287,20 +4311,26 @@ mod lod_state_tests {
         let o = w.get(c).unwrap();
         assert_eq!(o.saved_unavailable_levels, 0);
         assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
-        w.restore_lod_state(c);
-        assert_eq!(w.get(c).unwrap().unavailable_levels, 0);
-        assert_eq!(crate::party::band(&w, c), Some(NO_MODEL_LEVEL));
+        assert_eq!(o.unavailable_levels, 0b1000 | LEVEL_1_UNAVAILABLE);
+        assert_eq!(crate::party::band(&w, c), Some(2));
     }
 
-    /// An object with no model takes no level (the null holder at 0x00695E2B): no band is stored for it.
+    /// An object with no model takes no level (the null model at 0x00695E2B, so no `UpdateAILevel`, 0x0069F1AE): the band
+    /// and the AI level it has stay, and its keeping is cleared all the same.
     #[test]
     fn restore_lod_state_0x006952c0_a_creature_with_no_model_takes_no_band() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        w.get_mut(c).unwrap().save_lod_state(2);
+        w.set_dead_for_test(c, false);
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        crate::party::set_band(&mut w, c, Some(3));
+        let ai = crate::party::ai_level(&w, c);
+        w.get_mut(c).unwrap().save_lod_state(0);
         w.restore_lod_state(c);
-        assert_eq!(crate::party::band(&w, c), None);
+        assert_eq!(crate::party::band(&w, c), Some(3));
+        assert_eq!(crate::party::ai_level(&w, c), ai);
         assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
+        assert_eq!(w.get(c).unwrap().saved_unavailable_levels, 0);
     }
 
     /// `Conversation::ReleaseLookAt` (0x007F2800) restores at 0x007F2839: the band kept by the bind is the creature's again.
