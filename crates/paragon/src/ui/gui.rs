@@ -4543,13 +4543,7 @@ fn screen_message(
         "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
             let mut tree = tree.0.lock().unwrap();
             match Screen::named(args) {
-                Some(screen) if !tree.up(screen) => {
-                    // ShowAndPushScene (0x00610CE0) keeps a ring menu as the last one shown; HandleMessage_PushGUIScreenMessage
-                    // (0x00610D20) does nothing for a name that is no scene.
-                    tree.remember_ring(screen);
-                    tree.pushed.push(screen)
-                }
-                Some(_) => {}
+                Some(screen) => tree.handle_message_push_gui_screen_message(screen),
                 // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which hid
                 // its buttons for it, has them back, as if it had been closed at once.
                 None if tree.front_end == 0 => {
