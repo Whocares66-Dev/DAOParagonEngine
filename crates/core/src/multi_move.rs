@@ -934,22 +934,41 @@ mod tests {
         );
     }
 
-    /// The controller's alternate slot: adopted, it is the primary and the old primary's slot is empty and not in use.
+    /// Two slots with plain paths: the primary walking `primary` from index 1, the alternate (created and current) `alternate`
+    /// from index 1.
+    fn two_slots(primary: Vec<Vec3>, alternate: Vec<Vec3>) -> PathSlots<SlotPath> {
+        let mut slots = PathSlots::new(SlotPath {
+            path: primary,
+            next: 1,
+            ..SlotPath::default()
+        });
+        slots.create_alternate_path();
+        slots.current().path = alternate;
+        slots.current().next = 1;
+        slots
+    }
+
+    /// `AdoptAlternatePath` (0x00A63210): the primary (+0x14) is the object the alternate (+0x18) was, its route and next
+    /// waypoint as the look-ahead left them.
     #[test]
-    fn an_adopted_alternate_path_becomes_the_primary() {
-        let mut slots = PathSlots::new(vec![1]);
-        slots.create_alternate_path();
-        slots.current().push(7);
-        assert!(slots.has_alternate_path());
+    fn adopt_alternate_path_0x00a63210_makes_the_alternate_the_primary() {
+        let ahead = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        let mut slots = two_slots(vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)], ahead.clone());
         slots.adopt_alternate_path();
-        slots.select_primary_path();
-        assert_eq!(slots.primary(), &vec![7]);
-        assert!(!slots.has_alternate_path());
-        slots.create_alternate_path();
-        assert!(
-            slots.current().is_empty(),
-            "the slot left by the old primary is a fresh path"
-        );
+        assert_eq!(slots.primary().path, ahead);
+        assert_eq!(slots.primary().next, 1);
+    }
+
+    /// `AdoptAlternatePath` (0x00A63210): the current path (+0x10) is the adopted one, which is now the primary, with no
+    /// `SelectPrimaryPath` needed; what is written to the current path is written to the primary.
+    #[test]
+    fn adopt_alternate_path_0x00a63210_makes_the_adopted_path_current() {
+        let ahead = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        let mut slots = two_slots(vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)], ahead.clone());
+        slots.adopt_alternate_path();
+        assert_eq!(slots.current().path, ahead);
+        slots.current().next = 0;
+        assert_eq!(slots.primary().next, 0, "the current path is the primary");
     }
 
     /// `HasAlternatePath` (0x007A23A0): an alternate that exists and is in use is had.
@@ -969,37 +988,46 @@ mod tests {
         assert!(slots.has_alternate_path());
     }
 
-    /// An alternate that exists but is not in use (the fresh one adoption leaves) is not had.
+    /// `AdoptAlternatePath` (0x00A63210) clears the in-use byte (+0x1C): the alternate slot it leaves is not had
+    /// (`HasAlternatePath` 0x007A23A0), so the sub-action (0x007A9BD0) does not adopt again until a new look-ahead.
     #[test]
-    fn an_alternate_not_in_use_is_not_had() {
-        let mut slots = PathSlots::new(vec![1]);
-        slots.create_alternate_path();
+    fn adopt_alternate_path_0x00a63210_leaves_no_alternate_in_use() {
+        let mut slots = two_slots(vec![Vec3::ZERO], vec![Vec3::new(2.0, 0.0, 0.0)]);
+        assert!(slots.has_alternate_path());
         slots.adopt_alternate_path();
         assert!(!slots.has_alternate_path());
     }
 
-    /// `MovementPath::Free` (0x00A625B0) then `Reset` on adoption: the slot left by the old primary holds nothing of it, no
-    /// waypoint, no next, no search.
+    /// `MovementPath::Free` (0x00A625B0) then `Reset` (0x00A62890) on the old primary, which goes to the alternate slot: it
+    /// holds nothing of the old primary, no waypoint, no next, no search. `CreateAlternatePath` (0x00A63240) keeps the slot
+    /// there, so it shows what the slot holds.
     #[test]
-    fn the_freed_old_primary_leaves_an_empty_slot() {
-        let old = SlotPath {
-            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)],
-            next: 1,
-            ..SlotPath::default()
-        };
-        let mut slots = PathSlots::new(old);
-        slots.create_alternate_path();
-        slots.current().path = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
-        slots.adopt_alternate_path();
-        assert_eq!(
-            slots.primary().path,
-            vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)]
+    fn adopt_alternate_path_0x00a63210_leaves_the_old_primary_emptied_in_the_alternate_slot() {
+        let mut slots = two_slots(
+            vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)],
+            vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)],
         );
+        slots.adopt_alternate_path();
         slots.create_alternate_path();
         let freed = slots.current();
         assert!(freed.path.is_empty());
         assert_eq!(freed.next, 0);
         assert!(freed.search.is_none());
+    }
+
+    /// The next look-ahead after an adoption (`CreateAlternatePath` 0x00A63240 on the slot left by 0x00A63210) starts
+    /// empty and is the current path, and what it is given leaves the adopted primary as it was.
+    #[test]
+    fn a_look_ahead_after_adopt_alternate_path_0x00a63210_starts_empty_beside_the_primary() {
+        let ahead = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        let mut slots = two_slots(vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)], ahead.clone());
+        slots.adopt_alternate_path();
+        slots.create_alternate_path();
+        assert!(slots.has_alternate_path());
+        assert!(slots.current().path.is_empty());
+        slots.current().path = vec![Vec3::new(4.0, 0.0, 0.0)];
+        assert_eq!(slots.primary().path, ahead);
+        assert_eq!(slots.primary().next, 1);
     }
 
     /// Free of a slot with no path object does nothing: the primary is untouched and no alternate appears.
