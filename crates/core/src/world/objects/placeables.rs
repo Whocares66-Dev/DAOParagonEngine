@@ -915,30 +915,51 @@ mod rules {
         assert_eq!(chosen_ai_level(true, true, true), 0);
     }
 
-    /// A container's panel plays its type's open sound, when the type names one (0x0074C2B0).
-    #[test]
-    fn a_container_type_names_the_sound_its_panel_plays_on_opening() {
-        struct Types;
-        impl crate::world::game::Data for Types {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
+    /// placeable_types' `OpenContainerSound` cells: row 7 names `chest_open`, row 8 is empty, every other row is missing, and
+    /// no other column or table has anything.
+    struct OpenSounds;
+    impl crate::world::game::Data for OpenSounds {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            if table != super::PLACEABLE_TYPES || column != "OpenContainerSound" {
+                return None;
             }
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-                (table == 93 && column == "OpenContainerSound").then(|| {
-                    if row == 7 {
-                        "chest_open".to_owned()
-                    } else {
-                        String::new()
-                    }
-                })
+            match row {
+                7 => Some("chest_open".to_owned()),
+                8 => Some(String::new()),
+                _ => None,
             }
         }
-        assert_eq!(open_container_sound(Some(&Types), 7).as_deref(), Some("chest_open"));
-        assert_eq!(open_container_sound(Some(&Types), 8), None, "a type with none set");
-        assert_eq!(open_container_sound(None, 7), None, "no tables");
+    }
+
+    /// `PlayOpenContainerSound` (0x0074C2B0): the sound is placeable_types' (93, 0x0074C303) `OpenContainerSound` (0x0074C2F7) at
+    /// the placeable's appearance row (+0x4F0, 0x0074C2DF).
+    #[test]
+    fn play_open_container_sound_0x0074c2b0_plays_the_types_open_sound() {
+        assert_eq!(
+            open_container_sound(Some(&OpenSounds), 7).as_deref(),
+            Some("chest_open")
+        );
+    }
+
+    /// `PlayOpenContainerSound` (0x0074C2B0): an empty cell plays nothing, `ForScript_PlaySound` returning at a name of length 0
+    /// (0x005BC819).
+    #[test]
+    fn play_open_container_sound_0x0074c2b0_an_empty_cell_plays_nothing() {
+        assert_eq!(open_container_sound(Some(&OpenSounds), 8), None);
+    }
+
+    /// `PlayOpenContainerSound` (0x0074C2B0): a row the table lacks, or no tables, plays nothing (`CRules::GetString` false,
+    /// `JZ` 0x0074C314).
+    #[test]
+    fn play_open_container_sound_0x0074c2b0_a_missing_cell_plays_nothing() {
+        assert_eq!(open_container_sound(Some(&OpenSounds), 9), None);
+        assert_eq!(open_container_sound(None, 7), None);
     }
 
     /// A point is over a patch inside its margin and not beyond, whichever way the placeable faces (0x0074DC40).
@@ -1287,6 +1308,46 @@ mod placeable_rule_tests {
         o.state.insert("key_required", 1);
         o.strings.insert("key_tag", "key".into());
         (w, creature, chest)
+    }
+
+    /// `GUIInventory::OnShow` (0x007314EE) plays the container's `PlayOpenContainerSound` (0x0074C2B0) as OpenInventory opens
+    /// the panel on a placeable: the open sound of its type (placeable_types' `OpenContainerSound` at its appearance) is asked for.
+    #[test]
+    fn play_open_container_sound_0x0074c2b0_plays_as_open_inventory_opens_the_panel() {
+        struct Sound;
+        impl Data for Sound {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+                (table == super::PLACEABLE_TYPES && column == "OpenContainerSound" && row == 7)
+                    .then(|| "chest_open".to_owned())
+            }
+        }
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.module();
+        let chest = placeable(&mut w, area, 7);
+        let o = |o: u32| Op::Const(Value::Object(o));
+        let ops = vec![
+            Op::Const(Value::Int(1)),
+            o(hero),
+            o(chest),
+            Op::Action {
+                command: crate::script_commands::OPEN_INVENTORY,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Sound);
+        Machine::default().run(&script, &mut f).unwrap();
+        assert_eq!(w.interface.open_container, Some(chest));
+        assert_eq!(w.interface.open_container_sound.as_deref(), Some("chest_open"));
     }
 
     /// A drawn placeable to make a body bag of.
