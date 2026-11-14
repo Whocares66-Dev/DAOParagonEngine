@@ -170,9 +170,12 @@ pub fn length_2d(v: Vec3) -> f32 {
 }
 
 /// The probe (0x007A3810's head, 0x007A3854-0x007A38C7): the walker's place moved along `delta`'s 3-D direction by
-/// its length in x and y (0x00679FB0), at most [`PROBE_REACH`]; so the probe's z moves too (DAOLib 1e13674).
+/// its length in x and y (0x00679FB0), at most [`PROBE_REACH`]; so the probe's z moves too (DAOLib 1e13674). Only a
+/// length above the reach is cut (the `FCOM` at 0x007A3876 keeps the length on less, equal or unordered): a NaN length
+/// stays NaN.
 pub fn probe(at: Vec3, delta: Vec3) -> Vec3 {
-    let d = length_2d(delta).min(PROBE_REACH);
+    let length = length_2d(delta);
+    let d = if length > PROBE_REACH { PROBE_REACH } else { length };
     at + (delta.normalized() * d)
 }
 
@@ -384,7 +387,9 @@ fn push(
 }
 
 /// 0x007A3810's loop out of combat over the creatures in the way (`list`, 0x0073F230's order): who blocks, who is pushed
-/// aside, and the follow move's end. `follow` is the walker's command's flag 12.
+/// aside, and the follow move's end. `follow` is the walker's command's flag 12. Party is the party byte of each
+/// (`InPartyByte` 0x0069F140 at 0x007A38EC and 0x007A3954, [`crate::creature_update::party_byte`]): a non-party follower
+/// counts, and a creature whose update has not set it does not.
 pub fn judge(
     f: &mut Functions<'_>,
     mover: u32,
@@ -394,7 +399,7 @@ pub fn judge(
     follow: bool,
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> Verdict {
-    let mover_in_party = crate::party::in_party(f.world, mover);
+    let mover_in_party = crate::creature_update::party_byte(f.world, mover);
     let mover_bump = bump_level(f, mover);
     let controlled = crate::party::controlled(f.world);
     let mut blocked = false;
@@ -402,7 +407,7 @@ pub fn judge(
         if ghost(f.world, b) {
             continue;
         }
-        let b_in_party = crate::party::in_party(f.world, b);
+        let b_in_party = crate::creature_update::party_byte(f.world, b);
         let pushed = if !mover_in_party {
             b_in_party && bump_level(f, b) <= mover_bump && push(f, mover, at, probe, b, in_combat)
         } else if !b_in_party {
@@ -769,6 +774,7 @@ mod tests {
         let follower = member(&mut world, Vec3::ZERO);
         let stranger = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
         crate::party::restore_selected(&mut world, hero, hero);
+        crate::creature_update::refresh_party_byte(&mut world, hero);
         let mut f = Functions::new(&mut world);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
@@ -854,6 +860,7 @@ mod tests {
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
         crate::party::restore_selected(&mut world, hero, hero);
+        crate::creature_update::refresh_party_byte(&mut world, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1274,6 +1281,7 @@ mod tests {
         let one = member(world, there);
         world.get_mut(one).unwrap().appearance = 2;
         crate::party::restore_selected(world, hero, hero);
+        crate::creature_update::refresh_party_byte(world, hero);
         (hero, one)
     }
 
@@ -1420,5 +1428,183 @@ mod tests {
         );
         assert!(world.get(one).unwrap().commands.is_empty());
         assert!(world.get(9999).is_none());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A3828): a ghost walker answers 0 out of combat, an idle member right ahead of it
+    /// not pushed.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_a_ghost_walker_answers_clear_and_pushes_no_one() {
+        let mut world = World::default();
+        let walker = creature(&mut world, Vec3::ZERO);
+        world.party_state.selection = vec![walker];
+        world.get_mut(walker).unwrap().state.insert("ghost", 1);
+        let ahead = member(&mut world, Vec3::new(0.0, 0.3, 0.0));
+        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let mut blocked = Blocked::Clear;
+        let verdict = step(
+            &mut f,
+            walker,
+            Vec3::ZERO,
+            Vec3::new(0.0, 1.0, 0.0),
+            false,
+            false,
+            &mut blocked,
+            &|_, _| false,
+            &|_, _, _| true,
+        );
+        assert_eq!(verdict, Verdict::Clear);
+        assert_eq!(blocked, Blocked::Clear);
+        assert!(world.get(ahead).unwrap().commands.is_empty());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A3876): only a 2-D length above `PROBE_REACH` is cut; one equal to it is kept, and
+    /// a NaN length is kept (the unordered compare keeps the length), so the probe is NaN rather than a quarter metre on.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_the_probe_cuts_only_a_longer_length() {
+        assert_eq!(
+            probe(Vec3::ZERO, Vec3::new(PROBE_REACH, 0.0, 0.0)),
+            Vec3::new(PROBE_REACH, 0.0, 0.0)
+        );
+        assert_eq!(
+            probe(Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)),
+            Vec3::new(PROBE_REACH, 0.0, 0.0)
+        );
+        let p = probe(Vec3::ZERO, Vec3::new(f32::NAN, 0.0, 0.0));
+        assert!(p.x.is_nan(), "{p:?}");
+        // The step is the x-y length, the direction 3-D: (0, 3, 4) goes 0.25 along (0, 0.6, 0.8).
+        let p = probe(Vec3::ZERO, Vec3::new(0.0, 3.0, 4.0));
+        assert!((p.y - 0.15).abs() < 1e-6 && (p.z - 0.2).abs() < 1e-6, "{p:?}");
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A3954, 0x007A39E1): party is the party byte (+0xC95). A non-party follower, which
+    /// has the byte, is pushed by the controlled hero; a member whose byte is not set blocks it and is not pushed.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_party_is_the_party_byte() {
+        let mut world = World::default();
+        let (hero, _) = hero_and_member(&mut world, Vec3::new(5.0, 5.0, 0.0));
+        let escort = creature(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        world.party_state.non_party.push(escort);
+        crate::creature_update::refresh_party_byte(&mut world, escort);
+        let unset = member(&mut world, Vec3::new(-0.1, 0.5, 0.0));
+        world.get_mut(unset).unwrap().creature.timers.party_byte = false;
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[escort], false, &|_, _| false),
+            Verdict::Clear
+        );
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[unset], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert_eq!(
+            world.get(escort).unwrap().commands.front().map(|c| c.kind),
+            Some(MOVE_TO_LOCATION)
+        );
+        assert!(world.get(unset).unwrap().commands.is_empty());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A3960-0x007A3983): a walker without the party byte pushes a creature with it whose
+    /// BumpLevel is equal to its own, and is blocked by one without the byte.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_a_stranger_pushes_an_equal_bump_member_and_minds_strangers() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        world.get_mut(one).unwrap().appearance = 1;
+        let walker = creature(&mut world, Vec3::ZERO);
+        world.get_mut(walker).unwrap().appearance = 1;
+        let other = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
+        crate::party::restore_selected(&mut world, hero, hero);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, walker, at, p, &[other], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert_eq!(
+            judge(&mut f, walker, at, p, &[one], false, &|_, _| false),
+            Verdict::Clear
+        );
+        assert!(world.get(one).unwrap().commands.front().is_some());
+        assert!(world.get(other).unwrap().commands.is_empty());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A39E1-0x007A39EC): a walker with the party byte pushes a party member that is not
+    /// the controlled one, and a creature without the byte blocks it.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_a_party_walker_pushes_members_and_minds_strangers() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(5.0, 5.0, 0.0));
+        let walker = member(&mut world, Vec3::ZERO);
+        world.get_mut(one).unwrap().position = Vec3::new(0.1, 0.5, 0.0);
+        let stranger = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, walker, at, p, &[stranger], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert_eq!(
+            judge(&mut f, walker, at, p, &[one], false, &|_, _| false),
+            Verdict::Clear
+        );
+        assert!(world.get(one).unwrap().commands.front().is_some());
+        assert!(world.get(stranger).unwrap().commands.is_empty());
+        assert!(world.get(hero).unwrap().commands.is_empty());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A39F4-0x007A3A08): a follow move meeting the controlled creature answers 2 at once:
+    /// a member after it in the list is not pushed. Without flag 12 the controlled creature blocks and the member after it
+    /// is still pushed.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_a_follow_move_meeting_the_controlled_one_is_done_at_once() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        let walker = member(&mut world, Vec3::ZERO);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, walker, at, p, &[hero, one], true, &|_, _| false),
+            Verdict::Done
+        );
+        assert!(f.world.get(one).unwrap().commands.is_empty());
+        assert_eq!(
+            judge(&mut f, walker, at, p, &[hero, one], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert!(world.get(one).unwrap().commands.front().is_some());
+    }
+
+    /// `HandleCreaturesInTheWay` (0x007A39B6-0x007A39CD): every entry is gone through; one blocking does not stop the pushes
+    /// after it, and the answer is 1 when any blocked, 0 when all were pushed.
+    #[test]
+    fn handle_creatures_in_the_way_0x007a3810_answers_blocked_if_any_blocks_after_pushing_the_rest() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        let two = member(&mut world, Vec3::new(-0.1, 0.5, 0.0));
+        let stranger = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[stranger, one], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert!(f.world.get(one).unwrap().commands.front().is_some());
+        assert_eq!(judge(&mut f, hero, at, p, &[two], false, &|_, _| false), Verdict::Clear);
+        assert!(world.get(two).unwrap().commands.front().is_some());
     }
 }
