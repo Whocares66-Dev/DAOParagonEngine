@@ -5,9 +5,11 @@
 GUESS: a guess word (TODO, FIXME, assume, approximate, stand-in, tuned, guess, fudge, hack, workaround) on an added line
 of a .rs file, test code included. The porter has the function's decompile: it says what the exe does, or it does not
 port. The flag names the word. Not words: "temporary" (a C++ temporary is the exe's); "inferred", the marker CLAUDE.md
-asks for on what cannot be read yet, each listed in dev/inferences.csv for #169; "not read", "fitted", "placeholder"
-and "for now", which every flag of theirs read in 888 ported functions showed as plain use (a field not read, a type
-named Fitted, Bevy's Entity::PLACEHOLDER, a string). The number and table rules, and their Ghidra client, are gone:
+asks for on what cannot be read yet, each listed in dev/inferences.csv for #169; "fitted", "placeholder" and "for
+now", which every flag of theirs read in 888 ported functions showed as plain use (a type named Fitted, Bevy's
+Entity::PLACEHOLDER, a string). "not read" stays a guess word: it also marks a porter that skipped the code it ports
+("its caller not read"), and a sample was not reason enough to drop that; where it describes the exe, say what the
+exe does instead ("the exe never reads z"). The number and table rules, and their Ghidra client, are gone:
 none of their 65 flags was a wrong number (pipeline plan, 2026-11-14). Build scripts and tools/ are not ported code
 and are not judged. --all reads every line of the patch, not only the added ones. Each flag prints file:line, the kind
 and the line; the last line counts them.
@@ -15,7 +17,7 @@ and the line; the last line counts them.
 import re
 import sys
 
-GUESS = re.compile(r"\b(TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|stand-in|tuned|guess\w*|fudge|hack|workaround)\b",
+GUESS = re.compile(r"\b(TODO|FIXME|assum(e|ed|es|ing|ption)|approximat\w*|stand-in|tuned|guess\w*|fudge|hack|workaround|not read)\b",
                    re.I)
 GUESS_HINT = "say what the exe does, from the decompile in your packet; nothing is ported from a guess"
 

@@ -4,13 +4,14 @@ Only the keeper changes that, on a queue line named `rules-...`, which the gate 
 not ask this script about. Anyone else's patch fails when it:
 - touches the checks (tools/chain/lint.py, rules.py, gate.sh, train_pick.py) or a clippy.toml;
 - changes a lints table of any Cargo.toml ([lints...] or [workspace.lints...]);
-- adds more `#[allow(`/`#[expect(` attributes (or their `cfg_attr` forms) than it removes: net, because code that moves
-  carries its own with it.
+- adds an `#[allow(`/`#[expect(` attribute (or its `cfg_attr` form) whose text it does not also remove: code that
+  moves carries its own with it, and a widened one is a new text.
 Prints each reason and exits 1, or exits 0 silently. It guards against habit and against a worker acting on someone's
 word; anyone who can queue can type the prefix."""
 import re
 import subprocess
 import sys
+from collections import Counter
 
 CHECKS = ("tools/chain/lint.py", "tools/chain/rules.py", "tools/chain/gate.sh", "tools/chain/train_pick.py")
 SUPPRESS = re.compile(r"#!?\[\s*(allow|expect)\s*\(|cfg_attr\s*\([^)]*\b(allow|expect)\s*\(")
@@ -61,9 +62,11 @@ def reasons(base, patch, before=show, after=read):
     out = ["touches %s" % p for p in sorted(paths) if p in CHECKS or p.endswith("clippy.toml")]
     out += ["changes the lints table of %s" % p for p in sorted(paths)
             if p.endswith("Cargo.toml") and lint_tables(before(base, p)) != lint_tables(after(p))]
-    net = sum(1 if s == "+" else -1 for p, s, t in rows if p.endswith(".rs") and SUPPRESS.search(t))
-    if net > 0:
-        out.append("adds %d more #[allow]/#[expect] than it removes" % net)
+    # By text, not count: `#[allow(a)]` widened to `#[allow(a, b)]` is one out and one in, and must still fail; moved
+    # code cancels, its text being the same.
+    lines = lambda sign: Counter(t.strip() for p, s, t in rows if s == sign and p.endswith(".rs") and SUPPRESS.search(t))
+    new = lines("+") - lines("-")
+    out += ["adds %s" % t for t in sorted(new.elements())]
     return out
 
 

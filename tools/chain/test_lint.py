@@ -29,7 +29,8 @@ class Guess(unittest.TestCase):
 
     def test_words_in_plain_use_are_not_flagged(self):
         # CLAUDE.md's own marker, and the words every past flag of which was plain use.
-        for line in ("/// The fade's length: inferred (#169).", "/// The exe's z is not read here.",
+        self.assertEqual(flagged("/// Its caller not read."), [(1, "GUESS")])
+        for line in ("/// The fade's length: inferred (#169).",
                      "/// The fitted slice's bounds.", "    Entity::PLACEHOLDER", "/// For now the clip plays on.",
                      "/// The header's temporary `Attribute<short>` is the exe's."):
             self.assertEqual(flagged(line), [], line)

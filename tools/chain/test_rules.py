@@ -36,6 +36,8 @@ class Rules(unittest.TestCase):
         moved = diff("crates/core/src/a.rs", ["-#[allow(dead_code)]", "-fn f() {}"]) + \
             diff("crates/core/src/b.rs", ["+#[allow(dead_code)]", "+fn f() {}"])
         self.assertEqual(found(moved), [])
+        widened = diff("crates/core/src/a.rs", ["-#[allow(dead_code)]", "+#[allow(dead_code, unused)]"])
+        self.assertEqual(len(found(widened)), 1)
 
     def test_a_lints_table_change_fails_and_other_cargo_changes_do_not(self):
         cargo = diff("Cargo.toml", ["+x"])
