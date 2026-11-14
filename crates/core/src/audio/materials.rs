@@ -607,6 +607,64 @@ mod tests {
         assert_eq!(armour_by_sheet(t, CHEST, VARIATION), 12);
     }
 
+    /// The chest's armour with its variation `variation` and the item's worksheet's SoundMatType cells `cells`; the
+    /// materialtypes row alone gives 12.
+    fn armour_by_variation(variation: u8, cells: &[(i32, i32)]) -> i32 {
+        let t = cells.iter().fold(with_sheet(), |t, (row, v)| {
+            t.int(&SHEET.to_string(), *row, "SoundMatType", *v)
+        });
+        set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, variation)).armour
+    }
+
+    /// 0x007485F0 to 0x00748610: the row is the variation byte read unsigned, a byte above 0x7F its own row; 0xFF is row
+    /// 255 of the default worksheet.
+    #[test]
+    fn the_sound_mat_type_row_is_the_variation_read_unsigned() {
+        assert_eq!(armour_by_variation(200, &[(200, 25), (-56, 23)]), 25);
+        assert_eq!(armour_by_variation(VARIATION, &[(i32::from(VARIATION), 23)]), 23);
+        let default = with_sheet().int(&DEFAULT_VARIATION_SHEET.to_string(), 255, "SoundMatType", 24);
+        assert_eq!(
+            set_sound_materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF)).armour,
+            24
+        );
+    }
+
+    /// 0x00748614 to 0x00748618: a SoundMatType of 0 or below is no answer; the materialtypes' value stands.
+    #[test]
+    fn a_sound_mat_type_not_above_zero_is_no_answer() {
+        for v in [0, -1, -5] {
+            assert_eq!(armour_by_variation(VARIATION, &[(i32::from(VARIATION), v)]), 12, "{v}");
+        }
+        assert_eq!(
+            armour_by_variation(VARIATION, &[(i32::from(VARIATION), 1)]),
+            16,
+            "1 is an answer, then Flesh"
+        );
+    }
+
+    /// 0x0074860E: a worksheet without the variation's cell is no answer.
+    #[test]
+    fn a_missing_sound_mat_type_cell_is_no_answer() {
+        assert_eq!(armour_by_variation(VARIATION, &[(4, 23)]), 12);
+    }
+
+    /// 0x007485EB: no worksheet is no answer, whatever another worksheet holds at the variation's row.
+    #[test]
+    fn no_worksheet_is_no_sound_mat_type() {
+        let t = tables()
+            .int(&SHEET.to_string(), i32::from(VARIATION), "SoundMatType", 23)
+            .int(
+                &DEFAULT_VARIATION_SHEET.to_string(),
+                i32::from(VARIATION),
+                "SoundMatType",
+                24,
+            );
+        assert_eq!(
+            set_sound_materials(&t, &creature(None, CHAIN_MATERIAL, VARIATION)).armour,
+            12
+        );
+    }
+
     /// 0x007485D0 over 0x00748550: the variation's row of the base item's worksheet replaces the armour where above 0; a
     /// slot with no variation reads the default worksheet 0x50.
     #[test]
