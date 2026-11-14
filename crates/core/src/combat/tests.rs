@@ -3744,3 +3744,106 @@ fn count_abilities_of_anything_not_a_creature_is_0() {
     assert_eq!(count_abilities_of(&mut w, p, 0, 0), [I(0)]);
     assert_eq!(count_abilities_of(&mut w, OBJECT_INVALID, 0, 0), [I(0)]);
 }
+
+/// A world whose properties.gda rows hold Mana/Stamina (8) as a depletable, Min 0 and Max 999, or none where `with_mana` is
+/// false (another row stands in, so the table is read); and a creature in it with property 8's base 30.
+fn mana_world(with_mana: bool) -> (World, u32) {
+    use crate::world::properties::{Kind, Row, Rows};
+    let row = |kind| Row {
+        kind,
+        min: 0.0,
+        max: 999.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut rows = Rows::new();
+    rows.insert(1, row(Kind::Attribute));
+    if with_mana {
+        rows.insert(MANA_STAMINA, row(Kind::Depletable));
+    }
+    let mut w = World {
+        property_rows: Some(Arc::new(rows)),
+        ..Default::default()
+    };
+    let c = creature(&mut w);
+    Functions::new(&mut w).set_property(c, MANA_STAMINA, crate::world::properties::BASE, 30.0);
+    (w, c)
+}
+
+/// The MANA_STAM_DEPLETED events queued for `c`, by their creators.
+fn depleted_creators(w: &World, c: u32) -> Vec<u32> {
+    w.queue
+        .iter()
+        .filter(|(to, q, ..)| *to == c && q.event.kind == MANA_STAM_DEPLETED)
+        .map(|(_, q, ..)| q.event.creator)
+        .collect()
+}
+
+/// Sets property 8's current through `SetCreatureProperty`'s path (`CCCreatureStats::SetCurrent` 0x0071B320, which notifies
+/// with the current from before).
+fn set_mana(w: &mut World, c: u32, current: f32) {
+    Functions::new(w).set_property(c, MANA_STAMINA, crate::world::properties::CURRENT, current);
+}
+
+/// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a current above 0 before the write and at or below 0 after it queues
+/// EVENT_TYPE_MANA_STAM_DEPLETED (0x40) once, no delay, the creature its creator (0x006AFC96).
+#[test]
+fn on_mana_stamina_changed_0x006afb90_raises_depleted_when_the_current_falls_to_zero() {
+    let (mut w, c) = mana_world(true);
+    set_mana(&mut w, c, 30.0);
+    assert!(depleted_creators(&w, c).is_empty());
+    set_mana(&mut w, c, 0.0);
+    assert_eq!(depleted_creators(&w, c), [c]);
+}
+
+/// `CCCreature::OnManaStaminaChanged` (0x006AFB90): the old value must be above 0 (FCOM / TEST AH,5 / JP at 0x006AFC21), so a
+/// write from 0 to 0, or from below 0, raises nothing.
+#[test]
+fn on_mana_stamina_changed_0x006afb90_from_zero_raises_nothing() {
+    let (mut w, c) = mana_world(true);
+    set_mana(&mut w, c, 0.0);
+    set_mana(&mut w, c, 0.0);
+    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, -4.0);
+    assert!(depleted_creators(&w, c).is_empty());
+}
+
+/// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a current left above 0 (FCOMP / TEST AH,1 / JNZ at 0x006AFC30) raises
+/// nothing, however far it fell.
+#[test]
+fn on_mana_stamina_changed_0x006afb90_left_above_zero_raises_nothing() {
+    let (mut w, c) = mana_world(true);
+    set_mana(&mut w, c, 30.0);
+    set_mana(&mut w, c, 0.5);
+    assert!(depleted_creators(&w, c).is_empty());
+}
+
+/// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a creature with event 64 switched off (`IsEventEnabled` 0x00698490 not 1,
+/// 0x006AFC48) gets nothing.
+#[test]
+fn on_mana_stamina_changed_0x006afb90_of_a_creature_with_the_event_off_raises_nothing() {
+    let (mut w, c) = mana_world(true);
+    w.get_mut(c).unwrap().disabled_events.insert(MANA_STAM_DEPLETED);
+    set_mana(&mut w, c, 30.0);
+    set_mana(&mut w, c, 0.0);
+    assert!(depleted_creators(&w, c).is_empty());
+}
+
+/// `CCCreature::OnManaStaminaChanged` (0x006AFB90): a set with no property 8 (0x006AFBF1, 0x006AFBFB) reads its current as 0.0
+/// (FLDZ at 0x006AFC11), so an old value above 0 raises the event.
+#[test]
+fn on_mana_stamina_changed_0x006afb90_without_the_property_reads_zero_and_raises() {
+    let (mut w, c) = mana_world(false);
+    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, 10.0);
+    assert_eq!(depleted_creators(&w, c), [c]);
+}
+
+/// `CCCreature::OnManaStaminaChanged` (0x006AFB90): an old value that is NaN compares unordered with 0 (C0, C2 and C3 set, the
+/// JP at 0x006AFC2A taken), so nothing is raised whatever the current.
+#[test]
+fn on_mana_stamina_changed_0x006afb90_of_a_nan_old_value_raises_nothing() {
+    let (mut w, c) = mana_world(true);
+    set_mana(&mut w, c, 0.0);
+    Functions::new(&mut w).mana_changed(c, MANA_STAMINA, f32::NAN);
+    assert!(depleted_creators(&w, c).is_empty());
+}
