@@ -668,6 +668,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0073B370,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::CustomStorage,SmartData::ObserverNotification>::GetText",changed,False,True,b6-1112-221915-10424,0.57,2.0
 0x0073BF60,GUI::GUICharacterRecord::UpdatePaperdoll,cannot,False,False,b3-1113-120723-18144,1.22,3.0
 0x0073FD60,ECBase::ECDynArray<?>::Contains,changed,False,True,b3-1112-192106-21452,0.6,2.0
+0x00741730,ThreatTable::GetLastEntry,changed,True,True,b3-1114-091713-38240,0.72,10.5
+0x00741A60,ThreatTable::Sort,changed,False,True,b3-1114-091713-38240,0.83,4.0
 0x007421D0,Stub::ReturnTrue_8,changed,True,True,b3-1112-190931-48028,1.07,3.6
 0x00745DF0,CClientExoApp::AcquireTimeScale,changed,False,True,b2-1112-225503-10424,0.44,1.6
 0x00746DC0,Commands::MoveToPointsEnd,same,False,True,b3-1112-190931-48028,0.93,2.1
@@ -906,6 +908,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A370C0,CResGFF::ReadFieldFLOAT,changed,True,False,b3-1113-023713-28440,2.14,4.4
 0x00A3A2E0,CombatAnimTable::UnpackKey,changed,False,False,b4-1112-224646-10424,1.51,3.5
 0x00A3A340,CombatAnimTable::PackKey,changed,True,False,b4-1112-224646-10424,1.32,5.2
+0x00A3A3B0,CombatAnimTable::PackBitList,changed,False,True,b3-1114-091713-38240,1.04,4.8
+0x00A3A440,CombatAnimTable::PackKeyFromLists,changed,False,True,b3-1114-091713-38240,0.85,3.8
 0x00A3AD20,CombatAnimTable::SplitKey,changed,False,True,b4-1112-224646-10424,1.17,2.5
 0x00A3AE10,CombatAnimTable::ComputeColumnWidths,changed,False,True,b4-1112-224646-10424,0.9,2.7
 0x00A3AEF0,CombatAnimTable::ReadRowColumns,changed,True,False,b4-1112-224646-10424,2.75,6.3
@@ -922,6 +926,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A471E0,Pathfinding::Grid::TriangleClear,failed,True,True,b4-1112-151136-22880,7.86,11.3
 0x00A483A0,Pathfinding::Path::SetWaypointAndTruncate,changed,False,True,b1-1112-150928-31268,0.68,2.4
 0x00A4C4A0,Pathfinding::Pathfinder::IsSmoothingDone,failed,False,True,b2-1112-150928-31268,7.49,5.5
+0x00A53340,Pathfinding::AbstractSearch::PushOpenNode,changed,True,False,b3-1114-091713-38240,1.65,4.8
 0x00A53690,Stub::GetDword_0x34,changed,False,True,b3-1112-193415-21452,0.87,2.7
 0x00A55990,GUI::GUIScene::Hide,same,False,,fork-screens,,
 0x00A55A70,GUI::GUIScene::OnNotified,changed,True,False,b2-1112-172229-48472,3.49,10.6

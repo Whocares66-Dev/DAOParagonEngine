@@ -4945,7 +4945,8 @@ pub(crate) mod tests {
             g,
             |n| if n == s { vec![a, b] } else { vec![g] },
             |x, y| match (x, y) {
-                (x, y) if x == s && y == b => 60000.00390625,
+                // 60000.00390625: 60000 and one float step (1/256 at this size).
+                (x, y) if x == s && y == b => 60000.0 + 1.0 / 256.0,
                 (x, _) if x == a => 1.0,
                 _ => 0.0,
             },
