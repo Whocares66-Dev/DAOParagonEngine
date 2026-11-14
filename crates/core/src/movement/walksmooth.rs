@@ -59,8 +59,8 @@ pub fn distance_2d(a: Vec3, b: Vec3) -> f32 {
     }
 }
 
-/// Octile (0x00A4C090): the longer leg and the shorter one at sqrt(2).
-fn octile(a: Vec3, b: Vec3) -> f32 {
+/// `Pathfinding::OctileDistance2D` (0x00A4C090): the longer leg and the shorter one at sqrt(2).
+pub fn octile(a: Vec3, b: Vec3) -> f32 {
     let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
     dx.max(dy) - dx.min(dy) + dx.min(dy) * std::f32::consts::SQRT_2
 }
@@ -901,6 +901,51 @@ mod tests {
         assert_eq!(distance_2d(a_high, b_low), distance_2d(a, b));
         assert_eq!(distance_2d(b, a), distance_2d(a, b));
         assert_eq!(distance_2d(a, b), 5.0);
+    }
+
+    /// 0x00A4C090 with the x leg the longer: (dx - dy) + dy * sqrt(2) (0x00A4C10A-0x00A4C114).
+    #[test]
+    fn octile_with_the_x_leg_longer_is_the_difference_and_the_y_leg_at_sqrt_2() {
+        assert_eq!(
+            octile(flat(0.0, 0.0), flat(5.0, 2.0)),
+            3.0 + 2.0 * std::f32::consts::SQRT_2
+        );
+        assert_eq!(octile(flat(1.0, 1.0), flat(-6.0, 0.0)), 6.0 + std::f32::consts::SQRT_2);
+    }
+
+    /// 0x00A4C090 with the y leg the longer: (dy - dx) + dx * sqrt(2) (0x00A4C122-0x00A4C12C).
+    #[test]
+    fn octile_with_the_y_leg_longer_is_the_difference_and_the_x_leg_at_sqrt_2() {
+        assert_eq!(
+            octile(flat(0.0, 0.0), flat(2.0, 5.0)),
+            3.0 + 2.0 * std::f32::consts::SQRT_2
+        );
+        assert_eq!(octile(flat(1.0, 1.0), flat(0.0, -6.0)), 6.0 + std::f32::consts::SQRT_2);
+    }
+
+    /// 0x00A4C090: equal legs are the pure diagonal dx * sqrt(2).
+    #[test]
+    fn octile_of_equal_legs_is_the_diagonal() {
+        assert_eq!(octile(flat(0.0, 0.0), flat(4.0, 4.0)), 4.0 * std::f32::consts::SQRT_2);
+        assert_eq!(octile(flat(0.0, 0.0), flat(-4.0, 4.0)), 4.0 * std::f32::consts::SQRT_2);
+    }
+
+    /// 0x00A4C090: a straight move along one axis is that leg exactly.
+    #[test]
+    fn octile_of_a_straight_move_is_its_leg() {
+        assert_eq!(octile(flat(2.0, 3.0), flat(9.0, 3.0)), 7.0);
+        assert_eq!(octile(flat(2.0, 3.0), flat(2.0, -4.0)), 7.0);
+        assert_eq!(octile(flat(2.0, 3.0), flat(2.0, 3.0)), 0.0);
+    }
+
+    /// 0x00A4C090 reads x and y only and takes the legs' sizes: heights change nothing, nor the points' order.
+    #[test]
+    fn octile_ignores_heights_and_the_points_order() {
+        let (a, b) = (Vec3::new(1.0, 2.0, 0.0), Vec3::new(6.0, 4.0, 0.0));
+        let (a_high, b_low) = (Vec3::new(1.0, 2.0, 20.0), Vec3::new(6.0, 4.0, -20.0));
+        assert_eq!(octile(a_high, b_low), octile(a, b));
+        assert_eq!(octile(b, a), octile(a, b));
+        assert_eq!(octile(a, b), 3.0 + 2.0 * std::f32::consts::SQRT_2);
     }
 
     /// 0x00A4C020: points 5 apart (3, 4) are farther than 4.9.
