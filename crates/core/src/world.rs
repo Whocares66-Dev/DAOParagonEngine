@@ -8459,6 +8459,63 @@ mod object_rule_tests {
         assert_eq!(w.get(back).unwrap().position, at);
     }
 
+    /// `CCObject::SetFacingAngle` (0x00699EB0): the angle negated (0x00699EC0) and turned to radians by the double at
+    /// 0x00AF14C0, then (sin r, cos r, 0) into +0x130: 0 is north, 90 west, 180 south, -90 east.
+    #[test]
+    fn set_facing_angle_0x00699eb0_writes_sin_and_cos_of_the_negated_angle() {
+        let (mut w, area) = world();
+        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        for (angle, expected) in [
+            (0.0, Vec3::new(0.0, 1.0, 0.0)),
+            (90.0, Vec3::new(-1.0, 0.0, 0.0)),
+            (180.0, Vec3::new(0.0, -1.0, 0.0)),
+            (-90.0, Vec3::new(1.0, 0.0, 0.0)),
+        ] {
+            w.get_mut(wp).unwrap().set_facing(angle);
+            let v = w.get(wp).unwrap().orientation;
+            assert!((v - expected).length() < 1e-5, "{angle}: {v:?}");
+        }
+    }
+
+    /// `CCObject::SetFacingAngle` (0x00699EB0): z is 0 (`FLDZ` at 0x00699F00) and the vector unit, a tilted orientation
+    /// before replaced whole.
+    #[test]
+    fn set_facing_angle_0x00699eb0_leaves_a_tilted_object_level_and_unit() {
+        let (mut w, area) = world();
+        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        w.get_mut(wp).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
+        w.get_mut(wp).unwrap().set_facing(30.0);
+        let v = w.get(wp).unwrap().orientation;
+        assert_eq!(v.z, 0.0);
+        assert!((v.length() - 1.0).abs() < 1e-6, "{v:?}");
+    }
+
+    /// `CCObject::SetFacingAngle` (0x00699EB0) and `Vector3::ToAngle` (0x004EE570) are inverses: the angle set is the angle
+    /// read back.
+    #[test]
+    fn set_facing_angle_0x00699eb0_reads_back_as_the_angle_set() {
+        let (mut w, area) = world();
+        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        for angle in [-170.0, -45.0, 0.0, 30.0, 135.0] {
+            w.get_mut(wp).unwrap().set_facing(angle);
+            let back = w.get(wp).unwrap().orientation.to_angle();
+            assert!((back - angle).abs() < 1e-3, "{angle} read back as {back}");
+        }
+    }
+
+    /// `CCObject::SetFacingAngle` (0x00699EB0): the radians are rounded to a float (0x00699ED5) before `FSINCOS`, and each
+    /// result is rounded to a float: the vector is exactly the float sine and cosine of that float.
+    #[test]
+    fn set_facing_angle_0x00699eb0_rounds_the_radians_to_a_float_first() {
+        let (mut w, area) = world();
+        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let angle = 37.0_f32;
+        let r = (f64::from(-angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
+        let (s, c) = f64::from(r).sin_cos();
+        w.get_mut(wp).unwrap().set_facing(angle);
+        assert_eq!(w.get(wp).unwrap().orientation, Vec3::new(s as f32, c as f32, 0.0));
+    }
+
     /// Fixture: a quaternion with a yaw, a pitch and a roll, not of unit length (|q|² = 0.95).
     const TILTED: crate::math::Quat = crate::math::Quat::from_xyzw(0.1, 0.2, 0.3, 0.9);
 
