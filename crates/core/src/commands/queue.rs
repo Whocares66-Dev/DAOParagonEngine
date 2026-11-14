@@ -970,6 +970,62 @@ mod commands_tests {
         }
     }
 
+    /// A creature with a flight under way, its end not yet run.
+    fn flying() -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(
+            c,
+            CommandData {
+                kind: crate::commands::FLY,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        (w, c)
+    }
+
+    /// `CCCreature::EnableControllerCollision` 0x006A0E10, from `FlyEnd` (0x00747330): `SetControllerInteractionCount(1)`
+    /// (CALL 0x0069EBB0 at 0x006A0E15) puts the count at exactly 1, whatever it was, 2 here as much as 0.
+    #[test]
+    fn enable_controller_collision_0x006a0e10_sets_the_count_to_one_whatever_it_was() {
+        for before in [0, 2] {
+            let (mut w, c) = flying();
+            crate::movement::set_controller_interaction_count(&mut w, c, before);
+            w.complete(c, FAILED);
+            let o = w.get(c).unwrap();
+            assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1), "{before}");
+            assert!(crate::movement::controller_included(o), "{before}");
+        }
+    }
+
+    /// `CCCreature::EnableControllerCollision` 0x006A0E25: the creature's slot +0x178 (`EndManualPlacement` 0x006BA870) clears
+    /// the manual placement a flight's `DisableControllerCollision` set and asks the creature snapped to the ground.
+    #[test]
+    fn enable_controller_collision_0x006a0e10_ends_the_manual_placement_with_a_snap() {
+        let (mut w, c) = flying();
+        crate::movement::disable_controller_collision(&mut w, c);
+        assert!(w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        w.complete(c, FAILED);
+        assert!(!w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert_eq!(w.placement_snaps, [c]);
+    }
+
+    /// `CCCreature::EnableControllerCollision` 0x006A0E10: `EndManualPlacement` (0x006BA870) snaps only a creature whose
+    /// +0x420 was set; one with no manual placement gets no snap, though its count still goes to 1.
+    #[test]
+    fn enable_controller_collision_0x006a0e10_snaps_nothing_without_a_manual_placement() {
+        let (mut w, c) = flying();
+        crate::movement::set_controller_interaction_count(&mut w, c, 0);
+        assert!(!w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        w.complete(c, FAILED);
+        assert!(w.placement_snaps.is_empty());
+        assert_eq!(
+            w.get(c).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            Some(&1)
+        );
+    }
+
     /// A creature with a command of `kind` under way, static or not, and a static and a plain one waiting.
     fn busy(kind: i32, is_static: bool) -> (World, u32) {
         let (mut w, area) = world();
