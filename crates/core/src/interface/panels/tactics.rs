@@ -399,9 +399,10 @@ impl Lists<'_> {
     }
 
     /// `PartyTactics::IsCommandValid` (0x007B0040), as ValidateAction (0x007B0170) asks it: the command is among the actions;
-    /// else Use Ability (4) with its param among the abilities, or Use Item (7) with an item given (`item` is not -1,
-    /// 0x007B00FE) and its param (not the item: 0x007B012B pushes arg 5) among the items' ids.
+    /// else Use Ability (0x007B00B0) with its param among the abilities, or Use Item (0x007B00F4) with an item given
+    /// (`item` is not -1, 0x007B00FE) and its param (not the item: 0x007B012B pushes arg 5) among the items' ids.
     pub fn valid(&self, creature: u32, t: &Tactic, item: i32) -> bool {
+        use crate::combat::tactics::{TACTIC_USE_ABILITY, TACTIC_USE_ITEM};
         let base = self
             .tables
             .conditions
@@ -412,8 +413,8 @@ impl Lists<'_> {
             return true;
         }
         match t.command {
-            4 => self.abilities(creature, t.target_type, base).contains(&t.param),
-            crate::combat::tactics::TACTIC_USE_ITEM if item != NO_ITEM => self.items(t.target_type).contains(&t.param),
+            TACTIC_USE_ABILITY => self.abilities(creature, t.target_type, base).contains(&t.param),
+            TACTIC_USE_ITEM if item != NO_ITEM => self.items(t.target_type).contains(&t.param),
             _ => false,
         }
     }
@@ -1500,9 +1501,9 @@ mod tests {
     /// and makes a row's ability param valid (IsCommandValid 0x007B0040).
     #[test]
     fn list_abilities_decides_the_use_ability_command() {
-        /// Fixture: a target type row and a UseType 4 command type without UseItem.
+        /// Fixture: a target type row and the Use Ability command type, UseType 4 without UseItem.
         const TARGET: i32 = 1;
-        const COMMAND: i32 = 4;
+        const COMMAND: i32 = TACTIC_USE_ABILITY;
         let mut tables = tables();
         tables.targets.push(Row {
             id: TARGET,
@@ -3104,7 +3105,7 @@ mod tests {
             party_items: &party_items,
         };
         let row = |param| Tactic {
-            command: 7,
+            command: crate::combat::tactics::TACTIC_USE_ITEM,
             target_type: 1,
             param,
             ..Tactic::default()
