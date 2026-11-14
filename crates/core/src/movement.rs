@@ -932,8 +932,10 @@ impl crate::vm::functions::Functions<'_> {
 
 /// `CCCreature::DisableControllerCollision` (0x006A0DF0), from the animation event 0x23 (`OnAnimationEvent` 0x006C0BF0, a death
 /// clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
-/// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E02, [`MANUAL_PLACEMENT`]).
-/// The animation base's byte +0xEA, also set to 1, is the host's model's. Nothing for an object that is no creature.
+/// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E07, [`MANUAL_PLACEMENT`]).
+/// Before them the animation base's (+0x154) byte +0xEA is set to 1 (0x006A0DFB): the root motion's no-clip byte
+/// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::combat::CreatureData::lunging`]). Nothing for an object
+/// that is no creature.
 pub fn disable_controller_collision(world: &mut crate::world::World, creature: u32) {
     let Some(o) = world
         .get_mut(creature)
@@ -941,6 +943,7 @@ pub fn disable_controller_collision(world: &mut crate::world::World, creature: u
     else {
         return;
     };
+    o.creature.lunging = true;
     o.state.insert(MANUAL_PLACEMENT, 1);
     set_controller_interaction_count(world, creature, 0);
 }
@@ -2490,8 +2493,9 @@ mod controller_tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
     use crate::movement::{
-        INTERACTION_COUNT, MANUAL_PLACEMENT, apply_controller_interaction, disable_controller_collision, obstacles,
-        refresh_controller_interaction, set_controller_interaction_count,
+        INTERACTION_COUNT, MANUAL_PLACEMENT, apply_controller_interaction, controller_included,
+        disable_controller_collision, obstacles, plain_placed, refresh_controller_interaction,
+        set_controller_interaction_count,
     };
     use crate::test_support::{creature, world};
     use crate::{Functions, ObjectType};
@@ -2548,6 +2552,43 @@ mod controller_tests {
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         disable_controller_collision(&mut w, door);
         assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
+    }
+
+    /// 0x006A0DFB: the animation base's +0xEA, the root motion's no-clip byte `IsRootMotionLunging` (0x006A3CB0) reads, set to 1.
+    #[test]
+    fn disable_controller_collision_0x006a0df0_sets_the_root_motions_no_clip_byte() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert!(!w.get(c).unwrap().creature.lunging);
+        disable_controller_collision(&mut w, c);
+        assert!(w.get(c).unwrap().creature.lunging);
+    }
+
+    /// 0x006A0E07: the manual placement byte (+0x420) set to 1, so `ApplyRootMotion` places the creature plainly.
+    #[test]
+    fn disable_controller_collision_0x006a0df0_sets_manual_placement() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        crate::test_support::set_health(&mut w, c, 10.0);
+        disable_controller_collision(&mut w, c);
+        assert_eq!(w.get(c).unwrap().state[MANUAL_PLACEMENT], 1);
+        assert!(
+            plain_placed(&mut w, None, c),
+            "+0x420 alone places it plainly, alive or not"
+        );
+    }
+
+    /// `SetControllerInteractionCount(0)` (CALL at 0x006A0E02) sets the count, not a decrement: a count of 2 goes to 0 and the
+    /// controller is EXCLUDEd.
+    #[test]
+    fn disable_controller_collision_0x006a0df0_sets_the_count_to_zero_whatever_it_was() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_controller_interaction_count(&mut w, c, 2);
+        assert!(controller_included(w.get(c).unwrap()));
+        disable_controller_collision(&mut w, c);
+        assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
+        assert!(!controller_included(w.get(c).unwrap()));
     }
 
     /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte is not 0 (the byte
