@@ -2636,8 +2636,9 @@ mod tests {
         assert_eq!(floor_to_place(wrap_angle(f32::NAN)), 0);
     }
 
-    /// `GetBodiesInArc` (0x007CC515) starts at the floored place of the arc's start: a body due north covers places 39, 0 and 1;
-    /// an arc of 17.9 to 18 is place 1 alone and finds it, one of 18 to 18.1 is place 2 alone and does not.
+    /// `GetBodiesInArc` (0x007CC515) starts at the floored place of the arc's start: with a body due north covering the places
+    /// up to one (found by arcs through the places' middles), an arc that ends on the next place's boundary starts below it, in
+    /// the body's last place, and finds it; one that starts on the boundary starts in the next place and does not.
     #[test]
     fn an_arcs_places_start_at_the_floor_of_its_start() {
         let mut world = World::default();
@@ -2649,8 +2650,20 @@ mod tests {
         world.get_mut(target).unwrap().creature.perceived = vec![north];
         refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
         assert_eq!(ring_facing(world.get(target).unwrap()), 0.0);
-        assert_eq!(creatures_in_ring(&world, target, 17.9, 18.0, false, 0), [north]);
-        assert!(creatures_in_ring(&world, target, 18.0, 18.1, false, 0).is_empty());
+        // The first place going clockwise from north that the body does not cover: an arc of one degree inside each place.
+        let middle = |place: usize| place as f32 * STEP + 4.0;
+        let holds =
+            |place: usize| creatures_in_ring(&world, target, middle(place), middle(place) + 1.0, false, 0) == [north];
+        assert!(holds(0));
+        let free = (1..PLACES / 2)
+            .find(|&place| !holds(place))
+            .expect("the body covers less than half the ring");
+        let boundary = free as f32 * STEP;
+        assert_eq!(
+            creatures_in_ring(&world, target, boundary - 0.1, boundary, false, 0),
+            [north]
+        );
+        assert!(creatures_in_ring(&world, target, boundary, boundary + 0.1, false, 0).is_empty());
     }
 
     /// A ring disabled whole is skipped and the choice goes on: a dragon's attackers stand at its hands.
