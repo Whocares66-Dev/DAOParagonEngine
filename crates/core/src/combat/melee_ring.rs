@@ -3745,6 +3745,66 @@ mod tests {
         );
     }
 
+    /// `CCCreature::GetStrikePoint` 0x006A4EA0: with no usable ring (`NearestUsableRing` null, 0x006A4ED8 `JZ`) the strike
+    /// point is the creature's own position, from whichever side it is asked.
+    #[test]
+    fn get_strike_point_0x006a4ea0_without_a_usable_ring_is_the_position() {
+        let mut world = World::default();
+        let at = Vec3::new(3.0, 4.0, 5.0);
+        let t = built(&mut world, CLOSED, at, vec![]);
+        with_build(&mut world, |f| {
+            for from in [Vec3::ZERO, Vec3::new(10.0, 4.0, 5.0), Vec3::new(3.0, -6.0, 0.0)] {
+                assert_eq!(striking_point(f, t, from), at, "from {from:?}");
+            }
+        });
+    }
+
+    /// 0x006A4EDA..0x006A4EF3: a usable ring's centre replaces the position, so ring 0's offset along the facing (+Y here)
+    /// moves the strike point off the creature, asked from either side.
+    #[test]
+    fn get_strike_point_0x006a4ea0_is_the_usable_rings_centre() {
+        let mut world = World::default();
+        let t = built(&mut world, FAR_FORWARD, Vec3::ZERO, vec![]);
+        let centre = Vec3::new(0.0, MOST_OFFSET * OFFSET_SHARE, 0.0);
+        with_build(&mut world, |f| {
+            for from in [Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, -5.0, 0.0)] {
+                let got = striking_point(f, t, from);
+                assert!(near(got, centre), "from {from:?}: {got:?}");
+            }
+        });
+    }
+
+    /// The ring is picked from the asked point (`NearestUsableRing` called with it, 0x006A4ED1): of two usable rings on the
+    /// hands, asking from the left answers the left node and from the right the right node.
+    #[test]
+    fn get_strike_point_0x006a4ea0_takes_the_ring_nearest_the_asked_point() {
+        let mut world = World::default();
+        let (left_at, right_at) = (Vec3::new(10.0, 0.0, 0.0), Vec3::new(-10.0, 0.0, 0.0));
+        let t = built(&mut world, HANDS, Vec3::ZERO, vec![(LEFT, left_at), (RIGHT, right_at)]);
+        with_build(&mut world, |f| {
+            let left = striking_point(f, t, Vec3::new(15.0, 0.0, 0.0));
+            let right = striking_point(f, t, Vec3::new(-15.0, 0.0, 0.0));
+            assert!(near(left, left_at), "{left:?}");
+            assert!(near(right, right_at), "{right:?}");
+        });
+    }
+
+    /// A ring disabled a full turn is not usable: asked from the creature's own place, where its closed ring 0 is centred, the
+    /// strike point is still an open hand ring's centre, not the position.
+    #[test]
+    fn get_strike_point_0x006a4ea0_skips_a_ring_disabled_a_full_turn() {
+        let mut world = World::default();
+        let left_at = Vec3::new(10.0, 0.0, 0.0);
+        let t = built(
+            &mut world,
+            HANDS,
+            Vec3::ZERO,
+            vec![(LEFT, left_at), (RIGHT, Vec3::new(-20.0, 0.0, 0.0))],
+        );
+        let got = with_build(&mut world, |f| striking_point(f, t, Vec3::ZERO));
+        assert!(near(got, left_at), "{got:?}");
+    }
+
     /// 0x006AC409: a table the install lacks (126) is skipped and the loop goes on: the next table's row (127) still makes its
     /// ring, on its own node with its own radius.
     #[test]
