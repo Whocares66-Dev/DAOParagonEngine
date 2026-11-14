@@ -3212,6 +3212,79 @@ mod tests {
         assert_eq!(away(&w, c), 0.0);
     }
 
+    /// `ClientAIMaster::Update` (0x0064A2D0) takes its paused branch while the exo app's byte +0x100 is set (0x0064A2FC, to
+    /// `UpdateObjectsPaused` 0x0064A100, which runs no slot 0x160): no listed object's client update runs in a pause, and every
+    /// one runs again once the game goes on.
+    #[test]
+    fn client_update_0x0064a2d0_runs_no_client_update_while_paused() {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        assert!(!w.client_update_held());
+        w.set_paused(true);
+        assert!(w.client_update_held(), "paused: the paused branch, no slot 0x160");
+        w.set_paused(false);
+        assert!(!w.client_update_held());
+    }
+
+    /// `ClientAIMaster::Update` (0x0064A2D0) walks its whole id list (+0x10), unfiltered by kind (0x0064A440-0x0064A475): a
+    /// creature and a placeable alike, in the order they were put on it. One whose fade-out has ended is off the list and gets
+    /// no client update; one still fading out stays on it.
+    #[test]
+    fn client_update_0x0064a2d0_lists_every_shown_object_whatever_its_kind_until_it_has_faded_out() {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        let d = w.add(ObjectType::Creature, "d", "", here, Vec3::ZERO);
+        assert!(client_listed(&w, c) && client_listed(&w, p) && client_listed(&w, d));
+        let order = |w: &World| {
+            w.visible_order()
+                .iter()
+                .copied()
+                .filter(|x| [c, p, d].contains(x))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(&w), [c, p, d]);
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.2, 0.2);
+        assert!(client_listed(&w, p), "still fading out: still listed");
+        tick_scene(&mut w, 0.4, 0.4);
+        assert!(!client_listed(&w, p), "faded out: off the list");
+        assert_eq!(order(&w), [c, d]);
+    }
+
+    /// The objects whose fade-out ends in the loop are unregistered after it (+0x5C set at 0x0064A41F, so `UnregisterObject`
+    /// 0x00649C30 defers them; `FlushDeferredRemovals` 0x00649C80 at 0x0064A47D): the walk is not disturbed, so the first and
+    /// the last of the list both end their fade in the same frame and the one between them keeps its place.
+    #[test]
+    fn client_update_0x0064a2d0_visits_every_listed_object_though_one_leaves_the_list_in_the_loop() {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Placeable, "a", "", here, Vec3::ZERO);
+        let b = w.add(ObjectType::Placeable, "b", "", here, Vec3::ZERO);
+        let c = w.add(ObjectType::Placeable, "c", "", here, Vec3::ZERO);
+        set_visible(&mut w, a, false, 0.0, 0.0);
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.6, 0.6);
+        assert!(
+            !client_listed(&w, a) && !client_listed(&w, c),
+            "both ended in the one frame"
+        );
+        assert!(!in_scene(&w, a) && !in_scene(&w, c));
+        assert!(client_listed(&w, b));
+        let order: Vec<u32> = w
+            .visible_order()
+            .iter()
+            .copied()
+            .filter(|x| [a, b, c].contains(x))
+            .collect();
+        assert_eq!(order, [b]);
+    }
+
     /// A save's approval records are the creatures with approval enabled and their approval, and a load makes them again.
     #[test]
     fn approval_records_round_trip() {

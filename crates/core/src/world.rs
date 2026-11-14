@@ -1224,6 +1224,17 @@ mod date_tests {
         assert_eq!(session.update(SAVED), 0, "SubtractTimes answers -2 and the gap stays 0");
     }
 
+    /// `ClientAIMaster::Update` (0x0064A2D0) hands every listed object's slot 0x160 its own timer's milliseconds since its last
+    /// update (`ObjectTimer::Update` 0x006FA1D0, CALL at 0x0064A2D9) times 0.001 (FMUL at 0x0064A2F1): one value for the frame,
+    /// none on the first update.
+    #[test]
+    fn client_update_0x0064a2d0_gives_its_timers_milliseconds_as_seconds() {
+        let mut client = ObjectTimer::default();
+        assert_eq!(crate::ai_slice::secs_of_ms(client.update((10, 1_000)) as f32), 0.0);
+        assert_eq!(crate::ai_slice::secs_of_ms(client.update((10, 1_250)) as f32), 0.25);
+        assert_eq!(crate::ai_slice::secs_of_ms(client.update((10, 3_250)) as f32), 2.0);
+    }
+
     /// `SubtractTimes` (0x00A35ED0): a negative difference of milliseconds borrows a day; a later day with fewer milliseconds
     /// is still later; an earlier time answers none.
     #[test]
