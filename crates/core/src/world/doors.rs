@@ -239,6 +239,19 @@ mod tests {
         assert!(patch_lost_dead(world.get(id).unwrap(), || true));
     }
 
+    /// `StampTrapPatch` (0x0074E5E0) takes the patch for the placeable's current state (+0x658 indexes the list at +0x690),
+    /// and none when the state is not below the patch count (+0x694, JNC at 0x0074E5ED). A negative state, read
+    /// unsigned by the MOVZX, is past any count too.
+    #[test]
+    fn stamp_trap_patch_0x0074e5e0_takes_the_current_states_patch_and_none_past_the_count() {
+        let patches = ["closed", "open"];
+        let patch_of = |state: i32| patch_index(state).and_then(|i| patches.get(i).copied());
+        assert_eq!(patch_of(0), Some("closed"));
+        assert_eq!(patch_of(1), Some("open"));
+        assert_eq!(patch_of(2), None);
+        assert_eq!(patch_of(-1), None);
+    }
+
     #[test]
     fn the_aim_point_is_the_node_in_place_of_the_position() {
         assert_eq!(aim_point(Vec3::new(10.0, 20.0, 1.0), None), Vec3::new(10.0, 20.0, 1.0));

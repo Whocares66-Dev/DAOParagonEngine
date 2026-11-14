@@ -5026,6 +5026,109 @@ pub(crate) mod tests {
         assert_eq!(g.placeable_counter(cell.0, cell.1), 1, "two off, the third count left");
     }
 
+    /// `StampTrapPatch` (0x0074E5E0) calls `StampPlaceablePatch` (0x00A46E60) with mode 0 (PUSH 0 at 0x0074E604):
+    /// `AddPlaceableCounter` (0x00A490B0) adds one to every grid cell under the patch's rectangle. What the patch holds
+    /// there (a 0 byte or no byte at all) and the level cell's kind (a wall, off the grid) don't matter, and the kind is
+    /// left unchanged.
+    #[test]
+    fn stamp_trap_patch_0x0074e5e0_counts_every_cell_and_keeps_the_kind() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        // A 2 by 2 patch holding one byte, a 0: the other three cells have none.
+        let patch = WalkPatch {
+            columns: 2,
+            rows: 2,
+            cells: vec![0],
+            ..one_cell_patch()
+        };
+        let cells = [
+            g.point_cell(TRAP_AT + Vec2::new(0.25, 0.25)),
+            g.point_cell(TRAP_AT + Vec2::new(0.75, 0.25)),
+            g.point_cell(TRAP_AT + Vec2::new(0.25, 0.75)),
+            g.point_cell(TRAP_AT + Vec2::new(0.75, 0.75)),
+        ];
+        let kinds = [0u8, 6, 8, OFF_GRID];
+        for ((r, c), kind) in cells.into_iter().zip(kinds) {
+            g.set_kind(r, c, kind);
+        }
+        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::Y);
+        for ((r, c), kind) in cells.into_iter().zip(kinds) {
+            assert_eq!((g.placeable_counter(r, c), g.kind(r, c)), (1, kind), "({r}, {c})");
+        }
+    }
+
+    /// `StampTrapPatch` (0x0074E5E0) hands `StampPlaceablePatch` the placeable's position (+0x120) and orientation (+0x130).
+    /// Each patch cell's point is turned from +y to the facing and moved to the position, so a 2 by 1 patch faced +x
+    /// counts along -y from the position, not along +x.
+    #[test]
+    fn stamp_trap_patch_0x0074e5e0_counts_the_cells_under_the_turned_patch() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let patch = WalkPatch {
+            columns: 2,
+            ..one_cell_patch()
+        };
+        // The patch's cell points (0.25, 0.25) and (0.75, 0.25) turned to +x are (0.25, -0.25) and (0.25, -0.75).
+        let turned = [
+            g.point_cell(TRAP_AT + Vec2::new(0.25, -0.25)),
+            g.point_cell(TRAP_AT + Vec2::new(0.25, -0.75)),
+        ];
+        let unturned = g.point_cell(TRAP_AT + Vec2::new(0.75, 0.25));
+        assert!(!turned.contains(&unturned));
+        g.count_trap(TRAP, Some(&patch), TRAP_AT, Vec2::X);
+        for (r, c) in turned {
+            assert_eq!(g.placeable_counter(r, c), 1, "({r}, {c})");
+        }
+        assert_eq!(
+            g.placeable_counter(unturned.0, unturned.1),
+            0,
+            "the unturned cell is not counted"
+        );
+        // The same patch elsewhere is counted where it now stands.
+        let away = g.point_cell(AWAY + Vec2::new(0.25, -0.25));
+        g.count_trap(OTHER_TRAP, Some(&patch), AWAY, Vec2::X);
+        assert_eq!(g.placeable_counter(away.0, away.1), 1);
+    }
+
+    /// `StampPlaceablePatch` (0x00A46E60) in mode 0 adds one for each patch cell. When several patch cells fall in one
+    /// grid cell, each adds one, and `AddPlaceableCounter` (0x00A490B0) stops the count at 3.
+    #[test]
+    fn stamp_trap_patch_0x0074e5e0_patch_cells_sharing_a_grid_cell_each_count_to_three() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        // Two quarter-metre patch cells, their points (0.125, 0.125) and (0.375, 0.125), both in one half-metre grid cell.
+        let pair = WalkPatch {
+            columns: 2,
+            rows: 1,
+            cell: 0.25,
+            base: Vec2::ZERO,
+            padding: 0.125,
+            cells: vec![1, 1],
+        };
+        let cell = g.point_cell(TRAP_AT + Vec2::new(0.125, 0.125));
+        assert_eq!(g.point_cell(TRAP_AT + Vec2::new(0.375, 0.125)), cell);
+        g.count_trap(TRAP, Some(&pair), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(cell.0, cell.1), 2);
+        // Four patch cells in the one grid cell: 3, not 4.
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        let four = WalkPatch {
+            rows: 2,
+            cells: vec![1; 4],
+            ..pair
+        };
+        assert_eq!(g.point_cell(TRAP_AT + Vec2::new(0.375, 0.375)), cell);
+        g.count_trap(TRAP, Some(&four), TRAP_AT, Vec2::Y);
+        assert_eq!(g.placeable_counter(cell.0, cell.1), 3);
+    }
+
+    /// `StampTrapPatch` (0x0074E5E0) with no patch for the state (the bounds test at 0x0074E5ED, the null tests at
+    /// 0x0074E5FC and 0x0074E602) does not call `StampPlaceablePatch`, so the grid is left untouched.
+    #[test]
+    fn stamp_trap_patch_0x0074e5e0_with_no_patch_changes_nothing() {
+        let mut g = make(vec![0u8; TRAP_GRID_CELLS], TRAP_GRID_COLUMNS);
+        g.count_trap(OTHER_TRAP, Some(&one_cell_patch()), TRAP_AT, Vec2::Y);
+        let before = g.clone();
+        g.count_trap(PATCHLESS_TRAP, None, TRAP_AT, Vec2::Y);
+        assert!(g.same_bytes(&before));
+    }
+
     #[test]
     fn the_straight_walk_minds_class_stamps_counters_and_height() {
         let mut g = make(vec![0u8; 100], 10);
