@@ -264,7 +264,7 @@ pub(in crate::scripting) fn effect_poses(
         // kind 2 with the partner's tree name, whatever the pose is doing), and a clip playing from it is played again, its row
         // if it loops, else the pause, at blend -2.0 (kind 2's tail, 0x006B5C69 to 0x006B5C77).
         if top.is_none() && performer.borrowed.is_some() {
-            let playing = transitions.row();
+            let playing = Some(transitions.row());
             let from_lent = playing.is_some_and(|r| performer.borrowed_clips.contains_key(&r));
             performer.borrowed = None;
             performer.borrowed_clips.clear();
@@ -347,8 +347,7 @@ pub(in crate::scripting) fn effect_poses(
                 // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's flag 0
                 // is 0 (0x007AACFD).
                 let animation =
-                    paragon_core::effect_start_row(&world.0, object.0, &data, transitions.row().unwrap_or(0))
-                        .unwrap_or(animation);
+                    paragon_core::effect_start_row(&world.0, object.0, &data, transitions.row()).unwrap_or(animation);
                 if shown.is_some_and(|p| p.0 == EFFECT_PARALYZE) {
                     player.resume_all();
                 }

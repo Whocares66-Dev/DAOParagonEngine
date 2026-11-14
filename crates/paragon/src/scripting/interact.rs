@@ -82,7 +82,7 @@ pub(super) fn tick(
                 // -1.0 below it); any other is played plain with the blend code -2.0 (a fifth of the clip's length).
                 // (`InteractWithObject` calls `PlayClipWithPlacement` at 0x007A7206, which calls `ComputeClipPlacement` at 0x007A6C54,
                 // which reads the sync row through `GetSyncPlacement` at 0x007A5B1C.)
-                let already = body.transitions.row() == Some(row);
+                let already = body.transitions.row() == row;
                 let placed = (first && phase == interact::ENTER)
                     .then(|| paragon_core::sync::clip_placement(&world.0, &data, object, st.partner, first, table, id)) // 0x007A7206
                     .flatten();

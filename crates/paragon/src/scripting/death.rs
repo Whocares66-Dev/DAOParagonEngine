@@ -208,7 +208,7 @@ pub(super) fn die(
                 // Sub-action 51's first tick (`paragon_core::death_step`): the death's row through SkipToStateLoop from the
                 // creature's current row, and how it plays; a creature dead with no death effect (its health set to 0
                 // alone) plays Die.
-                let current = transitions.row().unwrap_or(0);
+                let current = transitions.row();
                 let (row, play) =
                     paragon_core::death_step(&mut world.0, &data, object.0, current).unwrap_or((DIE, DeathPlay::Once));
                 let sync = play == DeathPlay::Sync;

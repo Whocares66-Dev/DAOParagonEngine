@@ -477,7 +477,7 @@ pub(crate) fn look_at(
         let (row, combat) = performers
             .get(entity)
             .ok()
-            .map_or((None, false), |(p, t)| (t.row(), p.clips.combat_trees())); // the recorded +0x13C, 0x006956B8
+            .map_or((None, false), |(p, t)| (Some(t.row()), p.clips.combat_trees())); // the recorded +0x13C, 0x006956B8
         // The stance switch (0x006A7F30): the eyes and head are off in the combat trees; a loaded shot is the alternate set,
         // which has the body on (`LookAt::Apply` 0x006CA990).
         look.parts.switches.set_parts_for_combat(combat);

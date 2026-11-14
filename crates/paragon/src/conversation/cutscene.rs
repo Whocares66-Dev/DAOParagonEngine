@@ -2687,7 +2687,7 @@ fn prepare(
         }
         player.stop_all();
         if let Some(mut transitions) = transitions {
-            acted.row_before = transitions.row();
+            acted.row_before = Some(transitions.row());
             *transitions = transitions.cleared();
         }
         debug!(
@@ -3109,7 +3109,7 @@ pub(crate) fn settle(
         }
         if let (Some(mut player), Some(mut transitions), Some(mut performer)) = (player, transitions, performer) {
             player.stop_all();
-            let now = transitions.row().unwrap_or(paragon_core::performing::PAUSE_ROW);
+            let now = transitions.row();
             let rows = release.map_or(vec![paragon_core::performing::PAUSE_ROW], |(s, before)| {
                 release_rows(s, before, now)
             });

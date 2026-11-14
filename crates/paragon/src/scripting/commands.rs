@@ -109,7 +109,7 @@ pub(super) fn stance(
                 kept: template_drawn,
             };
             // `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight, as the playing animation or the overlay under way.
-            let playing = transitions.row(); // GetPlayingAnimation 0x006956B8: the recorded +0x13C
+            let playing = Some(transitions.row()); // GetPlayingAnimation 0x006956B8: the recorded +0x13C
             let drawing = performer.drawing;
             let active = |row: i32| is_animation_active(playing, drawing, row, now); // CALL 0x006ABC5B, 0x006ABC6C
             let change = if fighting {
@@ -161,7 +161,7 @@ pub(super) fn stance(
         // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order changes: the
         // exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is, and not otherwise.
         // The recorded row (`GetPlayingAnimation` 0x006956B8): the movement controller's 0 while it walks, which no tree holds.
-        let current = transitions.row(); // SetCombatTrees reads +0x13C at 0x006A80FF
+        let current = Some(transitions.row()); // SetCombatTrees reads +0x13C at 0x006A80FF
         let file_of = |performer: &Performer, row: i32| {
             install
                 .as_ref()
@@ -701,7 +701,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
     }
 
     fn let_clip_run_out(&mut self) {
-        let row = self.transitions.row().unwrap_or(PAUSE_ROW); // 0x006956B8
+        let row = self.transitions.row(); // 0x006956B8
         super::performer::let_clip_run_out(
             &*self.performer,
             &mut *self.transitions,

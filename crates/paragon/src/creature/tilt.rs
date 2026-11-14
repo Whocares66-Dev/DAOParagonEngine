@@ -192,25 +192,17 @@ fn tilt(
             && clips.plays() != body.seen_plays
         {
             body.seen_plays = clips.plays();
-            if let Some(new) = clips.row() {
-                // The animation left is the previous row; before a first play `GetPlayingAnimation` (0x006956B0, CALL 0x006AA7E6)
-                // answers 0, the movement tree's id, whose State the exe reads like any row's (CALL 0x006AA7EC).
-                let old = state_of(
-                    clips
-                        .previous_row()
-                        .unwrap_or(crate::creature::clipset::MOVEMENT_ANIMATION),
-                );
-                body.tilt.mark_placement_on_state_change(old, state_of(new));
-            }
+            // The animation left is the previous row; before a first play `GetPlayingAnimation` (0x006956B0, CALL 0x006AA7E6)
+            // answers 0, the movement tree's id, whose State the exe reads like any row's (CALL 0x006AA7EC).
+            let old = state_of(clips.previous_row());
+            body.tilt.mark_placement_on_state_change(old, state_of(clips.row()));
         }
         // `UpdateBodyTilt` is slot 0x160's, behind `ThrottleUpdate` (0x006A5200; creature/update_gate.rs).
         let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
             continue;
         };
         // GetAnimState of the current row (0x005CA710).
-        let lying = clips
-            .and_then(ClipSet::row)
-            .is_some_and(|row| state_of(row) == paragon_core::animation::rows::STATE_LYING);
+        let lying = clips.is_some_and(|c| state_of(c.row()) == paragon_core::animation::rows::STATE_LYING);
         let p = *known
             .entry(drawn.0)
             .or_insert_with(|| params(&install.0, &data, drawn.0));

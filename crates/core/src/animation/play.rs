@@ -21,6 +21,13 @@ pub fn is_request_row(data: &dyn Data, row: i32) -> bool {
     data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 2 != 0
 }
 
+/// `CCObject::GetPlayingAnimation` (0x006956B0): the current animation (+0x13C) of the object's animation base, `current`
+/// where it has one (+0x154, 0x006956BA), else 0 (0x006956C1). A base's current animation is 0, the movement tree, until its
+/// first play (`AnimBase::AnimBase` 0x00A60B50 at 0x00A60C66).
+pub fn get_playing_animation(current: Option<i32>) -> i32 {
+    current.unwrap_or(0)
+}
+
 /// An `AnimationRequest` (the 0x18-byte record the exe queues): the row, the milliseconds a held one lasts (-1 for ever), the
 /// speed, whether the animation base has been handed it, and its timer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -453,6 +460,36 @@ mod tests {
         r.queue_play_request(20, false, 1.0);
         r.queue_play_request(21, true, 0.5);
         r
+    }
+
+    /// `GetPlayingAnimation` (0x006956B0): an object with no animation base answers 0 (0x006956C1).
+    #[test]
+    fn get_playing_animation_0x006956b0_no_base_is_0() {
+        assert_eq!(get_playing_animation(None), 0);
+    }
+
+    /// 0x006956BA: with a base, its current animation (+0x13C) as it stands, 0 included.
+    #[test]
+    fn get_playing_animation_0x006956b0_is_the_base_current() {
+        assert_eq!(get_playing_animation(Some(20)), 20);
+        assert_eq!(get_playing_animation(Some(1)), 1);
+        assert_eq!(get_playing_animation(Some(0)), 0);
+    }
+
+    /// `UpdateMovement` (0x00697CC2) tests the answer against 0: no base and a base over the movement tree pass no queue alike.
+    #[test]
+    fn get_playing_animation_0x006956b0_no_base_holds_the_requests() {
+        let mut r = queued();
+        let before = r.clone();
+        assert!(
+            r.update_movement(true, Some(get_playing_animation(None)), 0.1)
+                .is_empty()
+        );
+        assert_eq!(r, before);
+        assert!(
+            !r.update_movement(true, Some(get_playing_animation(Some(20))), 0.1)
+                .is_empty()
+        );
     }
 
     /// 0x00697CA1: an inactive object's queues are left as they are.

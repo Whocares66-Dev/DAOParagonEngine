@@ -400,10 +400,8 @@ pub(super) fn additive_animations(
         for (_, row, force) in asked.iter().filter(|(o, ..)| *o == object.0) {
             let Some(data) = data.as_ref() else { continue };
             // PLAYOVERLAYANIMATION (0x00659300) declines while the playing animation's State is 1 (0x006593A6).
-            if set
-                .row() // GetPlayingAnimation 0x006956B0, the recorded +0x13C
-                .is_some_and(|r| paragon_core::animation::rows::get_anim_state(data, r) == 1)
-            {
+            // GetPlayingAnimation 0x006956B0, the recorded +0x13C.
+            if paragon_core::animation::rows::get_anim_state(data, set.row()) == 1 {
                 continue;
             }
             // CCObject::PlayOverlayAnimation (0x00696B50) plays only a row of State 1 or 2, and, unforced, one whose weight is 0.
@@ -631,7 +629,7 @@ pub(super) fn deathblow(
         // style its model was built in, where the engine would find no row for an empty hand.
         let look = creatures.iter().find(|c| c.0.0 == target).map(|c| c.7.appearance);
         // The target's playing animation (`GetPlayingAnimation` 0x006956B0), whose state the automatic choice reads.
-        let playing = creatures.iter().find(|c| c.0.0 == target).and_then(|c| c.3.row()); // 0x006956B8
+        let playing = creatures.iter().find(|c| c.0.0 == target).map(|c| c.3.row()); // 0x006956B8
         let standin = world
             .0
             .get(attacker)
@@ -924,7 +922,7 @@ pub(super) fn apply_mode_trees(
     let mut drawn = std::collections::HashSet::new();
     for (entity, object, mut performer, tree, set) in &mut creatures {
         // The playing animation (AnimBase +0x13C, `GetPlayingAnimation` 0x006956B0) the trees' order replays.
-        let playing = set.and_then(ClipSet::row);
+        let playing = set.map(ClipSet::row);
         drawn.insert(object.0);
         let Some(o) = world.0.get_mut(object.0) else { continue };
         let mut orders = paragon_core::performing::due_tree_orders(o);
@@ -1367,8 +1365,9 @@ pub(super) fn animation_requests(
         let Some(requests) = world.0.animation_requests.get_mut(&object.0) else {
             continue;
         };
-        // GetPlayingAnimation 0x006956B0: the recorded +0x13C, none without a base.
-        for step in requests.update_movement(active, set.and_then(ClipSet::row), time.delta_secs()) {
+        // GetPlayingAnimation 0x006956B0: the recorded +0x13C, 0 without a base.
+        let playing = paragon_core::animation::play::get_playing_animation(set.map(ClipSet::row));
+        for step in requests.update_movement(active, Some(playing), time.delta_secs()) {
             match step {
                 paragon_core::animation::play::RequestStep::Start { row, speed } => {
                     let Some((node, _)) = load_row(
@@ -1444,7 +1443,7 @@ pub(super) fn idle_twitch(
         let elapsed_ms = world.0.update_ms(object.0, frame_ms) as i32;
         let frame = paragon_core::idle_twitch::Frame {
             elapsed_ms,
-            playing: transitions.row(), // the recorded +0x13C, 0x006956B8
+            playing: Some(transitions.row()), // the recorded +0x13C, 0x006956B8
             combat_trees: performer.clips.combat_trees(),
             command_ended: ended,
         };

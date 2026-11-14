@@ -79,9 +79,10 @@ pub struct ClipSet {
     releasing: Vec<AnimationNodeIndex>,
     /// The clips whose weight was set to 0 by a play since the sounds attached to them were last released (`take_released`).
     released: Vec<AnimationNodeIndex>,
-    /// The current row (AnimBase +0x13C) and the previous (+0x144).
-    row: Option<i32>,
-    previous: Option<i32>,
+    /// The current row (AnimBase +0x13C) and the previous (+0x144): both 0, the movement tree's [`MOVEMENT_ANIMATION`], until
+    /// the first play (`AnimBase::AnimBase` 0x00A60B50 stores 0 in both at 0x00A60C66 and 0x00A60C76).
+    row: i32,
+    previous: i32,
     /// How many times a row was set (a play of an animation), for what marks a play (the body tilt's).
     plays: u32,
     /// The next animation (AnimBase +0x140, `GetNextAnimation` 0x00695700), which each play sets as `SetCurrentAnimation`
@@ -204,7 +205,7 @@ impl ClipSet {
         pause: AnimationNodeIndex,
         blend: Duration,
     ) -> Option<&'p mut ActiveAnimation> {
-        (self.row == Some(MOVEMENT_ANIMATION)).then(|| self.play(player, PAUSE_ROW, pause, blend))
+        (self.row == MOVEMENT_ANIMATION).then(|| self.play(player, PAUSE_ROW, pause, blend))
     }
 
     /// The clip itself: the main one replaced, the one before faded out over `blend`.
@@ -253,7 +254,7 @@ impl ClipSet {
     /// played again, and the next (+0x140) is [`next_animation`](paragon_core::performing::next_animation) of the two.
     fn set_current_animation(&mut self, row: i32) {
         self.previous = self.row;
-        self.row = Some(row);
+        self.row = row;
         self.plays = self.plays.wrapping_add(1);
         if let Some(table) = &self.table {
             self.next_animation = paragon_core::performing::next_animation(self.next_animation, row, table.0.as_ref());
@@ -265,9 +266,11 @@ impl ClipSet {
         self.plays
     }
 
-    /// The current animation (AnimBase +0x13C, `CCObject::GetPlayingAnimation` 0x006956B0 at 0x006956B8): the row of the last
-    /// play, none before the first.
-    pub fn row(&self) -> Option<i32> {
+    /// The current animation (AnimBase +0x13C), what `CCObject::GetPlayingAnimation` (0x006956B0) answers for an object with an
+    /// animation base (0x006956BA): the row of the last play, 0 (the movement tree) before the first. An object with no base
+    /// (+0x154 null) has no clip set, and the exe answers 0 for it (0x006956C1):
+    /// [`get_playing_animation`](paragon_core::animation::play::get_playing_animation) of the two.
+    pub fn row(&self) -> i32 {
         self.row
     }
 
@@ -276,8 +279,8 @@ impl ClipSet {
         self.next_animation
     }
 
-    /// The previous row.
-    pub fn previous_row(&self) -> Option<i32> {
+    /// The previous row (AnimBase +0x144), 0 before the second play.
+    pub fn previous_row(&self) -> i32 {
         self.previous
     }
 
@@ -550,30 +553,54 @@ mod tests {
         (AnimationNodeIndex::new(1), AnimationNodeIndex::new(2))
     }
 
-    /// `CCObject::GetPlayingAnimation` (0x006956B0) answers what `SetCurrentAnimation` (0x00A5FCC0) recorded: the row of each
-    /// play, and the movement tree (0) for the movement controller's clips.
+    /// `CCObject::GetPlayingAnimation` (0x006956B0 at 0x006956BA) answers the base's +0x13C, which `SetCurrentAnimation`
+    /// (0x00A5FCC0) sets at each play: the row of the last play.
     #[test]
-    fn get_playing_animation_0x006956b0_is_the_recorded_row() {
+    fn get_playing_animation_0x006956b0_is_the_last_play() {
         let (a, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
-        assert_eq!(set.row(), None);
         set.play(&mut player, ROW_A, a, Duration::ZERO);
-        assert_eq!(set.row(), Some(ROW_A));
-        set.play_movement(&mut player, b, Duration::ZERO);
-        assert_eq!(set.row(), Some(MOVEMENT_ANIMATION));
+        assert_eq!(set.row(), ROW_A);
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        assert_eq!(set.row(), ROW_B);
     }
 
-    /// `MovementAnimController::EnterIdle` (0x00A6ABF0) plays the pause only over the movement tree (+0x13C 0, 0x00A6AC81).
+    /// `AnimBase::AnimBase` (0x00A60B50) stores 0 in +0x13C and +0x144 (0x00A60C66, 0x00A60C76): a base that has played nothing
+    /// answers 0, the movement tree, not "none".
+    #[test]
+    fn get_playing_animation_0x006956b0_is_0_before_any_play() {
+        let set = ClipSet::new();
+        assert_eq!(set.row(), MOVEMENT_ANIMATION);
+        assert_eq!(set.previous_row(), MOVEMENT_ANIMATION);
+        assert_eq!(set.cleared().row(), MOVEMENT_ANIMATION);
+    }
+
+    /// The movement controller's clips are recorded as 0 (`SetCurrentAnimation` from 0x00A6A90E and 0x00A6A417), so a creature
+    /// walking answers 0.
+    #[test]
+    fn get_playing_animation_0x006956b0_is_0_over_the_movement_clips() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::ZERO);
+        set.play_movement(&mut player, b, Duration::ZERO);
+        assert_eq!(set.row(), MOVEMENT_ANIMATION);
+        assert_eq!(set.previous_row(), ROW_A);
+    }
+
+    /// `MovementAnimController::EnterIdle` (0x00A6ABF0) plays the pause only over the movement tree (+0x13C 0, 0x00A6AC81),
+    /// which a base that has played nothing is over too (`AnimBase::AnimBase` 0x00A60C66).
     #[test]
     fn enter_idle_0x00a6abf0_plays_the_pause_only_over_the_movement_tree() {
         let (pause, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_some());
+        assert_eq!(set.row(), PAUSE_ROW);
         set.play(&mut player, ROW_B, b, Duration::ZERO);
         assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_none());
-        assert_eq!(set.row(), Some(ROW_B));
+        assert_eq!(set.row(), ROW_B);
         set.play_movement(&mut player, b, Duration::ZERO);
         assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_some());
-        assert_eq!((set.row(), set.main()), (Some(PAUSE_ROW), Some(pause)));
+        assert_eq!((set.row(), set.main()), (PAUSE_ROW, Some(pause)));
     }
 
     /// The animation table's rows the next-animation test plays: [`ROW_A`] loops, [`ROW_B`] hands to [`ROW_C`].
@@ -701,7 +728,7 @@ mod tests {
         set.play(&mut player, 1, a, Duration::ZERO);
         set.play(&mut player, ROW_A, b, Duration::ZERO);
         set.play(&mut player, ROW_A, b, Duration::ZERO);
-        assert_eq!((set.row(), set.previous_row()), (Some(ROW_A), Some(ROW_A)));
+        assert_eq!((set.row(), set.previous_row()), (ROW_A, ROW_A));
     }
 
     /// The clips played with the main one are weighed against its share.
