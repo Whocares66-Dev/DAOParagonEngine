@@ -1419,29 +1419,25 @@ pub fn select_next(world: &mut World, step: i32) {
     }
 }
 
-/// Select all, a toggle (ToggleFullPartySelectMessage 0x00636E40): all the living members selected
-/// collapse to the first selected; else every controllable living member is appended.
+/// Select all, a toggle (`CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40): where as many are selected
+/// as the active party has living members, the selection collapses to its first (`SetSelection(first, 0, 1)`, no
+/// Click), or stays empty where both are none; else every controllable living member is appended
+/// (`SelectAllControllable` 0x00635860).
 pub fn select_all(world: &mut World) {
-    let living: Vec<u32> = members_in_order(world)
+    let living = members_in_order(world)
         .into_iter()
         .filter(|&o| world.get(o).is_some() && !world.creature_dead(o))
-        .collect();
-    let mut s = selection(world);
+        .count();
+    let s = selection(world);
     // The toggle compares the selection's size with the living count, not membership (CMP at 0x00636ECD, JNZ to
-    // SelectAllControllable): a dead member selected, or no living member, gives the append branch.
-    if s.len() == living.len() {
+    // SelectAllControllable): a dead member selected, or no living member with someone selected, gives the append branch.
+    if s.len() == living {
         if let Some(&first) = s.first() {
             set_selection(world, first, false); // ToggleFullPartySelect's call, 0x00636F0D
         }
         return;
     }
-    let more: Vec<u32> = living
-        .into_iter()
-        .filter(|&o| !s.contains(&o) && selectable(world, o))
-        .collect();
-    s.extend(more);
-    world.party_state.selection = s;
-    world.party_state.selection_changed = true;
+    selection::select_all_controllable(world); // 0x00636F39
 }
 
 /// The run/walk key (`CCParty::HandleMessage_ToggleRunWalkMessage` 0x0062EC60): flips the party's run/walk toggle
@@ -6107,25 +6103,67 @@ mod party_tests {
         assert_eq!(crate::common_attack_target(&w, None), None);
     }
 
-    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40: the toggle compares the selection's size with the living
-    /// count (CMP at 0x00636ECD): equal collapses to the first selected, else every controllable member is appended.
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (0x00636EFE-0x00636F0D): as many selected as there are
+    /// living members collapses the selection to its first, through `SetSelection(first, 0, 1)`: no Click.
     #[test]
-    fn toggle_full_party_select_0x00636e40_compares_sizes() {
+    fn toggle_full_party_select_0x00636e40_collapses_to_the_first_selected_without_a_click() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        // Nobody selected beyond the hero: sizes differ (1 != 3), all are selected.
+        w.party_state.selection = vec![members[1], hero, members[0]];
+        w.interface.sounds.clear();
         select_all(&mut w);
-        assert_eq!(selection(&w).len(), 3);
-        // Equal sizes: collapse to the first selected.
+        assert_eq!(selection(&w), [members[1]]);
+        assert!(w.interface.sounds.is_empty(), "click 0: no Click");
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (0x00636F39): a selection smaller than the living count
+    /// runs `SelectAllControllable`: the unselected members are appended in the party's order behind those already selected.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_appends_every_controllable_member_when_sizes_differ() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.party_state.selection = vec![members[1]];
         select_all(&mut w);
-        assert_eq!(selection(&w), [hero]);
-        // A dead member selected in place of a living one: size 3 == living 2 + hero? Kill one, so living is 2 and the
-        // selection (all three) is larger: sizes differ, the append branch adds nothing and the selection stays.
-        select_all(&mut w);
+        assert_eq!(selection(&w), [members[1], hero, members[0]]);
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (CMP at 0x00636ECB): sizes, not membership. With a dead
+    /// member selected beside every living one, 3 selected differ from 2 living: no collapse, and the append adds nobody.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_a_dead_member_selected_keeps_it_from_collapsing() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
         crate::test_support::set_health(&mut w, members[0], 0.0);
-        let before = selection(&w);
+        w.party_state.selection = vec![hero, members[0], members[1]];
         select_all(&mut w);
-        assert_eq!(selection(&w), before, "3 selected != 2 living: no collapse");
+        assert_eq!(selection(&w), [hero, members[0], members[1]]);
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (0x00636E50-0x00636EAA): the living count has no
+    /// controllable test, so a living uncontrollable member keeps every controllable one selected from collapsing (2 != 3),
+    /// and the append (`SelectAllControllable`) passes it over.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_counts_an_uncontrollable_living_member() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
+        let hero = w.hero();
+        w.get_mut(members[1]).unwrap().state.insert("controllable", 0);
+        w.party_state.selection = vec![hero, members[0]];
+        select_all(&mut w);
+        assert_eq!(selection(&w), [hero, members[0]]);
+    }
+
+    /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (JZ at 0x00636ED3): nobody selected and nobody living,
+    /// 0 == 0, neither collapses nor appends: the selection stays empty.
+    #[test]
+    fn toggle_full_party_select_0x00636e40_does_nothing_with_nobody_selected_or_living() {
+        let (mut w, _) = party_of(0, Vec3::ZERO);
+        let hero = w.hero();
+        crate::test_support::set_health(&mut w, hero, 0.0);
+        w.party_state.selection.clear();
+        w.party_state.selection_changed = false;
+        select_all(&mut w);
+        assert!(selection(&w).is_empty());
+        assert!(!w.party_state.selection_changed);
     }
 
     /// `CCCreature::IsPickable` 0x006BA810: `(+0x42C && !stealth +0x7F0) || in-party +0x4F8` (0x006BA822 to 0x006BA82F).
