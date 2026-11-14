@@ -38,6 +38,11 @@ const SMOOTH_SIZE: f32 = 2.0;
 /// float's 1e-6 widened, added to and taken off a leg (0x00A4BF6F).
 const DISTANCE_2D_TOLERANCE: f64 = 1e-6_f32 as f64;
 
+/// The most points the corner pass's W.3C may lead the follower's next waypoint W.44 before the pass is taken as
+/// settled: the immediate of `CMP EDX, 5; JG` at 0x00A4BA7C in `Pathfinding::Pathfinder::ShouldCollapseTail`
+/// (0x00A4BA70).
+const CORNER_LEAD: i64 = 5;
+
 /// `Pathfinding::Distance2D` (0x00A4BF00): the length from `a` to `b` in x and y. Legs equal within
 /// [`DISTANCE_2D_TOLERANCE`] give the diagonal `dx * sqrt(2)` (sqrt of the double 2.0 at 0x00AE7108, kept as a float);
 /// a leg within it of nothing gives the other leg; otherwise the square root of the sum of the squares.
@@ -363,7 +368,7 @@ impl Smoother {
     /// 0x00A4BA70 (checked): the corner pass is settled when W.3C is more than 5 points past the follower's next
     /// waypoint W.44, or has reached the window's start W.30.
     pub fn corner_settled(&self) -> bool {
-        self.settled - self.base > 5 || self.settled == self.tail
+        self.settled - self.base > CORNER_LEAD || self.settled == self.tail
     }
 
     /// The waypoint at `i` as Path::GetWaypoint answers (0x00A4CEE0 and ComputeTailLength read it so): the zero vector
@@ -1080,15 +1085,15 @@ mod tests {
     /// 0x00A4BA70: W.3C six points past W.44 (`CMP EDX, 5; JG` at 0x00A4BA7C) settles the corner pass, W.30 elsewhere.
     #[test]
     fn corner_settled_answers_true_when_the_corner_pass_is_six_points_past_the_follower() {
-        assert!(corner(0, 6, 0).corner_settled());
-        assert!(corner(1, 9, 3).corner_settled());
+        assert!(corner(0, CORNER_LEAD + 1, 0).corner_settled());
+        assert!(corner(1, 3 + CORNER_LEAD + 1, 3).corner_settled());
     }
 
     /// 0x00A4BA70: exactly five points past W.44 is not enough (strictly greater than 5), W.3C off W.30.
     #[test]
     fn corner_settled_answers_false_when_the_corner_pass_is_exactly_five_points_past_the_follower() {
-        assert!(!corner(0, 5, 0).corner_settled());
-        assert!(!corner(1, 8, 3).corner_settled());
+        assert!(!corner(0, CORNER_LEAD, 0).corner_settled());
+        assert!(!corner(1, 3 + CORNER_LEAD, 3).corner_settled());
     }
 
     /// 0x00A4BA70: within five points of W.44, W.3C at the window's start W.30 settles it (0x00A4BA84 JZ).
@@ -1117,10 +1122,10 @@ mod tests {
     #[test]
     fn an_unfollowed_path_with_its_window_at_the_end_settles_by_the_corner_settled_test() {
         let ten: Vec<(f32, f32)> = (0..10).map(|i| (1.0 + i as f32, 1.0)).collect();
-        let mut s = corner(9, 6, 0);
+        let mut s = corner(9, CORNER_LEAD + 1, 0);
         s.points = pts(&ten);
         assert!(s.is_settled_unfollowed());
-        let mut s = corner(9, 5, 0);
+        let mut s = corner(9, CORNER_LEAD, 0);
         s.points = pts(&ten);
         assert!(!s.is_settled_unfollowed());
     }
