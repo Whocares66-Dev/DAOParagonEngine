@@ -81,6 +81,35 @@ class Rules(unittest.TestCase):
         with mock.patch.multiple(packet, facts=lambda a: f, rust=lambda a, repo: ([], [])):
             self.assertIn("- USER32.DLL::GetCursorPos: an import", packet.packet("0x00401000", "."))
 
+    def test_the_batch_is_settled_once_after_the_judge_over_what_lands(self):
+        """A's results where the two agreed, the judge's where they differed: one settle; B's work is never checked."""
+        answer = {"left": []}
+        ra = {x: {"commits": ["a" + x], "failed": None, "answer": answer} for x in ("0x1", "0x2")}
+        rb = {x: {"commits": ["b" + x], "failed": None, "answer": answer} for x in ("0x1", "0x2")}
+        judged = {"commits": ["j2"], "failed": None, "session": "s"}
+        settled = []
+
+        def agent_batch(addrs, name, model, st):
+            st["slots"].setdefault(name, {"head": "h"})
+            return ("wa", {}, ra) if name.startswith("a") else ("wb", {}, rb)
+
+        def compare(addrs, k, judge, st, until):
+            st["why"].update({"0x1": {"differs": False, "why": ""}, "0x2": {"differs": True, "why": "they differ"}})
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.multiple(
+                port, RECORDS=d, agent_batch=agent_batch, compare=compare, settle=lambda wt, env, results, *rest: settled.append(dict(results)),
+                stages=lambda *a, **k: dict(judged), write_record=lambda *a: "changed", sh=lambda *a, **k: (0, ""),
+                head=lambda wt: "h", diff_of=lambda wt, r: ""), mock.patch.object(port.pk, "packet", lambda addr, wt: ""):
+            port.run_batch(["0x1", "0x2"], 1, "m", "j", "base")
+        self.assertEqual(len(settled), 1)
+        self.assertIs(settled[0]["0x1"], ra["0x1"])
+        self.assertEqual(settled[0]["0x2"]["commits"], ["j2"])
+
+    def test_no_agent_is_given_a_build_command(self):
+        """Principle 5: the script type-checks once at the item's end; an agent builds nothing while it writes."""
+        self.assertFalse([t for t in port.TOOLS if "build.ps1" in t or "cargo" in t])
+        self.assertNotIn("build.ps1", port.BRIEF)
+
     def test_a_batch_whose_agent_raises_ends_and_says_so(self):
         """It once never ended: the comparison waited for the agents' end, which the exception skipped."""
         def raises(addrs, name, model, st):

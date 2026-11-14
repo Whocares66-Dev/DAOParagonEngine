@@ -38,12 +38,12 @@ USAGE_LIMIT = re.compile(r"hit your (?:5-hour |weekly |usage |daily )?limit|rate
 STOP = []  # why no more functions start: a usage limit, or the budget spent
 NOT_READ = re.compile(r"(did not|didn.t|could not|couldn.t|have not|haven.t) (read|check|trace|resolve|verify|confirm)|unverified|not (checked|verified|traced|resolved)", re.I)
 GATE_QUEUE = os.environ.get("GATE_QUEUE", r"C:\project\scratch-tools\gate_queue.txt")  # gate.sh's default too
-CHECK = "pwsh -NoProfile -File tools/build.ps1 check -p paragon-core --tests"  # the agents' type-check of the core crate
-CHECK_APP = "pwsh -NoProfile -File tools/build.ps1 check -p paragon --tests"  # and of the app, for a change outside it
 CODE = "python %s" % os.path.join(HERE, "packet.py").replace("\\", "/")  # any exe function's code, by address
 # What agents were refused in the first runs and had a use for: reading a callee's code out of the facts store (they
 # wrote Python against its JSON), and piping a command's output through tail, head or grep. Editing stays with Edit.
-TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(%s:*)" % CHECK, "Bash(%s:*)" % CHECK_APP, "Bash(%s:*)" % CODE,
+# No build command (principle 5): an agent writes the whole function, and the script checks it once, at the item's end
+# (two compiles a session were its longest turns, and the first was clean for 98% of 1,514 functions).
+TOOLS = ["Read", "Edit", "Write", "Grep", "Glob", "Bash(%s:*)" % CODE,
          "Bash(git diff:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(tail:*)", "Bash(head:*)", "Bash(grep:*)", "Bash(sed -n:*)"]
 SUBJECT = 90  # characters of a commit's subject after the function's name and address
 FIRST_PERSON = re.compile(r"\b(I|I'm|I've|I'd|my|we|our)\b")
@@ -63,10 +63,9 @@ path and line given. Open a reference whenever your answer depends on it. You ha
 code does by reading it before you touch it.
 
 The script takes you through stages, one message each: port, contract, tests, and pass if a test fails. Do only the
-stage you are given, then answer. To type-check use exactly `{check}`, and `{check_app}` as well when you change a
-file outside crates/core (it is slower). Every command is run from the worktree's root, alone: no cd, no `&&`, no other
-build command, not cargo itself. You cannot run tests, the app or the game: the script runs the tests and tells you
-what fails. Do not commit.
+stage you are given, then answer. Nothing is built while you write: no build command, not cargo itself. The script
+type-checks your change once, at the end of the tests stage, and runs the tests over the batch; it sends you everything
+that fails. Every command is run from the worktree's root, alone: no cd, no `&&`. Do not commit.
 
 """
 STAGES = {
@@ -106,8 +105,8 @@ and this is everything that fails:
 
 {why}
 
-Put right everything here that is yours, all of it in this one pass, before you run anything: the next check costs a
-build and a round, so don't fix one item and check, fix them all and then type-check once. For a failing test, work out from the exe's code which is wrong, the port or the test, and fix
+Put right everything here that is yours, all of it in this one pass: the next check costs a build and a round, and the
+script runs it once you answer. For a failing test, work out from the exe's code which is wrong, the port or the test, and fix
 that one. Never bend either to make the other pass. Answer with the contract as it now stands, and with `commit`: what
 this fix changes, as one line of the project's history (the same form as before).""",
 }
@@ -380,7 +379,8 @@ def stages(addr, wt, env, model, intro, folder, name, session=None, before=0.0):
             why = None if a["verdict"] == "cannot" else problem(a)
         return a, why
 
-    a, why = stage("port", intro + STAGES["port"], lambda a: typechecks(wt, env) if dirty(wt) else None)
+    # The one check at the item's end (principle 5): the tests stage's, which type-checks the whole change.
+    a, why = stage("port", intro + STAGES["port"], lambda a: None)
     ported = a["verdict"] == "changed"
     for name_, problem in (("contract", no_contract), ("tests", lambda a: untested(a, wt, env))):
         if a["verdict"] != "cannot" and not why:
@@ -538,7 +538,7 @@ def settle(wt, env, results, model, log, since):
                 r["failed"] = why
                 continue
             r["sent_back"].append("pass: %s" % why.splitlines()[min(1, len(why.splitlines()) - 1)][:160])
-            a, c, t, m, _ = ask(STAGES["pass"].format(why=why), wt, env, model, os.path.join(r["folder"], "%s.pass.%d.jsonl" % (r["slot"], attempt)), r["session"])
+            a, c, t, m, _ = ask(STAGES["pass"].format(why=why), wt, env, r.get("model", model), os.path.join(r["folder"], "%s.pass.%d.jsonl" % (r["slot"], attempt)), r["session"])
             r.update(answer=a if a["contract"] else r["answer"], cost=r["cost"] + max(0.0, c - r["total"]), total=max(r["total"], c),
                      turns=r["turns"] + t, minutes=round(r["minutes"] + m, 1))
             c = commit(wt, env, subject(pk.facts(r["address"])["name"], r["address"], a, "put right after the batch's check"))
@@ -574,10 +574,11 @@ def home_file(addr, repo):
 
 
 def agent_batch(addrs, name, model, st):
-    """One agent's slot taken through a batch: each function's stages in turn, then the batch settled. Each finished
-    function and the settling are saved, and a slot that had begun goes on from its last commit."""
+    """One agent's slot taken through a batch: each function's stages in turn. Each finished function is saved, and a
+    slot that had begun goes on from its last commit. Nothing is settled here: B's work never lands and A's is checked
+    once, after the judge, with the judge's (run_batch); settling each slot first was two of every three batch checks."""
     with STATE_LOCK:
-        mine = st["slots"].setdefault(name, {"head": None, "results": {}, "settled": False})
+        mine = st["slots"].setdefault(name, {"head": None, "results": {}})
     wt, env = slot(name, mine["head"] or st["base"])
     last = None  # the function before, when it was in the same Rust file: its session is kept, with what it has read
     for addr in addrs:
@@ -588,9 +589,9 @@ def agent_batch(addrs, name, model, st):
         folder = os.path.join(RECORDS, addr)
         os.makedirs(folder, exist_ok=True)
         same = last if last and last["file"] and last["file"] == home_file(addr, wt) else None
-        intro = (NEXT if same else BRIEF.format(code=CODE, check=CHECK, check_app=CHECK_APP)) + pk.packet(addr, wt) + "\n"
+        intro = (NEXT if same else BRIEF.format(code=CODE)) + pk.packet(addr, wt) + "\n"
         r = dict(stages(addr, wt, env, model, intro, folder, name, same and same["session"], same["total"] if same else 0.0),
-                 address=addr, file=home_file(addr, wt))
+                 address=addr, file=home_file(addr, wt), model=model)
         last = r
         if STOP:  # the limit cut this function short: it is done again
             sh("git", "reset", "-q", "--hard", mine["head"] or st["base"], cwd=wt)
@@ -599,11 +600,6 @@ def agent_batch(addrs, name, model, st):
             mine["results"][addr] = r
             mine["head"] = head(wt)
         save(st)
-    if not mine["settled"]:
-        settle(wt, env, mine["results"], model, os.path.join(RECORDS, name), st["base"])
-        if not STOP:
-            mine.update(head=head(wt), settled=True)
-            save(st)
     return wt, env, mine["results"]
 
 
@@ -735,9 +731,6 @@ def run_batch(addrs, k, model, judge, start):
             ported.set()
         comparing.result()
     (wa, ea, ra), (wb, _, rb) = a, b
-    for addr in addrs:  # what the two agree on is done now
-        if not STOP and not st["why"][addr]["differs"] and not os.path.exists(os.path.join(RECORDS, addr, "record.json")):
-            write_record(st, addr, wa, ra, rb, ra[addr])
     for addr in addrs:  # the stronger agent redoes what differs, on A's worktree as the batch left it, in its comparison's session
         w = st["why"].get(addr)
         if STOP or not w or not w["differs"] or addr in st["judged"]:
@@ -746,11 +739,11 @@ def run_batch(addrs, k, model, judge, start):
         os.makedirs(folder, exist_ok=True)
         x, y = ra.get(addr), rb.get(addr)
         # The brief always: the comparison's session has the function's code, but was never told how to type-check.
-        intro = BRIEF.format(code=CODE, check=CHECK, check_app=CHECK_APP) + JUDGE.format(
+        intro = BRIEF.format(code=CODE) + JUDGE.format(
             a=diff_of(wa, x)[:40000] if x else "", b=diff_of(wb, y)[:40000] if y else "", why=w["why"],
             ua=(x["answer"]["left"] if x else "") or "nothing", ub=(y["answer"]["left"] if y else "") or "nothing")
         intro += ("" if w.get("session") else pk.packet(addr, wa)) + "\n"
-        r = dict(stages(addr, wa, ea, judge, intro, folder, "a%d" % k, w.get("session")), address=addr)
+        r = dict(stages(addr, wa, ea, judge, intro, folder, "a%d" % k, w.get("session")), address=addr, model=judge)
         if STOP:
             sh("git", "reset", "-q", "--hard", st["slots"]["a%d" % k]["head"], cwd=wa)
             break
@@ -758,8 +751,10 @@ def run_batch(addrs, k, model, judge, start):
             st["judged"][addr] = r
             st["slots"]["a%d" % k]["head"] = head(wa)
         save(st)
-    if not STOP and st["judged"] and not st["judged_settled"]:
-        settle(wa, ea, st["judged"], judge, os.path.join(RECORDS, st["batch"]), st["base"])
+    # The batch's one settle, over what lands: A's results where the two agreed, and the judge's where they differed.
+    final = {addr: st["judged"].get(addr) or ra.get(addr) for addr in addrs if st["judged"].get(addr) or ra.get(addr)}
+    if not STOP and not st["judged_settled"]:
+        settle(wa, ea, final, model, os.path.join(RECORDS, st["batch"]), st["base"])
         if not STOP:
             st["slots"]["a%d" % k]["head"] = head(wa)
             st["judged_settled"] = True
@@ -767,10 +762,13 @@ def run_batch(addrs, k, model, judge, start):
     if STOP:
         return  # the state is saved: the same command goes on from here
     held = None
-    for addr in st["judged"]:
-        outcome = write_record(st, addr, wa, ra, rb, st["judged"][addr])
+    for addr, r in final.items():
+        if addr not in st["judged"] and os.path.exists(os.path.join(RECORDS, addr, "record.json")):
+            continue  # recorded by a run before this one
+        outcome = write_record(st, addr, wa, ra, rb, r)
         if outcome in ("failed", "cannot"):  # what was committed for it leaves the batch
-            for c in reversed(st["judged"][addr]["commits"] + (ra[addr]["commits"] if addr in ra else [])):
+            judged = st["judged"].get(addr)
+            for c in reversed((judged["commits"] if judged else []) + (ra[addr]["commits"] if addr in ra else [])):
                 if sh("git", "revert", "--no-edit", c, cwd=wa)[0] != 0:
                     sh("git", "revert", "--abort", cwd=wa)
                     held = "the commits of %s, which %s, do not revert cleanly" % (addr, outcome)
