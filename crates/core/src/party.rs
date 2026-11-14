@@ -310,6 +310,12 @@ fn note_pooled(world: &mut World, o: u32) {
 fn note_joined(world: &mut World, o: u32) {
     world.party_state.joined.retain(|j| *j != o);
     if in_party(world, o) {
+        // The exe's hero is in the list from its making (the first to join the empty list, index 0): it is put there before
+        // another's place is found, so a join at the head (0x00637678, `InsertAt` 0) goes before the hero too.
+        let hero = world.hero();
+        if o != hero && !world.party_state.joined.contains(&hero) && in_party(world, hero) {
+            world.party_state.joined.insert(0, hero);
+        }
         let at = join_at(world, o); // `SetFollowerState` calls Add at 0x0063B9E1
         world.party_state.joined.insert(at, o);
     }
@@ -317,20 +323,32 @@ fn note_joined(world: &mut World, o: u32) {
 
 /// Where `CCParty::Add` (0x006375E9) puts a creature in the active list: at the head for a creature whose CharType (+0x7D4,
 /// 0xFF where none is set) is 1 or that is the leader, at the end for CharType 0, else before the first member whose CharType
-/// is higher, at the end where none is.
+/// is higher, at the end where none is. A listed id with no creature behind it is passed over, never the one to go before
+/// (`00637643 TEST EAX,EAX / JZ 0x00637653`).
+///
+/// The rest of `CCParty::Add` is `Functions::set_follower_state`'s join. Its slot 0x18C on the creature (0x006377A2) is
+/// `CCObject::UpdatePlotMarker` (0x006979A0), whose icon [`crate::interface::floaty::FloatyLayer::markers`] gives again as
+/// membership changes. Not ported, having no reader in what Paragon has of the exe: the creature's +0xBDC, which takes
+/// the party's +0x1E0 (0x006375C6: a constructor argument of `CCParty`, stored at 0x0063A966; `Remove` writes -1 at
+/// 0x006378A1), and the party's `PartyMemberRecord` list (+0x214, 0x006376C0 to 0x00637746: one record of 0x28 bytes for
+/// each creature id that ever joined, the id and zeroes, `PartyMemberRecord` 0x0062EA80), which only the constructor
+/// (0x0063A6B3), the copy (0x00639B3E) and the destructor (0x0063BC57) are otherwise seen to touch.
 fn join_at(world: &World, o: u32) -> usize {
+    // None for an id `GetCreatureById` (0x005D58C0) finds nothing for.
     let rank = |id: u32| {
         world
             .get(id)
-            .and_then(|c| c.state.get(crate::world::CHAR_TYPE))
-            .map_or(0xFF, |r| *r & 0xFF)
+            .map(|c| c.state.get(crate::world::CHAR_TYPE).map_or(0xFF, |r| *r & 0xFF))
     };
     let joined = &world.party_state.joined;
-    match rank(o) {
+    match rank(o).unwrap_or(0xFF) {
         1 => 0,
         _ if o == leader(world) => 0,
         0 => joined.len(),
-        r => joined.iter().position(|&m| rank(m) > r).unwrap_or(joined.len()),
+        r => joined
+            .iter()
+            .position(|&m| rank(m).is_some_and(|m| m > r))
+            .unwrap_or(joined.len()),
     }
 }
 
@@ -2511,10 +2529,238 @@ mod tests {
         let hero = w.hero();
         let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
+        w.get_mut(dog).unwrap().state.insert("group", OTHER_GROUP);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(dog), I(ACTIVE)]);
         assert!(in_pool(&w, dog));
         assert!(!in_party(&w, dog));
         assert_eq!(members(&w), [hero]);
+        // Refused before the SetGroupId at 0x006375DB (`006375b8 JNZ 0x006377cb`).
+        assert_eq!(w.get(dog).unwrap().state.get("group"), Some(&OTHER_GROUP));
+    }
+
+    /// Fixture: a group id that is not the party's ([`PARTY_GROUP`]).
+    const OTHER_GROUP: i32 = 3;
+
+    /// A creature of the default world with the CharType given (creature +0x7D4), none set where `None`.
+    fn joiner(w: &mut World, char_type: Option<i32>) -> u32 {
+        let o = w.add(ObjectType::Creature, "j", "", w.module(), Vec3::ZERO);
+        if let Some(t) = char_type {
+            w.get_mut(o).unwrap().state.insert(crate::world::CHAR_TYPE, t);
+        }
+        o
+    }
+
+    /// Whether `a` stands before `b` in the active party.
+    fn before(w: &World, a: u32, b: u32) -> bool {
+        let order = members(w);
+        let at = |o: u32| order.iter().position(|&m| m == o).unwrap();
+        at(a) < at(b)
+    }
+
+    /// `CCParty::Add` 0x00637560 (`0063757e TEST EBX,EBX / JNZ 0x0063758b`): an id `GetCreatureById` finds no creature for is
+    /// refused, so a placeable given ACTIVE joins nothing.
+    #[test]
+    fn add_0x00637560_refuses_what_is_no_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, chest, ACTIVE);
+        assert!(!in_party(&w, chest));
+        assert_eq!(members(&w), [hero]);
+    }
+
+    /// 0x00637560 (`00637599 CALL 0x008663a0 / TEST AL,AL / JNZ 0x006377cb`): a creature in the active list already is refused
+    /// before anything is done: it is listed once, where it was, and the group a script gave it since stands (the SetGroupId
+    /// at 0x006375DB is not reached).
+    #[test]
+    fn add_0x00637560_refuses_a_member_already_in_the_active_list() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = joiner(&mut w, None);
+        let b = joiner(&mut w, None);
+        set_follower_state(&mut w, a, ACTIVE);
+        set_follower_state(&mut w, b, ACTIVE);
+        w.get_mut(a).unwrap().state.insert("group", OTHER_GROUP);
+        set_follower_state(&mut w, a, ACTIVE);
+        assert_eq!(members(&w), [hero, a, b]);
+        assert_eq!(w.get(a).unwrap().state.get("group"), Some(&OTHER_GROUP));
+    }
+
+    /// 0x00637560 (0x006375CC to 0x006375DB): the creature that joins is given the party's group (party +0x1E4) by its
+    /// SetGroupId.
+    #[test]
+    fn add_0x00637560_gives_the_joiner_the_partys_group() {
+        let mut w = World::default();
+        let f = joiner(&mut w, None);
+        w.get_mut(f).unwrap().state.insert("group", OTHER_GROUP);
+        set_follower_state(&mut w, f, ACTIVE);
+        assert_eq!(crate::combat::perception::group(&w, f), PARTY_GROUP);
+    }
+
+    /// 0x00637560 (`006375e3 CMP AL,0x1 / JZ 0x0063766f`, `InsertAt` 0 at 0x00637678): a creature whose CharType is 1 goes to
+    /// index 0 of the list, before every member there, the hero that joined first among them.
+    #[test]
+    fn add_0x00637560_a_character_type_1_joins_at_the_head() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = joiner(&mut w, Some(2));
+        let pc = joiner(&mut w, Some(1));
+        set_follower_state(&mut w, a, ACTIVE);
+        set_follower_state(&mut w, pc, ACTIVE);
+        assert_eq!(members(&w), [pc, hero, a]);
+    }
+
+    /// 0x00637560 (`006375f5 CALL 0x0053cc40 / CMP EBP,EAX / JZ 0x0063766f`): the party's leader (+0x1E8) joins at index 0
+    /// whatever its CharType, here 0, which would else send it to the end.
+    #[test]
+    fn add_0x00637560_the_leader_joins_at_the_head() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = joiner(&mut w, Some(2));
+        let lead = joiner(&mut w, Some(0));
+        set_follower_state(&mut w, a, ACTIVE);
+        set_leader(&mut w, lead);
+        set_follower_state(&mut w, lead, ACTIVE);
+        assert_eq!(members(&w), [lead, hero, a]);
+    }
+
+    /// 0x00637560 (`006375fe CMP byte ptr [ESP+0x13],0x0 / JNZ 0x00637616`, `push_back` at 0x0063760C): CharType 0 joins at the
+    /// end, with no walk of the list: after a member whose CharType is higher than its own.
+    #[test]
+    fn add_0x00637560_a_character_type_0_joins_at_the_end() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = joiner(&mut w, Some(5));
+        let zero = joiner(&mut w, Some(0));
+        set_follower_state(&mut w, a, ACTIVE);
+        set_follower_state(&mut w, zero, ACTIVE);
+        assert_eq!(members(&w), [hero, a, zero]);
+    }
+
+    /// 0x00637560 (the walk 0x00637618 to 0x0063765A, `0063764b CMP DL,[EAX+0x7d4] / JC 0x0063765c`): any other CharType goes
+    /// before the first member whose CharType is higher, an unsigned byte compare; an equal one is not higher, so the joiner
+    /// stands after it; with none higher it goes to the end (0x0063767F).
+    #[test]
+    fn add_0x00637560_other_character_types_join_before_the_first_higher() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let two = joiner(&mut w, Some(2));
+        let five = joiner(&mut w, Some(5));
+        set_follower_state(&mut w, two, ACTIVE);
+        set_follower_state(&mut w, five, ACTIVE);
+        let three = joiner(&mut w, Some(3));
+        set_follower_state(&mut w, three, ACTIVE);
+        assert_eq!(members(&w), [hero, two, three, five]);
+        let five_too = joiner(&mut w, Some(5));
+        set_follower_state(&mut w, five_too, ACTIVE);
+        assert_eq!(members(&w), [hero, two, three, five, five_too]);
+        let nine = joiner(&mut w, Some(9));
+        set_follower_state(&mut w, nine, ACTIVE);
+        assert_eq!(members(&w), [hero, two, three, five, five_too, nine]);
+        // Unsigned: 0x80 is above 9, not below 2.
+        let high = joiner(&mut w, Some(0x80));
+        let ten = joiner(&mut w, Some(10));
+        set_follower_state(&mut w, high, ACTIVE);
+        set_follower_state(&mut w, ten, ACTIVE);
+        assert!(before(&w, nine, ten) && before(&w, ten, high), "{:?}", members(&w));
+    }
+
+    /// 0x00637560 (`00637643 TEST EAX,EAX / JZ 0x00637653`): a listed id whose creature is gone is stepped over in the walk,
+    /// never the one the joiner goes before. No living member's CharType is above the joiner's, so it goes to the end, after
+    /// the member listed behind the gone one.
+    #[test]
+    fn add_0x00637560_the_walk_passes_over_a_listed_id_with_no_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let ahead = joiner(&mut w, Some(2));
+        let gone = joiner(&mut w, Some(2));
+        let behind = joiner(&mut w, Some(2));
+        for o in [ahead, gone, behind] {
+            set_follower_state(&mut w, o, ACTIVE);
+        }
+        assert_eq!(members(&w), [hero, ahead, gone, behind]);
+        w.destroy(gone);
+        let four = joiner(&mut w, Some(4));
+        set_follower_state(&mut w, four, ACTIVE);
+        assert_eq!(members(&w), [hero, ahead, behind, four]);
+    }
+
+    /// 0x00637560 (`0063769e CMP ESI,0x1 / JNZ 0x006376c0`, then the leader's set at 0x006376B3 and `SetSelection(id, 0, 1)` at
+    /// 0x006376BB): the creature that makes the list's count 1 becomes the leader and the selection, so the controlled
+    /// creature; one joining a list that has a member changes neither. The list is empty here by the hero's state, UNAVAILABLE
+    /// as a script left it.
+    #[test]
+    fn add_0x00637560_the_first_into_an_empty_list_leads_and_is_selected() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("follower_state", UNAVAILABLE);
+        assert!(members(&w).is_empty());
+        let first = joiner(&mut w, None);
+        set_follower_state(&mut w, first, ACTIVE);
+        assert_eq!(members(&w), [first]);
+        assert_eq!(leader(&w), first);
+        assert_eq!(selection(&w), [first]);
+        assert_eq!(controlled(&w), first);
+        let second = joiner(&mut w, None);
+        set_follower_state(&mut w, second, ACTIVE);
+        assert_eq!(leader(&w), first);
+        assert_eq!(selection(&w), [first]);
+    }
+
+    /// 0x00637560 (`00637760 MOV dword ptr [EBX+0x240],0x0`, and the float -1.0 of 0x00AE2E00 stored to the band pass's timer
+    /// 0x00C33B44 at 0x00637786): the joiner is filed under LOD class 0 and the band pass is due at once.
+    #[test]
+    fn add_0x00637560_files_the_joiner_under_class_0_and_asks_the_band_pass() {
+        let mut w = World::default();
+        let f = joiner(&mut w, None);
+        assert_eq!(w.get(f).unwrap().lod_class, crate::world::LOD_CLASS_CONSTRUCTED);
+        w.band_pass_due = false;
+        set_follower_state(&mut w, f, ACTIVE);
+        assert_eq!(w.get(f).unwrap().lod_class, crate::world::LOD_CLASS_PARTY);
+        assert!(w.band_pass_due);
+    }
+
+    /// 0x00637560 (`0063776a CALL EDX / TEST AL,AL / JNZ 0x0063777e`, slot 0x140 with 1 at 0x0063777C; slot 0x154 at
+    /// 0x00637755): a joiner that was inactive is activated, and its AI level is chosen again, a party member's.
+    #[test]
+    fn add_0x00637560_activates_the_joiner_and_chooses_its_ai_level() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = joiner(&mut w, None);
+        crate::world::set_object_active(&mut w, f, false);
+        assert!(!w.get(f).unwrap().is_active());
+        set_follower_state(&mut w, f, ACTIVE);
+        assert!(w.get(f).unwrap().is_active());
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(w.get(f).unwrap().state.get("ai_level"), Some(&AI_MEMBER));
+    }
+
+    /// 0x00637560's end (`UpdateSurvival` at 0x006377AD, `RebuildSelectedCreatures` at 0x006377A6, the plot marker's slot 0x18C
+    /// at 0x006377A2): the party's tracking is worked out again with the joiner counted, its Survival rank the party's; the
+    /// selection stands as it was; and as a party member (`IsInParty` 0x00631830) it has no plot icon, a destination though
+    /// it is.
+    #[test]
+    fn add_0x00637560_ends_with_the_partys_survival_and_markers_worked_out_again() {
+        /// Fixture: Survival's second rank (abilities 100051 to 100054, `perception::refresh_survival`).
+        const SURVIVAL_RANK_2: i32 = 100_052;
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = joiner(&mut w, None);
+        w.get_mut(f).unwrap().abilities.add_ability(SURVIVAL_RANK_2);
+        // Alive: the tracking counts no dead member (`perception::refresh_survival`).
+        crate::test_support::set_health(&mut w, f, 5.0);
+        assert_eq!(crate::combat::perception::survival(&w).rank, 0);
+        assert_eq!(
+            crate::floaty_stats::plot_icon(true, true, in_party(&w, f), true, false),
+            "PlotDestination"
+        );
+        set_follower_state(&mut w, f, ACTIVE);
+        assert_eq!(crate::combat::perception::survival(&w).rank, 2);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(
+            crate::floaty_stats::plot_icon(true, true, in_party(&w, f), true, false),
+            ""
+        );
     }
 
     /// The active party keeps the order its members joined in, not their ids (+0x234).
