@@ -4518,21 +4518,66 @@ mod clock_tests {
         assert_eq!(w.play_time(), 15.0);
     }
 
-    /// `ResetPlayTime` (0x0069D2B0) starts the count at 0 from the frame clock's whole second (+0x84, truncated at
-    /// 0x0069D2CF), so the time spent before (the start-up movies, the menus) is not played time, and what GetPlayTime reads
-    /// after is the clock's whole seconds since that second: 10.7 to 12.2 is two of them, not one.
+    /// `ResetPlayTime` (0x0069D2B0) clears the total played (+0x88, 0x0069D2B3) and samples the clock (+0x84, 0x0069D2D4):
+    /// whatever was played before, the play time reads 0 straight after.
     #[test]
-    fn a_reset_play_time_counts_the_clocks_whole_seconds_from_zero() {
+    fn reset_play_time_0x0069d2b0_reads_zero_whatever_was_played() {
+        let mut w = World::default();
+        w.tick(30.0);
+        assert_eq!(w.play_time() as i32, 30);
+        w.reset_play_time();
+        assert_eq!(w.play_time() as i32, 0);
+    }
+
+    /// The sample is the clock truncated to whole seconds (`_ftol2_sse` at 0x0069D2CF), so the play time after counts the
+    /// clock's whole seconds crossed, not the seconds elapsed: reset at 10.7, 10.9 is still 0, 11.1 is 1, 12.2 is 2.
+    #[test]
+    fn reset_play_time_0x0069d2b0_counts_whole_seconds_crossed_from_the_sample() {
         let mut w = World::default();
         w.tick(10.7);
         w.reset_play_time();
+        w.tick(10.9);
         assert_eq!(w.play_time() as i32, 0);
+        w.tick(11.1);
+        assert_eq!(w.play_time() as i32, 1, "0.4 s elapsed, but a whole second crossed");
         w.tick(12.2);
         assert_eq!(w.play_time() as i32, 2);
-        // Held, the frame clock goes on and so does the play time.
-        w.switch_mode(GameMode::Cutscene, true);
+    }
+
+    /// The clock sampled is the frame's (`g_eclipseGame`+0xB4, slot +0x14 at 0x0069D2CD), not the world timer: held after
+    /// the reset, the world's time stands but the play time goes on.
+    #[test]
+    fn reset_play_time_0x0069d2b0_counts_on_while_the_world_is_held() {
+        let mut w = World::default();
+        w.tick(10.7);
+        w.reset_play_time();
+        w.set_held(true);
         w.tick(13.1);
+        assert_eq!(w.now, 10.7, "the world's time stands");
         assert_eq!(w.play_time() as i32, 3);
+    }
+
+    /// Reset while the world is held, and after it has been held a while: the sample is the frame clock's whole seconds
+    /// (10.7 + 2.5 held = 13.2, so 13), not the world's stood time's, and the count goes on from there held or let go.
+    #[test]
+    fn reset_play_time_0x0069d2b0_samples_the_frame_clock_when_held() {
+        let mut w = World::default();
+        w.tick(10.7);
+        w.set_held(true);
+        w.tick(13.2);
+        w.reset_play_time();
+        assert_eq!(w.play_time() as i32, 0);
+        w.tick(13.9);
+        assert_eq!(w.play_time() as i32, 0, "13.9 is still in the sampled second 13");
+        w.tick(14.1);
+        assert_eq!(w.play_time() as i32, 1);
+        w.set_held(false);
+        w.tick(16.05);
+        assert_eq!(
+            w.play_time() as i32,
+            3,
+            "let go, the frame clock's 16 less the sample's 13"
+        );
     }
 
     /// A paused game updates no creature, so a command queued in the pause is not begun: the save's own Wait is queued
