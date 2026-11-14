@@ -1865,6 +1865,17 @@ mod tests {
         w.advance_step();
         assert!(w.finished(c));
         assert!(ends(&mut w, c).is_empty());
+        // Nor is the sub-action under way run: a wait whose time is out stays under way.
+        let (mut w, c) = waiting(&[(1.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        w.get_mut(c).unwrap().active = false;
+        assert_eq!(step(&mut w, &mut host, c, 2.0), Outcome::Done);
+        assert_eq!(current(&w, c), Some(1.0));
+        assert!(!w.finished(c));
+        w.get_mut(c).unwrap().active = true;
+        step(&mut w, &mut host, c, 2.0);
+        assert!(w.finished(c));
     }
 
     /// `CCObject::StepCommands` (0x0073D320): at the head, a current command with no sub-action left (+0x14 == 0) is ended by
@@ -1900,13 +1911,20 @@ mod tests {
     }
 
     /// `CCObject::StepCommands` (0x0073D320): with nothing under way and the queue's count (+0x2D4) 0 (0x0073D383), nothing is
-    /// begun; with one queued, `StartNextCommand` (0x0073D38B) makes the head of the queue current.
+    /// begun and nothing is sent.
     #[test]
-    fn step_commands_0x0073d320_begins_the_head_of_the_queue_only_when_there_is_one() {
+    fn step_commands_0x0073d320_begins_nothing_with_an_empty_queue() {
         let (mut w, c) = waiting(&[]);
         assert_eq!(step(&mut w, &mut Bare::default(), c, 0.0), Outcome::Done);
         assert!(w.idle(c));
+        assert_eq!(current(&w, c), None);
         assert!(events(&mut w).is_empty());
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): with nothing under way and a command queued, `StartNextCommand` (0x0073D38B)
+    /// makes the head of the queue current, and only the head.
+    #[test]
+    fn step_commands_0x0073d320_begins_the_head_of_the_queue() {
         let (mut w, c) = waiting(&[(1.0, false), (2.0, false)]);
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert_eq!(current(&w, c), Some(1.0));
