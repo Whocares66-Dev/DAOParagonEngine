@@ -465,6 +465,30 @@ impl<N> MovementController<N> {
         std::mem::replace(&mut self.anim_target_speed, self.target_speed)
     }
 
+    /// `MovementController::PushAnimInput` (0x00A63520): with an anim controller (`animated`, the byte +0x74 tested at
+    /// 0x00A6352C; none, nothing is pushed), the input `MovementAnimController::SetInput` (0x00A6B180) takes: the creature's
+    /// position (its height `z` here, the last input's kept as the previous one), the move direction (+0x80), the desired
+    /// facing (+0x90), the facing (+0xA0), and the speed times the slope factor (+0xE0 x +0xD8, 0x00A63536..0x00A6353F; a
+    /// factor not yet computed is 1). The strafe byte (+0x6F) is set after `SetInput` from the anim controller's combat byte
+    /// (+0x6C, `combat`) and the controller's move target (+0xF8): both, or not (0x00A635AA..0x00A635C2). The target speed of
+    /// the same input is [`Self::push_anim_target`]'s.
+    pub fn push_anim_input(&mut self, animated: bool, z: f32, combat: bool) -> Option<super::MoveInput> {
+        if !animated {
+            return None;
+        }
+        let input = super::MoveInput {
+            move_direction: self.move_dir.extend(0.0),
+            desired_facing: self.desired_facing,
+            facing: self.orientation,
+            speed: self.speed * self.slope.unwrap_or(1.0),
+            z,
+            previous_z: self.anim_z,
+            strafing: combat && self.move_target.is_some(),
+        };
+        self.anim_z = z;
+        Some(input)
+    }
+
     /// `MovementAnimController::Update` (0x00A6BF00) with this frame's flags ([`super::anim_move_flags`]): with a motion bit
     /// it runs `UpdateMotion` (0x00A6BD80), whose head forgets the stop clip named (+0x60) where the backward bit has changed
     /// since the flags it kept ([`super::transition::forgets_stop_row`]); the flags are then kept (+0x44, 0x00A6BF59) whatever
@@ -1828,5 +1852,83 @@ mod hard_stop_tests {
         c.hard_stop();
         assert_eq!(c.path, vec![Vec3::ZERO, Vec3::X]);
         assert_eq!(c.next, 1);
+    }
+}
+
+#[cfg(test)]
+mod push_anim_input_tests {
+    //! `MovementController::PushAnimInput` (0x00A63520) and the input `MovementAnimController::SetInput` (0x00A6B180) takes.
+    use super::*;
+
+    /// Fixture: a target the controller faces.
+    const TARGET: u32 = 7;
+
+    /// A controller running north-east, facing north, turning toward east.
+    fn running() -> MovementController<()> {
+        MovementController {
+            motion: Motion::Moving,
+            speed: 4.0,
+            move_dir: Vec2::new(0.6, 0.8),
+            desired_facing: Vec3::X,
+            orientation: Vec3::Y,
+            slope: Some(0.5),
+            anim_z: 1.0,
+            ..Default::default()
+        }
+    }
+
+    /// No anim controller (+0x74 clear, the `JZ` at 0x00A63530): nothing is pushed, the kept height left.
+    #[test]
+    fn push_anim_input_0x00a63520_pushes_nothing_without_an_anim_controller() {
+        let mut w = running();
+        assert_eq!(w.push_anim_input(false, 3.0, true), None);
+        assert_eq!(w.anim_z, 1.0);
+    }
+
+    /// The move direction (+0x80), the desired facing (+0x90) and the facing (+0xA0) go into the input as they are.
+    #[test]
+    fn push_anim_input_0x00a63520_carries_the_directions_as_they_are() {
+        let mut w = running();
+        let input = w.push_anim_input(true, 3.0, false).expect("an anim controller");
+        assert_eq!(input.move_direction, Vec3::new(0.6, 0.8, 0.0));
+        assert_eq!(input.desired_facing, Vec3::X);
+        assert_eq!(input.facing, Vec3::Y);
+    }
+
+    /// The input's speed is the speed (+0xE0) times the slope factor (+0xD8); a factor not yet computed is 1.
+    #[test]
+    fn push_anim_input_0x00a63520_gives_the_speed_times_the_slope_factor() {
+        let mut w = running();
+        assert_eq!(w.push_anim_input(true, 0.0, false).unwrap().speed, 2.0);
+        w.slope = None;
+        assert_eq!(w.push_anim_input(true, 0.0, false).unwrap().speed, 4.0);
+    }
+
+    /// `SetInput` keeps the last input's height as the previous one (0x00A6B186..0x00A6B1F6): a second push has the first's.
+    #[test]
+    fn push_anim_input_0x00a63520_keeps_the_height_for_the_next_input() {
+        let mut w = running();
+        let first = w.push_anim_input(true, 3.0, false).unwrap();
+        assert_eq!((first.z, first.previous_z), (3.0, 1.0));
+        let second = w.push_anim_input(true, 5.0, false).unwrap();
+        assert_eq!((second.z, second.previous_z), (5.0, 3.0));
+        assert_eq!(w.anim_z, 5.0);
+    }
+
+    /// The strafe byte (+0x6F, 0x00A635AA..0x00A635C2): the anim controller's combat byte (+0x6C) and the move target (+0xF8),
+    /// both or not at all.
+    #[test]
+    fn push_anim_input_0x00a63520_strafes_only_in_combat_with_a_move_target() {
+        for (combat, target, strafing) in [
+            (false, None, false),
+            (true, None, false),
+            (false, Some(TARGET), false),
+            (true, Some(TARGET), true),
+        ] {
+            let mut w = running();
+            w.move_target = target;
+            let input = w.push_anim_input(true, 0.0, combat).unwrap();
+            assert_eq!(input.strafing, strafing, "combat {combat}, target {target:?}");
+        }
     }
 }
