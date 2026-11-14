@@ -1242,4 +1242,183 @@ mod tests {
         let f = Functions::new(&mut world);
         assert!(!pushable(&f, one, &|_, _| false));
     }
+
+    /// Tables for the push: PerSpace by appearance (2: 0.5, else 0.2), every BumpLevel equal. The safe-spot search records
+    /// the spot and the reach it was asked for and answers `found` (None: no safe spot).
+    struct PushTables {
+        asked: std::cell::Cell<Option<(Vec3, f32)>>,
+        found: Option<Vec3>,
+    }
+
+    impl crate::world::game::Data for PushTables {
+        fn m2da_int(&self, _: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+            (column == "BumpLevel").then_some(100)
+        }
+        fn m2da_float(&self, _: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (column == "PerSpace").then_some(if row == 2 { 0.5 } else { 0.2 })
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn snap_location(&self, at: Vec3, reach: f32, _: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+            self.asked.set(Some((at, reach)));
+            Some(self.found)
+        }
+    }
+
+    /// The controlled hero (appearance 1, personal space 0.2) and an idle member (appearance 2, 0.5) at `there`.
+    fn hero_and_member(world: &mut World, there: Vec3) -> (u32, u32) {
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        world.get_mut(hero).unwrap().appearance = 1;
+        let one = member(world, there);
+        world.get_mut(one).unwrap().appearance = 2;
+        crate::party::restore_selected(world, hero, hero);
+        (hero, one)
+    }
+
+    /// `CCCreature::PushAside` (0x006AC0C5): a creature `CanBePushedAside` (0x006A8D10) refuses, here a member with a move
+    /// under way, is not pushed: nothing is asked of the safe-spot search, nothing is queued, and it blocks.
+    #[test]
+    fn push_aside_0x006ac0a0_a_creature_that_cannot_be_pushed_gets_nothing() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.0, 0.5, 0.0));
+        world.get_mut(one).unwrap().current = Some(CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..CommandData::default()
+        });
+        let tables = PushTables {
+            asked: std::cell::Cell::new(None),
+            found: Some(Vec3::new(9.0, 9.0, 0.0)),
+        };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert!(tables.asked.get().is_none());
+        assert!(world.get(one).unwrap().commands.is_empty());
+    }
+
+    /// `CCCreature::PushAside` (0x006AC0CB-0x006AC188): the spot is the projection plus the normalized sum of the unit ways
+    /// from it and from the walker to the pushed creature, times the walker's personal space plus the pushed one's.
+    #[test]
+    fn push_aside_0x006ac0a0_the_spot_is_both_personal_spaces_from_the_projection() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.3, 0.4, 0.0));
+        let tables = PushTables {
+            asked: std::cell::Cell::new(None),
+            found: Some(Vec3::ZERO),
+        };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        // A line of no length: the projection is the walker's place, both ways are (0.6, 0.8), the spaces 0.2 + 0.5.
+        assert_eq!(
+            judge(&mut f, hero, Vec3::ZERO, Vec3::ZERO, &[one], false, &|_, _| false),
+            Verdict::Clear
+        );
+        let (spot, _) = tables.asked.get().expect("a safe spot asked for");
+        assert!(
+            (spot.x - 0.42).abs() < 1e-5 && (spot.y - 0.56).abs() < 1e-5 && spot.z == 0.0,
+            "{spot:?}"
+        );
+        // Off the line: the walker at the origin heading along y, the member at (0.3, 0.4) projects to P = (0, 0.4); the
+        // ways are (1, 0) and (0.6, 0.8), their sum (1.6, 0.8).
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.3, 0.4, 0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        assert_eq!(
+            judge(
+                &mut f,
+                hero,
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.25, 0.0),
+                &[one],
+                false,
+                &|_, _| false
+            ),
+            Verdict::Clear
+        );
+        let (spot, _) = tables.asked.get().unwrap();
+        let l = 1.6f32.hypot(0.8);
+        let want = Vec3::new(0.7 * 1.6 / l, 0.4 + 0.7 * 0.8 / l, 0.0);
+        assert!(
+            (spot.x - want.x).abs() < 1e-5 && (spot.y - want.y).abs() < 1e-5,
+            "{spot:?} {want:?}"
+        );
+    }
+
+    /// `CCCreature::PushAside` (0x006AC1CA, 0x006AC1EA): the safe spot is looked for within `PUSH_REACH` of the pushed
+    /// creature's own personal spaces, not the walker's; where none is found it is not pushed and nothing is queued.
+    #[test]
+    fn push_aside_0x006ac0a0_looks_within_five_of_the_pushed_ones_spaces_and_fails_without_a_spot() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        let tables = PushTables {
+            asked: std::cell::Cell::new(None),
+            found: None,
+        };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        let (_, reach) = tables.asked.get().expect("a safe spot asked for");
+        assert!((reach - PUSH_REACH * 0.5).abs() < 1e-6, "{reach}");
+        assert!(world.get(one).unwrap().commands.is_empty());
+    }
+
+    /// `CCCreature::PushAside` (0x006AC1EC-0x006AC210): the pushed creature gets a MoveToLocation to the spot the search
+    /// found (not the one asked for), in front, running, flag 9 set, flag 6 clear, player-issued; it answers pushed.
+    #[test]
+    fn push_aside_0x006ac0a0_queues_a_running_player_move_to_the_found_spot_in_front() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        let area = world.get(one).unwrap().area;
+        let found = Vec3::new(4.0, 5.0, 1.0);
+        let tables = PushTables {
+            asked: std::cell::Cell::new(None),
+            found: Some(found),
+        };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
+        let o = world.get(one).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        let moved = o.commands.front().unwrap();
+        assert_eq!(moved.kind, MOVE_TO_LOCATION);
+        let location = moved.location.unwrap();
+        assert_eq!(location.position, found);
+        assert_eq!(location.area, area);
+        assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED));
+        assert!(!moved.flag(crate::commands::FLAG_PLAYER));
+        assert!(!moved.flag(FLAG_FOLLOW));
+        assert!(moved.player_issued);
+    }
+
+    /// `CCCreature::PushAside` (0x006AC0B6, 0x006AC1A5): no creature to push, or no area to search a safe spot in (no data
+    /// here), answers not pushed and queues nothing.
+    #[test]
+    fn push_aside_0x006ac0a0_without_a_creature_or_an_area_pushes_nothing() {
+        let mut world = World::default();
+        let (hero, one) = hero_and_member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        let mut f = Functions::new(&mut world);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[one], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert_eq!(
+            judge(&mut f, hero, at, p, &[9999], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert!(world.get(one).unwrap().commands.is_empty());
+        assert!(world.get(9999).is_none());
+    }
 }
