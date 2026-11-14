@@ -189,3 +189,74 @@ pub fn play(
     }
     played
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `QueueAnimationRequest` (0x0069A6E0) pushes onto the end of the held queue (+0x178, 0x0069A734); the once-queue
+    /// (+0x168) is left as it was.
+    #[test]
+    fn queue_animation_request_appends_to_the_held_queue_end() {
+        let mut r = Requests::default();
+        r.queue_play_request(5, false, 1.0);
+        r.queue_play_request(7, true, 1.0);
+        r.queue_play_request(8, true, 1.0);
+        assert_eq!(r.held.iter().map(|q| q.row).collect::<Vec<_>>(), [7, 8]);
+        assert_eq!(r.once.len(), 1);
+        assert_eq!(r.once[0].row, 5);
+    }
+
+    /// The request holds the row (0x0069A713) and the speed (0x0069A718) it was given.
+    #[test]
+    fn queue_animation_request_keeps_row_and_speed() {
+        let mut r = Requests::default();
+        r.queue_play_request(42, true, 0.25);
+        assert_eq!(r.held[0].row, 42);
+        assert_eq!(r.held[0].speed, 0.25);
+    }
+
+    /// `CCObject::Play` passes mode -1 (0x0069B60F), which the start copies into the timer (0x00697E63): the countdown is
+    /// skipped (0x00697E70) but -1 is below 0 (0x00697E89), so the request is taken off the base on the next pass.
+    #[test]
+    fn queue_animation_request_from_play_has_mode_minus_one() {
+        let mut r = Requests::default();
+        r.queue_play_request(3, true, 1.0);
+        assert_eq!(r.held[0].mode, -1);
+        assert_eq!(r.update(true, 0.0), [RequestStep::Start { row: 3, speed: 1.0 }]);
+        assert_eq!(r.held[0].timer, -1);
+        assert_eq!(r.update(true, 0.0), [RequestStep::Stop { row: 3 }]);
+        assert!(r.held.is_empty());
+    }
+
+    /// The request is queued not started (+0x10 = 0, 0x0069A722) with its timer 0 (0x00694CC4): the next pass with a base
+    /// starts it, a pass without one leaves it waiting.
+    #[test]
+    fn queue_animation_request_waits_unstarted_for_a_base() {
+        let mut r = Requests::default();
+        r.queue_play_request(9, true, 2.0);
+        assert!(!r.held[0].started);
+        assert_eq!(r.held[0].timer, 0);
+        assert!(r.update(false, 0.1).is_empty());
+        assert!(!r.held[0].started);
+        assert_eq!(r.update(true, 0.1), [RequestStep::Start { row: 9, speed: 2.0 }]);
+        assert!(r.held[0].started);
+    }
+
+    /// Each call allocates its own request (0x0069A6F0): the same row queued twice is two requests, both started, the last
+    /// queued first (the walk from the end, 0x00697DE2).
+    #[test]
+    fn queue_animation_request_twice_queues_two() {
+        let mut r = Requests::default();
+        r.queue_play_request(4, true, 1.0);
+        r.queue_play_request(4, true, 0.5);
+        assert_eq!(r.held.len(), 2);
+        assert_eq!(
+            r.update(true, 0.0),
+            [
+                RequestStep::Start { row: 4, speed: 0.5 },
+                RequestStep::Start { row: 4, speed: 1.0 }
+            ]
+        );
+    }
+}
