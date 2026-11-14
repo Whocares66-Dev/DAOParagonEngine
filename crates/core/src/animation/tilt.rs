@@ -593,6 +593,35 @@ mod tests {
         assert_eq!(rate(false, false, false), 1.0);
     }
 
+    /// CCCreature::OnOrientationChanged 0x006A0190 (MarkPlacementDirty(0) at 0x006A019C): a new facing marks the tilt with no
+    /// snap, so the next full update takes a new target and slews to it, a built creature's pending snap replaced by the slew.
+    #[test]
+    fn cccreature_on_orientation_changed_marks_the_tilt_to_slew() {
+        let asked = Cell::new(0);
+        let target = |to: (f32, f32)| {
+            let asked = &asked;
+            move || {
+                asked.set(asked.get() + 1);
+                to
+            }
+        };
+        let mut tilt = Tilt::default();
+        tilt.mark_placement_dirty(false);
+        let (pitch, _) = tilt
+            .update(GameMode::Explore, true, 1.0, 0.01, target((10.0, 0.0)))
+            .unwrap();
+        assert_eq!(asked.get(), 1);
+        assert!(pitch > 0.0 && pitch < 10.0, "{pitch}");
+
+        let mut tilt = Tilt::built();
+        tilt.mark_placement_dirty(false);
+        let (pitch, _) = tilt
+            .update(GameMode::Explore, true, 1.0, 0.01, target((10.0, 0.0)))
+            .unwrap();
+        assert_eq!(asked.get(), 2);
+        assert!(pitch < 10.0, "the snap is replaced by the slew: {pitch}");
+    }
+
     /// CCCreature::MarkPlacementDirty 0x0069EE60 (0x0069EE64): the mark is set whichever the argument, and marking a creature
     /// already marked leaves it marked, so the next full update takes a target once.
     #[test]

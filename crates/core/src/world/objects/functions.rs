@@ -1879,6 +1879,29 @@ mod orientation_tests {
         assert!(near(saved_and_read(w.get(c).unwrap()), Vec3::new(0.0, 1.0, 0.0)));
     }
 
+    /// `CCCreature::OnOrientationChanged` 0x006A0190 runs `CCObject::OnOrientationChanged` 0x006955C0 first (0x006A0193): a
+    /// creature turned to a new facing, tilted or not, has a model that takes that facing's yaw alone and stays level.
+    #[test]
+    fn cccreature_on_orientation_changed_turns_the_model_by_the_yaw_alone() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for v in [
+            Vec3::new(0.6, 0.0, 0.8),
+            Vec3::new(-0.6, -0.6, 0.5),
+            Vec3::new(0.6, -0.8, 0.0),
+        ] {
+            w.get_mut(c).unwrap().orientation = v;
+            let q = w.get(c).unwrap().saved_rotation();
+            assert!((q.yaw() - v.to_angle()).abs() < 1e-3, "{v:?}: yaw {}", q.yaw());
+            assert!(
+                q.pitch().abs() < 1e-3 && q.roll().abs() < 1e-3,
+                "{v:?}: {} {}",
+                q.pitch(),
+                q.roll()
+            );
+        }
+    }
+
     /// A placeable's model is made with the quaternion it was loaded with (`CCPlaceable::OnModelReady` 0x00751FB0 at
     /// 0x00752015): saved untouched, that quaternion is written as it was read, its roll too; turned, the model keeps its pitch
     /// and roll under the new yaw (`CCObject::OnOrientationChanged` 0x006955C0).
