@@ -1176,6 +1176,49 @@ mod tests {
         assert!(shared.is_empty());
     }
 
+    /// `CreatureProperties::GetProperty` (0x00642E20): an index inside the array yields its slot (LEA EAX,[EAX+EDI*4] at
+    /// 0x00642E3D), so what is set on a property with a row is what its getters read back.
+    #[test]
+    fn get_property_0x00642e20_finds_a_property_inside_the_array() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let r = rows();
+        /// Fixture: an attribute rows() holds, with no engine link.
+        const ATTRIBUTE: i32 = 3;
+        set(&r, w.get_mut(c).unwrap(), ATTRIBUTE, BASE, 12.0);
+        set(&r, w.get_mut(c).unwrap(), ATTRIBUTE, MODIFIER, 4.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, BASE), 12.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, MODIFIER), 4.0);
+        assert_eq!(property(&w, c, ATTRIBUTE, TOTAL), 16.0);
+    }
+
+    /// `CreatureProperties::GetProperty` (0x00642E20): an index past the array yields the null default slot (0x00642E46), and
+    /// every getter's miss answers 0.0, whatever the value kind.
+    #[test]
+    fn get_property_0x00642e20_past_the_array_answers_the_miss_for_every_kind() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        for kind in [TOTAL, BASE, CURRENT, MODIFIER] {
+            assert_eq!(property(&w, c, NO_ROW, kind), MISSING_PROPERTY);
+        }
+    }
+
+    /// `CreatureProperties::GetProperty` (0x00642E20) under SetBase (0x0066C870): an id past the array has no property to write,
+    /// so a later read of it still answers 0.0.
+    #[test]
+    fn get_property_0x00642e20_past_the_array_gives_set_base_nothing_to_write() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(rows()));
+        let r = rows();
+        set(&r, w.get_mut(c).unwrap(), NO_ROW, BASE, 7.0);
+        set(&r, w.get_mut(c).unwrap(), NO_ROW, TOTAL, 7.0);
+        assert_eq!(property(&w, c, NO_ROW, BASE), MISSING_PROPERTY);
+        assert_eq!(property(&w, c, NO_ROW, TOTAL), MISSING_PROPERTY);
+    }
+
     #[test]
     fn totals_take_the_engines_share_and_the_limits() {
         let rows = rows();
