@@ -79,12 +79,18 @@ esac
 n=0
 last_wait=""
 queued=""  # the queue's length at the last tick
+held=0  # ticks in a row with work queued and no train started
+HELD=3  # 15 minutes of waiting: a busy queue still gates
 while :; do
     (cd "$REPO" && python tools/chain/port.py train) >> "$KEEPER_LOG" 2>&1
     # A train starts only after a quiet tick, one in which nothing was queued: what comes in close together gates as one
     # train and one build (three tools commits queued minutes apart ran as three trains, 2026-11-14).
+    # A queue that never goes quiet (the issue run queued a batch every few minutes, and no train ran for 30 minutes,
+    # 2026-11-14) gates anyway once work has waited HELD ticks.
     now=$(wc -l < "$GATE_QUEUE" 2>/dev/null || echo 0)
-    [ "$now" = "$queued" ] && start_gate
+    done=$(cat "$GATE_QUEUE.done" 2>/dev/null || echo 0)
+    if [ "$now" -gt "$done" ]; then held=$((held + 1)); else held=0; fi
+    if [ "$now" = "$queued" ] || [ "$held" -ge "$HELD" ]; then start_gate; held=0; fi
     queued=$now
     if running; then r=1; else r=0; fi
     out=$(cd "$CHAIN" && python watchdog.py "$r")
