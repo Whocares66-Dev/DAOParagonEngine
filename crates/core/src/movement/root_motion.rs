@@ -457,6 +457,38 @@ mod tests {
         assert!(pose.orientation.expect("a turn").to_angle() < 10.0, "{pose:?}");
     }
 
+    /// `CCCreature::UpdateMovement` (0x006BBAF3..0x006BBB2A): the yaw handed to `FromYawPitchRoll` is the plain difference of the
+    /// two `ToAngle`s, not wrapped; a turn 360 degrees off is the same rotation of the base and the frame.
+    #[test]
+    fn update_movement_turns_the_root_motion_alike_for_a_yaw_a_full_turn_off() {
+        let mut short = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        short.turn_by(90.0);
+        let mut long = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        long.turn_by(-270.0);
+        let a = short.update(FRAME_MS).expect("a step");
+        let b = long.update(FRAME_MS).expect("a step");
+        assert!(
+            near(a.orientation.expect("a turn"), b.orientation.expect("a turn")),
+            "{a:?} {b:?}"
+        );
+        assert!(
+            near(a.place.expect("a place"), b.place.expect("a place")),
+            "{a:?} {b:?}"
+        );
+    }
+
+    /// `CCCreature::UpdateMovement` (0x006BBB2A) adds the turn once, at the update after it is given: a second update with no
+    /// new turn turns no further.
+    #[test]
+    fn update_movement_turn_is_added_once() {
+        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
+        motion.turn_by(90.0);
+        let first = motion.update(FRAME_MS).expect("a step");
+        let second = motion.update(FRAME_MS).expect("a step");
+        assert!(near(first.orientation.expect("a turn"), -Vec3::X), "{first:?}");
+        assert!(near(second.orientation.expect("a turn"), -Vec3::X), "{second:?}");
+    }
+
     /// `RootMotion::Rebase` (0x00A661E0): the place moved so the clip's translation at its time, turned by the base, ends at the
     /// place given.
     #[test]

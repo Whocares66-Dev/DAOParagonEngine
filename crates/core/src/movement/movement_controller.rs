@@ -1200,4 +1200,21 @@ mod update_tests {
         assert_eq!(walker.motion, Motion::Moving);
         assert_eq!((walker.stop_row, walker.turning, walker.start_locked), (0, None, false));
     }
+
+    /// `CCCreature::UpdateMovement` (0x006BB890) places the creature by its controller (`UpdateController` 0x006B6880, at
+    /// 0x006BBA39) only when `MovementController::Update` (0x00A644E0) answers true: state 0 with no way given answers false,
+    /// so a creature standing with no move or turn is not moved; any other state, or a way given, answers true.
+    #[test]
+    fn update_movement_places_the_creature_only_when_the_controller_answers_true() {
+        let idle = MovementController::<()>::default();
+        assert!(!idle.controlled(false));
+        assert!(idle.controlled(true));
+        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let walker = MovementController::<()> {
+                motion,
+                ..Default::default()
+            };
+            assert!(walker.controlled(false), "{motion:?}");
+        }
+    }
 }

@@ -1900,6 +1900,52 @@ mod tests {
         assert_eq!(trail.wait, Trail::WAIT);
     }
 
+    /// `CCCreature::UpdateMovement` (0x006BB9ED..0x006BBA1D): the countdown starts at 0.5 s (0x00B0F28C) only with the rig's
+    /// byte off and its float negative; a countdown running (0 or more) or a trail on is left as it is.
+    #[test]
+    fn update_movement_arms_the_trail_only_when_off_with_no_countdown() {
+        let mut trail = Trail {
+            following: false,
+            wait: -0.01,
+        };
+        trail.arm();
+        assert_eq!(trail.wait, Trail::WAIT);
+        for wait in [0.0, 0.2] {
+            let mut trail = Trail { following: false, wait };
+            trail.arm();
+            assert_eq!(trail.wait, wait);
+        }
+        let mut trail = Trail {
+            following: true,
+            wait: -1.0,
+        };
+        trail.arm();
+        assert_eq!(
+            trail,
+            Trail {
+                following: true,
+                wait: -1.0
+            }
+        );
+    }
+
+    /// `CCCreature::UpdateMovement` (0x006BBB49..0x006BBB52): the controller answering false clears the trail, the byte 0 and the
+    /// float -1.0 (0x00AE2E00), from any state.
+    #[test]
+    fn update_movement_clears_the_trail_to_off_and_minus_one() {
+        for (following, wait) in [(true, -1.0), (false, 0.3), (true, 0.2)] {
+            let mut trail = Trail { following, wait };
+            trail.clear();
+            assert_eq!(
+                trail,
+                Trail {
+                    following: false,
+                    wait: -1.0
+                }
+            );
+        }
+    }
+
     /// The trailing yaw is the azimuth of the last camera place about the new pivot, the turn added: a creature walking on
     /// along +x from a camera behind it (at -x) leaves the camera directly behind it, and one that steps aside leaves the old
     /// place seen from the new side.

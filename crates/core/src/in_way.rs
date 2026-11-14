@@ -603,6 +603,60 @@ mod tests {
         assert_eq!(b, Blocked::Clear);
     }
 
+    /// `CCCreature::UpdateMovement` (0x006BB8D0..0x006BB8D9): a wait with its timer at 1 or more counts it down by the tick's
+    /// milliseconds, to below 0 if the tick is longer, and answers that the walk is to stand (DropWalk 0x006A2A20).
+    #[test]
+    fn update_movement_counts_a_wait_with_time_left_down_by_the_ticks_milliseconds() {
+        let mut b = Blocked::Waiting(1);
+        assert!(b.tick(16));
+        assert_eq!(b, Blocked::Waiting(-15));
+        let mut b = Blocked::Waiting(399);
+        assert!(b.tick(0));
+        assert_eq!(b, Blocked::Waiting(399));
+    }
+
+    /// `CCCreature::UpdateMovement` (0x006BB8EE): a wait whose timer is under 1 turns to state 2 without counting down, and
+    /// asks no drop of the walk.
+    #[test]
+    fn update_movement_turns_a_run_out_wait_to_a_search() {
+        for t in [0, -1, -400] {
+            let mut b = Blocked::Waiting(t);
+            assert!(!b.tick(16), "{t}");
+            assert_eq!(b, Blocked::Repath);
+            assert_eq!(b.state(), 2);
+        }
+    }
+
+    /// `CCCreature::UpdateMovement` (0x006BB8DC): the drop of the walk is asked on every tick of a wait with time left, not
+    /// once; the countdown goes on whether the walk is dropped or not.
+    #[test]
+    fn update_movement_asks_the_walk_dropped_every_tick_of_a_wait() {
+        let mut b = Blocked::Waiting(50);
+        let asked: Vec<bool> = (0..5).map(|_| b.tick(16)).collect();
+        assert_eq!(asked, vec![true, true, true, true, false]);
+        assert_eq!(b, Blocked::Repath);
+    }
+
+    /// `CCCreature::UpdateMovement` (0x006BB8F6..0x006BB909): a settling with time left counts down, one under 1 clears; neither
+    /// asks a drop. States 0 and 2 are not touched.
+    #[test]
+    fn update_movement_counts_a_settling_down_then_clears_and_leaves_the_rest() {
+        let mut b = Blocked::Settling(1);
+        assert!(!b.tick(16));
+        assert_eq!(b, Blocked::Settling(-15));
+        assert!(!b.tick(16));
+        assert_eq!(b, Blocked::Clear);
+        assert_eq!(b.state(), 0);
+        let mut b = Blocked::Settling(0);
+        assert!(!b.tick(16));
+        assert_eq!(b, Blocked::Clear);
+        for other in [Blocked::Clear, Blocked::Repath] {
+            let mut b = other;
+            assert!(!b.tick(16));
+            assert_eq!(b, other);
+        }
+    }
+
     fn creature(world: &mut World, at: Vec3) -> u32 {
         let o = world.add(ObjectType::Creature, "c", "c", 1, at);
         world.get_mut(o).unwrap().active = true;

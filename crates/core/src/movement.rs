@@ -1863,6 +1863,27 @@ mod tests {
         assert_eq!(root_step_ms(1, 0.9), 0);
     }
 
+    /// `CCCreature::UpdateMovement` (0x006BB890, 0x006BB8B0..0x006BB8B9): the float seconds times the double 1000.0 (0x00AEBC00),
+    /// taken as a double, then truncated toward zero by `_ftol2_sse`; no rounding of the product to a float first.
+    #[test]
+    fn update_movement_truncates_the_double_product_of_the_seconds_and_1000() {
+        assert_eq!(controller_ms(0.0), 0);
+        assert_eq!(controller_ms(0.0169), 16);
+        assert_eq!(controller_ms(0.999_9), 999);
+        // Every float from 0 to a quarter second (by steps of 61 bits' units): the double's truncation.
+        let mut bits = 0u32;
+        while f32::from_bits(bits) < 0.25 {
+            let s = f32::from_bits(bits);
+            assert_eq!(controller_ms(s), (f64::from(s) * 1000.0).trunc() as i32, "{s:e}");
+            bits += 61;
+        }
+        // Just under a whole millisecond the double's product stays under it.
+        for n in 1..200 {
+            let s = f32::from_bits((n as f32 / 1000.0).to_bits() - 1);
+            assert_eq!(controller_ms(s), (f64::from(s) * 1000.0).trunc() as i32, "{s:e}");
+        }
+    }
+
     /// `IsRunSpeed` (0x00A69C70): above the run speed less a millionth, so the slope's cut speed is not a run's.
     #[test]
     fn a_speed_under_the_run_speed_is_not_a_run() {
