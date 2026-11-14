@@ -2164,51 +2164,172 @@ mod tests {
         }
     }
 
-    /// `HandleMessage_LoadPreset` Off (0x007AE4B0, the branch at 0x007AE59E: any type but 1 and 2): every row reset and then its Enabled
-    /// written 0 (the call at 0x007AE750), so no row reads enabled.
+    /// `HandleMessage_LoadPreset` (0x007AE4B0): Dirty written 0 first (0x007AE4C9) whatever the type and index.
     #[test]
-    fn party_tactics_handle_message_load_preset_off_leaves_every_row_disabled() {
-        let mut t = panel(2, 2);
-        for kind in [0, 3] {
-            t.enabled = true;
-            assert_eq!(load_preset(&mut t, 0, kind), LoadedPreset::Nothing);
-            assert!(
-                !t.enabled && t.entries.iter().all(|e| !e.enabled && e.command == 0),
-                "type {kind}"
-            );
-            assert_eq!((t.preset_type, t.preset_index, t.dirty), (0, 0, false));
+    fn party_tactics_handle_message_load_preset_clears_dirty_on_every_path() {
+        for (index, kind) in [
+            (0, LOAD_PRESET_SCRIPT),
+            (1, LOAD_PRESET_SCRIPT),
+            (-1, LOAD_PRESET_SCRIPT),
+            (1, LOAD_PRESET_CUSTOM),
+            (9, LOAD_PRESET_CUSTOM),
+            (-1, LOAD_PRESET_CUSTOM),
+            (0, 0),
+            (5, 3),
+        ] {
+            let mut t = panel(2, 2);
+            load_preset(&mut t, index, kind);
+            assert!(!t.dirty, "index {index} type {kind}");
         }
     }
 
-    /// `HandleMessage_LoadPreset` type 1 (0x007AE4B0): Enabled 1 before the index is tested (0x007AE5A9); the rows copied only where the
-    /// slot's are as many as the list's (`CopyEntryValues` 0x007AE160), PresetIndex and PresetType still set.
+    /// Type 2 (0x007AE4B0): Enabled 1 (0x007AE4E2) before the index is tested, so a missing preset still enables.
     #[test]
-    fn party_tactics_handle_message_load_preset_custom_enables_first_and_copies_equal_lengths() {
-        let mut t = panel(2, 2);
-        assert_eq!(load_preset(&mut t, 9, 1), LoadedPreset::Nothing);
-        assert!(t.enabled, "an index out of range still enables");
-        assert_eq!(t.entries[0].command, 1);
-        assert_eq!(load_preset(&mut t, 1, 1), LoadedPreset::Custom);
-        assert_eq!((t.entries[0].command, t.entries[1].command), (10, 11));
-        assert_eq!((t.preset_type, t.preset_index), (1, 1));
-        let mut t = panel(2, 3);
-        assert_eq!(load_preset(&mut t, 2, 1), LoadedPreset::Custom);
-        assert_eq!(t.entries[0].command, 1, "unequal lengths copy nothing");
-        assert_eq!((t.preset_type, t.preset_index), (1, 2));
+    fn party_tactics_handle_message_load_preset_script_enables_before_the_index_is_tested() {
+        for index in [0, 1, 5, -1] {
+            let mut t = panel(2, 2);
+            load_preset(&mut t, index, LOAD_PRESET_SCRIPT);
+            assert!(t.enabled, "index {index}");
+        }
     }
 
-    /// `HandleMessage_LoadPreset` type 2 (0x007AE4B0): Enabled 1 (0x007AE4DD), the id at `PresetIdList[index]` handed on only where in
-    /// range and nonzero (0x007AE519, 0x007AE530).
+    /// Type 2 (0x007AE4B0): the id at `PresetIdList[index]` handed on for `ForScript_SetTacticPresetID` only where the index is not
+    /// negative (0x007AE4F3), in range (0x007AE519) and the id nonzero (0x007AE530).
     #[test]
     fn party_tactics_handle_message_load_preset_script_takes_a_nonzero_id_in_range() {
         let mut t = panel(2, 2);
-        assert_eq!(load_preset(&mut t, 0, 2), LoadedPreset::Script(2001));
-        assert!(t.enabled && !t.dirty);
-        t.enabled = false;
-        assert_eq!(load_preset(&mut t, 1, 2), LoadedPreset::Nothing, "id 0");
-        assert!(t.enabled);
-        assert_eq!(load_preset(&mut t, 5, 2), LoadedPreset::Nothing, "out of range");
-        assert_eq!(load_preset(&mut t, -1, 2), LoadedPreset::Nothing, "negative");
+        assert_eq!(load_preset(&mut t, 0, LOAD_PRESET_SCRIPT), LoadedPreset::Script(2001));
+        assert_eq!(
+            load_preset(&mut t, 1, LOAD_PRESET_SCRIPT),
+            LoadedPreset::Nothing,
+            "id 0"
+        );
+        assert_eq!(
+            load_preset(&mut t, 2, LOAD_PRESET_SCRIPT),
+            LoadedPreset::Nothing,
+            "one past the end"
+        );
+        assert_eq!(
+            load_preset(&mut t, -1, LOAD_PRESET_SCRIPT),
+            LoadedPreset::Nothing,
+            "negative"
+        );
+    }
+
+    /// Type 2 (0x007AE4B0) leaves the rows, PresetIndex and PresetType to the scripts: none is written here.
+    #[test]
+    fn party_tactics_handle_message_load_preset_script_leaves_rows_and_preset() {
+        let mut t = panel(2, 2);
+        t.preset_index = 2;
+        t.preset_type = 1;
+        let rows = t.entries.clone();
+        assert_eq!(load_preset(&mut t, 0, LOAD_PRESET_SCRIPT), LoadedPreset::Script(2001));
+        assert_eq!(t.entries, rows);
+        assert_eq!((t.preset_index, t.preset_type), (2, 1));
+    }
+
+    /// Type 1 (0x007AE4B0): Enabled 1 (0x007AE5A9) before the index is tested; a slot index negative or past the slots
+    /// (0x007AE5BA, 0x007AE5DE) changes nothing else.
+    #[test]
+    fn party_tactics_handle_message_load_preset_custom_out_of_range_only_enables() {
+        for index in [3, 9, -1] {
+            let mut t = panel(2, 2);
+            t.preset_index = 2;
+            t.preset_type = 1;
+            let rows = t.entries.clone();
+            assert_eq!(
+                load_preset(&mut t, index, LOAD_PRESET_CUSTOM),
+                LoadedPreset::Nothing,
+                "index {index}"
+            );
+            assert!(t.enabled, "index {index}");
+            assert_eq!(t.entries, rows, "index {index}");
+            assert_eq!((t.preset_index, t.preset_type), (2, 1), "index {index}");
+        }
+    }
+
+    /// Type 1 (0x007AE4B0): the slot's rows over the list's by `CopyEntryValues` (0x007AE5F6), only for equal lengths; the slot
+    /// itself is read only.
+    #[test]
+    fn party_tactics_handle_message_load_preset_custom_copies_equal_lengths_from_the_slot() {
+        let mut t = panel(2, 2);
+        let slot = t.custom[1].clone();
+        assert_eq!(load_preset(&mut t, 1, LOAD_PRESET_CUSTOM), LoadedPreset::Custom);
+        assert_eq!((t.entries[0].command, t.entries[1].command), (10, 11));
+        assert_eq!(t.custom[1], slot);
+        let mut t = panel(2, 3);
+        assert_eq!(load_preset(&mut t, 2, LOAD_PRESET_CUSTOM), LoadedPreset::Custom);
+        assert_eq!(t.entries.len(), 2, "not resized");
+        assert_eq!(
+            (t.entries[0].command, t.entries[1].command),
+            (1, 2),
+            "unequal lengths copy nothing"
+        );
+    }
+
+    /// Type 1 (0x007AE4B0), index in range: PresetIndex the index (0x007AE60E) and PresetType 1 (0x007AE61D), even where unequal
+    /// lengths copied no row.
+    #[test]
+    fn party_tactics_handle_message_load_preset_custom_sets_preset_index_and_type() {
+        for custom_rows in [2, 3] {
+            let mut t = panel(2, custom_rows);
+            load_preset(&mut t, 2, LOAD_PRESET_CUSTOM);
+            assert_eq!((t.preset_index, t.preset_type), (2, 1), "{custom_rows} rows");
+        }
+    }
+
+    /// The tutorial event (0x430, the calls at 0x007AE581 and 0x007AE681) follows only a loaded preset: the result names one
+    /// (`Script` or `Custom`) only then, and Off never does.
+    #[test]
+    fn party_tactics_handle_message_load_preset_names_a_load_only_when_one_happened() {
+        assert_eq!(TRAINING_PRESET_LOADED, 0x430);
+        let loaded = |index, kind| load_preset(&mut panel(2, 2), index, kind) != LoadedPreset::Nothing;
+        assert!(loaded(0, LOAD_PRESET_SCRIPT));
+        assert!(loaded(1, LOAD_PRESET_CUSTOM));
+        assert!(!loaded(1, LOAD_PRESET_SCRIPT));
+        assert!(!loaded(5, LOAD_PRESET_CUSTOM));
+        assert!(!loaded(0, 0));
+        assert!(!loaded(1, 3));
+    }
+
+    /// Off (0x007AE4B0, any type but 1 and 2, the branch at 0x007AE59E): Enabled, PresetIndex and PresetType 0 (0x007AE6A0,
+    /// 0x007AE6C1, 0x007AE6CC) whatever the index.
+    #[test]
+    fn party_tactics_handle_message_load_preset_off_clears_enabled_and_preset() {
+        for (index, kind) in [(0, 0), (2, 3), (-1, -5)] {
+            let mut t = panel(2, 2);
+            t.enabled = true;
+            t.preset_index = 2;
+            t.preset_type = 1;
+            assert_eq!(load_preset(&mut t, index, kind), LoadedPreset::Nothing);
+            assert!(!t.enabled, "type {kind}");
+            assert_eq!((t.preset_index, t.preset_type), (0, 0), "type {kind}");
+        }
+    }
+
+    /// Off: every row `PartyTacticEntry::Reset` (0x007AE71F) and then its Enabled written 0 (the call at 0x007AE750), so no row
+    /// reads enabled, whatever Reset leaves.
+    #[test]
+    fn party_tactics_handle_message_load_preset_off_leaves_every_row_reset_and_disabled() {
+        let mut t = panel(2, 2);
+        for e in &mut t.entries {
+            e.enabled = true;
+            e.param = 4;
+            e.condition = 6;
+        }
+        let expected: Vec<Tactic> = t
+            .entries
+            .iter()
+            .map(|e| {
+                let mut e = e.clone();
+                e.reset();
+                e.enabled = false;
+                e
+            })
+            .collect();
+        load_preset(&mut t, 0, 0);
+        assert_eq!(t.entries, expected);
+        assert!(t.entries.iter().all(|e| !e.enabled && e.command == 0));
     }
 
     /// `HandleMessage_SavePresetMessage` (0x007AE780): the slot's rows are copied only where as many as the list's, and the slot is
