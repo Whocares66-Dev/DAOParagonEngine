@@ -38,7 +38,7 @@
 //! closes: the one difference of timing, which no scene's hook reads (each reads the state the change left).
 
 use crate::ui::gui::{Cx, SharedTree};
-use crate::ui::tree::Screen;
+use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
 use paragon_core::gui_rules::edges;
 pub(crate) use paragon_core::scenes::SCENES;
@@ -70,7 +70,7 @@ pub(crate) fn on_close(screen: Screen) -> Option<Hook> {
 }
 
 /// The scene hooks, run as a screen comes up or goes: the closes first (the engine closes the full-screen screens up before it
-/// shows the next), then the shows. A screen is up as the base or pushed over it ([`crate::ui::tree::Tree::up`]).
+/// shows the next), then the shows. A screen is up as the base or pushed over it ([`paragon_core::gui_tree::Tree::up`]).
 pub(crate) fn hooks(
     tree: Res<SharedTree>,
     mut world: ResMut<crate::scripting::ScriptWorld>,

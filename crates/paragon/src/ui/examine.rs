@@ -19,7 +19,7 @@ pub use paragon_core::panels::examine::show;
 
 #[cfg(test)]
 mod tests {
-    use crate::ui::tree::Screen;
+    use paragon_core::gui_tree::Screen;
     use paragon_gui::pointer::{
         FLAG_LOADING, FLAG_MODAL, SCENE_B_BOOK, SCENE_B_CLICK, SCENE_B_OUTRO, SCENE_B_WORLD_OFF, scene_b, scene_flags,
     };

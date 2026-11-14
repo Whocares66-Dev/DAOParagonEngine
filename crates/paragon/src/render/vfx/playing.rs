@@ -3,7 +3,7 @@
 
 use crate::render::vfx::asset::{EffectAsset, PhaseClip, blend_value, tag};
 use crate::render::vfx::emitter::EmitterSim;
-use crate::render::vfx::lights::{LightSim, drive_lights};
+use paragon_core::effect_light::{LightSim, drive_lights};
 use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
 use std::sync::Arc;

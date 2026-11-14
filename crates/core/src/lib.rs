@@ -40,6 +40,7 @@ pub mod ec_string;
 mod effects;
 pub mod emitter;
 pub mod emitter_update;
+pub mod effect_light;
 pub mod end_shared;
 pub mod frame_target;
 pub mod geodesic;

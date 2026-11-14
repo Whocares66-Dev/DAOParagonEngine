@@ -26,7 +26,7 @@
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::Screen;
+use paragon_core::gui_tree::Screen;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;

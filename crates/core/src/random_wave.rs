@@ -16,7 +16,6 @@
 //! the whole cycle, then steps to the next value at the cycle's end. Hence a torch steps between brightnesses, each held
 //! for a cycle (the data's, mostly 0.075 s give or take 0.025: a strobe, as the original's).
 
-use crate::emitter::sim::SIGNED_SCALE;
 
 /// The generator's seed, `Animation::g_randomWaveSeed` (0x00C39778), 0 at the start.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +26,7 @@ impl RandomWaveSeed {
     pub fn draw(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
         let r = (self.0 >> 16) & 0x7FFF;
-        (f64::from(r) * SIGNED_SCALE - 1.0) as f32
+        (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
     }
 }
 
@@ -104,12 +103,12 @@ mod tests {
     #[test]
     fn a_draw_is_scaled_by_the_float_the_exe_holds_widened() {
         // The seed whose next state's 15 bits are all set is not searched for: the scale is tested on the bits themselves.
-        let greatest = (f64::from(0x7FFFu32) * SIGNED_SCALE - 1.0) as f32;
+        let greatest = (f64::from(0x7FFFu32) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32;
         assert_eq!(
             greatest,
             (f64::from(0x7FFFu32) * f64::from((2.0f64 / 32767.0) as f32) - 1.0) as f32
         );
-        assert!(f64::from(0x7FFFu32) * SIGNED_SCALE < 2.0);
+        assert!(f64::from(0x7FFFu32) * crate::random::SIGNED_UNIT_SCALE < 2.0);
     }
 
     #[test]

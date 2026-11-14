@@ -37,7 +37,7 @@
 //!
 //! Not done (each an issue): the save-preset dialog's custom names, the tutorial highlight.
 
-use crate::ui::tree::Tree;
+use paragon_core::gui_tree::Tree;
 use paragon_core::panels::tactics::{
     AbilityColumns, LOAD_PRESET_SCRIPT, LoadedPreset, TRAINING_PRESET_LOADED, load_preset, mark_dirty, refuse_row,
     save_preset,
@@ -354,7 +354,7 @@ mod tests {
         paragon_core::panels::tactics::get(id, t, rest, &|_, _| String::new())
     }
 
-    use crate::ui::tree::Member;
+    use paragon_core::gui_tree::Member;
     use paragon_core::OBJECT_INVALID;
     use paragon_core::Tactic;
 

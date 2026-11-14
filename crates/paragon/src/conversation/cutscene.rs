@@ -2034,7 +2034,7 @@ fn follow_dialogue(
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
                 let hero = place(paragon_core::leader(&world.0)).unwrap_or(Vec3::ZERO);
-                let speaker = place(crate::conversation::dialogue::speaker_of(&world, owner, line));
+                let speaker = place(paragon_core::conversation::speaker_of(&world.0, owner, &line.speaker));
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
                 let set_stage = set_stage_by_tag(line, shown.0.as_ref(), hero, speaker);
                 // The player's constructor leaves the identity where the stage was not set (0x007E27A7).
@@ -2077,7 +2077,7 @@ fn follow_dialogue(
                 if line.stage_at_speaker
                     && let Some(participants) = dialogue.participants_mut()
                 {
-                    let speaker = crate::conversation::dialogue::speaker_of(&world, owner, line);
+                    let speaker = paragon_core::conversation::speaker_of(&world.0, owner, &line.speaker);
                     let released = participants.release_others(speaker, paragon_core::leader(&world.0)); // CALL 0x007F0C29
                     let mut scripts = crate::conversation::dialogue::Installed {
                         install: &install.0,
@@ -2136,7 +2136,7 @@ fn follow_dialogue(
         && cutscenes.playing.is_none()
         && let Some((_, _, line, owner)) = &current
     {
-        let speaker = crate::conversation::dialogue::speaker_of(&world, *owner, line);
+        let speaker = paragon_core::conversation::speaker_of(&world.0, *owner, &line.speaker);
         let partner = paragon_core::staging::partner_is(
             paragon_core::controlled(&world.0),
             *owner,
@@ -2714,7 +2714,7 @@ fn update(
         sounds.write(CutsceneSound::Play { path, actor, offset });
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
-    let female = crate::conversation::dialogue::voice_female(&world);
+    let female = paragon_core::conversation::playing::voice_female(&world.0);
     let requests = std::mem::take(&mut playing.voice_requests);
     for (bank, text, speaker, actor) in requests {
         // At the line's start, where the player has an area, the line's event takes the reverb preset of the actor's place
@@ -2847,11 +2847,7 @@ fn update(
         // The actor's model's lights are marked priority when the model is set, and take the light actions' writes.
         commands
             .entity(entity)
-            .try_insert(crate::render::vfx::lights::CutLight {
-                radius: acted.light.radius,
-                intensity: acted.light.intensity,
-                colour: acted.light.colour.map(Vec3::from_array),
-            });
+            .try_insert(crate::render::vfx::lights::CutLight(acted.light));
         // A linked model is placed by its node ([`drive_links`]).
         if acted.link.is_none() {
             if let Some(p) = acted.position {
@@ -3063,7 +3059,7 @@ fn show_subtitle(
     // As the cutscene screen's text field shows it: the talk table's markup taken (dialogue.rs's plain_line).
     text.0 = wanted
         .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
-        .map(|line| crate::conversation::dialogue::plain_line(&tags, &world, &line))
+        .map(|line| paragon_core::conversation::text::plain_line(&tags, &world.0, &line))
         .unwrap_or_default();
 }
 

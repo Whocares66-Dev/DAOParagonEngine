@@ -24,8 +24,6 @@
 //!
 //! Inferred (#169): the generator's seed.
 
-use crate::emitter::birth::CYLINDER_UNIT_SCALE as UNIT_SCALE;
-use crate::emitter::sim::SIGNED_SCALE;
 use crate::math::Vec3;
 
 /// A cloth farther than this from the camera (centre to eye, squared; 0x00BF87B0 is 10000.0) is made static.
@@ -78,14 +76,14 @@ impl ClothRandom {
     /// kept as a float (0x00586791-0x0058679A), then `(most - least) * that + least` on the x87, rounded to a float once
     /// (0x0058679D-0x005867B0).
     fn random_float_in_range(&mut self, [least, most]: [f32; 2]) -> f32 {
-        let unit = (f64::from(self.raw()) * UNIT_SCALE) as f32;
+        let unit = (f64::from(self.raw()) * crate::random::UNIT_SCALE) as f32;
         ((f64::from(most) - f64::from(least)) * f64::from(unit) + f64::from(least)) as f32
     }
 
     /// A gust direction component (`ClothWind::Update` 0x00586983-0x005869EB): the 15 bits times the double at
     /// 0x00AF7EB8 (2/32767 as a float, widened; read at 0x0058698D), less 1, rounded to a float once.
     fn signed(&mut self) -> f32 {
-        (f64::from(self.raw()) * SIGNED_SCALE - 1.0) as f32
+        (f64::from(self.raw()) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
     }
 }
 
@@ -511,7 +509,7 @@ mod tests {
 
     /// 0x00586791-0x0058679A: the 15 bits of `seed` times 1/32767 in double, kept as a float.
     fn unit_of(seed: u32) -> f32 {
-        (f64::from((seed >> 16) & 0x7FFF) * UNIT_SCALE) as f32
+        (f64::from((seed >> 16) & 0x7FFF) * crate::random::UNIT_SCALE) as f32
     }
 
     /// 0x00586771-0x00586781: each call steps the stream once.
@@ -750,7 +748,7 @@ mod tests {
     /// A gust direction component of the seed `seed` (0x00586983-0x005869EB): the 15 bits times 2/32767 in double, less
     /// 1, rounded once.
     fn signed_of(seed: u32) -> f32 {
-        (f64::from((seed >> 16) & 0x7FFF) * SIGNED_SCALE - 1.0) as f32
+        (f64::from((seed >> 16) & 0x7FFF) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
     }
 
     /// A train that has sampled the level and will not sample again for a while.

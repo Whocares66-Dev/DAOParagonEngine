@@ -81,10 +81,6 @@ pub fn party_member_among(
     replacements: &[(String, u32)],
     index: usize,
 ) -> Option<Option<u32>> {
-    // A party tag has ten UTF-16 units or more: the resolver reads its digits from the tenth character.
-    if tag.encode_utf16().count() < 10 || !tag.starts_with("HENCH") {
-        return None;
-    }
     let party = crate::members_in_order(world);
     let owner = replacements.iter().find(|(t, _)| t == "OWNER").map(|(_, o)| *o);
     super::party_member_of(&party, |m| world.get(m).map(|o| o.tag.clone()), tag, owner, index)
@@ -235,9 +231,14 @@ pub fn emitter_position(place: Option<Vec3>, drives_creature: bool, height: Opti
     place + Vec3::Z * lift
 }
 
-/// An animation action's weight and clip time at `t`, none where it does not cover it ([`super::covers`]): the clip is
-/// played at its speed times the action's own time (capped at its length less 1 ms) plus its offset, weighted by its curve
-/// 0 (`weight`, its value at `t`) over 100.
+/// How far short of an animation action's length its own time is capped (the double at 0x00AE7118, `FSUB` at 0x007DB4C5 in
+/// `AnimatedAction::Update` 0x007DB400).
+const CLIP_END_SLACK: f32 = 0.001;
+
+/// An animation action's weight and clip time at `t` (`AnimatedAction::Update` 0x007DB400), none where it does not cover it
+/// ([`super::covers`]): the clip is played at its speed (+0x48) times the action's own time, capped at its length less
+/// [`CLIP_END_SLACK`], plus its offset (+0x4C), weighted by its curve 0 (`weight`, its value at `t`) over
+/// [`super::step::WEIGHT_SCALE`].
 pub fn animation_weight(
     start: f32,
     stop: f32,
@@ -249,8 +250,8 @@ pub fn animation_weight(
     if !super::covers(start, stop, t) {
         return None;
     }
-    let local = (t - start).min(stop - start - 0.001).max(0.0);
-    Some(((weight / 100.0).clamp(0.0, 1.0), speed * local + start_offset))
+    let local = (t - start).min(stop - start - CLIP_END_SLACK).max(0.0);
+    Some(((weight / super::step::WEIGHT_SCALE).clamp(0.0, 1.0), speed * local + start_offset))
 }
 
 /// Whether a frame buffer effect (AFBE) is in force at `t`: from its start to before its stop. The step updates each action

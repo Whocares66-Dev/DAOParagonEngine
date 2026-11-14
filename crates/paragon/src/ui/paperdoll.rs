@@ -37,7 +37,7 @@ use crate::render::material::DaoCharacter;
 use crate::scripting::ScriptObject;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{Pose, Rig, aim, copy_of, light};
-use crate::ui::tree::Screen;
+use paragon_core::gui_tree::Screen;
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;

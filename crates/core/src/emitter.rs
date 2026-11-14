@@ -32,23 +32,19 @@ pub struct SpawnRates {
     pub birth_rate_range: f32,
 }
 
-/// `RandomSignedUnitFloat`'s scale, 2 / 32767 (the double at 0x00AF7EB8, multiplied at 0x0053DF54).
-const SIGNED_UNIT_SCALE: f64 = 6.103_701_895_199_438e-5;
 /// `RandomSignedUnitFloat`'s offset (the double at 0x00ADE218, taken off at 0x0053DF5A).
 const SIGNED_UNIT_OFFSET: f64 = 1.0;
-/// `RandomUnitFloat`'s scale, 1 / 32767 (the double at 0x00AF7EB0, multiplied at 0x0053DF14).
-const UNIT_SCALE: f64 = 1.0 / 32767.0;
 
 /// `RandomSignedUnitFloat` (0x0053DF30) of the stream's next 15 bits (0 to 32767): the bits times 2 / 32767 less 1 as
 /// the x87 carries them, rounded to a float once, at the store (0x0053DF60). -1 to 1.
 pub fn random_signed_unit_float(bits: u32) -> f32 {
-    (f64::from(bits) * SIGNED_UNIT_SCALE - SIGNED_UNIT_OFFSET) as f32
+    (f64::from(bits) * crate::random::SIGNED_UNIT_SCALE - SIGNED_UNIT_OFFSET) as f32
 }
 
 /// `RandomUnitFloat` (0x0053DEF0) of the stream's next 15 bits (0 to 32767): the bits times 1 / 32767 as the x87
 /// carries them, rounded to a float at the store (0x0053DF1A). 0 to 1.
 pub fn random_unit_float(bits: u32) -> f32 {
-    (f64::from(bits) * UNIT_SCALE) as f32
+    (f64::from(bits) * crate::random::UNIT_SCALE) as f32
 }
 
 /// 2^32, added to a negative count read as unsigned (the float at 0x00AE095C).

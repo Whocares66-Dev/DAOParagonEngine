@@ -7,7 +7,7 @@ use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::EmitterSim;
-use crate::render::vfx::lights::LightSim;
+use paragon_core::effect_light::LightSim;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::{
     DURATION, VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop,
@@ -981,10 +981,10 @@ pub(crate) fn spawn_effect(
             lights.push(LightSim {
                 item: i,
                 copy,
-                colour: Vec4::from_array(light.colour),
+                colour: light.colour,
                 radius: light.radius,
                 domain: light.affect_domain,
-                tint: asset.tint.filter(|_| light.use_variation_tint).unwrap_or(Vec4::ONE),
+                tint: asset.tint.filter(|_| light.use_variation_tint).map_or([1.0; 4], Vec4::to_array),
                 wave: (
                     light.intensity_variation,
                     light.intensity_period,

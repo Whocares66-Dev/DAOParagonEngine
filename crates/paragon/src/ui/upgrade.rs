@@ -30,7 +30,7 @@
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::Screen;
+use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
 
 use paragon_core::panels::upgrade::item_at;

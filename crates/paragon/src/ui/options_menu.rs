@@ -274,7 +274,7 @@ fn default_keys(install: &daolib_sys::Index) -> std::collections::HashMap<String
             && let Ok(slot) = slot.parse::<usize>()
             && slot < 2
         {
-            keys.entry(action.to_owned()).or_default()[slot] = crate::ui::tree::key_text(&text("en-us"));
+            keys.entry(action.to_owned()).or_default()[slot] = paragon_core::gui_tree::key_text(&text("en-us"));
         }
     }
     keys

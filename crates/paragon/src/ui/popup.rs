@@ -132,7 +132,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     set_popup_data(w, &data);
     w.insert("GUIPopupLayer.Filter".into(), "1".into());
     info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));
-    t.invokes.push(crate::ui::tree::Invoke::new(
+    t.invokes.push(paragon_core::gui_tree::Invoke::new(
         "popuplayer",
         "PopupLayer",
         "ShowDialogBoxFromGame",

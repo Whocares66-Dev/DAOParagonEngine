@@ -18,7 +18,7 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::{CodexGroupView, CodexView, GroupView, QuestView, Screen};
+use paragon_core::gui_tree::{CodexGroupView, CodexView, GroupView, QuestView, Screen};
 use crate::world::level::Install;
 use bevy::prelude::*;
 
@@ -98,7 +98,7 @@ fn view_of(
     install: &daolib_sys::Index,
     talks: &Talks,
     types: &[(i32, String)],
-) -> crate::ui::tree::JournalView {
+) -> paragon_core::gui_tree::JournalView {
     let j = &w.journal;
     let plots_view: Vec<QuestView> = j.active.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
@@ -168,7 +168,7 @@ fn view_of(
                 .collect(),
         })
         .collect();
-    crate::ui::tree::JournalView {
+    paragon_core::gui_tree::JournalView {
         plots: plots_view,
         completed,
         groups,

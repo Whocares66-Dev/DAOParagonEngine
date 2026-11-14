@@ -200,12 +200,6 @@ pub fn dialog_tags(install: &daolib_sys::Index) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A line as a text field shows it, for the text Paragon draws itself (core's `conversation::text::plain_line`, with
-/// `dialog_tags`' rows).
-pub fn plain_line(tags: &[(String, String)], world: &ScriptWorld, text: &str) -> String {
-    rules::text::plain_line(tags, &world.0, text)
-}
-
 /// The conversation being played, if one is, and the dialogue mode's cancel-fade flag (`GameModeDialog` +0x2C9, `CancelFade`), which
 /// lives with the mode, not the conversation: a stop of the voice after the conversation's last reply takes it too.
 #[derive(Resource, Default)]
@@ -264,7 +258,7 @@ impl Dialogue {
     pub fn speaker(&self, world: &ScriptWorld) -> Option<u32> {
         let playing = self.0.as_ref()?;
         let l = line(&playing.conversation, playing.line)?;
-        Some(speaker_of(world, playing.owner, l))
+        Some(rules::speaker_of(&world.0, playing.owner, &l.speaker))
     }
 
     /// The conversation's owner (dialog +0x170, the conversation's +0x28).
@@ -386,13 +380,13 @@ impl Dialogue {
         held: bool,
         cut_runs_on: bool,
         _now: f32,
-    ) -> Option<crate::ui::tree::ConversationView> {
+    ) -> Option<paragon_core::gui_tree::ConversationView> {
         let playing = self.0.as_ref()?;
         let npc = line(&playing.conversation, playing.line)?;
         let offered = playing.timer.offered() && !held;
         // OfferReplies (0x007F1E19) passes the NPC line's NoVOIngame as +0x1B4.
         let continue_text = npc.no_vo_in_game && !cut_runs_on;
-        Some(crate::ui::tree::ConversationView {
+        Some(paragon_core::gui_tree::ConversationView {
             line: talks.text(npc.text),
             responses: playing
                 .replies
@@ -669,21 +663,6 @@ impl Bark {
     }
 }
 
-/// Whether a line's voice is looked for as `_f` first (`BuildVoiceOverName` 0x007F2B70, core's `playing::voice_female`).
-pub(crate) fn voice_female(world: &ScriptWorld) -> bool {
-    rules::playing::voice_female(&world.0)
-}
-
-/// Whether the hero is female (gender 2), who hears a line's female voice where there is one.
-pub(crate) fn hero_female(world: &ScriptWorld) -> bool {
-    rules::playing::hero_female(&world.0)
-}
-
-/// Whether the hero is within a bark's range of its speaker, in its area (`paragon_core::conversation::near_hero`).
-fn near_hero(world: &ScriptWorld, speaker: u32) -> bool {
-    rules::near_hero(&world.0, speaker)
-}
-
 /// A condition or action as the core's rules read it.
 struct CheckRef<'a>(&'a PlotCheck);
 
@@ -772,15 +751,8 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
     if l.no_vo_in_game || l.player {
         return None;
     }
-    let female = voice_female(world); // ShowLine's CALL to BuildVoiceOverName, 0x0068E89C
+    let female = rules::playing::voice_female(&world.0); // ShowLine's CALL to BuildVoiceOverName, 0x0068E89C
     voices.voice(&c.voice_bank, l.text, female)
-}
-
-/// The object who speaks a line: its tag's, the owner for OWNER or none, the party's leader for PLAYER
-/// (`Conversation::LineSpeaker` 0x007F0210 through the resolver 0x007F2D80: PLAYER is the party's +0x1E8, the leader,
-/// so the city gates' reserve answers for the hero they stand in for, #297).
-pub(crate) fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLine) -> u32 {
-    rules::speaker_of(&world.0, owner, &line.speaker)
 }
 
 /// A line's switches of one time, its start or after it (`paragon_core::conversation::switch`).
@@ -866,7 +838,7 @@ fn voice_began(mut began: MessageReader<crate::audio::VoiceBegan>, mut dialogue:
 fn talk_tables_follow_hero(world: Option<Res<ScriptWorld>>, talks: Res<Talks>) {
     if let Some(world) = world {
         // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
-        talks.set_female(world.0.party_state.talk_female.unwrap_or_else(|| hero_female(&world)));
+        talks.set_female(world.0.party_state.talk_female.unwrap_or_else(|| rules::playing::hero_female(&world.0)));
     }
 }
 
@@ -1413,14 +1385,14 @@ fn bark_line(
     others: &[rules::ActiveBark],
     stopped: &mut Vec<usize>,
 ) -> BarkLine {
-    let speaker = speaker_of(run.world, owner, l);
+    let speaker = rules::speaker_of(&run.world.0, owner, &l.speaker);
     if !participants.contains(&speaker) {
         participants.push(speaker);
     }
     let armed = if run.talks.text(l.text).is_empty() {
         false
     } else {
-        let near = near_hero(run.world, speaker);
+        let near = rules::near_hero(&run.world.0, speaker);
         let (request, ended) = rules::arm_ambient_dialog(false, speaker, owner, started, others, near);
         *stopped = ended;
         match request {
@@ -1492,7 +1464,7 @@ fn begin_bark(
         info!("bark by {} refused: a bark of its speaker plays", b.owner_tag);
     }
     let armed = played == BarkLine::Armed;
-    let speaker = speaker_of(run.world, b.owner, &opening);
+    let speaker = rules::speaker_of(&run.world.0, b.owner, &opening.speaker);
     if armed {
         bark_gesture(out.rows, speaker, &opening);
     }
@@ -1503,7 +1475,7 @@ fn begin_bark(
         .then(|| voice_of(out.voices, run.world, &b.conversation, &opening))
         .flatten();
     let text = if armed {
-        plain_line(out.tags, run.world, &run.talks.text(opening.text))
+        rules::text::plain_line(out.tags, &run.world.0, &run.talks.text(opening.text))
     } else {
         String::new()
     };
@@ -1895,9 +1867,9 @@ fn voice_line(
     // speaker's object there (0x0068E728 not taken); a slideshow's line (the conversation forced, +0x20D, 0x0068E485) takes
     // neither branch and has only its picture and text.
     let speaks = line(&playing.conversation, playing.line)
-        .filter(|l| !playing.slideshow && !l.cutscene && world.0.get(speaker_of(&world, playing.owner, l)).is_some());
+        .filter(|l| !playing.slideshow && !l.cutscene && world.0.get(rules::speaker_of(&world.0, playing.owner, &l.speaker)).is_some());
     if let Some(l) = speaks {
-        let speaker = speaker_of(&world, playing.owner, l);
+        let speaker = rules::speaker_of(&world.0, playing.owner, &l.speaker);
         if let Some(row) = l.animation {
             rows.write(crate::scripting::performer::PlayRow {
                 object: speaker,
@@ -1928,7 +1900,7 @@ fn voice_line(
         .filter(|_| by_cut || speaks.is_some())
         .and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
     playing.state.spoken = voice.is_some();
-    let speaker = line(&playing.conversation, playing.line).map(|l| speaker_of(&world, playing.owner, l));
+    let speaker = line(&playing.conversation, playing.line).map(|l| rules::speaker_of(&world.0, playing.owner, &l.speaker));
     playing.state.voice_speaker = speaker;
     // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update` 0x00850FB0,
     // `FxActorInstance::Tick` 0x00A0BAF0), the lead of its first key later; a head with no face, or a line with no `.fxe`,
@@ -2015,9 +1987,9 @@ fn show(
     // its replies alone.
     let speaker = world
         .0
-        .get(speaker_of(&world, playing.owner, &npc))
+        .get(rules::speaker_of(&world.0, playing.owner, &npc.speaker))
         .map_or_else(|| playing.owner_tag.clone(), |o| o.tag.clone());
-    let words = plain_line(&tags, &world, &talks.text(npc.text));
+    let words = rules::text::plain_line(&tags, &world.0, &talks.text(npc.text));
     let mut shown = if words.is_empty() {
         String::new()
     } else {
@@ -2032,7 +2004,7 @@ fn show(
     }
     for (i, r) in playing.replies.iter().enumerate().filter(|_| offered) {
         let said = line(&playing.conversation, *r).map(|l| l.text).unwrap_or(u32::MAX);
-        let words = plain_line(&tags, &world, &talks.text(said));
+        let words = rules::text::plain_line(&tags, &world.0, &talks.text(said));
         let words = if words.is_empty() {
             "[Continue]".to_owned()
         } else {
@@ -2192,7 +2164,7 @@ fn bark_on(
         let Some((_, l)) = next else { continue };
         let armed = played == BarkLine::Armed;
         bark.entry.speaker = if armed {
-            speaker_of(run.world, owner, &l)
+            rules::speaker_of(&run.world.0, owner, &l.speaker)
         } else {
             paragon_core::OBJECT_INVALID
         };
@@ -2211,7 +2183,7 @@ fn bark_on(
             });
         }
         text.0 = if armed {
-            plain_line(&tags, run.world, &talks.text(l.text))
+            rules::text::plain_line(&tags, &run.world.0, &talks.text(l.text))
         } else {
             String::new()
         };
@@ -2383,7 +2355,7 @@ fn bark_place(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let near = near_hero(&world, bark.entry.speaker);
+        let near = rules::near_hero(&world.0, bark.entry.speaker);
         // Over the head: the speaker's place two metres up, in Bevy's axes.
         let head = speakers
             .iter()
@@ -2471,13 +2443,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            speaker_of(&world, 7, &line("PLAYER")),
+            rules::speaker_of(&world.0, 7, &line("PLAYER").speaker),
             world.0.hero(),
             "the hero leads by default"
         );
         world.0.party_state.leader = sten;
-        assert_eq!(speaker_of(&world, 7, &line("PLAYER")), sten);
-        assert_eq!(speaker_of(&world, 7, &line("OWNER")), 7);
+        assert_eq!(rules::speaker_of(&world.0, 7, &line("PLAYER").speaker), sten);
+        assert_eq!(rules::speaker_of(&world.0, 7, &line("OWNER").speaker), 7);
     }
 
     /// #245: a request waiting behind a cutscene (Jowan's wake-up, behind the tower's opening cutscene) is let go with the

@@ -8,6 +8,16 @@
 //! A test that needs a fixed stream takes [`Randoms::default`], the exe's state at its first instant: `RandomFloat`'s
 //! launch state (the exe's too, every launch) and `Random`'s fixed initial words, which the exe overwrites with entropy.
 
+/// A 15-bit draw's scale to [0, 1]: the double at 0x00AF7EB0, which holds 1/32767 as a float, widened (a little under
+/// the double 1/32767). `RandomUnitFloat` (`FMUL` at 0x0053DF14), `RandomFloat` (0x0064EB4C), the look-at's own stream
+/// (0x006CB21B) and the emitters' and physics actors' draws multiply by it.
+pub const UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
+
+/// A 15-bit draw's scale to [0, 2]: the double at 0x00AF7EB8, which holds 2/32767 as a float, widened (a little under
+/// the double 2/32767). `RandomSignedUnitFloat` (`FMUL` at 0x0053DF54) and the emitters', the cloth wind's and the
+/// random wave's signed draws multiply by it, then take 1 off.
+pub const SIGNED_UNIT_SCALE: f64 = 6.103_701_889_514_923e-5;
+
 /// `RandomFloat`'s state at launch (`0x00C349AC`, written by nothing else).
 const FLOAT_LAUNCH: u32 = 0x8317_1015;
 
@@ -120,16 +130,18 @@ impl Randoms {
         ((self.shared >> 16) & 0x7FFF) % n
     }
 
-    /// `RandomUnitFloat()` (0x0053DEF0): the shared stream's next 15 bits times 1/32767 (the double at 0x00AF7EB0), 0 to 1.
+    /// `RandomUnitFloat()` (0x0053DEF0): the shared stream's next 15 bits times [`UNIT_SCALE`] (`FMUL` at 0x0053DF14),
+    /// 0 to 1.
     pub fn random_unit_float(&mut self) -> f32 {
         self.shared = self.shared.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
-        (f64::from((self.shared >> 16) & 0x7FFF) * (1.0 / 32767.0)) as f32
+        (f64::from((self.shared >> 16) & 0x7FFF) * UNIT_SCALE) as f32
     }
 
-    /// The look-at's own stream (`LookAt::Update`'s `s_randomSeed`, 0x00C35780): the next 15 bits times 1/32767.
+    /// The look-at's own stream (`LookAt::Update`'s `s_randomSeed`, 0x00C35780): the next 15 bits times [`UNIT_SCALE`]
+    /// (`AND EDI, 0x7fff` at 0x006CB20A, `FMUL` at 0x006CB21B).
     pub fn look_at_unit(&mut self) -> f32 {
         self.look_at = self.look_at.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
-        ((self.look_at >> 16) & 0x7FFF) as f32 * (1.0 / 32767.0)
+        (f64::from((self.look_at >> 16) & 0x7FFF) * UNIT_SCALE) as f32
     }
 
     /// `RandomSymmetric(n)` (0x0073D540): the next 15 bits of the stream at 0x00C36C10 modulo 2n, less n, so from -n to n - 1. `n` of 0
@@ -192,10 +204,11 @@ impl Randoms {
         if n < 0 { remainder.wrapping_neg() } else { remainder }
     }
 
-    /// `RandomFloat()` (0x0064EB20): MSVC's `rand` on its own state, bits 16 to 30 times 1/32767, so 0 to 1 inclusive.
+    /// `RandomFloat()` (0x0064EB20): MSVC's `rand` on its own state, bits 16 to 30 times [`UNIT_SCALE`] (`FMUL` at
+    /// 0x0064EB4C), so 0 to 1 inclusive.
     pub fn unit(&mut self) -> f32 {
         self.float = self.float.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
-        (f64::from((self.float >> 16) & 0x7FFF) * (1.0 / 32767.0)) as f32
+        (f64::from((self.float >> 16) & 0x7FFF) * UNIT_SCALE) as f32
     }
 }
 
@@ -229,7 +242,7 @@ mod tests {
     #[test]
     fn random_float_begins_as_the_exes_launch_does_and_stays_in_range() {
         let mut r = Randoms::default();
-        assert_eq!(r.unit(), 0x4766u32 as f32 / 32767.0);
+        assert_eq!(r.unit(), (f64::from(0x4766u32) * UNIT_SCALE) as f32);
         for _ in 0..10_000 {
             assert!((0.0..=1.0).contains(&r.unit()));
         }
@@ -259,16 +272,16 @@ mod tests {
     }
 
     /// The shared stream and the look-at's own are two generators from 0: the first draws are the textbook ones (41, 18467) of
-    /// the MSVC LCG, each stream moves alone, and a unit is that draw over 32767.
+    /// the MSVC LCG, each stream moves alone, and a unit is that draw times the double at 0x00AF7EB0.
     #[test]
     fn the_shared_and_look_at_streams_are_their_own() {
         let mut r = Randoms::default();
         assert_eq!(r.random_below(100000), 38);
         assert_eq!(r.random_below(100000), 7719);
         let mut fresh = Randoms::default();
-        assert_eq!(fresh.look_at_unit(), 38.0 / 32767.0);
-        assert_eq!(fresh.random_unit_float(), 38.0 / 32767.0);
-        assert_eq!(fresh.random_unit_float(), 7719.0 / 32767.0);
+        assert_eq!(fresh.look_at_unit(), (38.0 * UNIT_SCALE) as f32);
+        assert_eq!(fresh.random_unit_float(), (38.0 * UNIT_SCALE) as f32);
+        assert_eq!(fresh.random_unit_float(), (7719.0 * UNIT_SCALE) as f32);
         assert_eq!(fresh.random_below(0), 0);
     }
 
@@ -510,5 +523,15 @@ mod tests {
         let shared = crate::random::Randoms::default().random_below(100);
         assert_eq!(r.random_below(100), shared);
         assert!((0..1000).all(|_| (200..400).contains(&r.random_wait_ms())));
+    }
+
+    /// 0x00AF7EB0 and 0x00AF7EB8 hold 1/32767 and 2/32767 rounded to floats and widened back to doubles: each a little
+    /// under the true double, so the top draw, 32767, gives a little under 1 (and under 2).
+    #[test]
+    fn the_draw_scales_are_floats_widened() {
+        assert_eq!(UNIT_SCALE, f64::from((1.0f64 / 32767.0) as f32));
+        assert_eq!(SIGNED_UNIT_SCALE, f64::from((2.0f64 / 32767.0) as f32));
+        assert!(UNIT_SCALE < 1.0 / 32767.0 && SIGNED_UNIT_SCALE < 2.0 / 32767.0);
+        assert!(32767.0 * UNIT_SCALE < 1.0);
     }
 }

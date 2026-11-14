@@ -131,7 +131,9 @@ pub trait Mover {
     fn raise_reached(&mut self, index: usize, count: usize);
 }
 
-/// The command's flag that makes the walk go round again from its last place (flag 15 of 0x00673280's sub-action).
+/// The command's flag that makes the walk go round again from its last place: `CommandMoveToMultiLocations` (0x00673280)
+/// sets flag 15 (`PUSH 0xf` at 0x0067341F, `CDataArrays::SetFlag` at 0x00673423) to its fourth argument, the script's
+/// loop flag.
 const LOOP_FLAG: usize = 15;
 
 /// The sub-action's data and its run.

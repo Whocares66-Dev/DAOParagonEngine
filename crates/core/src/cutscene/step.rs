@@ -48,8 +48,9 @@ const STAGE_CAMERA_DEFAULT_FOV: f32 = 60.0;
 /// How near its end (`tLocal > (stop - start) - 1e-5`, strict, 0x007DB77B) a clip with ExtendGad stores its last keys.
 const EXTEND_NEAR_END: f32 = 1e-5;
 
-/// What a weight curve's value is divided by (`clamp(curve 0 / 100, 0, 1)`, 0x007DB45A to 0x007DB486).
-const WEIGHT_SCALE: f32 = 100.0;
+/// What a weight curve's value is divided by (`clamp(curve 0 / 100, 0, 1)`: the double at 0x00AED110, `FDIV` at 0x007DB450,
+/// clamped 0x007DB45A to 0x007DB486).
+pub(super) const WEIGHT_SCALE: f32 = 100.0;
 
 /// The range `SnapToWalkmesh` (0x007DA4F0) casts its ray down from first: 2.0 above the place (`PUSH 2.0`), then from
 /// [`SNAP_FAR_RANGE`] if that met nothing.

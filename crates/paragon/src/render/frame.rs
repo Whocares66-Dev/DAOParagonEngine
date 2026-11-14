@@ -162,14 +162,13 @@ pub struct FrameEffects {
 
 impl FrameEffects {
     /// The lists over `files`, with the frame effects' switch and the detail level the options give at the start, and no
-    /// curve yet; the focal plane is the area camera's far plane until a camera gives its own.
+    /// curve yet; the focal plane is the exe's data's (0x00BF2200) until a camera gives its own.
     fn over(files: InstallFiles, on: bool, detail: i32) -> Self {
         Self {
             lists: paragon_core::frame_effects::lists::FrameEffects {
                 files,
                 on,
                 detail,
-                focal_plane: crate::render::dof::FOCAL_PLANE,
                 ..Default::default()
             },
             curve: Handle::default(),
@@ -2350,7 +2349,7 @@ mod tests {
         let i = Instance::new(named("x", 0, 0, false), Owner::Game);
         let mut out = Vec::new();
         effects.value_of(&i, &Source::Runtime(Runtime::FocalPlane), &mut out);
-        assert_eq!(out, vec![PlannedValue::Literal(crate::render::dof::FOCAL_PLANE)]);
+        assert_eq!(out, vec![PlannedValue::Literal(paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START)]);
     }
 
     /// Start resets only `effect_time` (0x0045EFCD tests kind 2): the size and focal plane stay what they are.
@@ -2376,7 +2375,7 @@ mod tests {
             vec![
                 PlannedValue::Width,
                 PlannedValue::Height,
-                PlannedValue::Literal(crate::render::dof::FOCAL_PLANE),
+                PlannedValue::Literal(paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START),
                 PlannedValue::Literal(0.0),
             ]
         );

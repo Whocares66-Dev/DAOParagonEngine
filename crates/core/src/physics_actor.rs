@@ -16,13 +16,8 @@ pub enum WorldShape {
     Other,
 }
 
-/// The box's draw's scale to [0, 2] (the double at 0x00AF7EB8, `FLD` at 0x0081CF64): 2/32767 as a float, widened.
-const BOX_SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 /// What the box's draws are centred by (`FLD1` at 0x0081CF74).
 const BOX_SIGNED_SHIFT: f64 = 1.0;
-/// `RandomUnitFloat`'s scale to [0, 1] (the double at 0x00AF7EB0, `FMUL` at 0x0053DF14, and the surface sampler's
-/// capsule's, `FLD` at 0x0081D6DC): 1/32767 as a float, widened.
-const UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
 /// Where the surface sampler's capsule clamps the point's place along its segment from above (the double at 0x00ADE218,
 /// `FCOMP` at 0x0081D842).
 const SEGMENT_PLACE_MAX: f64 = 1.0;
@@ -47,11 +42,11 @@ pub fn get_random_point_in_shape(
     mut draw: impl FnMut() -> u32,
     direction: impl FnOnce() -> Vec3,
 ) -> Vec3 {
-    let unit = |r: u32| (f64::from(r) * UNIT_SCALE) as f32;
+    let unit = |r: u32| (f64::from(r) * crate::random::UNIT_SCALE) as f32;
     match *shape {
         WorldShape::Box { centre, half, .. } => {
             let (first, second, third) = (draw(), draw(), draw());
-            let signed = |r: u32| (f64::from(r) * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32;
+            let signed = |r: u32| (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32;
             let place = |s: f32, half: f32, centre: f32| (f64::from(s) * f64::from(half) + f64::from(centre)) as f32;
             Vec3::new(
                 place(signed(third), half.x, centre.x),
@@ -109,7 +104,7 @@ pub fn get_random_point_and_normal_in_shape(
     match *shape {
         WorldShape::Box { centre, half, axes } => {
             let first = draw();
-            let signed = |r: u32| f64::from((f64::from(r) * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32);
+            let signed = |r: u32| f64::from((f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32);
             let s = signed(draw());
             let t = signed(draw());
             // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has two
@@ -129,7 +124,7 @@ pub fn get_random_point_and_normal_in_shape(
         }
         WorldShape::Capsule { p0: a, p1: b, radius } => {
             let segment = float_length(b - a); // the SUBPS at 0x0081D666
-            let unit = |r: u32| (f64::from(r) * UNIT_SCALE) as f32;
+            let unit = |r: u32| (f64::from(r) * crate::random::UNIT_SCALE) as f32;
             let u = unit(draw());
             let h = unit(draw()) * radius;
             let w = 1.0 - u;
@@ -248,11 +243,11 @@ mod tests {
     }
 
     fn signed(r: u32) -> f32 {
-        (f64::from(r) * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32
+        (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
     }
 
     fn unit(r: u32) -> f32 {
-        (f64::from(r) * UNIT_SCALE) as f32
+        (f64::from(r) * crate::random::UNIT_SCALE) as f32
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -376,7 +371,7 @@ mod tests {
         assert_eq!(zero, Vec3::ZERO);
         let (one, _, _) = sample(shape, &[32767], Vec3::new(1.0, 0.0, 0.0));
         assert!((one.x - 1.0).abs() <= 1e-6);
-        assert_eq!(unit(1), (1.0f64 * UNIT_SCALE) as f32);
+        assert_eq!(unit(1), (1.0f64 * crate::random::UNIT_SCALE) as f32);
         assert!((unit(1) - 1.0 / 32767.0).abs() <= 1e-9);
     }
 
@@ -507,7 +502,7 @@ mod tests {
         assert_eq!(p, Vec3::new(1.0, spread(2.0, 0, 0.0), spread(3.0, 32767, 0.0)));
         assert_eq!(p.y, -2.0);
         assert!((p.z - 3.0).abs() <= 1e-5);
-        assert_eq!(signed(16384), (16384.0 * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32);
+        assert_eq!(signed(16384), (16384.0 * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32);
     }
 
     /// Faces 0 and 1: x at the centre less and plus half.x; y by the second draw, z by the third.
@@ -592,8 +587,8 @@ mod tests {
         assert_eq!(p.y, -1.0);
         assert!((p.z - 1.0).abs() <= 1e-6, "{p:?}");
         let (p, _, _, _) = surface(shape, &[1, 12345, 23456], Vec3::ZERO);
-        let second = (12345.0 * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32;
-        let third = (23456.0 * BOX_SIGNED_SCALE - BOX_SIGNED_SHIFT) as f32;
+        let second = (12345.0 * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32;
+        let third = (23456.0 * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32;
         assert_eq!(p, Vec3::new(1.0, second, third));
         // Not the unit draw's scale: half the way up is about 0, not about a half less 1.
         let (p, _, _, _) = surface(shape, &[1, 16384, 16384], Vec3::ZERO);

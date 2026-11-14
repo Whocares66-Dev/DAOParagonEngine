@@ -66,8 +66,6 @@ pub(crate) mod store;
 #[cfg(feature = "gui")]
 pub(crate) mod tactics;
 #[cfg(feature = "gui")]
-pub(crate) mod tree;
-#[cfg(feature = "gui")]
 pub(crate) mod tutorials;
 #[cfg(feature = "gui")]
 pub(crate) mod upgrade;

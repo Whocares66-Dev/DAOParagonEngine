@@ -49,6 +49,11 @@ pub(crate) use crate::tables::TABLE_APPEARANCE;
 /// script.ldf's `COMBAT_RESULT_BLOCKED`: the only writer is an arrow's sweep (0x007E94AB).
 pub const RESULT_BLOCKED: i32 = 5;
 
+/// The fourth of the results `CProjectile`'s arrival (0x007E90B0) strikes no target for, beside none (0), a miss
+/// ([`RESULT_MISS`]) and a block ([`RESULT_BLOCKED`]); an impact sounds nothing for it either
+/// (`crate::audio::materials`).
+pub const RESULT_NO_TARGET: i32 = 8;
+
 /// The mask of an arrow's or bolt's static ray (0x007E8C10, DAOLib dev/COMBAT.md, "An arrow's flight, and where BLOCKED
 /// comes from"): Placeables 0x4, StaticGeometry 0x20, or 0x1000. prj_base rows 1 and 3 have StaticCollisions 1 and
 /// DynamicCollisions 0, so no other test runs.

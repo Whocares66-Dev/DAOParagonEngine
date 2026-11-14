@@ -18,7 +18,7 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::hud::GuiTaken;
-use crate::ui::tree::{Invoke, Member, Screen, Slot, Tree, effect_icons};
+use paragon_core::gui_tree::{Invoke, Member, Screen, Slot, Tree, effect_icons};
 use crate::world::level::Install;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -1116,7 +1116,7 @@ fn refresh_tree(
             0,
             false,
         );
-        crate::ui::tree::ContainerView {
+        paragon_core::gui_tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
             // Its name: the scripts' (SetName), else its template's (.utp LocName, as the game shows it).
@@ -1141,7 +1141,7 @@ fn refresh_tree(
     });
     // PARAGON_GUI_FAKE_LOOT: a chest of two items and a backpack of two, for looking at the loot panel without a world.
     if fake_loot() && tree.container.is_none() {
-        let item = |id: u32, name: &str, icon: &str| crate::ui::tree::ItemView {
+        let item = |id: u32, name: &str, icon: &str| paragon_core::gui_tree::ItemView {
             id,
             tag: name.to_owned(),
             name: name.to_owned(),
@@ -1150,7 +1150,7 @@ fn refresh_tree(
             stack: 1,
             ..Default::default()
         };
-        tree.container = Some(crate::ui::tree::ContainerView {
+        tree.container = Some(paragon_core::gui_tree::ContainerView {
             id: 1,
             tag: "chest".into(),
             name: "Chest".into(),
@@ -1166,7 +1166,7 @@ fn refresh_tree(
     );
     tree.backpack_items = if fake_loot() {
         (0..9)
-            .map(|i| crate::ui::tree::ItemView {
+            .map(|i| paragon_core::gui_tree::ItemView {
                 id: 100 + i,
                 name: format!("Item {i}"),
                 icon: "ico_amulet".into(),
@@ -1178,7 +1178,7 @@ fn refresh_tree(
     } else if tree.container.is_some() || matches!(tree.screen, Screen::Inventory | Screen::Store) {
         let category = tree.category;
         let store_up = tree.screen == Screen::Store;
-        let items: Vec<crate::ui::tree::ItemView> = w
+        let items: Vec<paragon_core::gui_tree::ItemView> = w
             .backpack(w.party())
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
@@ -1215,7 +1215,7 @@ fn refresh_tree(
                 })
             })
             .unwrap_or_default();
-        crate::ui::tree::StoreView {
+        paragon_core::gui_tree::StoreView {
             id: s,
             name,
             markup,
@@ -1598,7 +1598,7 @@ fn refresh_tree(
         .collect();
     tree.backpack_instances = instances;
     // `Refresh`'s write back (0x007FB8CF): an entry newly acquired through an item folded into it makes its own item so.
-    let marked: Vec<crate::ui::tree::ItemView> = tree
+    let marked: Vec<paragon_core::gui_tree::ItemView> = tree
         .backpack_items
         .iter()
         .chain(tree.container.iter().flat_map(|c| &c.items))
@@ -1772,7 +1772,7 @@ fn item_view(
     talks: &Talks,
     cache: &mut ItemCache,
     id: u32,
-) -> Option<crate::ui::tree::ItemView> {
+) -> Option<paragon_core::gui_tree::ItemView> {
     let o = w.get(id)?;
     let data = o.item.as_ref()?;
     let template = cache.template(install, talks, &o.resref).clone();
@@ -1790,7 +1790,7 @@ fn item_view(
         .copied()
         .filter(|&p| cache.is_restriction(install, p))
         .collect();
-    Some(crate::ui::tree::ItemView {
+    Some(paragon_core::gui_tree::ItemView {
         id,
         tag: o.tag.clone(),
         name,
@@ -1837,9 +1837,9 @@ fn gone_item_view(
     cache: &mut ItemCache,
     id: u32,
     copy: &paragon_core::QuickSlot,
-) -> crate::ui::tree::ItemView {
+) -> paragon_core::gui_tree::ItemView {
     let template = cache.template(install, talks, &copy.template).clone();
-    crate::ui::tree::ItemView {
+    paragon_core::gui_tree::ItemView {
         id,
         tag: copy.tag.clone(),
         name: template.name.unwrap_or_else(|| copy.tag.clone()),
@@ -2465,7 +2465,7 @@ impl Host for Hook {
                     .map_or(ExternalValue::Null, ExternalValue::String)
             }
             // `GuiExternal::ReplaceDesignerTags` 0x0051F2F0 (core's `gui_external_replace_designer_tags`): the first
-            // argument's string through ReplaceDesignerTags (0x0051F110, [`crate::ui::tree::Tree::replace_designer_tags`]),
+            // argument's string through ReplaceDesignerTags (0x0051F110, [`paragon_core::gui_tree::Tree::replace_designer_tags`]),
             // always answered as a string.
             "ReplaceDesignerTags" => {
                 let first = match args.first() {
@@ -4694,7 +4694,7 @@ fn make_chains(
                 .ok()
                 .and_then(|c| c.text().map(str::to_owned))
                 .unwrap_or_default();
-            crate::ui::tree::ChainView { entry, name, columns }
+            paragon_core::gui_tree::ChainView { entry, name, columns }
         })
         .collect::<Vec<_>>();
     debug!(
@@ -5681,7 +5681,7 @@ fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::tree::Hud;
+    use paragon_core::gui_tree::Hud;
 
     /// `GuiExternal::SendMessage` 0x0051C800 sends the message it builds inside the call (`Messages::Send` 0x004D20C0 at
     /// 0x0051C85D, before the RET): the send has run, once, with the message's text, when the call answers.

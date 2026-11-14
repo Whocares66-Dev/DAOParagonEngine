@@ -22,24 +22,20 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
     turn * Quat::from_axis_angle(roll_axis, angle)
 }
 
-/// The double at 0x00AF7EB0 (`FMUL` at 0x005ACB38): 1/32767 as a float, widened; a draw's scale to [0, 1].
-pub const MESH_PARTICLE_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
 
-/// The double at 0x00AF7EB8 (`FMUL` at 0x005ACC2B, 0x005ACC9C): 2/32767 as a float, widened; a draw's scale to [0, 2].
-pub const MESH_PARTICLE_SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 
 /// The double 1.0 at 0x00ADE218 (`FSUB` at 0x005ACC31, 0x005ACCA2) centring a draw on 0.
 pub const MESH_PARTICLE_SIGNED_SHIFT: f64 = 1.0;
 
 /// `GraphicsStructures::MeshParticle::ApplyMovementSpread` (0x005ACB00): now and then, the velocity turned by a random
 /// share of the spreads. `draw` gives the next 15 bits of the mesh particles' stream (MSVC's `rand`, 0x00C323A4).
-/// - A first draw times [`MESH_PARTICLE_UNIT_SCALE`], as a float, against the delay (params +0x4C) times `dt`, as a float:
+/// - A first draw times [`crate::random::UNIT_SCALE`], as a float, against the delay (params +0x4C) times `dt`, as a float:
 ///   only at or under it does the rest run (`FCOMPP` / `TEST AH, 0x1` at 0x005ACB54; a NaN does not).
 /// - Two axes from the velocity before any turn: c1 = forward x v (the update context's +0x10, the camera's forward),
 ///   then c2 = v x c1, each component a product difference on the x87 rounded to a float (0x005ACB61-0x005ACBE9); not
 ///   made unit.
 /// - With the spread in x (params +0x44) not exactly 0 (a NaN is not, `TEST AH, 0x44` / `JNP` at 0x005ACBFD): a draw,
-///   s = rand x [`MESH_PARTICLE_SIGNED_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float, and v turned about c1 by
+///   s = rand x [`crate::random::SIGNED_UNIT_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float, and v turned about c1 by
 ///   s x spread (`RotateAboutAxis` 0x0053DFA0, at 0x005ACC50).
 /// - Then the same for the spread in y (+0x48) about c2 (0x005ACC64-0x005ACCCC), turning the turned v.
 pub fn mesh_particle_apply_movement_spread(
@@ -50,7 +46,7 @@ pub fn mesh_particle_apply_movement_spread(
     dt: f32,
     draw: &mut impl FnMut() -> u32,
 ) {
-    let chance = (f64::from(draw()) * MESH_PARTICLE_UNIT_SCALE) as f32;
+    let chance = (f64::from(draw()) * crate::random::UNIT_SCALE) as f32;
     // At or under the delay's share runs; over it, or a NaN, does not.
     let runs = chance <= delay * dt;
     if !runs {
@@ -73,7 +69,7 @@ pub fn mesh_particle_apply_movement_spread(
     );
     for (spread, axis) in [(spread[0], c1), (spread[1], c2)] {
         if spread != 0.0 {
-            let s = (f64::from(draw()) * MESH_PARTICLE_SIGNED_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32;
+            let s = (f64::from(draw()) * crate::random::SIGNED_UNIT_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32;
             *velocity = (*velocity).rotate_about_axis(axis, s * spread);
         }
     }
@@ -466,20 +462,20 @@ mod tests {
         (v, used)
     }
 
-    /// The turn's share for a draw: rand x [`MESH_PARTICLE_SIGNED_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float.
+    /// The turn's share for a draw: rand x [`crate::random::SIGNED_UNIT_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float.
     fn share(draw: u32) -> f32 {
-        (f64::from(draw) * MESH_PARTICLE_SIGNED_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32
+        (f64::from(draw) * crate::random::SIGNED_UNIT_SCALE - MESH_PARTICLE_SIGNED_SHIFT) as f32
     }
 
-    /// 0x005ACB09-0x005ACB5B: the first draw x [`MESH_PARTICLE_UNIT_SCALE`] at or under delay x dt runs the spread; over it
+    /// 0x005ACB09-0x005ACB5B: the first draw x [`crate::random::UNIT_SCALE`] at or under delay x dt runs the spread; over it
     /// the velocity is left, that one draw made. A delay of 0 still passes a draw of 0.
     #[test]
     fn the_spread_runs_when_its_draw_is_at_or_under_the_delay_times_dt() {
         let v = Vec3::new(2.0, 0.0, 0.0);
         let forward = Vec3::new(0.0, 0.0, 1.0);
-        let under = (0.5 / MESH_PARTICLE_UNIT_SCALE) as u32;
-        assert!(((f64::from(under) * MESH_PARTICLE_UNIT_SCALE) as f32) <= 0.5);
-        assert!(((f64::from(under + 1) * MESH_PARTICLE_UNIT_SCALE) as f32) > 0.5);
+        let under = (0.5 / crate::random::UNIT_SCALE) as u32;
+        assert!(((f64::from(under) * crate::random::UNIT_SCALE) as f32) <= 0.5);
+        assert!(((f64::from(under + 1) * crate::random::UNIT_SCALE) as f32) > 0.5);
         let (turned, used) = spread_with(v, forward, [1.0, 0.0], 1.0, 0.5, &[under, 0]);
         assert_eq!(used, 2);
         assert_ne!(turned, v);
@@ -597,7 +593,7 @@ mod tests {
             assert!(used >= 1);
         }
         // The chance draw over delay x dt: the one draw made, the velocity left.
-        let over = (0.6 / MESH_PARTICLE_UNIT_SCALE) as u32;
+        let over = (0.6 / crate::random::UNIT_SCALE) as u32;
         assert_eq!(
             spin_step(v, 0.0, 0.0, [0.5, 0.0], 1.0, 0.0, 0.5, &[over]),
             (v, 0.0, 0.0, 1)

@@ -5,7 +5,7 @@
 
 use super::clamp_armour;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
-use crate::combat::attack::RESULT_MISS;
+use crate::combat::attack::{RESULT_MISS, RESULT_NO_TARGET};
 use crate::ec_string::{SPACE_AND_TAB, trim};
 use crate::items::{SLOT_MAIN, SLOT_OFFHAND};
 use crate::world::game::Data;
@@ -277,9 +277,6 @@ pub fn hit(
     })
 }
 
-/// The fourth of the results an impact sounds nothing for, beside none (0) and a miss; `CProjectile`'s arrival
-/// (0x007E90B0) strikes no target for it either (`swing`'s constant of the same value). A block sounds.
-const RESULT_NO_TARGET: i32 = 8;
 
 #[cfg(test)]
 mod tests {

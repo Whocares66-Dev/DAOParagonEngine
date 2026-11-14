@@ -66,9 +66,6 @@ fn spawn_volume_sphere_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: i
 const SIGNED_SHIFT: f64 = 1.0;
 /// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8, `FMUL` at 0x0053E597).
 const CYLINDER_HALF: f64 = 0.5;
-/// A draw's scale to [0, 1] (the double at 0x00AF7EB0, loaded at 0x0053E5A1): it holds 1/32767 as a float, widened, a little
-/// under the double 1/32767.
-pub(crate) const CYLINDER_UNIT_SCALE: f64 = 3.051_850_944_757_461_5e-5;
 /// Pi as a float, held as a double (0x00AF14C8, `FMUL` at 0x0053E60A): the turn about the axis is 2u times it.
 const CYLINDER_PI: f64 = 3.141_592_741_012_573_2;
 
@@ -88,9 +85,9 @@ fn spawn_volume_cylinder_sample(
     let h = (f64::from(s) * f64::from(v.cylinder_length) * CYLINDER_HALF) as f32;
     let mut r = v.radius;
     if v.within {
-        r *= (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
+        r *= (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
     }
-    let u = (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32;
+    let u = (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
     // `FADD ST0, ST0` (0x0053E608): the draw doubled, then times pi.
     let theta = (f64::from(u + u) * CYLINDER_PI) as f32;
     let across = Vec3::Z.cross(Vec3::from_array(axis)).normalized();
@@ -99,8 +96,6 @@ fn spawn_volume_cylinder_sample(
     (Vec3::from_array(axis) * h + n * r, as_direction(n))
 }
 
-/// A draw's scale to [0, 1] for the box's corner shares (the double 1/32767 at 0x00AF7EB0, loaded at 0x0053E7D3).
-const BOX_UNIT_SCALE: f64 = 1.0 / 32767.0;
 
 /// `GraphicsStructures::SpawnVolumeBox::Sample` (0x0053E790): three draws place the point between the corners (+0x10 min,
 /// +0x20 max; min + (max - min) * u, u = rand / 32767 as a float). Five draws always: the fourth picks a face rand % 6 (each
@@ -111,7 +106,7 @@ const BOX_UNIT_SCALE: f64 = 1.0 / 32767.0;
 fn spawn_volume_box_sample(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
     let mut drawn = [0.0f32; 3];
     for ((p, min), max) in drawn.iter_mut().zip(v.box_min).zip(v.box_max) {
-        let u = (f64::from(random.raw()) * BOX_UNIT_SCALE) as f32;
+        let u = (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
         *p = ((f64::from(max) - f64::from(min)) * f64::from(u) + f64::from(min)) as f32;
     }
     let (min, max) = (Vec3::from_array(v.box_min), Vec3::from_array(v.box_max));
@@ -200,9 +195,6 @@ fn sample_volume(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
     spawn_volume_mesh_sample(v, random, as_direction)
 }
 
-/// A draw's scale to [0, 1] for the mesh's weights (the double 1/32767 at 0x00AF7EB0, `FMUL` at 0x0053F4F2 and loaded at
-/// 0x0053F71F).
-const MESH_UNIT_SCALE: f64 = 1.0 / 32767.0;
 
 /// `GraphicsStructures::SpawnVolumeMesh::Sample` (0x0053F440), the volume's own points (+0x4, count +0x8) and triangles
 /// (+0x20..+0x24, three u16 each):
@@ -215,7 +207,7 @@ const MESH_UNIT_SCALE: f64 = 1.0 / 32767.0;
 ///
 /// Without NormalsAsDirection the normal is unit z; inverted, it is negated.
 fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: impl Fn(Vec3) -> Vec3) -> (Vec3, Vec3) {
-    let unit = |random: &mut Lcg| (f64::from(random.raw()) * MESH_UNIT_SCALE) as f32;
+    let unit = |random: &mut Lcg| (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
     let points = &v.points;
     let n = points.len();
     if v.within && n > 1 {
@@ -460,7 +452,7 @@ fn object_node_emitter_sprite_spawn_particle(
     let spin = drawn(random, live.spin_range, live.spin);
     let size = drawn(random, live.scale_range, 1.0);
     let frame = if emitter.flipbook_random_start_frame {
-        (f64::from(random.raw()) * CYLINDER_UNIT_SCALE) as f32
+        (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32
     } else {
         0.0
     };
@@ -680,7 +672,7 @@ mod tests {
 
     /// The cylinder's angle for a draw: (u + u) * pi, u = the draw scaled and rounded to a float (0x0053E5D9-0x0053E610).
     fn cylinder_angle(raw: u32) -> f32 {
-        let u = (f64::from(raw) * CYLINDER_UNIT_SCALE) as f32;
+        let u = (f64::from(raw) * crate::random::UNIT_SCALE) as f32;
         (f64::from(u + u) * CYLINDER_PI) as f32
     }
 
@@ -749,17 +741,17 @@ mod tests {
     #[test]
     fn within_the_cylinder_a_second_draw_scales_the_radius() {
         assert_eq!(
-            CYLINDER_UNIT_SCALE,
+            crate::random::UNIT_SCALE,
             f64::from((1.0f64 / 32767.0) as f32),
             "the float, widened"
         );
-        const { assert!(CYLINDER_UNIT_SCALE < 1.0 / 32767.0, "under the double 1/32767") };
+        const { assert!(crate::random::UNIT_SCALE < 1.0 / 32767.0, "under the double 1/32767") };
         for seed in [5u32, 600, 0x1357_9BDF] {
             let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
             assert!((p.xy().length() - 2.0).abs() < 1e-5, "{p:?}");
             let mut expected = Lcg(seed);
             expected.raw();
-            let r = 2.0 * (f64::from(expected.raw()) * CYLINDER_UNIT_SCALE) as f32;
+            let r = 2.0 * (f64::from(expected.raw()) * crate::random::UNIT_SCALE) as f32;
             let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], true, true, false), &mut Lcg(seed));
             assert!((p.xy().length() - r).abs() < 1e-5, "{p:?} against {r}");
         }
@@ -843,7 +835,7 @@ mod tests {
                 let s = (f64::from(expected.raw()) * SIGNED_SCALE - SIGNED_SHIFT) as f32;
                 let h = (f64::from(s) * 4.0 * CYLINDER_HALF) as f32;
                 let r = if within {
-                    2.0 * (f64::from(expected.raw()) * CYLINDER_UNIT_SCALE) as f32
+                    2.0 * (f64::from(expected.raw()) * crate::random::UNIT_SCALE) as f32
                 } else {
                     2.0
                 };
@@ -917,7 +909,7 @@ mod tests {
     /// The point the box's first three draws give: min + (max - min) * u, u = rand / 32767 as a float (0x0053E7CF-0x0053E866).
     fn box_point(v: &SpawnVolume, random: &mut Lcg) -> Vec3 {
         Vec3::from_array(std::array::from_fn(|axis| {
-            let u = (f64::from(random.raw()) * BOX_UNIT_SCALE) as f32;
+            let u = (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
             let (lo, hi) = (f64::from(v.box_min[axis]), f64::from(v.box_max[axis]));
             ((hi - lo) * f64::from(u) + lo) as f32
         }))
@@ -1109,7 +1101,7 @@ mod tests {
 
     /// A draw as the mesh scales it: rand / 32767, rounded to a float.
     fn mesh_unit(random: &mut Lcg) -> f32 {
-        (f64::from(random.raw()) * MESH_UNIT_SCALE) as f32
+        (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32
     }
 
     /// The surface's three weights after the triangle draw: each draw times the float 1 / (w2 + w1 + w3)
@@ -2179,10 +2171,10 @@ mod tests {
         for _ in 0..3 {
             expect.raw();
         }
-        let frame = (f64::from(expect.raw()) * CYLINDER_UNIT_SCALE) as f32;
+        let frame = (f64::from(expect.raw()) * crate::random::UNIT_SCALE) as f32;
         assert_eq!(spawn(&on, &Live::of(&on), &mut Lcg(seed)).frame, frame);
         // 32767 is at most 1.
-        let top = (32767.0 * CYLINDER_UNIT_SCALE) as f32;
+        let top = (32767.0 * crate::random::UNIT_SCALE) as f32;
         assert!(top <= 1.0);
 
         let off = drawn_emitter(false);

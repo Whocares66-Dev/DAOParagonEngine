@@ -25,7 +25,7 @@ use crate::conversation::dialogue::Talks;
 use crate::save::savegame::SaveTree;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::{PinView, Screen};
+use paragon_core::gui_tree::{PinView, Screen};
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;

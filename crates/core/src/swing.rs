@@ -586,9 +586,6 @@ pub fn plan_shot(
     }
 }
 
-/// The fourth of the results `CProjectile`'s arrival (0x007E90B0) strikes no target for, beside none (0), a miss
-/// ([`crate::RESULT_MISS`]) and a block ([`crate::RESULT_BLOCKED`]).
-const RESULT_NO_TARGET: i32 = 8;
 
 /// A blow landed: ATTACK_IMPACT for its hands ([`crate::attack_impact`]) and what a landed blow does to the weapons'
 /// properties ([`crate::landed_blow`]). The hands' results, for the trace.
@@ -725,7 +722,7 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
             let hit = a.swing.hands.first().is_some_and(|h| {
                 !matches!(
                     h.result,
-                    0 | crate::RESULT_MISS | crate::RESULT_BLOCKED | RESULT_NO_TARGET
+                    0 | crate::RESULT_MISS | crate::RESULT_BLOCKED | crate::combat::attack::RESULT_NO_TARGET
                 )
             });
             host.arrived(object, target, a.shot.row, hit);

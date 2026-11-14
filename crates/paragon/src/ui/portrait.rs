@@ -37,7 +37,7 @@
 
 use crate::render::material::{DaoCharacter, DaoCharacterParams};
 use crate::scripting::ScriptObject;
-use crate::ui::tree::Tree;
+use paragon_core::gui_tree::Tree;
 use crate::world::level::{Install, Paperdoll};
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;

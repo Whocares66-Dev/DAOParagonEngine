@@ -9,7 +9,7 @@ use crate::conversation::dialogue::Talks;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptCache, ScriptWorld};
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::{ItemView, Tree};
+use paragon_core::gui_tree::{ItemView, Tree};
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Index;

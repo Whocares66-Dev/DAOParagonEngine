@@ -11,7 +11,7 @@
 
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
-use crate::ui::tree::{HeroEntry, SaveEntry};
+use paragon_core::gui_tree::{HeroEntry, SaveEntry};
 use bevy::prelude::*;
 use paragon_core::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
 use serde::{Deserialize, Serialize};
@@ -412,7 +412,7 @@ fn handle_message_refresh_heroes_for_import_message(
 
 /// The tree after 0x006D08A0's `RefreshHeroes(1)`: the hero list replaced by `heroes`, ImportEnabled set to 0 where it is
 /// empty; the hero chosen and the saves' list left as they were.
-fn heroes_for_import(t: &mut crate::ui::tree::Tree, heroes: Vec<HeroEntry>) {
+fn heroes_for_import(t: &mut paragon_core::gui_tree::Tree, heroes: Vec<HeroEntry>) {
     t.chargen_import = paragon_core::panels::saves::import_enabled_after_refresh(t.chargen_import, heroes.len());
     t.saves.heroes = heroes;
 }
@@ -420,7 +420,7 @@ fn heroes_for_import(t: &mut crate::ui::tree::Tree, heroes: Vec<HeroEntry>) {
 /// The current hero's saves listed again (`SaveLoadProxy::RefreshSaves` 0x006D1160): every kind but in the save screen's
 /// mode, which lists the manual saves with "New Save" first, its class and time played the hero's.
 pub(crate) fn list_saves(
-    saves: &mut crate::ui::tree::SaveView,
+    saves: &mut paragon_core::gui_tree::SaveView,
     class_id: i32,
     play_time: f64,
     install: &daolib_sys::Index,
@@ -869,7 +869,7 @@ pub(crate) fn inventory_close(cx: &mut crate::ui::gui::Cx) {
 /// The end of the inventory's close (`GUIInventory::Close` 0x007318A4-0x007318ED): the screen's tab goes back to 0 (+0x1F4,
 /// the tab `SetItemListFilterMessage` 0x00731B10 keeps, zeroed at 0x007318C1) and the `Container` token is cleared
 /// (`TokenManager::ClearObject` at 0x007318ED): no container is shown any more.
-pub(crate) fn inventory_let_go(t: &mut crate::ui::tree::Tree, world: &mut paragon_core::World) {
+pub(crate) fn inventory_let_go(t: &mut paragon_core::gui_tree::Tree, world: &mut paragon_core::World) {
     t.category = 0;
     world.interface.open_container = None;
 }
@@ -941,7 +941,7 @@ mod tests {
     /// one ImportEnabled call: the hero list is replaced, the hero chosen and the saves' list stay as they were.
     #[test]
     fn refresh_for_import_changes_nothing_but_the_hero_list_and_import() {
-        let mut tree = crate::ui::tree::Tree {
+        let mut tree = paragon_core::gui_tree::Tree {
             chargen_import: true,
             ..Default::default()
         };
@@ -975,7 +975,7 @@ mod tests {
     /// `GUIInventory::Close` zeroes the screen's tab (+0x1F4, 0x007318C1).
     #[test]
     fn closing_the_inventory_puts_its_tab_back_to_the_first() {
-        let mut tree = crate::ui::tree::Tree::default();
+        let mut tree = paragon_core::gui_tree::Tree::default();
         let mut world = paragon_core::World::default();
         tree.category = 3;
         inventory_let_go(&mut tree, &mut world);
@@ -985,7 +985,7 @@ mod tests {
     /// `GUIInventory::Close` clears the `Container` token (`ClearObject` at 0x007318ED): the container shown is let go.
     #[test]
     fn closing_the_inventory_lets_its_container_go() {
-        let mut tree = crate::ui::tree::Tree::default();
+        let mut tree = paragon_core::gui_tree::Tree::default();
         let mut world = paragon_core::World::default();
         let chest = world.add(
             paragon_core::ObjectType::Placeable,

@@ -22,7 +22,7 @@
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::Screen;
+use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
 
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).

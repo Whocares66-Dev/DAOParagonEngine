@@ -91,10 +91,6 @@ pub struct WorldShape {
 /// A presimulation's step (0x00AF8A3C).
 const PRESIMULATE_STEP: f32 = 0.0666;
 
-/// What a signed draw's 15 bits are scaled by (`RandomSignedUnitFloat` 0x0053DF30, `FMUL` at 0x0053DF54): the double at
-/// 0x00AF7EB8, which holds 2/32767 as a float, widened, a little under the double 2/32767. The birth's spreads and speed are
-/// scaled by it too (`FMUL` at 0x0053FB46, 0x0053FBFE and 0x0053FC77), and the cylinder's height (0x0053E580).
-pub(crate) const SIGNED_SCALE: f64 = 6.103_701_889_514_923e-5;
 
 /// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), which every emitter
 /// shares, never seeded (0x0053DF30): the distributions match the game's, not the sequence.
@@ -114,7 +110,7 @@ impl Lcg {
 
     /// `RandomSignedUnitFloat` (0x0053DF30): one draw in [-1, 1], `r * 2 / 32767 - 1` in doubles, rounded once to a float.
     pub fn signed(&mut self) -> f32 {
-        (f64::from(self.raw()) * SIGNED_SCALE - 1.0) as f32
+        (f64::from(self.raw()) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
     }
 
     /// In [0, 1], as the spawn volumes and the ribbon draw it (rand / 32767).
@@ -807,18 +803,18 @@ mod tests {
     #[test]
     fn a_signed_draw_scales_bits_16_to_30_in_doubles_and_rounds_once() {
         // From 0 the state is 0x269EC3: its draw is 0x26.
-        assert_eq!(Lcg(0).signed(), (38.0 * SIGNED_SCALE - 1.0) as f32);
+        assert_eq!(Lcg(0).signed(), (38.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32);
         // Bit 31 is not drawn: 0x8123_0000 draws 0x0123.
-        assert_eq!(state_before(0x8123_0000).signed(), (291.0 * SIGNED_SCALE - 1.0) as f32);
+        assert_eq!(state_before(0x8123_0000).signed(), (291.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32);
         // The low 16 bits are not drawn.
         assert_eq!(
             state_before(0x4000_FFFF).signed(),
-            (16384.0 * SIGNED_SCALE - 1.0) as f32
+            (16384.0 * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
         );
         for r in [1_u32, 7, 12345, 16383, 32766] {
             assert_eq!(
                 state_before(r << 16).signed(),
-                (f64::from(r) * SIGNED_SCALE - 1.0) as f32
+                (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - 1.0) as f32
             );
         }
     }

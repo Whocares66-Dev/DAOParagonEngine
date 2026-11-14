@@ -123,11 +123,10 @@ unknown,crates/paragon/src/render/frame_draw.rs,"sized by the window now; the ga
 0x006A7D30,crates/paragon/src/render/glow.rs,+0x238/+0x428 and the slot 28 taken as the object active and,seed
 0x0055FC3E,crates/paragon/src/render/lamp_flicker.rs,the controller is updated every frame by the frame's seconds whatever the lamp's visibility (the owner's,seed
 0x004F8A10,crates/paragon/src/render/material.rs,`StaticInstance`). That the engine's provider reads these three from the drawn node is inferred (#169).,seed
-unknown,crates/paragon/src/render/material.rs,for the water pair's specular,seed
+unknown,crates/core/src/material_instance.rs,for the water pair's specular,seed
 0x00453240,crates/paragon/src/render/shadow.rs,A sphere wholly outside the hull in x or y leaves the box inverted: no caster (inferred).,seed
 0x005CC7D0,crates/paragon/src/render/state.rs,DEPTHBIAS is a fraction of the 24-bit range of Direct3D 9's buffer) likewise.,seed
-0x0046F590,crates/paragon/src/render/trees.rs,"blend (SPT_Branch.sta), so they stay opaque; the billboards do not read it and are not in the list. INFERRED (#169):",seed
-0x00530FE1,crates/paragon/src/render/trees.rs,that D is the camera's forward direction (the library's,seed
+0x00530FE1,crates/core/src/tree_lod.rs,that D is the camera's forward direction (the library's,seed
 0x00533F18,crates/paragon/src/render/trees.rs,that the name (+0x1C8) is the .spt's file name.,seed
 0x00531E90,crates/paragon/src/render/trees.rs,the,seed
 0x0055D770,crates/paragon/src/render/vfx/asset.rs,"name, by which 0x0055D770 knows it: inferred.",seed
@@ -140,18 +139,15 @@ unknown,crates/paragon/src/render/material.rs,for the water pair's specular,seed
 0x00554220,crates/core/src/emitter/step.rs,"and its place taken from the pose; radius max(scale A, B)",seed
 0x00561EA4,crates/core/src/emitter/step.rs,"InheritVelocityInsteadOfPos divides the node's move by the float at the graphics singleton's +0x3C (0x00C31650); the rule passes the step h for it",what writes the graphics singleton's +0x3C (the frame's step or another time)
 0x00554280,crates/core/src/emitter/step.rs,this scene does not simulate. One that can splat,seed
-0x0053C880,crates/paragon/src/render/vfx/lights.rs,1.0 until then (the colour already holds the blueprint's).,seed
-0x0053CE10,crates/paragon/src/render/vfx/lights.rs,"a radius channel bound by a clip keeps the clip's value, as its next key overwrites the cutscene's.",seed
+0x0053C880,crates/core/src/effect_light.rs,1.0 until then (the colour already holds the blueprint's).,seed
+0x0053CE10,crates/core/src/effect_light.rs,"a radius channel bound by a clip keeps the clip's value, as its next key overwrites the cutscene's.",seed
 0x0046B482,crates/paragon/src/render/vfx/lights.rs,as for the layout's lamps).,seed
-0x0079D810,crates/paragon/src/render/vfx/playing.rs,cast phase until [`start_held`] (`StartHeldEffect` 0x0079D810). That the update holds the cast phase for it is inferred:,seed
 0x007E99DF,crates/paragon/src/render/vfx/playing.rs,from DAOLib ANIMATION.md's rate-to-time reading).,seed
 0x0054B760,crates/paragon/src/render/vfx/playing.rs,see `simulate_emitters`).,seed
 0x00544410,crates/paragon/src/render/vfx/playing.rs,where no active clip keys it (0x00544410). That the binding outlives the clip is inferred.,seed
-0x00546350,crates/paragon/src/render/vfx/remote.rs,that an empty name is looked up like,seed
-0x005C5E80,crates/paragon/src/render/vfx/rings.rs,"input state 0x3A, whose binding is not read, taken as never held; that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that",seed
+0x00546350,crates/core/src/emitter.rs,that an empty name is looked up like,seed
 0x00C35E74,crates/paragon/src/render/vfx/rings.rs,the,seed
-0x007A0520,crates/paragon/src/render/vfx/start.rs,inferred.,seed
-0x006978F0,crates/paragon/src/render/vfx/start.rs,the activation's 0x006978F0 is not read through).,seed
+0x007A0520,crates/core/src/effects.rs,inferred.,seed
 0x0074A440,crates/paragon/src/save/savegame.rs,the row (+0x54) is the constructor's 0 (0x0074A440),runtime-state: eluvian state: a loaded creature's appearance +0x54 after a game load
 0x0051B97D,crates/paragon/src/scripting.rs,[I]: character creation's,seed
 0x007AB368,crates/paragon/src/scripting/death.rs,Dead's start after Die at 0x007AB368 is runtime state.,"runtime-state: the animation rows a dying creature plays and when (AnimBase +0x13C, stored by CCObject::Play 0x0069B3D0); eluvian game_events.animation_played row and time"

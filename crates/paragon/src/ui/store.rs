@@ -25,7 +25,7 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::Screen;
+use paragon_core::gui_tree::Screen;
 use bevy::prelude::*;
 
 /// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0, sent by `GUIStore::Close` 0x00729820): the
@@ -73,8 +73,8 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
 /// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay` with the text of
 /// the move's message, `LocString::GetText`. Nothing writes the message of an `ItemMove` (its constructor 0x007617F0 resets it and
 /// `MoveItemToSlot` 0x00762C40 never sets it), and an unset one resolves to no text, so the argument is the empty string.
-fn flash_full_overlay() -> crate::ui::tree::Invoke {
-    let mut invoke = crate::ui::tree::Invoke::new("store", "Store", "FlashFullOverlay");
+fn flash_full_overlay() -> paragon_core::gui_tree::Invoke {
+    let mut invoke = paragon_core::gui_tree::Invoke::new("store", "Store", "FlashFullOverlay");
     invoke.argument = Some(String::new());
     invoke
 }
@@ -146,7 +146,7 @@ pub(crate) fn message(
 /// both views, the party's backpack (+0xC0) and the store's (+0xD0), by `FilteredGroupedItemView::SetFilterByKey`
 /// (0x007FBBD0); the tree's one category stands for both, and both lists are rebuilt from it. Always handled (AL = 1 at
 /// 0x00729A63).
-pub(crate) fn handle_message_set_item_list_filter_message(t: &mut crate::ui::tree::Tree, key: i32) -> bool {
+pub(crate) fn handle_message_set_item_list_filter_message(t: &mut paragon_core::gui_tree::Tree, key: i32) -> bool {
     t.category = key;
     true
 }
@@ -155,7 +155,7 @@ pub(crate) fn handle_message_set_item_list_filter_message(t: &mut crate::ui::tre
 /// (`CCParty::SetBackpackSort` 0x00630380), and the backpack's view is rebuilt in it (`Refresh` 0x007FB570; the tree's
 /// sort is what the list is built by). The store's own view is not touched. Always handled (AL = 1 at 0x00729AB9).
 pub(crate) fn handle_message_set_backpack_sort_message(
-    t: &mut crate::ui::tree::Tree,
+    t: &mut paragon_core::gui_tree::Tree,
     world: &mut paragon_core::World,
     sort: i32,
 ) -> bool {
@@ -166,9 +166,9 @@ pub(crate) fn handle_message_set_backpack_sort_message(
 
 /// `GUI::DragonAgeGUISystem::HandleMessage_ShowItemSplitDialogMessage` 0x0060B960: the popup layer up (shown only if it is
 /// not), then `PopupLayer.ShowItemSplitDialogFromGame` on its movie. Always handled (AL = 1 at 0x0060B9B0).
-pub(crate) fn handle_message_show_item_split_dialog_message(t: &mut crate::ui::tree::Tree) -> bool {
+pub(crate) fn handle_message_show_item_split_dialog_message(t: &mut paragon_core::gui_tree::Tree) -> bool {
     t.popup = true;
-    t.invokes.push(crate::ui::tree::Invoke::new(
+    t.invokes.push(paragon_core::gui_tree::Invoke::new(
         "popuplayer",
         "PopupLayer",
         "ShowItemSplitDialogFromGame",
@@ -191,8 +191,8 @@ mod tests {
     use paragon_core::panels::item_list::{ItemFilter, refresh};
 
     /// Two swords (slot mask 1, the main hand) and a shield (mask 2, the off hand alone).
-    fn armoury() -> Vec<crate::ui::tree::ItemView> {
-        let with = |id, slots| crate::ui::tree::ItemView {
+    fn armoury() -> Vec<paragon_core::gui_tree::ItemView> {
+        let with = |id, slots| paragon_core::gui_tree::ItemView {
             id,
             slots,
             ..Default::default()
@@ -201,7 +201,7 @@ mod tests {
     }
 
     /// A list as the screen builds it from the tree's one category (gui.rs, the backpack's and the store's).
-    fn listed(t: &crate::ui::tree::Tree) -> Vec<u32> {
+    fn listed(t: &paragon_core::gui_tree::Tree) -> Vec<u32> {
         refresh(armoury(), ItemFilter::from_key(t.category), &[], 0, false)
             .iter()
             .map(|i| i.id)
@@ -211,7 +211,7 @@ mod tests {
     /// 0x00729A63: AL = 1 on every path; the message is handled.
     #[test]
     fn set_item_list_filter_is_always_handled() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         assert!(handle_message_set_item_list_filter_message(&mut t, 1));
         assert!(handle_message_set_item_list_filter_message(&mut t, 0));
         assert!(handle_message_set_item_list_filter_message(&mut t, 42));
@@ -220,7 +220,7 @@ mod tests {
     /// 0x00729A1A..0x00729A27: the key is the backpack view's filter; its list holds only what that filter accepts.
     #[test]
     fn set_item_list_filter_filters_the_backpack_by_the_key() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         handle_message_set_item_list_filter_message(&mut t, 2);
         assert_eq!(ItemFilter::from_key(t.category), ItemFilter::Armour);
         assert_eq!(listed(&t), [2]);
@@ -229,7 +229,7 @@ mod tests {
     /// 0x00729A46..0x00729A53: the same key is the store view's filter, the same filter as the backpack's.
     #[test]
     fn set_item_list_filter_gives_the_store_the_backpacks_filter() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         handle_message_set_item_list_filter_message(&mut t, 1);
         // One category is read by both lists: the store's filter is the backpack's.
         assert_eq!(ItemFilter::from_key(t.category), ItemFilter::Weapons);
@@ -241,7 +241,7 @@ mod tests {
     /// SetFilterByKey's lookup (0x004DFE40) inserts a null filter for an unknown key: every item is listed again.
     #[test]
     fn set_item_list_filter_with_an_unknown_key_lists_everything() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         handle_message_set_item_list_filter_message(&mut t, 2);
         handle_message_set_item_list_filter_message(&mut t, 42);
         assert_eq!(ItemFilter::from_key(t.category), ItemFilter::All);
@@ -251,7 +251,7 @@ mod tests {
     /// The filter is set, not combined: the last tab chosen is the one shown.
     #[test]
     fn set_item_list_filter_replaces_the_earlier_key() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         handle_message_set_item_list_filter_message(&mut t, 1);
         handle_message_set_item_list_filter_message(&mut t, 2);
         assert_eq!(t.category, 2);
@@ -259,8 +259,8 @@ mod tests {
     }
 
     /// Three items named "b", "c", "a" (ids 1, 2, 3), in the location's order.
-    fn named() -> Vec<crate::ui::tree::ItemView> {
-        let with = |id, name: &str| crate::ui::tree::ItemView {
+    fn named() -> Vec<paragon_core::gui_tree::ItemView> {
+        let with = |id, name: &str| paragon_core::gui_tree::ItemView {
             id,
             name: name.into(),
             ..Default::default()
@@ -269,7 +269,7 @@ mod tests {
     }
 
     /// The backpack's list as the screen builds it, by the tree's sort.
-    fn backpack(t: &crate::ui::tree::Tree) -> Vec<u32> {
+    fn backpack(t: &paragon_core::gui_tree::Tree) -> Vec<u32> {
         refresh(named(), ItemFilter::All, &[], t.sort, false)
             .iter()
             .map(|i| i.id)
@@ -279,7 +279,7 @@ mod tests {
     /// 0x00729AB9: AL = 1 on every path; the message is handled.
     #[test]
     fn set_backpack_sort_is_always_handled() {
-        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        let (mut t, mut w) = (paragon_core::gui_tree::Tree::default(), paragon_core::World::default());
         assert!(handle_message_set_backpack_sort_message(&mut t, &mut w, 1));
         assert!(handle_message_set_backpack_sort_message(&mut t, &mut w, 0));
     }
@@ -287,7 +287,7 @@ mod tests {
     /// 0x00729A95..0x00729A9B: the value is the party's backpack sort (`CCParty::SetBackpackSort` 0x00630380).
     #[test]
     fn set_backpack_sort_sets_the_partys_backpack_sort() {
-        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        let (mut t, mut w) = (paragon_core::gui_tree::Tree::default(), paragon_core::World::default());
         assert_eq!(w.party_state.backpack_sort, 0);
         handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
         assert_eq!(w.party_state.backpack_sort, 1);
@@ -296,7 +296,7 @@ mod tests {
     /// 0x00729AAB: the backpack view is rebuilt in the sort just set (1, by name).
     #[test]
     fn set_backpack_sort_rebuilds_the_backpack_in_the_new_sort() {
-        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        let (mut t, mut w) = (paragon_core::gui_tree::Tree::default(), paragon_core::World::default());
         handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
         assert_eq!(t.sort, 1);
         assert_eq!(backpack(&t), [3, 1, 2]);
@@ -305,8 +305,8 @@ mod tests {
     /// Only the backpack view (+0xC0) is told: the store's view (+0xD0) and its list are left as they were.
     #[test]
     fn set_backpack_sort_leaves_the_stores_list_alone() {
-        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
-        t.store = Some(crate::ui::tree::StoreView {
+        let (mut t, mut w) = (paragon_core::gui_tree::Tree::default(), paragon_core::World::default());
+        t.store = Some(paragon_core::gui_tree::StoreView {
             id: 9,
             items: named(),
             ..Default::default()
@@ -319,14 +319,14 @@ mod tests {
     /// The sort is set, not combined: the last one given is the party's and the list's.
     #[test]
     fn set_backpack_sort_replaces_the_earlier_sort() {
-        let (mut t, mut w) = (crate::ui::tree::Tree::default(), paragon_core::World::default());
+        let (mut t, mut w) = (paragon_core::gui_tree::Tree::default(), paragon_core::World::default());
         handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
         handle_message_set_backpack_sort_message(&mut t, &mut w, 2);
         assert_eq!((w.party_state.backpack_sort, t.sort), (2, 2));
     }
 
     /// The item split's invokes queued on the tree.
-    fn split_invokes(t: &crate::ui::tree::Tree) -> usize {
+    fn split_invokes(t: &paragon_core::gui_tree::Tree) -> usize {
         t.invokes
             .iter()
             .filter(|i| {
@@ -338,7 +338,7 @@ mod tests {
     /// 0x0060B9B0: AL = 1 on every path; the message is handled.
     #[test]
     fn show_item_split_dialog_is_always_handled() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         assert!(handle_message_show_item_split_dialog_message(&mut t));
         assert!(handle_message_show_item_split_dialog_message(&mut t));
     }
@@ -346,7 +346,7 @@ mod tests {
     /// 0x0060B973..0x0060B983: the popup layer (Scene 0x1E) is shown when it is not up.
     #[test]
     fn show_item_split_dialog_brings_the_popup_layer_up() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         assert!(!t.popup);
         handle_message_show_item_split_dialog_message(&mut t);
         assert!(t.popup);
@@ -355,7 +355,7 @@ mod tests {
     /// 0x0060B99D..0x0060B9AA: one `PopupLayer.ShowItemSplitDialogFromGame` on the popup layer's movie, no argument.
     #[test]
     fn show_item_split_dialog_invokes_the_popup_layer_once_without_argument() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         handle_message_show_item_split_dialog_message(&mut t);
         assert_eq!(t.invokes.len(), 1);
         assert_eq!(split_invokes(&t), 1);
@@ -365,7 +365,7 @@ mod tests {
     /// 0x0060B97A: a popup layer already up is not shown again; it stays up and the movie is still invoked once.
     #[test]
     fn show_item_split_dialog_over_an_up_popup_layer_keeps_it_up_and_invokes_once() {
-        let mut t = crate::ui::tree::Tree {
+        let mut t = paragon_core::gui_tree::Tree {
             popup: true,
             ..Default::default()
         };

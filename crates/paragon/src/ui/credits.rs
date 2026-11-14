@@ -32,7 +32,7 @@ use crate::audio::music::MusicCommand;
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
-use crate::ui::tree::Screen;
+use paragon_core::gui_tree::Screen;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::GameMode;
@@ -161,7 +161,7 @@ pub(crate) const END_CREDITS_TRACK: &str = "main";
 /// end-of-game credits flag (+0x94, the tree's `end_credits`) the theme `music/_menu` (SetTheme 0x005BB510, false) and the
 /// flag cleared (0x005BBB64); else the track `main` in the theme playing (SetTrack 0x005B6D40 with 0, 0: no hand-back, at
 /// once), which the music refuses when no theme is set (+0x58 null, 0x005BBB80; `music::play_track`).
-pub(crate) fn end_credits_music(t: &mut crate::ui::tree::Tree) -> MusicCommand {
+pub(crate) fn end_credits_music(t: &mut paragon_core::gui_tree::Tree) -> MusicCommand {
     if std::mem::take(&mut t.end_credits) {
         MusicCommand::Theme(END_CREDITS_THEME.into())
     } else {
@@ -246,7 +246,7 @@ mod tests {
     /// EndCreditsMusic with +0x94 set: the theme `music/_menu`, and no track (it returns at 0x005BBB7B).
     #[test]
     fn the_credits_end_after_the_game_sets_the_menu_theme() {
-        let mut t = crate::ui::tree::Tree {
+        let mut t = paragon_core::gui_tree::Tree {
             end_credits: true,
             ..Default::default()
         };
@@ -259,7 +259,7 @@ mod tests {
     /// EndCreditsMusic clears +0x94 (0x005BBB64): a second close of the credits asks for the track `main`.
     #[test]
     fn the_credits_end_clears_the_end_of_game_flag_so_the_next_end_plays_main() {
-        let mut t = crate::ui::tree::Tree {
+        let mut t = paragon_core::gui_tree::Tree {
             end_credits: true,
             ..Default::default()
         };
@@ -275,7 +275,7 @@ mod tests {
     /// flag stays clear.
     #[test]
     fn the_credits_end_without_the_flag_asks_for_main_at_once_without_hand_back() {
-        let mut t = crate::ui::tree::Tree::default();
+        let mut t = paragon_core::gui_tree::Tree::default();
         match end_credits_music(&mut t) {
             MusicCommand::Track {
                 name,
@@ -295,7 +295,7 @@ mod tests {
     /// end and is left as it is.
     #[test]
     fn the_credits_end_ignores_the_chargen_flag() {
-        let mut t = crate::ui::tree::Tree {
+        let mut t = paragon_core::gui_tree::Tree {
             credits_chargen: true,
             ..Default::default()
         };

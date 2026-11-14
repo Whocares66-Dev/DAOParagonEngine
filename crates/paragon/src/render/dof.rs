@@ -16,11 +16,8 @@
 //!
 //! `scene_focalplane`, what the distance is clamped to, is the scene camera's far plane, copied each frame (0x0045EEE0
 //! from 0x00455D50; lib-agent-2's reading, 2026-10-20): `FrameEffects::focal_plane` (frame.rs's
-//! `cache_frame_parameters`), `FOCAL_PLANE` before a camera has given it.
-
-/// `scene_focalplane` (the distance the scene's second target is saturated to) before the first frame with a camera:
-/// the area camera's far plane (`AREA_FAR`), which 0x00455D50 then copies each frame and 0x0045EEE0 hands the effect.
-pub const FOCAL_PLANE: f32 = 4000.0;
+//! `cache_frame_parameters`), before a camera has given it the float the exe's data holds at 0x00BF2200
+//! (`paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START`).
 
 /// The dialogue's own da_dof, on a conversation's line with no cut: GameModeDialog's constructor (0x0068FA70) copies the
 /// one row of conversation_dof_values.gda (table 203) whose FocusDistance is negative (row 8) into its instance, once; each
