@@ -431,7 +431,17 @@ pub(super) fn additive_animations(
             };
             let t = now - began;
             if t >= length {
+                // The layer's clip is done: an override row is State 1 or 2, whose Done is `CCObject::FadeOutFinishedAnimation`
+                // (0x00694E90): its weight 0 at once, then the clip stopped on the base (`AnimBase::StopAnimationById`
+                // 0x00A5D2E0, slot +0x60 at 0x00694ECB, whose `StopAnimation` 0x00A606B0 lets the clip's sounds go at
+                // 0x00A6072A).
+                if let Some(active) = player.animation_mut(node) {
+                    let mut tween = paragon_core::animation::clip_set::WeightTween::at(active.weight());
+                    paragon_core::performing::fade_out_finished_animation(&mut tween);
+                    active.set_weight(tween.weight());
+                }
                 player.stop(node);
+                set.release_attachments(node);
                 if slot == 0 {
                     performer.flinch = None;
                 } else {
@@ -2687,6 +2697,12 @@ mod figure_tests {
                 "row {row}, combat {combat}: the clip is stopped"
             );
             assert_eq!(performer.stance_wanted, !trees_off, "row {row}, combat {combat}");
+            // The stop is `AnimBase::StopAnimation` 0x00A606B0, which lets the clip's kept sounds go (0x00A6072A).
+            assert_eq!(
+                app.world_mut().get_mut::<ClipSet>(entity).unwrap().take_released(),
+                [node],
+                "row {row}, combat {combat}: the clip's sounds are let go"
+            );
         }
     }
 

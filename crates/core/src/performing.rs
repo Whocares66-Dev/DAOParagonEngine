@@ -434,6 +434,30 @@ pub fn finished_animation_ends_stance(row: i32, combat_state: i32, unsheathed: b
     row == UNEQUIP_ROW && combat_state != 1 && !unsheathed
 }
 
+/// The weight a finished row is left at: the 0.0 `CCObject::FadeOutFinishedAnimation` hands `SetWeightById` (the `FLDZ` at
+/// 0x00694EB4).
+pub const FINISHED_WEIGHT: f32 = 0.0;
+
+/// `CCObject::FadeOutFinishedAnimation` (0x00694E90, the object's slot 0xD0, which Done 0x00696C50 calls for a row its tree
+/// flags override or additive): `tween` is the weight tween of the finished row's clip (`AnimationEvent::GetAnimationId`
+/// 0x00694C40 names the row). In the exe's order:
+/// - the row's weight goes to [`FINISHED_WEIGHT`] at the blend code -1.0 (the float at 0x00AE2E00,
+///   [`BLEND_IMMEDIATE`](crate::animation::clip_set::BLEND_IMMEDIATE); `AnimBase::SetWeightById` 0x00A5C840 at 0x00694EBA),
+///   so at once, whatever weight it had and whatever fade it was on: there is no fall;
+/// - the row's clip is stopped on the animation base (its slot +0x60, `AnimBase::StopAnimationById` 0x00A5D2E0, at
+///   0x00694ECB, which is `AnimBase::StopAnimation` 0x00A606B0 of the row's name): the caller's, on its player;
+/// - the event is handled: the answer is always true (`MOV AL, 1` at 0x00694ECE), whatever the two calls answered.
+///
+/// Nothing is played after it: the row's TransitionTo is not read and the next animation (+0x140) not taken up.
+///
+/// Left: both calls find the clip by the row's name (`GdaTables::GetAnimName` 0x005CB720) and do nothing for row 0 or a row
+/// with no name (0x00A5C84F, 0x00A5D2EF); Done sends only a row whose clip its tree flags here, so a row with a clip, which
+/// the caller holds by its node.
+pub fn fade_out_finished_animation(tween: &mut crate::animation::clip_set::WeightTween) -> bool {
+    tween.set_weight(FINISHED_WEIGHT, crate::animation::clip_set::BLEND_IMMEDIATE); // CALL 0x00A5C840 at 0x00694EBA
+    true
+}
+
 /// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0, `0x00659300` to
 /// `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out was found in the exe (the sampler
 /// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, where Done's
@@ -1216,6 +1240,52 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animation::clip_set::WeightTween;
+
+    /// `CCObject::FadeOutFinishedAnimation` (0x00694E90): the finished row's weight is the 0.0 handed to `SetWeightById`
+    /// (the `FLDZ` at 0x00694EB4), whatever weight the row had.
+    #[test]
+    fn fade_out_finished_animation_sets_the_finished_row_s_weight_to_zero() {
+        for weight in [1.0, 0.4, 1e-6, 0.0] {
+            let mut tween = WeightTween::at(weight);
+            fade_out_finished_animation(&mut tween);
+            assert_eq!(tween.weight(), FINISHED_WEIGHT, "from weight {weight}");
+            assert_eq!(tween.weight(), 0.0, "from weight {weight}");
+        }
+    }
+
+    /// The blend is the code -1.0 (0x00AE2E00, loaded at 0x00694E9D): the weight is set at once, not faded, and a fade the
+    /// row was on (its rise, a BlendStart's fall at 3.0) is ended, so the weight stays at 0 as time passes.
+    #[test]
+    fn fade_out_finished_animation_is_immediate_and_ends_a_fade_under_way() {
+        // Rising to 1 at the equip overlay's 3.0, a tenth of a second in.
+        let mut rising = WeightTween::at(0.0);
+        rising.set_weight(1.0, 3.0);
+        rising.update(0.1);
+        // Falling to the BlendStart's weight at 3.0.
+        let mut falling = WeightTween::at(1.0);
+        falling.set_weight(BLEND_START_WEIGHT, 3.0);
+        falling.update(0.1);
+        for mut tween in [rising, falling] {
+            assert!(tween.weight() > 0.0);
+            fade_out_finished_animation(&mut tween);
+            assert_eq!(tween.weight(), 0.0, "at once, with no time stepped");
+            assert!(tween.is_out());
+            assert_eq!(tween.update(0.5), 0.0, "the fade it was on does not go on");
+            assert_eq!(tween, WeightTween::at(0.0), "at rest at 0");
+        }
+    }
+
+    /// The answer is always true (`MOV AL, 1` at 0x00694ECE), whatever `SetWeightById` answered: a row already at weight 0
+    /// is handled as one with weight is.
+    #[test]
+    fn fade_out_finished_animation_always_answers_handled() {
+        assert!(fade_out_finished_animation(&mut WeightTween::at(1.0)));
+        assert!(fade_out_finished_animation(&mut WeightTween::at(0.0)));
+        let mut fading = WeightTween::at(0.5);
+        fading.set_weight(1.0, 5.0);
+        assert!(fade_out_finished_animation(&mut fading));
+    }
 
     /// A target at the origin facing north (+y), its attacker a metre ahead of it, in reach: what `PlayMissEvadeReaction`
     /// (0x006AAE20) lets evade when the target is idle and the attacker's queue empty.
