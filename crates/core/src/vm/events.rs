@@ -658,6 +658,44 @@ mod tests {
         }
     }
 
+    /// `CCObject::IsEventEnabled` (0x00698490): the disabled set (+0x28C) starts empty, so a type never switched off is
+    /// enabled (the count 0, 0x006984D5).
+    #[test]
+    fn is_event_enabled_0x00698490_a_type_never_switched_off_is_enabled() {
+        let mut world = World::default();
+        let o = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        for kind in [0, 14, 25, 100] {
+            assert!(!gated(&world, o, kind), "type {kind}");
+        }
+    }
+
+    /// IsEventEnabled: EnablevEvent with bEnable 0 inserts the type into +0x28C and the gate answers not enabled; with
+    /// bEnable 1 it is erased and enabled again. Switching it off twice holds it once: one switch on enables it.
+    #[test]
+    fn is_event_enabled_0x00698490_follows_the_type_switched_off_and_on() {
+        let mut world = World::default();
+        let o = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        world.set_event_enabled(o, 14, false);
+        assert!(gated(&world, o, 14));
+        world.set_event_enabled(o, 14, false);
+        world.set_event_enabled(o, 14, true);
+        assert!(!gated(&world, o, 14));
+    }
+
+    /// IsEventEnabled asks the one type in the object's own set: another type, or the same type on another object, is
+    /// still enabled.
+    #[test]
+    fn is_event_enabled_0x00698490_is_for_that_type_on_that_object_alone() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+        let b = world.add(ObjectType::Placeable, "b", "b", 0, Vec3::ZERO);
+        world.set_event_enabled(a, 25, false);
+        assert!(gated(&world, a, 25));
+        assert!(!gated(&world, a, 26));
+        assert!(!gated(&world, a, 24));
+        assert!(!gated(&world, b, 25));
+    }
+
     /// `CCArea::EventHandler` (0x0067F180): an event delivered to an area runs the area's script (`RunAreaEventScript`, the CALL
     /// at 0x0067F1B4) with no switched-off test and no listeners told after it, where an object's delivery has both.
     #[test]
