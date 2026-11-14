@@ -419,6 +419,41 @@ mod tests {
         assert_eq!(super::super::selection(&w), [b, a]);
     }
 
+    /// The selected creatures are the selected ids in the order selected (`RebuildSelectedCreatures` 0x00635B40 through
+    /// `FillSelectedCreatures` 0x00635A90, which walks the ids from the first and appends each).
+    #[test]
+    fn rebuild_selected_creatures_0x00635b40_keeps_the_ids_order() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[b, hero, a], true));
+        assert_eq!(super::super::selection(&w), [b, hero, a]);
+    }
+
+    /// An id whose creature is gone is left out, and the ids after it still come through (0x00635AF5 skips the push).
+    #[test]
+    fn rebuild_selected_creatures_0x00635b40_skips_an_id_with_no_creature() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[a, b, hero], true));
+        w.destroy(b);
+        assert_eq!(super::super::selection(&w), [a, hero]);
+    }
+
+    /// The list is rebuilt whole, not added to: a creature no longer selected is not in it (the Clear at 0x00635AA5).
+    #[test]
+    fn rebuild_selected_creatures_0x00635b40_replaces_the_old_list() {
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[a, b], true));
+        assert!(set_selection_list(&mut w, &[hero], true));
+        assert_eq!(super::super::selection(&w), [hero]);
+    }
+
+    /// With no ids selected the creatures are none (the size test at 0x00635AB9 after the Clear).
+    #[test]
+    fn rebuild_selected_creatures_0x00635b40_of_no_ids_is_empty() {
+        let (mut w, _, _, _) = party_of_three();
+        w.party_state.selection.clear();
+        assert!(super::super::selection(&w).is_empty());
+    }
+
     /// A drag's list keeps the living members in the party's order that the box holds; the inclusive key keeps the selected
     /// ones too, wherever they are, and a dead one is never taken (0x007121E0).
     #[test]
