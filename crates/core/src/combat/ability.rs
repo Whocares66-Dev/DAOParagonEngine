@@ -1749,6 +1749,95 @@ mod tests {
         assert_eq!(world.next_due_to().unwrap().1.event.ints, [OVERWHELM, m, 1]);
     }
 
+    /// A record whose every field differs from the reset, for the fill's tests.
+    fn filled_record(target: u32) -> CastRecord {
+        CastRecord {
+            ability: ARCANE_BOLT,
+            target,
+            resistance: 2,
+            hits: 4,
+            point: Vec3::new(1.0, 2.0, 3.0),
+            item: 5,
+            projectile_target: 7,
+        }
+    }
+
+    /// 0x006A3B95: an effect with no ability (+0x44 = 0) jumps to the return; the record keeps every field.
+    #[test]
+    fn fill_cast_record_from_effect_with_no_ability_writes_nothing() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let record = filled_record(target);
+        world.get_mut(caster).unwrap().creature.cast = record;
+        effect_shown(&mut world, caster, 0, caster);
+        assert_eq!(world.get(caster).unwrap().creature.cast, record);
+    }
+
+    /// 0x006A3BAE: the effect's ability goes to the record's +0, the ability the next impact raises as int 0.
+    #[test]
+    fn fill_cast_record_from_effect_writes_the_ability() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        reset_cast_record(&mut world, caster);
+        effect_shown(&mut world, caster, 90129, target);
+        assert_eq!(world.get(caster).unwrap().creature.cast.ability, 90129);
+        assert!(animation_impact(&mut world, None, caster, ""));
+        assert_eq!(world.next_due_to().unwrap().1.event.ints[0], 90129);
+    }
+
+    /// 0x006A3BB0-0x006A3BB5: the effect's object 1 goes to the record's +4, the impact's target and object 2.
+    #[test]
+    fn fill_cast_record_from_effect_writes_object_1_as_the_target() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        reset_cast_record(&mut world, caster);
+        effect_shown(&mut world, caster, 90129, target);
+        assert_eq!(world.get(caster).unwrap().creature.cast.target, target);
+        assert!(animation_impact(&mut world, None, caster, ""));
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.target, target);
+        assert_eq!(q.event.objects[2], target);
+    }
+
+    /// `CDataArrays::GetObject(1)` (0x00A5A2D9) answers -1 for an effect with fewer than two objects: the shown top effect
+    /// (`top_effect`) gives OBJECT_INVALID as its partner, and the fill writes it as the target.
+    #[test]
+    fn fill_cast_record_from_effect_without_object_1_writes_object_invalid() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        world.get_mut(caster).unwrap().creature.cast = filled_record(target);
+        world.get_mut(caster).unwrap().effects.push(crate::effects::EffectData {
+            kind: 1043,
+            ability: 90129,
+            animation: 10,
+            priority: 10,
+            objects: vec![caster],
+            ..crate::effects::EffectData::default()
+        });
+        let (_, _, ability, partner, _) = crate::effects::animation::top_effect(&world, caster).unwrap();
+        assert_eq!(partner, OBJECT_INVALID);
+        effect_shown(&mut world, caster, ability, partner);
+        let record = world.get(caster).unwrap().creature.cast;
+        assert_eq!((record.ability, record.target), (90129, OBJECT_INVALID));
+    }
+
+    /// The fill writes only +0 and +4 (0x006A3BAE, 0x006A3BB5): the result, counter, vector, item and projectile target
+    /// stay, so the impacts number on from the counter as it was.
+    #[test]
+    fn fill_cast_record_from_effect_keeps_the_other_fields() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let before = filled_record(target);
+        world.get_mut(caster).unwrap().creature.cast = before;
+        effect_shown(&mut world, caster, 90129, caster);
+        let after = world.get(caster).unwrap().creature.cast;
+        assert_eq!(
+            after,
+            CastRecord {
+                ability: 90129,
+                target: caster,
+                ..before
+            }
+        );
+        assert!(animation_impact(&mut world, None, caster, ""));
+        assert_eq!(world.next_due_to().unwrap().1.event.ints, [90129, 2, 4]);
+    }
+
     /// The record as SetAbilityResult (715) fills it from the use under way: SetAbilityResult(caster, 3, 0).
     fn set_result(world: &mut World, caster: u32) {
         let script = Arc::new(Script::assemble(
