@@ -244,6 +244,12 @@ fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
 /// run, or, with none, the next command begun.
 pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Outcome {
     let (object, now) = (cx.object, cx.now);
+    // The step runs only for an active object (its byte +0x2C5, `CMP byte ptr [ESI + 0x2c5], 0x0 / JZ 0x0073d44f`): one made
+    // inactive earlier in its own update (its heartbeat's SetObjectActive) neither runs its sub-action nor begins the next
+    // command, as the head's end of a finished one (`World::take_finished`) does not.
+    if !cx.f.world.get(object).is_some_and(|o| o.active) {
+        return Outcome::Done;
+    }
     // sf-creatures: the dead do nothing (their death is the host's).
     if cx.f.world.creature_dead(object) {
         return Outcome::Done;

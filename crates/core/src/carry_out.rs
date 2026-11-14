@@ -1712,6 +1712,252 @@ mod tests {
         );
         assert_eq!(asked.get(), 0x171);
     }
+
+    // `CCObject::StepCommands` (0x0073D320): the head's end of a finished command (`end_finished_command`, run by
+    // `World::advance_step`), then the next command begun or the one under way run ([`step_commands`]), a failure ended at once.
+
+    use crate::movement::movement_controller::MovementController;
+    use crate::movement::walkgrid::{Mover, WalkGrid};
+    use crate::test_support::{creature, events, set_health, world};
+    use crate::{COMMAND_COMPLETE, FAILED, Functions, SUCCESSFUL, WAIT, World};
+
+    /// A body that has no clips, poses or level: the step's rule alone.
+    #[derive(Default)]
+    struct Bare {
+        carrying: Carrying,
+        controller: MovementController<()>,
+    }
+
+    impl CommandHost<()> for Bare {
+        fn parts(&mut self) -> (&mut Carrying, &mut MovementController<()>) {
+            (&mut self.carrying, &mut self.controller)
+        }
+        fn here(&self) -> Vec3 {
+            Vec3::ZERO
+        }
+        fn forward(&self) -> Vec3 {
+            Vec3::Y
+        }
+        fn posed(&self) -> bool {
+            false
+        }
+        fn strafes(&self) -> bool {
+            false
+        }
+        fn has_clip(&self, _: i32) -> bool {
+            false
+        }
+        fn fly_clip(&self, _: i32) -> Option<FlyClip> {
+            None
+        }
+        fn step_seconds(&self, _: &World, _: u32, _: i32) -> f32 {
+            0.0
+        }
+        fn stop_left(&self, _: &World, _: u32) -> f32 {
+            0.0
+        }
+        fn use_spot(&self, _: &WalkGrid, _: &crate::Object, _: Vec3, _: f32, _: f32, _: bool) -> Option<Vec2> {
+            None
+        }
+        fn jump_spot(&self, _: &WalkGrid, _: Vec3, _: f32, _: bool, _: &crate::SafeProbe) -> Option<Vec3> {
+            None
+        }
+        fn sees(&self, _: Option<crate::SightRay>, _: u32) -> bool {
+            true
+        }
+        fn views(&self, _: &World, _: u32, _: u32) -> bool {
+            true
+        }
+        fn play_pause(&mut self) {}
+        fn enter_idle(&mut self) {}
+        fn begin_move(&mut self) {}
+        fn let_clip_run_out(&mut self) {}
+        fn play_looping(&mut self, _: i32) {}
+        fn step_animation(&mut self, _: &mut World, _: u32, _: f32) -> bool {
+            true
+        }
+        fn sheathing(&mut self, _: &mut World, _: u32, _: &CommandData, _: f32, _: bool) {}
+        fn fly_played(&mut self, _: i32, _: f32, _: crate::sync::Placement) {}
+        fn controller_off_at(&mut self, _: f32) {}
+        fn end_commands(&mut self, _: &mut World, _: u32) {}
+        fn end_manual_placement(&mut self) {}
+        fn place(&mut self, _: Vec3, _: Option<Vec3>) {}
+        fn say(&mut self, _: String) {}
+        fn log(&mut self, _: &str) {}
+        fn info(&mut self, _: &str) {}
+        fn debug(&mut self, _: &str) {}
+    }
+
+    fn nowhere(_: &WalkGrid, _: Vec3, _: f32, _: Option<Vec2>, _: &crate::SafeProbe, _: Mover) -> Option<Vec3> {
+        None
+    }
+
+    /// The object's command step at `now` (seconds), its body `host`.
+    fn step(w: &mut World, host: &mut Bare, c: u32, now: f32) -> Outcome {
+        let mut f = Functions::new(w);
+        let mut cx = StepCx {
+            f: &mut f,
+            ctx: crate::move_update::PathContext {
+                data: None,
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            grid: None,
+            object: c,
+            now,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        step_commands(&mut cx, host)
+    }
+
+    /// A live creature with waits of `seconds` queued, each static as given.
+    fn waiting(waits: &[(f32, bool)]) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        for &(seconds, is_static) in waits {
+            w.add_command(
+                c,
+                CommandData {
+                    kind: WAIT,
+                    floats: vec![seconds],
+                    is_static,
+                    ..CommandData::default()
+                },
+            );
+        }
+        events(&mut w);
+        (w, c)
+    }
+
+    /// The COMMAND_COMPLETEs queued to `c`: (type, status).
+    fn ends(w: &mut World, c: u32) -> Vec<(i32, i32)> {
+        events(w)
+            .into_iter()
+            .filter(|e| e.0 == c && e.1 == COMMAND_COMPLETE)
+            .map(|e| (e.3[0], e.3[1]))
+            .collect()
+    }
+
+    /// The seconds of the wait under way.
+    fn current(w: &World, c: u32) -> Option<f32> {
+        w.get(c)?.current.as_ref().map(|q| q.floats[0])
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): an object whose active byte (+0x2C5) is clear does nothing (`JZ 0x0073d44f` at
+    /// 0x0073D354): the queued command is not begun, and a finished one is not ended by the head.
+    #[test]
+    fn step_commands_0x0073d320_does_nothing_for_an_inactive_object() {
+        let (mut w, c) = waiting(&[(1.0, false)]);
+        w.get_mut(c).unwrap().active = false;
+        assert_eq!(step(&mut w, &mut Bare::default(), c, 0.0), Outcome::Done);
+        assert_eq!(current(&w, c), None);
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+        let (mut w, c) = waiting(&[(1.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        w.complete(c, SUCCESSFUL);
+        w.get_mut(c).unwrap().active = false;
+        w.advance_step();
+        assert!(w.finished(c));
+        assert!(ends(&mut w, c).is_empty());
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): at the head, a current command with no sub-action left (+0x14 == 0) is ended by
+    /// `ClearCurrentCommand(1, 1, 1, 0)` (0x0073D377), COMMAND_COMPLETE with SUCCESSFUL; its a5 of 1 ends a static one too.
+    #[test]
+    fn step_commands_0x0073d320_head_ends_a_finished_command_in_success_static_or_not() {
+        for is_static in [false, true] {
+            let (mut w, c) = waiting(&[(1.0, is_static)]);
+            let mut host = Bare::default();
+            step(&mut w, &mut host, c, 0.0);
+            step(&mut w, &mut host, c, 2.0);
+            assert!(w.finished(c));
+            w.advance_step();
+            assert_eq!(ends(&mut w, c), [(WAIT, SUCCESSFUL)]);
+            assert_eq!(current(&w, c), None);
+        }
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): a wait run out in this step (RunCurrentCommand answering 1, 0x0073D3B3) is not
+    /// ended in it: it stays current, and the next step of the same frame begins nothing behind it.
+    #[test]
+    fn step_commands_0x0073d320_a_command_finished_in_a_step_is_not_ended_in_it() {
+        let (mut w, c) = waiting(&[(1.0, false), (2.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        step(&mut w, &mut host, c, 2.0);
+        assert!(w.finished(c));
+        assert!(ends(&mut w, c).is_empty());
+        step(&mut w, &mut host, c, 2.1);
+        assert_eq!(current(&w, c), Some(1.0));
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+        assert!(ends(&mut w, c).is_empty());
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): with nothing under way and the queue's count (+0x2D4) 0 (0x0073D383), nothing is
+    /// begun; with one queued, `StartNextCommand` (0x0073D38B) makes the head of the queue current.
+    #[test]
+    fn step_commands_0x0073d320_begins_the_head_of_the_queue_only_when_there_is_one() {
+        let (mut w, c) = waiting(&[]);
+        assert_eq!(step(&mut w, &mut Bare::default(), c, 0.0), Outcome::Done);
+        assert!(w.idle(c));
+        assert!(events(&mut w).is_empty());
+        let (mut w, c) = waiting(&[(1.0, false), (2.0, false)]);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(current(&w, c), Some(1.0));
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): the head's end (0x0073D377) comes before `StartNextCommand` (0x0073D38B): the
+    /// finished wait's COMMAND_COMPLETE is queued, then the next wait is begun in the same step.
+    #[test]
+    fn step_commands_0x0073d320_ends_the_finished_command_then_begins_the_next() {
+        let (mut w, c) = waiting(&[(1.0, false), (2.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        step(&mut w, &mut host, c, 2.0);
+        w.advance_step();
+        assert_eq!(current(&w, c), None);
+        assert_eq!(ends(&mut w, c), [(WAIT, SUCCESSFUL)]);
+        step(&mut w, &mut host, c, 2.1);
+        assert_eq!(current(&w, c), Some(2.0));
+        assert!(w.get(c).unwrap().commands.is_empty());
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): RunCurrentCommand's 0 (a wait not run out, 0x0073D3BE) ends nothing and leaves the
+    /// command under way; its 1 leaves the command current and finished, for the next step's head.
+    #[test]
+    fn step_commands_0x0073d320_answers_0_and_1_end_nothing_in_the_step() {
+        let (mut w, c) = waiting(&[(1.0, false)]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(step(&mut w, &mut host, c, 0.5), Outcome::Done);
+        assert_eq!(current(&w, c), Some(1.0));
+        assert!(!w.finished(c));
+        assert!(ends(&mut w, c).is_empty());
+        w.complete(c, SUCCESSFUL);
+        assert_eq!(current(&w, c), Some(1.0));
+        assert!(w.finished(c));
+        assert!(ends(&mut w, c).is_empty());
+    }
+
+    /// `CCObject::StepCommands` (0x0073D320): any other answer of RunCurrentCommand ends the command at once, in the step, by
+    /// `ClearCurrentCommand(result, 1, 1, 0)` (0x0073D436): its COMMAND_COMPLETE carries the status, static or not.
+    #[test]
+    fn step_commands_0x0073d320_a_failure_ends_the_command_at_once_with_its_status() {
+        for is_static in [false, true] {
+            let (mut w, c) = waiting(&[(1.0, is_static)]);
+            let mut host = Bare::default();
+            step(&mut w, &mut host, c, 0.0);
+            w.complete(c, FAILED);
+            assert_eq!(current(&w, c), None);
+            assert!(!w.finished(c));
+            assert_eq!(ends(&mut w, c), [(WAIT, FAILED)]);
+        }
+    }
 }
 
 #[cfg(test)]
