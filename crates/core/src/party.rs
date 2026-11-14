@@ -2926,6 +2926,102 @@ mod tests {
         assert!(scene(&w).settled, "a zero-ms frame settles it");
     }
 
+    /// A world in a fading mode with `n` placeables, each shown and on `ClientAIMaster`'s list, for the flush's tests.
+    fn listed_placeables(n: usize) -> (World, Vec<u32>) {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let ids: Vec<u32> = (0..n)
+            .map(|i| {
+                let p = w.add(ObjectType::Placeable, &format!("p{i}"), "", here, Vec3::ZERO);
+                set_visibility_immediate(&mut w, p, true);
+                set_visible(&mut w, p, true, 0.0, 0.0);
+                p
+            })
+            .collect();
+        for &p in &ids {
+            assert!(w.visible_order().contains(&p), "fixture: listed");
+        }
+        (w, ids)
+    }
+
+    /// A frame longer than the fade's half second (`UpdateFade` 0x00695A90, 500 ms): a hidden placeable ends its fade in it.
+    const PAST_THE_FADE: f32 = 0.6;
+
+    /// `ClientAIMaster::FlushDeferredRemovals` (0x00649C80): an object whose fade-out ends in the client pass
+    /// (`UpdateFade` 0x00695A90 -> `UnregisterObject` 0x00649C30, held while +0x5C is set) is off the id list once the pass
+    /// is over (the flush's `ListRemoveValue` 0x00745230, CALL at 0x00649CBB).
+    #[test]
+    fn flush_deferred_removals_0x00649c80_takes_the_faded_object_off_the_list() {
+        let (mut w, ids) = listed_placeables(1);
+        set_visible(&mut w, ids[0], false, 0.0, 0.0);
+        assert!(w.visible_order().contains(&ids[0]), "still fading: still listed");
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        assert!(!w.visible_order().contains(&ids[0]));
+    }
+
+    /// `ClientAIMaster::FlushDeferredRemovals` (0x00649C80) removes the held ids by value (`ListRemoveValue` 0x00745230):
+    /// the objects still listed keep their places in registration order.
+    #[test]
+    fn flush_deferred_removals_0x00649c80_keeps_the_rest_of_the_list_in_order() {
+        let (mut w, ids) = listed_placeables(3);
+        let before = w.visible_order().to_vec();
+        set_visible(&mut w, ids[1], false, 0.0, 0.0);
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        let expected: Vec<u32> = before.into_iter().filter(|&v| v != ids[1]).collect();
+        assert_eq!(w.visible_order(), expected.as_slice());
+    }
+
+    /// `ClientAIMaster::FlushDeferredRemovals` (0x00649C80) runs over every held id (EDI from 0 to the vector's count,
+    /// 0x00649C9C-0x00649CA1, stepping at 0x00649CC0): several objects faded out in one pass all leave the list.
+    #[test]
+    fn flush_deferred_removals_0x00649c80_removes_every_object_held_in_a_pass() {
+        let (mut w, ids) = listed_placeables(4);
+        for &p in &ids[..3] {
+            set_visible(&mut w, p, false, 0.0, 0.0);
+        }
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        for &p in &ids[..3] {
+            assert!(!w.visible_order().contains(&p), "{p} off");
+        }
+        assert!(w.visible_order().contains(&ids[3]), "the one not hidden stays");
+    }
+
+    /// `ClientAIMaster::FlushDeferredRemovals` (0x00649C80) empties the held removals after it (FUN_005198d0(0),
+    /// CALL at 0x00649CDB): an object faded out and then shown again is put back on the list once, at its end, and later
+    /// passes do not take it off again.
+    #[test]
+    fn flush_deferred_removals_0x00649c80_holds_nothing_for_a_later_pass() {
+        let (mut w, ids) = listed_placeables(2);
+        set_visible(&mut w, ids[0], false, 0.0, 0.0);
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        assert!(!w.visible_order().contains(&ids[0]));
+        set_visible(&mut w, ids[0], true, 0.0, 0.0);
+        for _ in 0..3 {
+            tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        }
+        let order = w.visible_order();
+        assert_eq!(order.iter().filter(|&&v| v == ids[0]).count(), 1, "listed once");
+        assert_eq!(
+            order.last(),
+            Some(&ids[0]),
+            "appended at the end (AddObject 0x00649BE0)"
+        );
+        assert!(order.contains(&ids[1]));
+    }
+
+    /// `ClientAIMaster::FlushDeferredRemovals` (0x00649C80) with nothing held (+0x20 null, `JZ` at 0x00649C95, or no element)
+    /// changes nothing on the list: a pass with no fade ending keeps it as it was.
+    #[test]
+    fn flush_deferred_removals_0x00649c80_with_nothing_held_changes_nothing() {
+        let (mut w, _) = listed_placeables(3);
+        let before = w.visible_order().to_vec();
+        tick_scene(&mut w, PAST_THE_FADE, PAST_THE_FADE);
+        tick_scene(&mut w, 0.0, 0.0);
+        assert_eq!(w.visible_order(), before.as_slice());
+    }
+
     /// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240): the delta's seconds times the double 1000.0 (0x00AEBC00), truncated
     /// to whole milliseconds (`_ftol2_sse` 0x008E34F0).
     #[test]
