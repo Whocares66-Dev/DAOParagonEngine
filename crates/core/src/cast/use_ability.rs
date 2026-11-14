@@ -135,9 +135,10 @@ pub trait UseHost {
     /// A cast row the creature has no clip loaded for, timed from the files of its own trees; none where its trees have
     /// no clip of their own for the row.
     fn own_cast_timing(&self, world: &World, object: u32, row: i32) -> Option<OwnCast>;
-    /// How long a loaded cast clip's sub-action 37 lasts over the creature's own trees ([`super::cast_command_seconds`]
-    /// of its `AnimationStepLength`); none for an object without a body's data.
-    fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> Option<f32>;
+    /// How long a cast row's sub-action 37 lasts: [`super::cast_command_seconds`] of the row's step length over the
+    /// creature's own trees. The exe always has that length (`CCCreature::AnimationStepLength` 0x006957A0, called from
+    /// `PlayAnimation` 0x007A4390): 0 for a creature with no model (the test at 0x006957A6), so the host always answers.
+    fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32;
 }
 
 /// A creature's use-ability command under way.
@@ -1034,7 +1035,7 @@ impl Casting {
             "{now:.2} s: object {object} casts ability {ability} for {seconds:.2} s"
         ));
         // The cast clip and what follows it (cast-end 290 and 291 after the direct and the area cast:
-        // the clip's TransitionTo), the command lasting four fifths of the two; the impact at the
+        // the clip's TransitionTo); the impact at the
         // clip's event: the projectile's launch (10), else its making (9), else the area's (7).
         let end_row = cast_end_row(cast_anim);
         let end = (end_row > 0).then(|| host.clip(end_row)).flatten();
@@ -1053,7 +1054,7 @@ impl Casting {
             now,
             seconds,
         );
-        // A loaded cast clip: the command lasts sub-action 37's time, four fifths of the cast's step length over the
+        // The command lasts sub-action 37's time, four fifths of the cast's step length over the
         // creature's own trees, a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has
         // no Cast Area end, so its area casts end at 1.01 s, not at its 2.27 s clip's end (#213; DAOLib 26f1d38). A time
         // of 0 or less leaves no time (0x007A1AE0, signed), so sub-action 37 reaches its phase switch in the run that
@@ -1061,21 +1062,16 @@ impl Casting {
         // with its phase 0 and no TransitionTo asked the step answers 1 (0x007A4390). The cast then ends at its next step, and
         // the end resets the cast record (`Commands::EndShared` 0x00746900, `CastRecord::Reset` at 0x00746ABF), so an impact
         // not yet due finds the record's ability 0 and raises nothing (`RaiseAbilityImpact` 0x006AF488).
-        let timed = matches!(clip, Some(Some(_)))
-            .then(|| host.cast_command_seconds(f.world, object, cast_anim))
-            .flatten();
-        let (command, then) = match (clip, end) {
-            (Some(Some(length)), Some(end_length)) => (
-                // Where the host has no trees to give the step length from, it is taken as the two clips' the caster has
-                // loaded, the cast clip and its TransitionTo, which is `AnimationStepLength`'s own sum for such a row
-                // (0x006957A0); the exe always has the trees (dev/inferences.csv, #169). The command's length is the
-                // exe's of that step either way (`cast_command_seconds`, 0x007A44AE).
-                timed.unwrap_or_else(|| {
-                    super::cast_command_seconds(((length + end_length) * MS_PER_SECOND).round() as i32)
-                }),
-                Some((now + length, end_row, end_length, false)),
-            ),
-            _ => (timed.unwrap_or(seconds), None),
+        // Whatever the creature has loaded: the use adds sub-action 37 with flag 3 for any cast row but 0 (0x007A781A), and
+        // its time is the row's step length's. A use with no cast row plays nothing and has no time.
+        let command = if cast_anim > 0 {
+            host.cast_command_seconds(f.world, object, cast_anim)
+        } else {
+            0.0
+        };
+        let then = match (clip, end) {
+            (Some(Some(length)), Some(end_length)) => Some((now + length, end_row, end_length, false)),
+            _ => None,
         };
         // The cast clip's TransitionTo, played when it is done (Done, 0x00696C50, at 3.0).
         if then.is_some() && end.is_some() {
@@ -1219,6 +1215,10 @@ mod tests {
         lines: Vec<String>,
         asked: Vec<&'static str>,
         handed_back: Option<(bool, Option<(f32, i32)>)>,
+        /// The length of every clip the creature has loaded, none for a creature with no clips.
+        clip_seconds: Option<f32>,
+        /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
+        step_ms: i32,
     }
 
     impl UseHost for Recorded {
@@ -1238,7 +1238,7 @@ mod tests {
             Vec3::Y
         }
         fn clip(&self, _row: i32) -> Option<f32> {
-            None
+            self.clip_seconds
         }
         fn plays_clips(&self) -> bool {
             false
@@ -1315,8 +1315,8 @@ mod tests {
         fn own_cast_timing(&self, _world: &World, _object: u32, _row: i32) -> Option<OwnCast> {
             None
         }
-        fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> Option<f32> {
-            None
+        fn cast_command_seconds(&self, _world: &World, _object: u32, _row: i32) -> f32 {
+            crate::cast::cast_command_seconds(self.step_ms)
         }
     }
 
@@ -1384,6 +1384,54 @@ mod tests {
         assert_eq!(impacts.due(1.4), 0);
         assert_eq!(impacts.due(2.6), 2);
         assert_eq!(until, 3.0);
+    }
+
+    /// The cast command lasts what the creature's step length gives (sub-action 37 with flag 3, 0x007A44AE: `L - L * 20 /
+    /// 100` of `CCCreature::AnimationStepLength` 0x006957A0), whatever its loaded clips' own lengths; a creature with no
+    /// model has a step of 0 (0x006957A6) and so no time.
+    #[test]
+    fn a_cast_lasts_its_step_lengths_time_not_its_clips() {
+        /// Fixture: the direct cast's row, whose TransitionTo is its end row.
+        const CAST_ROW: i32 = 246;
+        /// Fixture: a clip far longer than any step asked for, so a length taken from the clips would show.
+        const CLIP_SECONDS: f32 = 5.0;
+        /// Fixture: the arcane horror's Cast Area step, 2267 ms less the missing end node's second.
+        const STEP_MS: i32 = 1267;
+        /// Fixture: a cast row a creature is given no clip for (the bear's Slam).
+        const UNLOADED_ROW: i32 = 2017;
+        let cast = |row: i32, clip_seconds: Option<f32>, step_ms: i32| {
+            let mut world = World::default();
+            let (caster, _, mut state) = casting(&mut world, CastPhase::Approach);
+            state.row.cast_anim = row;
+            let mut host = Recorded {
+                clip_seconds,
+                step_ms,
+                ..Recorded::default()
+            };
+            let mut f = Functions::new(&mut world);
+            let (left, _) = state.cast_clip(&mut f, &mut host, caster, 0.0);
+            left.expect("the use goes on").phase
+        };
+        let wanted = crate::cast::cast_command_seconds(STEP_MS);
+        let CastPhase::Cast { until, .. } = cast(CAST_ROW, Some(CLIP_SECONDS), STEP_MS) else {
+            panic!("the use is not in its cast");
+        };
+        assert_eq!(until, wanted);
+        assert!(until < CLIP_SECONDS, "not the clip's length, nor a share of the clips'");
+        // No time at all: the last sub-action answers in the run that played the clip, and the use waits for its end.
+        assert!(
+            matches!(cast(CAST_ROW, Some(CLIP_SECONDS), 0), CastPhase::Done { .. }),
+            "a step of 0 leaves the cast no time"
+        );
+        // A row with nothing loaded for it is timed the same way: the exe adds sub-action 37 for any row but 0
+        // (0x007A781A) and has no other time for a cast.
+        let CastPhase::Cast { until, .. } = cast(UNLOADED_ROW, None, STEP_MS) else {
+            panic!("the use with no clip loaded is not in its cast");
+        };
+        assert_eq!(
+            until, wanted,
+            "not a fixed time of its own for a clip that is not loaded"
+        );
     }
 
     /// 0x0073D320 and 0x007A7440: a use whose last sub-action has answered 1 is finished, not ended: the command stays

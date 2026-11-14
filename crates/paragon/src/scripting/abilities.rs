@@ -543,8 +543,15 @@ impl UseHost for Host<'_, '_> {
         own_cast_timing(self.install, self.talks, world, object, row, self.body.tree, trees)
     }
 
-    fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> Option<f32> {
+    fn cast_command_seconds(&self, world: &World, object: u32, row: i32) -> f32 {
+        // A body with clips answers for the rows it was given them for; one with none (no `Performer`) has nothing
+        // loaded to say a row is missing by, and its step is read from its appearance's trees in the install.
         let loaded = |r: i32| self.body.clip(r).map(|(_, length)| length);
+        let loaded: Option<&dyn Fn(i32) -> Option<f32>> = if self.body.performer.is_some() {
+            Some(&loaded)
+        } else {
+            None
+        };
         let trees = self.body.performer.as_ref().map(|p| p.clips.trees());
         cast_command_seconds_of(
             self.install,
@@ -552,7 +559,7 @@ impl UseHost for Host<'_, '_> {
             world,
             object,
             row,
-            Some(&loaded),
+            loaded,
             self.body.tree,
             trees,
         )
@@ -591,7 +598,7 @@ fn own_cast_timing(
         }
     };
     let file = own_cast_clip(install, &tree, trees, row)?;
-    let command = cast_command_seconds_of(install, talks, world, object, row, None, Some(tree), Some(trees))?;
+    let command = cast_command_seconds_of(install, talks, world, object, row, None, Some(tree), Some(trees));
     let impacts = ability_impacts_of(install, &file)
         .into_iter()
         .map(|(at, _)| at)
@@ -607,7 +614,8 @@ fn own_cast_timing(
 /// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), L the cast row's `AnimationStepLength` (0x006957A0,
 /// [`paragon_core::animation::animation_step_length`]) over the creature's own nodes. `loaded` answers for the rows a creature is given
 /// clips for (`CASTS`, its own nodes in its trees and its weapon style's, the pause fallback dropped: level.rs);
-/// any other row is looked up in its apr_base trees. None for an object without a body's data.
+/// any other row is looked up in its apr_base trees. An object that is no creature of the world has no model, and its
+/// step is the 0 `AnimationStepLength` answers with none (the test at 0x006957A6).
 #[allow(clippy::too_many_arguments)]
 fn cast_command_seconds_of(
     install: &daolib_sys::Index,
@@ -618,9 +626,11 @@ fn cast_command_seconds_of(
     loaded: Option<&dyn Fn(i32) -> Option<f32>>,
     tree: Option<crate::world::level::ClipTree>,
     trees: Option<&paragon_core::animation::trees::TreeSet>,
-) -> Option<f32> {
+) -> f32 {
     use paragon_core::Data;
-    let tree = tree.or_else(|| super::approach::clip_tree_of(world, object))?;
+    let Some(tree) = tree.or_else(|| super::approach::clip_tree_of(world, object)) else {
+        return cast_command_seconds(0);
+    };
     let (appearance, gender) = (tree.appearance, tree.gender);
     let fallback;
     let trees = match trees {
@@ -669,7 +679,7 @@ fn cast_command_seconds_of(
         },
         row,
     );
-    Some(cast_command_seconds(step))
+    cast_command_seconds(step)
 }
 
 /// The parts of `use_abilities` that are not a creature's update, each frame before the creatures' updates: the melee
