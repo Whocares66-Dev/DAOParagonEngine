@@ -787,7 +787,7 @@ def cmd_list(a):
     subs = set(a.subsystem.split(",")) if a.subsystem else None
     rows = []
     for r in csv.DictReader(open(os.path.join(REPO, "dev", "exe_ledger.csv"), encoding="utf-8")):
-        if r["state"] in ("ported", "read", "unread") and (not subs or r["subsystem"] in subs) and not record(r["gog"]):
+        if r["state"] in ("cited", "ported", "read", "unread") and (not subs or r["subsystem"] in subs) and not record(r["gog"]):
             f = pk.facts(r["gog"])
             if f:
                 rows.append((len(f.get("callers") or []), "0x%08X" % int(r["gog"], 16), r["subsystem"], r["state"], f.get("instructions"), r["name"]))

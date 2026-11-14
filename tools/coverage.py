@@ -8,8 +8,12 @@ Each subsystem of the exe (DAOAddressLibrary's data/subsystems.csv), with:
 - how many are read: their GOG address cited in a DAOLib note (at its origin/master), or the function named in a
   reconciled final of the systematic reading (#351; optional local input, see below);
 - of those, how many are reconciled (named in such a final);
-- how many are ported: their GOG address cited in Paragon's code (crates/, native/), as the code's rule (CLAUDE.md,
-  "Read before port") has a port cite it;
+- how many are cited: their GOG address cited in Paragon's code (crates/, native/), as the code's rule (CLAUDE.md,
+  "Read before port") has a port cite it. A citation alone does not say the whole function was carried over: a
+  partial port cites it, and so does a comment that only names it (#497: CreateMainWindow 0x00416760 was cited and
+  its full-screen part never ported);
+- how many are ported: cited, and compared whole with the decompile by the port pipeline (dev/port_audits.csv, an
+  outcome in COMPARED);
 - Paragon's decision for it, where and why (dev/coverage.csv, kept by hand).
 
 Each function's line in dev/exe_ledger.csv also takes a decision kept by hand in dev/ledger_notes.csv (gog, decision,
@@ -17,7 +21,9 @@ note; the user, 2026-11-05: where Bevy makes a function unnecessary, or a more i
 function-by-function translation, do that and say so in the ledger). Its decision is `replaced` (the behaviour is
 Paragon's, done another way: by Bevy or by a design of our own; the note says how and where) or `not-needed` (engine
 plumbing Paragon has no use for: Direct3D 9, the threaded driver, memory pools, the client/server split; the note
-says why). A function Paragon's code cites is ported whatever the notes say; the note is kept beside it.
+says why). A function compared whole is ported whatever the notes say; a decision stands over a bare citation (a
+replaced function's caller often names it); the note is kept beside it in either case. A function cited but neither
+compared nor decided is `cited`: the port pipeline's next audits (tools/chain/port.py list).
 
 The buckets with nothing to decide (the C runtime and its kin, the linker's and the
 compiler's) are counted on one line.
@@ -108,6 +114,33 @@ def ported():
 
 DECISIONS = ("replaced", "not-needed")
 
+# The port pipeline's outcomes (tools/chain/port.py, write_record) that compared the whole function with its decompile
+# and kept the result: `same`, the port already matched; `changed`, it was made to. `failed` and `cannot` are reverted
+# out of their batch, so they leave the function as it was.
+COMPARED = ("same", "changed")
+
+
+def audits(path=None):
+    """The GOG addresses, in lower case, that dev/port_audits.csv records compared whole (an outcome in COMPARED)."""
+    path = path or os.path.join(HERE, "dev", "port_audits.csv")
+    if not os.path.exists(path):
+        return set()
+    with open(path, encoding="utf-8") as f:
+        return {r["gog"].strip().lower() for r in csv.DictReader(f) if r["outcome"].strip() in COMPARED}
+
+
+def state(cited, compared, decided, read):
+    """A function's state in the ledger: `cited` (Paragon's code names its address), `compared` (a port audit compared
+    it whole), `decided` (its decision in dev/ledger_notes.csv, or None), `read` (a note or a reconciled final reads
+    it)."""
+    if cited and compared:
+        return "ported"
+    if decided:
+        return decided
+    if cited:
+        return "cited"
+    return "read" if read else "unread"
+
 
 def ledger_notes():
     """dev/ledger_notes.csv: by GOG address in lower case, (decision, note), kept by hand."""
@@ -137,6 +170,7 @@ def main():
         decisions = {r["subsystem"]: r for r in csv.DictReader(f)}
     cited = notes()
     code = ported()
+    compared = audits()
     hand = ledger_notes()
     final, nfiles = reconciled()
     ledger = []
@@ -154,17 +188,13 @@ def main():
         done = address in cited or p["id"] in final
         c["read"] += done
         c["reconciled"] += p["id"] in final
-        c["ported"] += address in code
+        c["cited"] += address in code
+        c["ported"] += address in code and address in compared
         if ":" not in p["subsystem"]:
             decided = hand.get(address)
-            if address in code:
-                state = "ported"
-            elif decided:
-                state = decided[0]
-            else:
-                state = "read" if done else "unread"
-            c[state] += state in ("replaced", "not-needed")
-            ledger.append((p["subsystem"], address, p["id"], row.get("name", ""), state, code.get(address, ""),
+            s = state(address in code, address in compared, decided[0] if decided else None, done)
+            c[s] += s in DECISIONS
+            ledger.append((p["subsystem"], address, p["id"], row.get("name", ""), s, code.get(address, ""),
                            "yes" if p["id"] in final else "", decided[1] if decided else ""))
 
     out = io.StringIO()
@@ -173,17 +203,17 @@ def main():
     w("Written by `python tools/coverage.py` from DAOAddressLibrary's data/subsystems.csv and data/addresses.csv, "
       f"DAOLib's notes at its {REVISION}, and this repository's dev/coverage.csv (the decisions, kept by hand). "
       "See dev/BASELINE.md. Functions leave out the pieces of exception handling. Leads are placed only through "
-      "the call graph, about 9 in 10 right. Read means the function's GOG address is cited in a DAOLib note, or the function is named in a reconciled final of the systematic reading (#351; the Reconciled column counts those, whether or not a note also cites them); ported, cited in Paragon's code. Each function's state is in dev/exe_ledger.csv. "
+      "the call graph, about 9 in 10 right. Read means the function's GOG address is cited in a DAOLib note, or the function is named in a reconciled final of the systematic reading (#351; the Reconciled column counts those, whether or not a note also cites them); cited, the address is cited in Paragon's code (a partial port or a passing mention counts); ported, cited and compared whole with the decompile by the port pipeline (dev/port_audits.csv). Each function's state is in dev/exe_ledger.csv. "
       "The script functions are counted on their own by `cargo run -p paragon-data --example coverage`.\n\n")
     w("Decisions: needed (not begun), partial, done, checked (against the game), replaced (by Paragon's or "
       "core's own means, the reason given), not needed (the reason given), deferred, undecided, to sort.\n\n")
 
     def table(names):
-        w("| Subsystem | Functions | Leads | Named | Read | Reconciled | Ported | Decision | Where | Why |\n")
-        w("|---|---:|---:|---:|---:|---:|---:|---|---|---|\n")
+        w("| Subsystem | Functions | Leads | Named | Read | Reconciled | Cited | Ported | Decision | Where | Why |\n")
+        w("|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|\n")
         for name in names:
             c, d = count[name], decisions.get(name, {})
-            w(f"| {name} | {c['functions']} | {c['leads']} | {c['named']} | {c['read']} | {c['reconciled']} | {c['ported']} | "
+            w(f"| {name} | {c['functions']} | {c['leads']} | {c['named']} | {c['read']} | {c['reconciled']} | {c['cited']} | {c['ported']} | "
               f"{d.get('decision', '**undecided**')} | {d.get('where', '')} | {d.get('reason', '')} |\n")
 
     engine = sorted((n for n in count if ":" not in n), key=lambda n: -count[n]["functions"])
@@ -203,8 +233,8 @@ def main():
         print("decisions for no subsystem:", ", ".join(missing), file=sys.stderr)
     with open(os.path.join(HERE, "dev", "COVERAGE.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(out.getvalue())
-    # The ledger: the engine's own functions by subsystem and address, each unread, read (a DAOLib note cites it) or
-    # ported (Paragon's code cites it, at the file named).
+    # The ledger: the engine's own functions by subsystem and address, each unread, read (a DAOLib note cites it),
+    # cited (Paragon's code cites it, at the file named), ported (cited and compared whole) or a hand decision.
     ledger.sort()
     with open(os.path.join(HERE, "dev", "exe_ledger.csv"), "w", encoding="utf-8", newline="") as f:
         out_csv = csv.writer(f, lineterminator="\n")
@@ -212,7 +242,8 @@ def main():
         out_csv.writerows(ledger)
     e = [count[n] for n in engine if n != "unknown"]
     print(f"engine: {sum(c['functions'] for c in e)} functions, {sum(c['named'] for c in e)} named, "
-          f"{sum(c['read'] for c in e)} read ({sum(c['reconciled'] for c in e)} reconciled, {nfiles} final files), {sum(c['ported'] for c in e)} ported", file=sys.stderr)
+          f"{sum(c['read'] for c in e)} read ({sum(c['reconciled'] for c in e)} reconciled, {nfiles} final files), {sum(c['cited'] for c in e)} cited, "
+          f"{sum(c['ported'] for c in e)} ported", file=sys.stderr)
 
 
 if __name__ == "__main__":
