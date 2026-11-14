@@ -248,7 +248,10 @@ impl Ring {
         let h = (run.len() as i32 - 1) >> 1;
         for i in 0..MARGIN {
             for p in [place - h - 1 - i, place + h + 1 + i] {
-                let p = p.rem_euclid(PLACES as i32) as usize;
+                // `WrapPlaceIndex`: a margin more than a turn below place 0 names no place of the ring.
+                let Some(p) = wrapped_place(p) else {
+                    continue;
+                };
                 if self.guard[p] == OBJECT_INVALID {
                     self.guard[p] = who;
                 }
@@ -512,7 +515,7 @@ pub fn nearest_usable_ring(f: &Functions<'_>, target: u32, from: Vec3) -> Option
 
 /// The places a ring's disabled arc closes (`0x007CB240`; `MeleeRing::ClearDisabled` `0x007CB180`, which zeroes every disabled byte first,
 /// is that the answer is built fresh here each time; `FloorToPlace` `0x007CAE30` floors the start, `CeilToPlace` `0x007CAE80` ceils the count; the
-/// indices wrap by `WrapPlaceIndex` `0x007CAFF0`, a single wrap, here a modulo, the same within one turn), the facing `face` a bearing: ceil(span / 9) from
+/// indices wrap by [`wrap_place_index`] `0x007CAFF0`, at most 79 here), the facing `face` a bearing: ceil(span / 9) from
 /// floor(wrap360(Start + F) / 9), span = End - Start (+ 360 if negative); none where the span is 360 or more
 /// (`0x007CC2B0` is false at once: the ring is not used).
 fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
@@ -524,7 +527,7 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
     let first = floor_to_place(wrap_angle(data.start + face)) as usize;
     // A count of a whole turn or more (a negative span's wraps to near 2^32) closes every place: no more than 40 are distinct.
     for k in 0..ceil_to_place(span).min(PLACES as u32) as usize {
-        closed[(first + k) % PLACES] = true;
+        closed[wrap_place_index((first + k) as i32) as usize] = true;
     }
     Some(closed)
 }
@@ -541,6 +544,26 @@ const FULL_TURN: f32 = 360.0;
 /// (0x007CAE4D) change nothing of a floored float, a whole number already.
 pub fn floor_to_place(degrees: f32) -> u32 {
     (degrees / STEP).floor() as i64 as u32
+}
+
+/// `MeleeRing::WrapPlaceIndex` (0x007CAFF0): a place index brought into the ring's 40 (+0x4C, the count of its places). A
+/// negative one has the count added once (0x007CAFFB), so -1 is 39 but -41 stays -1, out of range; one past the last is
+/// taken modulo the count (`IDIV` 0x007CB008), so 40 is 0 and 85 is 5. Callers bounds-check what comes back
+/// (0x007CB2BF), so a still-negative index names no place.
+pub fn wrap_place_index(index: i32) -> i32 {
+    let count = PLACES as i32;
+    if index < 0 {
+        index + count
+    } else if index > count - 1 {
+        index % count
+    } else {
+        index
+    }
+}
+
+/// [`wrap_place_index`] as a place of the ring's arrays: none where it is still out of range.
+fn wrapped_place(index: i32) -> Option<usize> {
+    usize::try_from(wrap_place_index(index)).ok()
 }
 
 /// `MeleeRing::PlaceFree` (0x007CAED0): a place is free to `attacker` when it is not in the disabled arc (+8, 0x007CAED4),
@@ -739,8 +762,9 @@ fn claim_in_ring(
         } else {
             n / 2
         };
-        let c = (c0 + off).rem_euclid(n_places);
-        let run: Vec<usize> = (-m..=m).map(|k| (c + k).rem_euclid(n_places) as usize).collect();
+        // `WrapPlaceIndex` (0x007CAFF0): c0 + off is within 20 of [0, 40] and the run within 19 of c, one wrap each way.
+        let c = wrap_place_index(c0 + off);
+        let run: Vec<usize> = (-m..=m).map(|k| wrap_place_index(c + k) as usize).collect();
         if !run.iter().all(|&p| ring.place_free(p, &disabled, attacker, den > dist)) {
             continue;
         }
@@ -770,7 +794,7 @@ fn claim_in_ring(
             // `MeleeRing::MarkClaimMargin` `0x007CB870`: the margin on the free places beyond each end.
             for k in 1..=MARGIN {
                 for side in [-m - k, m + k] {
-                    let p = (c + side).rem_euclid(n_places) as usize;
+                    let p = wrap_place_index(c + side) as usize;
                     if ring.margin[p] == OBJECT_INVALID {
                         ring.margin[p] = attacker;
                     }
@@ -863,17 +887,18 @@ fn body_places(centre: Vec2, radius: f32, at: Vec2, width: f32, near: &[bool; PL
     // within a millimetre of it; turned away when the dot product is below 0.
     let toward = Vec3::new(point.x - centre.x, point.y - centre.y, 0.0).normalized();
     let turned_away = |p: i32| {
-        let p = p.rem_euclid(n);
+        let p = wrap_place_index(p);
         if place_direction(p).extend(0.0).dot(toward) < 0.0 {
             return true;
         }
         !place_covered_by_circle(centre, radius, p as usize, point, width)
     };
     // The place under the bearing, then the up run, then the down run, each appended (`push_back` 0x007CC7B3 and 0x007CC851).
-    let mut run = vec![c.rem_euclid(n) as usize];
+    // `WrapPlaceIndex` (0x007CAFF0): c is in [0, 40], so c ± k (k < 40) is within one wrap of the ring.
+    let mut run = vec![wrap_place_index(c) as usize];
     for dir in [1, -1] {
         for k in 1..n {
-            let p = (c + dir * k).rem_euclid(n) as usize;
+            let p = wrap_place_index(c + dir * k) as usize;
             if near[p] || turned_away(c + dir * k) {
                 break;
             }
@@ -1232,7 +1257,7 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     let count = ceil_to_place(span) as usize;
     let mut found: Vec<u32> = Vec::new();
     for place in first..first + count {
-        let body = ring.body[place % PLACES];
+        let body = ring.body[wrap_place_index(place as i32) as usize];
         if body != OBJECT_INVALID && !found.contains(&body) {
             found.push(body);
         }
@@ -2762,6 +2787,40 @@ mod tests {
         let attacker = creature(&mut world, Vec3::new(from.x, from.y, 0.0));
         let got = spot(&mut world, attacker, target, &|_| true).unwrap();
         assert_eq!(place_of_point(Vec2::ZERO, got), place_of_point(Vec2::ZERO, from));
+    }
+
+    /// `MeleeRing::WrapPlaceIndex` 0x007CAFF0: an index on the ring is kept.
+    #[test]
+    fn wrap_place_index_keeps_an_index_on_the_ring() {
+        assert_eq!(wrap_place_index(0), 0);
+        assert_eq!(wrap_place_index(17), 17);
+        assert_eq!(wrap_place_index(PLACES as i32 - 1), PLACES as i32 - 1);
+    }
+
+    /// 0x007CAFFB: a negative index has the count added once.
+    #[test]
+    fn wrap_place_index_adds_the_count_to_a_negative_index() {
+        assert_eq!(wrap_place_index(-1), 39);
+        assert_eq!(wrap_place_index(-21), 19);
+        assert_eq!(wrap_place_index(-(PLACES as i32)), 0);
+    }
+
+    /// 0x007CAFFB: only once, so an index more than a turn below 0 stays below 0, no place.
+    #[test]
+    fn wrap_place_index_leaves_an_index_more_than_a_turn_below_0_out_of_range() {
+        assert_eq!(wrap_place_index(-41), -1);
+        assert_eq!(wrap_place_index(-80), -40);
+        assert_eq!(wrap_place_index(-100), -60);
+    }
+
+    /// `IDIV` 0x007CB008: an index past the last place is taken modulo the count, however far past.
+    #[test]
+    fn wrap_place_index_takes_an_index_past_the_last_modulo_the_count() {
+        assert_eq!(wrap_place_index(PLACES as i32), 0);
+        assert_eq!(wrap_place_index(79), 39);
+        assert_eq!(wrap_place_index(85), 5);
+        assert_eq!(wrap_place_index(400), 0);
+        assert_eq!(wrap_place_index(i32::MAX), i32::MAX % 40);
     }
 
     const NOBODY: [u32; 4] = [OBJECT_INVALID; 4];
