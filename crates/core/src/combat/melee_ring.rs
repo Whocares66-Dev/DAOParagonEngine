@@ -3074,6 +3074,45 @@ mod tests {
         assert_eq!(run_place(&mut world, a, target, None, false), 0);
     }
 
+    /// `MeleeRing::ClearDisabled` 0x007CB180 (0x007CB192), first in `MarkDisabledArc` 0x007CB240: the arc is marked afresh, so
+    /// with place 0 closed under the target's facing +Y an attacker due north is kept off it, and once the target has turned a
+    /// quarter the old place is open again and taken.
+    #[test]
+    fn clear_disabled_a_place_an_old_arc_closed_is_open_again() {
+        let mut world = World::default();
+        let target = run_target(&mut world);
+        let a = of_row(&mut world, PLAIN_ROW, toward(Vec2::ZERO, 4.5, 5.0).extend(0.0));
+        assert_ne!(run_place(&mut world, a, target, Some(0), false), 0);
+        world.get_mut(target).unwrap().orientation = Vec3::X;
+        assert_eq!(run_place(&mut world, a, target, Some(0), false), 0);
+    }
+
+    /// 0x007CB192: only the disabled byte is cleared. Another attacker's claim on place 4 (its margin on 1) made under one
+    /// facing still holds after the target turns and its arc is marked again, so a run about place 0 stays off it.
+    #[test]
+    fn clear_disabled_leaves_the_holders() {
+        let mut world = World::default();
+        let target = run_target(&mut world);
+        let b = of_row(
+            &mut world,
+            PLAIN_ROW,
+            toward(Vec2::ZERO, 4.0 * STEP + STEP / 2.0, 5.0).extend(0.0),
+        );
+        assert_eq!(run_place(&mut world, b, target, Some(20), true), 4);
+        world.get_mut(target).unwrap().orientation = Vec3::X;
+        let a = of_row(&mut world, PLAIN_ROW, toward(Vec2::ZERO, 4.5, 5.0).extend(0.0));
+        assert_ne!(run_place(&mut world, a, target, Some(20), false), 0);
+        assert_eq!(
+            world
+                .melee
+                .holders(target, 0)
+                .iter()
+                .map(|(h, _)| *h)
+                .collect::<Vec<_>>(),
+            [b]
+        );
+    }
+
     /// The place found for an attacker due north, 5 m off, on the ring of a [`PLAIN_ROW`] target at the origin standing at
     /// `target_z`, the host's half of `PointFits` (cell height where the circle is clear) being `fits`.
     fn fit_place(target_z: f32, fits: &dyn Fn(Vec2) -> Option<f32>) -> Option<Vec3> {
