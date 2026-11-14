@@ -722,6 +722,56 @@ fn collect_matching_effects_needs_every_filter_to_pass() {
     assert!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, 2).is_empty());
 }
 
+/// `EffectsHolder::CollectMatchingEffects` (0x00A64D10) asks with includeInvalid 0 (`PUSH 0x0` at 0x00A64D39): an invalid effect
+/// is never given back, even one that every filter asked for exactly matches.
+#[test]
+fn holder_collect_never_gives_back_an_invalid_effect() {
+    let mut gone = held(1013, DURATION_PERMANENT, 7, 6, 1);
+    gone.invalid = true;
+    let (mut w, c) = holding(vec![gone, held(1013, DURATION_PERMANENT, 7, 6, 2)]);
+    assert_eq!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, -1), [2]);
+    assert!(collected(&mut w, c, 1013, 7, 6, DURATION_PERMANENT, 1).is_empty());
+}
+
+/// 0x00A64D10 hands its five filters to 0x00A64950 each in its own place (0x00A64D1B-0x00A64D3B): an effect matching one
+/// filter's value in another's field is not taken, and the matches come in the holder's order.
+#[test]
+fn holder_collect_passes_each_filter_in_its_own_place() {
+    // Effect 1 is what is asked; the others carry the asked values crossed between fields.
+    let (mut w, c) = holding(vec![
+        held(3, 2, 6, 7, 5),
+        held(7, DURATION_PERMANENT, 3, 6, 1),
+        held(6, DURATION_PERMANENT, 7, 3, 1),
+        held(7, DURATION_PERMANENT, 3, 6, 9),
+        held(7, DURATION_PERMANENT, 3, 6, 1),
+    ]);
+    // Type 7, ability 3, creator 6, duration type permanent, id 1.
+    let ids = collected(&mut w, c, 7, 3, 6, DURATION_PERMANENT, 1);
+    assert_eq!(ids, [1, 1]);
+    assert!(collected(&mut w, c, 3, 7, 6, DURATION_PERMANENT, 1).is_empty());
+    assert_eq!(collected(&mut w, c, 7, 3, 6, DURATION_PERMANENT, -1).len(), 3);
+}
+
+/// A holder with no effect list (slot +0x8 answers 0, JZ at 0x00A64D19) collects nothing: an object not in the world gives
+/// back an empty list.
+#[test]
+fn holder_collect_without_a_list_gives_back_nothing() {
+    let (mut w, c) = holding(vec![held(1013, 3, 0, 5, 1)]);
+    assert!(collected(&mut w, 0x7777, 0, 0, OBJECT_INVALID, 0, -1).is_empty());
+    assert_eq!(collected(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1]);
+}
+
+/// `CCCreature::HasParalyzeEffect` (0x006B9050) asks through 0x00A64D10, so a paralysis listed invalid does not count.
+#[test]
+fn holder_collect_paralysis_listed_invalid_is_not_held() {
+    let mut gone = held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 5, 1);
+    gone.invalid = true;
+    let (mut w, c) = holding(vec![gone]);
+    assert!(!crate::world::creature::has_paralyze_effect(&w, c));
+    w.get_mut(c).unwrap().effects[0].invalid = false;
+    assert!(crate::world::creature::has_paralyze_effect(&w, c));
+}
+
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();
