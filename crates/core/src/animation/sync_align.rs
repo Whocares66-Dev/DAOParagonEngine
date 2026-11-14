@@ -1006,19 +1006,55 @@ mod tests {
         assert!(!w.sync_rate_runs(owner));
     }
 
-    /// `OnCommandStarted` (0x006A00B0): any command but ExecuteEffect lets go of the pair: the rate 0, the partner unlinked, the root motion's
-    /// flags cleared (asked of the host); ExecuteEffect keeps it.
+    /// `OnCommandStarted` (0x006A00B0): an ExecuteEffect (0x20, the JZ at 0x006A00B5) beginning leaves the pair as it is: the rate runs,
+    /// the record names its partner, the partner's link points back and nothing is asked of the host.
     #[test]
-    fn a_command_lets_go_of_the_pair_but_an_effects_does_not() {
+    fn an_execute_effect_beginning_keeps_the_pair() {
         let (mut w, owner, partner) = pair(HOOK);
         on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+        w.sync_requests.clear();
         on_command_started(&mut w, owner, crate::commands::EXECUTE_EFFECT);
         assert!(w.sync_rate_runs(owner));
+        let record = w.sync_align(owner).unwrap().record().unwrap();
+        assert!(record.rate == RATE && record.creature == Some(partner));
+        assert_eq!(w.sync_align(partner).unwrap().partner, Some(owner));
+        assert!(w.sync_requests.is_empty());
+    }
+
+    /// `OnCommandStarted` (0x006A00B0): any other command beginning is `SetRate(0)` (0x006A00C3): the rate 0, the record let go of its
+    /// creature, the partner's link (+0x748) unset and the root motion's flags cleared (asked of the host).
+    #[test]
+    fn any_other_command_beginning_lets_go_of_the_pair() {
+        for command in [crate::commands::PLAY_ANIMATION, crate::commands::EXECUTE_EFFECT + 1, 0] {
+            let (mut w, owner, partner) = pair(HOOK);
+            on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+            w.sync_requests.clear();
+            on_command_started(&mut w, owner, command);
+            assert!(!w.sync_rate_runs(owner), "{command}");
+            let record = w.sync_align(owner).unwrap().record().unwrap();
+            assert!(record.rate == 0.0 && record.creature.is_none(), "{command}");
+            assert_eq!(w.sync_align(partner).unwrap().partner, None, "{command}");
+            assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(owner)], "{command}");
+        }
+    }
+
+    /// `OnCommandStarted` (0x006A00B0) of a creature with no rate running: `SetRate(0)` finds nothing to let go and asks nothing,
+    /// for a creature with no record, one bound but never attached, and one already let go.
+    #[test]
+    fn a_command_beginning_with_no_rate_running_changes_nothing() {
+        let (mut w, owner, partner) = pair(HOOK);
+        let loose = w.add(crate::ObjectType::Creature, "loose", "loose", 0, Vec3::ZERO);
+        on_command_started(&mut w, loose, crate::commands::PLAY_ANIMATION);
+        assert!(w.sync_align(loose).is_none_or(|s| s.record().is_none()));
+        on_command_started(&mut w, owner, crate::commands::PLAY_ANIMATION);
+        assert!(w.sync_align(owner).unwrap().record().is_none());
+        assert_eq!(w.sync_align(owner).unwrap().bound, Some(partner), "the binding stays");
+        assert!(w.sync_requests.is_empty());
+        on_attach_point_event(&mut w, owner, ATTACKER_ATTACH_EVENT, &text(RATE));
+        on_command_started(&mut w, owner, crate::commands::PLAY_ANIMATION);
         w.sync_requests.clear();
         on_command_started(&mut w, owner, crate::commands::PLAY_ANIMATION);
-        assert!(!w.sync_rate_runs(owner));
-        assert_eq!(w.sync_align(partner).unwrap().partner, None);
-        assert_eq!(w.sync_requests, [SyncRequest::ClearRootMotionFlags(owner)]);
+        assert!(w.sync_requests.is_empty(), "already let go: nothing asked again");
     }
 
     /// `StopPartnerRate` (0x007C1EA0): a creature whose link names a partner whose record is bound to it stops the partner's rate; a partner bound
