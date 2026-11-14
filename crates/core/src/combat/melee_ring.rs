@@ -126,9 +126,15 @@ const MIN_RADIUS: f32 = 1e-6;
 /// float at 0x00B23120, compared at 0x007CC95E).
 const NEAR_CENTRE: f32 = 1e-6;
 
+/// `MeleeRing::ClampRadius` (0x007CACE0): a radius below [`MIN_RADIUS`] is raised to it; one at or above it, or NaN (the
+/// x87 compare's unordered result skips the store), is kept as it is.
+pub fn clamp_radius(radius: f32) -> f32 {
+    if radius < MIN_RADIUS { MIN_RADIUS } else { radius }
+}
+
 /// A ring's stored radius from its space: clamped (`ClampRadius`), then the 0.1 (`BuildPlaces` 0x007CB400).
-fn ring_radius(space: f32) -> f32 {
-    (space + MELEE_REACH).max(MIN_RADIUS) + (RING_EXTRA - MELEE_REACH)
+pub fn ring_radius(space: f32) -> f32 {
+    clamp_radius(space + MELEE_REACH) + (RING_EXTRA - MELEE_REACH)
 }
 
 /// A place's body distance when none stands on it (the float 65505.0 the exe's places start with).
@@ -1236,6 +1242,46 @@ mod tests {
         let half = (STEP / 2.0).to_radians();
         assert!(near(middle, Vec2::new(half.sin(), half.cos())), "{middle:?}");
         assert!((middle.length() - 1.0).abs() < 1e-6, "unit, not the chord's middle");
+    }
+
+    /// `MeleeRing::ClampRadius` 0x007CACE0: a radius below the float at 0x00B23120 is stored as it (0x007CACF0).
+    #[test]
+    fn clamp_radius_raises_a_radius_below_the_least_to_it() {
+        assert_eq!(clamp_radius(0.0), MIN_RADIUS);
+        assert_eq!(clamp_radius(-2.5), MIN_RADIUS);
+        assert_eq!(clamp_radius(5e-7), MIN_RADIUS);
+        assert_eq!(clamp_radius(f32::NEG_INFINITY), MIN_RADIUS);
+    }
+
+    /// 0x007CACEE: FCOM sets C3 on equality, so the store is skipped.
+    #[test]
+    fn clamp_radius_keeps_a_radius_equal_to_the_least() {
+        assert_eq!(clamp_radius(MIN_RADIUS).to_bits(), MIN_RADIUS.to_bits());
+    }
+
+    /// 0x007CACEE: FCOM sets C0 when the radius is above the least, so the store is skipped.
+    #[test]
+    fn clamp_radius_keeps_a_radius_above_the_least() {
+        assert_eq!(clamp_radius(2e-6), 2e-6);
+        assert_eq!(clamp_radius(1.55), 1.55);
+        assert_eq!(clamp_radius(f32::INFINITY), f32::INFINITY);
+    }
+
+    /// 0x007CACEB: an unordered FCOM sets C0, C2 and C3, so `TEST AH, 0x41` jumps past the store and NaN stays NaN.
+    #[test]
+    fn clamp_radius_keeps_a_nan_radius() {
+        assert!(clamp_radius(f32::NAN).is_nan());
+    }
+
+    /// `BuildPlaces` 0x007CB400 clamps (0x007CB40E) before it adds the 0.1 (0x007CB418): a space that leaves the radius
+    /// below the least gives the least plus 0.1, not 0.1 alone, and a space that leaves it above is not clamped.
+    #[test]
+    fn ring_radius_clamps_before_the_tenth_is_added() {
+        let tenth = RING_EXTRA - MELEE_REACH;
+        assert_eq!(ring_radius(-MELEE_REACH), MIN_RADIUS + tenth);
+        assert_eq!(ring_radius(-MELEE_REACH - 1.0), MIN_RADIUS + tenth);
+        assert_eq!(ring_radius(0.35), 0.35 + MELEE_REACH + tenth);
+        assert!(ring_radius(f32::NAN).is_nan());
     }
     use crate::commands::CommandData;
     use crate::world::ObjectType;
