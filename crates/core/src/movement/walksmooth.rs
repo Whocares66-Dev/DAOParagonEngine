@@ -26,9 +26,16 @@ use crate::movement::walkgrid::{Mover, WalkGrid};
 pub const TOLERANCE: f32 = 0.25;
 /// The corner pass's tolerance (0x00A4D110 passes 1.5); an edge over twice it is cut at its midpoint.
 const CORNER: f32 = 1.5;
-/// How far in from a corner a blocked cut goes, and the shortest edge it applies to (0x00AE70F8, 0x00B2B578).
-const SETBACK: f32 = 0.5;
+/// How far in from a corner a blocked cut goes (the double at 0x00AE70F8, 0x00A4CC9F) and the shortest edge it applies
+/// to (the float at 0x00B2B578, 0x00A4CC7B).
+const SETBACK: f64 = 0.5;
 const SETBACK_MIN: f32 = 0.55;
+/// How far apart in x and y the corner pass's outer points must be, or the middle one is a spike and goes (the float at
+/// 0x00B59324, pushed at 0x00A4CA49).
+const SPIKE_REACH: f32 = 0.5;
+/// The least cross product of a corner's edges that is a turn, the double at 0x00B1B7D8 (0x00A4CAB3); under it, or NaN,
+/// the corner is taken as straight.
+const COLLINEAR_CROSS: f64 = 0.01;
 /// The search object's +0xC8 (the search object at world+4), set once by its constructor (0x00A4E3E2) from the float at
 /// 0x00B59318: collapse's re-spacing and the corner pass's collinear reach (DAOLib's dev/PATHFINDING.md, "Why a committed
 /// path is sparse", b26d38b). Not the mover's size, which is the straight walk's wide test alone (+0xC4, 0x00A4BC2D).
@@ -230,9 +237,13 @@ impl Smoother {
         r1 + self.collapse(grid, mid - r1, hi - r1)
     }
 
-    /// The corner pass (0x00A4C930) on `prev`, `cur`, `next` with tolerance `tol`: the points it inserted and whether
-    /// it changed anything. INFERRED (the reading marks them): 0x00A4BB00 is the obtuse test, and the point written
-    /// first by a blocked cut is the one on the previous side.
+    /// `Pathfinding::Pathfinder::CutCorner` (0x00A4C930) on `prev`, `cur`, `next` with tolerance `tol`: the points it
+    /// added and whether it changed anything. A duplicate or a spike at `cur` goes; a straight corner goes unless its
+    /// outer points are over [`SMOOTH_SIZE`] apart. Otherwise each edge over twice `tol` is cut at its midpoint, and where
+    /// the straight walk between the cut's ends passes, they take `cur`'s place (or `cur` goes, with neither cut). A
+    /// blocked cut of a corner that is not obtuse (`Pathfinding::IsObtuseTurn` 0x00A4BB00) whose edges are both at least
+    /// [`SETBACK_MIN`] long sets `cur` [`SETBACK`] in from its ends on each edge: the exe writes the point on the next
+    /// side over `cur` and inserts the one on the previous side before it (0x00A4CD5C, 0x00A4CD69).
     pub fn corner_pass(&mut self, grid: &WalkGrid, prev: i64, cur: i64, next: i64, tol: f32) -> (i64, bool) {
         let n = self.len();
         if [prev, cur, next].iter().any(|&i| i < 0 || i >= n) {
@@ -243,12 +254,15 @@ impl Smoother {
             self.points[cur as usize],
             self.points[next as usize],
         );
-        if !far(a, b, 0.0) || !far(c, b, 0.0) || !far(a, c, 0.5) {
+        if !far(a, b, 0.0) || !far(c, b, 0.0) || !far(a, c, SPIKE_REACH) {
             self.points.remove(cur as usize);
             return (0, true);
         }
-        let cross = ((c.x - b.x) * (a.y - b.y) - (c.y - b.y) * (a.x - b.x)).abs();
-        if cross < 0.01 {
+        // `(b.y - a.y) * (c.x - b.x) - (c.y - b.y) * (b.x - a.x)` on the x87 stack, stored as a float and its absolute
+        // value compared with a double (0x00A4CA68 to 0x00A4CAC2): a NaN counts as straight.
+        let w = |v: f32| f64::from(v);
+        let cross = ((w(b.y) - w(a.y)) * (w(c.x) - w(b.x)) - (w(c.y) - w(b.y)) * (w(b.x) - w(a.x))) as f32;
+        if !(f64::from(cross.abs()) >= COLLINEAR_CROSS) {
             if far(a, c, SMOOTH_SIZE) {
                 return (0, false);
             }
@@ -275,7 +289,8 @@ impl Smoother {
             }
             if !short_c {
                 if written {
-                    self.points.insert((cur + inserted) as usize, c2);
+                    // At `added - 1 + next` (0x00A4CDD1 to 0x00A4CDD6), not after `cur`.
+                    self.points.insert((inserted - 1 + next) as usize, c2);
                 } else {
                     self.points[cur as usize] = c2;
                     written = true;
@@ -290,19 +305,29 @@ impl Smoother {
         if is_obtuse_turn(a2, b, c2) {
             return (0, false);
         }
-        let d1 = distance_2d(b, a2);
-        if d1 < SETBACK_MIN {
+        // The fraction `(d - 0.5) / d` of an edge at least SETBACK_MIN long (so never 0), on the x87 stack and stored as a
+        // float (0x00A4CC9F to 0x00A4CCAD); an edge under it or NaN ends the pass (`TEST AH, 0x5; JNP` at 0x00A4CC8E).
+        let fraction = |d: f32| {
+            let d = w(d);
+            ((d - SETBACK) / d) as f32
+        };
+        // `from + (to - from) * f` in x and y on the x87 stack, at b's height: the exe copies b into each setback point
+        // and writes only x and y (0x00A4CC4E, 0x00A4CCB1, 0x00A4CD28).
+        let toward = |from: Vec3, to: Vec3, f: f32| {
+            let lerp = |p: f32, q: f32| (w(p) + (w(q) - w(p)) * w(f)) as f32;
+            Vec3::new(lerp(from.x, to.x), lerp(from.y, to.y), b.z)
+        };
+        let d1 = distance_2d(a2, b);
+        if !(d1 >= SETBACK_MIN) {
             return (0, false);
         }
-        // Both setback points keep b's height: the exe copies b into each and writes only x and y (0x00A4CC4E, 0x00A4CCB1).
-        let p1 = a2.xy() + (b - a2).xy() * ((d1 - SETBACK) / d1);
-        let p1 = p1.extend(b.z);
+        let p1 = toward(a2, b, fraction(d1));
         let d2 = distance_2d(b, c2);
-        if d2 < SETBACK_MIN {
+        if !(d2 >= SETBACK_MIN) {
             return (0, false);
         }
-        // From b toward c2, so 0.5 short of c2 (0x00A4CCB1: b + (c2 - b) * ((d2 - 0.5) / d2)).
-        let p2 = (b.xy() + (c2 - b).xy() * ((d2 - SETBACK) / d2)).extend(b.z);
+        // From b toward c2, so 0.5 short of c2.
+        let p2 = toward(b, c2, fraction(d2));
         self.points[cur as usize] = p1;
         self.points.insert(cur as usize + 1, p2);
         // Only the added count is set (0x00A4CD6E); the changed flag stays 0 as 0x00A4C9A4 zeroed it.
@@ -961,6 +986,159 @@ mod tests {
             (s.points[FIRST_AT].z, s.points[SECOND_AT].z),
             (CORNER_HEIGHT, CORNER_HEIGHT)
         );
+    }
+
+    /// 0x00A4C965 to 0x00A4C998: an index under 0 or not under the point count ends the pass with the path untouched.
+    #[test]
+    fn corner_pass_leaves_the_path_alone_for_an_index_out_of_range() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
+        let before = s.points.clone();
+        assert_eq!(s.corner_pass(&g, 0, 1, 3, CORNER), (0, false));
+        assert_eq!(s.corner_pass(&g, -1, 0, 1, CORNER), (0, false));
+        assert_eq!(s.corner_pass(&g, 1, 3, 2, CORNER), (0, false));
+        assert_eq!(s.points, before);
+    }
+
+    /// 0x00A4CA1D and 0x00A4CA3C: the corner on the previous point or on the next one in x and y is removed, changed.
+    #[test]
+    fn corner_pass_removes_a_corner_on_either_neighbour() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.0, 1.0), (5.0, 3.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (5.0, 3.0)]));
+        s.points = pts(&[(1.0, 1.0), (5.0, 3.0), (5.0, 3.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (5.0, 3.0)]));
+    }
+
+    /// 0x00A4CA5F: outer points no more than SPIKE_REACH apart make the corner a spike, removed, changed.
+    #[test]
+    fn corner_pass_removes_a_spike_whose_outer_points_are_within_the_reach() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (5.0, 3.0), (1.0 + SPIKE_REACH, 1.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (1.0 + SPIKE_REACH, 1.0)]));
+    }
+
+    /// 0x00A4CAD5: a straight corner whose outer points are more than SMOOTH_SIZE apart is left, unchanged.
+    #[test]
+    fn corner_pass_keeps_a_straight_corner_whose_ends_are_over_the_smooth_size_apart() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (2.0, 1.0), (1.5 + SMOOTH_SIZE, 1.0)]);
+        let before = s.points.clone();
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
+        assert_eq!(s.points, before);
+    }
+
+    /// 0x00A4CADC into 0x00A4CAE2: a straight corner whose outer points are within SMOOTH_SIZE is removed, changed.
+    #[test]
+    fn corner_pass_removes_a_straight_corner_whose_ends_are_within_the_smooth_size() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (1.0 + SMOOTH_SIZE / 2.0, 1.0), (1.0 + SMOOTH_SIZE, 1.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (1.0 + SMOOTH_SIZE, 1.0)]));
+    }
+
+    /// 0x00A4CAA1 to 0x00A4CAB3: the cross product stored as a float is compared with the double 0.01, so a cross of
+    /// exactly 0.01f32 (just under it) is straight: the far ends keep the corner, where a turn would have been cut.
+    #[test]
+    fn corner_pass_takes_a_cross_of_the_float_0_01_as_straight() {
+        let g = open(40);
+        let mut s = small_mover();
+        // Edges along x of length 0.01f32 * 1024 and a rise of 1 / 1024 at the next point: the cross is exactly 0.01f32.
+        let long = COLLINEAR_CROSS as f32 * 1024.0;
+        let rise = 1.0 / 1024.0;
+        s.points = vec![
+            Vec3::new(1.0, 4.0, 0.0),
+            Vec3::new(1.0 + long, 4.0, 0.0),
+            Vec3::new(2.0 + long, 4.0 + rise, 0.0),
+        ];
+        assert_eq!(
+            (s.points[2].y - s.points[1].y) * (s.points[1].x - s.points[0].x),
+            COLLINEAR_CROSS as f32
+        );
+        let before = s.points.clone();
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
+        assert_eq!(s.points, before);
+    }
+
+    /// 0x00A4CD80 to 0x00A4CDE7: a walkable cut of two long edges writes the previous midpoint over the corner and
+    /// inserts the next one after it: 2 added, changed.
+    #[test]
+    fn corner_pass_cuts_a_walkable_corner_to_both_midpoints() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (2, true));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (4.0, 1.0), (7.0, 4.0), (7.0, 7.0)]));
+    }
+
+    /// 0x00A4CDD1 to 0x00A4CDE2: the next midpoint goes in at `added - 1 + next`, the next point's own index, not after
+    /// the corner, when the next point is not the one after the corner.
+    #[test]
+    fn corner_pass_inserts_the_next_midpoint_at_the_next_points_index() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (10.0, 10.0), (7.0, 7.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 3, CORNER), (2, true));
+        assert_eq!(
+            s.points,
+            pts(&[(1.0, 1.0), (4.0, 1.0), (10.0, 10.0), (7.0, 4.0), (7.0, 7.0)])
+        );
+    }
+
+    /// 0x00A4CD92 to 0x00A4CDA5: with only the previous edge over twice the tolerance, its midpoint takes the corner's place.
+    #[test]
+    fn corner_pass_cuts_only_a_long_previous_edge() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 1.0 + 2.0 * CORNER)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (1, true));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (4.0, 1.0), (7.0, 1.0 + 2.0 * CORNER)]));
+    }
+
+    /// 0x00A4CDBD to 0x00A4CDE7: with only the next edge over twice the tolerance, its midpoint takes the corner's place.
+    #[test]
+    fn corner_pass_cuts_only_a_long_next_edge() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(7.0 - 2.0 * CORNER, 1.0), (7.0, 1.0), (7.0, 7.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (1, true));
+        assert_eq!(s.points, pts(&[(7.0 - 2.0 * CORNER, 1.0), (7.0, 4.0), (7.0, 7.0)]));
+    }
+
+    /// 0x00A4CDF4: with neither edge over twice the tolerance and the outer points in straight sight, the corner goes.
+    #[test]
+    fn corner_pass_removes_a_corner_of_short_edges_when_its_ends_see_each_other() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = pts(&[(1.0, 1.0), (3.0, 1.0), (3.0, 3.0)]);
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, true));
+        assert_eq!(s.points, pts(&[(1.0, 1.0), (3.0, 3.0)]));
+    }
+
+    /// 0x00A4CC8E: a blocked, right-angled (not obtuse) corner with an edge under SETBACK_MIN is left, unchanged.
+    #[test]
+    fn corner_pass_leaves_a_blocked_corner_with_an_edge_under_the_setback_least() {
+        // Kind 8 cells at x 6.5 to 7, y 2 to 3, on the cut from (6.5, 1) to the midpoint (7, 4).
+        let mut g = open(40);
+        g.set_kind(4, 13, 8);
+        g.set_kind(5, 13, 8);
+        let mut s = small_mover();
+        s.points = pts(&[(7.0 - SETBACK as f32, 1.0), (7.0, 1.0), (7.0, 7.0)]);
+        let (a2, b, c2) = (s.points[0], s.points[1], Vec3::new(7.0, 4.0, 0.0));
+        assert!(!s.walks(&g, a2, c2));
+        assert!(!is_obtuse_turn(a2, b, c2));
+        assert!(distance_2d(a2, b) < SETBACK_MIN);
+        let before = s.points.clone();
+        assert_eq!(s.corner_pass(&g, 0, 1, 2, CORNER), (0, false));
+        assert_eq!(s.points, before);
     }
 
     #[test]
