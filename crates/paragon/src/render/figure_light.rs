@@ -596,8 +596,10 @@ mod tests {
     /// added (0x0046B349), and a figure holds none.
     #[test]
     fn fill_0x0046b260_the_ambient_is_the_one_given_with_w_one() {
-        let mut params = DaoCharacterParams::default();
-        params.ambient = Vec4::new(0.25, 0.5, 0.75, 0.0);
+        let mut params = DaoCharacterParams {
+            ambient: Vec4::new(0.25, 0.5, 0.75, 0.0),
+            ..Default::default()
+        };
         fill(&mut params, &[light(1.0, 5.0, Vec3::ONE)], None, None, &cube(1));
         assert_eq!(params.ambient, Vec4::new(0.25, 0.5, 0.75, AMBIENT_W));
     }

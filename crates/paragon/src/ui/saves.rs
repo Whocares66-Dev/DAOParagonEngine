@@ -987,8 +987,10 @@ mod tests {
     /// one ImportEnabled call: the hero list is replaced, the hero chosen and the saves' list stay as they were.
     #[test]
     fn refresh_for_import_changes_nothing_but_the_hero_list_and_import() {
-        let mut tree = crate::ui::tree::Tree::default();
-        tree.chargen_import = true;
+        let mut tree = crate::ui::tree::Tree {
+            chargen_import: true,
+            ..Default::default()
+        };
         tree.saves.mode = 2;
         tree.saves.hero = "Lyna".into();
         tree.saves.files.push(SaveEntry::default());

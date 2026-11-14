@@ -179,7 +179,9 @@ fn spawn_volume_box_sample(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Ve
     // `FCOMPP` then `TEST AH, 0x41` (0x0053EA0D, 0x0053EA64, 0x0053EAAD): + unless max - p is above p - min.
     // The differences are taken on the x87 stack, unrounded.
     let (lo, at, hi) = (f64::from(lo), f64::from(at), f64::from(hi));
-    let n = if !(hi - at > at - lo) { unit } else { -unit };
+    // Not above, or unordered: C0 and C3 are both set for an unordered compare, so a NaN takes +.
+    let above = matches!((hi - at).partial_cmp(&(at - lo)), Some(std::cmp::Ordering::Greater));
+    let n = if above { -unit } else { unit };
     (p, if v.invert_normals { -n } else { n })
 }
 
@@ -735,7 +737,7 @@ mod tests {
     #[test]
     fn the_cylinders_first_draw_is_its_height_across_the_length() {
         assert_eq!(SIGNED_SCALE, f64::from((2.0f64 / 32767.0) as f32), "the float, widened");
-        assert!(SIGNED_SCALE < 2.0 / 32767.0, "under the double 2/32767");
+        const { assert!(SIGNED_SCALE < 2.0 / 32767.0, "under the double 2/32767") };
         let v = cylinder([0.0, 0.0, 1.0], false, true, false);
         let (p, _) = sample_volume(&v, &mut Lcg(before(0x0000_1234)));
         assert_eq!(p.z, -2.0, "a draw of 0 is the bottom");
@@ -760,7 +762,7 @@ mod tests {
             f64::from((1.0f64 / 32767.0) as f32),
             "the float, widened"
         );
-        assert!(CYLINDER_UNIT_SCALE < 1.0 / 32767.0, "under the double 1/32767");
+        const { assert!(CYLINDER_UNIT_SCALE < 1.0 / 32767.0, "under the double 1/32767") };
         for seed in [5u32, 600, 0x1357_9BDF] {
             let (p, _) = sample_volume(&cylinder([0.0, 0.0, 1.0], false, true, false), &mut Lcg(seed));
             assert!((p.truncate().length() - 2.0).abs() < 1e-5, "{p}");
@@ -1949,7 +1951,6 @@ mod tests {
             box_max: [1.0, 4.0, 3.0],
             points: TENT.to_vec(),
             indices: TENT_INDICES.to_vec(),
-            ..Default::default()
         }
     }
 

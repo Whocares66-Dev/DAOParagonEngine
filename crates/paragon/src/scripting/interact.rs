@@ -27,9 +27,6 @@ use paragon_core::interact::{self, Interaction, Step};
 use paragon_core::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
 use std::time::Duration;
 
-/// The script world object's state key for the controller's interaction count (`creature+0x778`): absent is 1.
-pub use paragon_core::movement::INTERACTION_COUNT;
-
 /// The animation tables' number (anim_base): a row's `Type` bit 0 says it loops.
 const TABLE_ANIMATIONS: i32 = 0;
 

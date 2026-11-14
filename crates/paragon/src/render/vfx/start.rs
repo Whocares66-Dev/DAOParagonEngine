@@ -301,7 +301,7 @@ fn hooks_pair(items: &[daolib_sys::EffectItem], crust: bool, counts: &[usize], o
         .iter()
         .zip(counts)
         .filter_map(|(item, &copies)| item.crust_hook.filter(|_| crust).map(|id| (id, copies)))
-        .flat_map(|(id, copies)| std::iter::repeat(id).take(copies))
+        .flat_map(|(id, copies)| std::iter::repeat_n(id, copies))
         .collect();
     let other: Vec<u8> = owner_hooks.iter().map(|hook| hook.0).collect();
     paragon_core::scene_object::has_same_node_counts(&own, &other)
@@ -519,7 +519,7 @@ pub(crate) fn start_effects(
     // The pictures to make: each effect applied; every effect an object holds as its graphics are placed, it is made active, or
     // a weapon of it is wielded; the located effects of an area entered; a marker held.
     let mut starts: Vec<(u32, Option<i32>, i64, Option<([f32; 3], f32)>)> = Vec::new();
-    let mut want =
+    let want =
         |starts: &mut Vec<_>, have: &mut std::collections::HashSet<(u32, i32)>, object: u32, id: i32, row: i64| {
             let Some(o) = world.0.get(object) else { return };
             // An inactive object draws none of its effects (issue #92). SetActive(false) (0x00698CD0) hides the object (slot
@@ -1153,13 +1153,15 @@ mod tests {
             affect_domain: 1,
             use_variation_tint: false,
         };
-        let mut effect = daolib_sys::Effect::default();
-        effect.items = vec![EffectItem {
-            name: "lamp".into(),
-            kind: "nplt".into(),
-            light: Some(light),
+        let effect = daolib_sys::Effect {
+            items: vec![EffectItem {
+                name: "lamp".into(),
+                kind: "nplt".into(),
+                light: Some(light),
+                ..Default::default()
+            }],
             ..Default::default()
-        }];
+        };
         let asset = Arc::new(EffectAsset {
             row: daolib_sys::EffectRow::default(),
             priority: 0,
@@ -1427,10 +1429,14 @@ mod tests {
         hook_ids: &[u8],
         scale: f32,
     ) -> (World, VisualEffect, Entity, Vec<Entity>) {
-        let mut effect = daolib_sys::Effect::default();
-        effect.items = items;
-        let mut row = daolib_sys::EffectRow::default();
-        row.crust = crust;
+        let effect = daolib_sys::Effect {
+            items,
+            ..Default::default()
+        };
+        let row = daolib_sys::EffectRow {
+            crust,
+            ..Default::default()
+        };
         let asset = Arc::new(EffectAsset {
             row,
             priority: 0,

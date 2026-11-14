@@ -830,7 +830,7 @@ mod tests {
     /// state, a finished movie's too (the state test at 0x00518892 is not reached).
     #[test]
     fn hide_movie_0x00511990_move_is_the_one_send_mouse_move_makes_of_inside_false() {
-        assert!(!HIDE_INSIDE);
+        const { assert!(!HIDE_INSIDE) };
         for state in [0, STATE_FINISHED, STATE_SHOWN] {
             assert_eq!(mouse_move_target(HIDE_POINT, HIDE_INSIDE, state), OFF_SCREEN);
         }

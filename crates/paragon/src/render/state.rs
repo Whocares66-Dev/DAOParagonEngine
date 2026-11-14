@@ -41,10 +41,13 @@ const DEST_BLEND_ALPHA: usize = 49;
 const BLEND_OP_ALPHA: usize = 50;
 
 /// SRCBLENDALPHA in a scene that keeps its alpha: BLEND_ONE (`ApplyState`, 0x004FC28F).
+#[cfg(any(feature = "gui", test))] // the portrait's scene (ui/portrait.rs) is the one that keeps its alpha
 const KEPT_ALPHA_SRC_BLEND: u32 = 9;
 /// DESTBLENDALPHA in a scene that keeps its alpha: BLEND_ONE (`ApplyState`, 0x004FC29F).
+#[cfg(any(feature = "gui", test))] // the portrait's scene (ui/portrait.rs) is the one that keeps its alpha
 const KEPT_ALPHA_DEST_BLEND: u32 = 9;
 /// BLENDOPALPHA in a scene that keeps its alpha: BLENDOP_MAX (`ApplyState`, 0x004FC27F).
+#[cfg(any(feature = "gui", test))] // the portrait's scene (ui/portrait.rs) is the one that keeps its alpha
 const KEPT_ALPHA_BLEND_OP: u32 = 50;
 
 /// ALPHATESTENABLE's test: the pixel passes where its alpha, in 0 to 255, compares to the reference by the function.
@@ -185,6 +188,7 @@ impl Draw {
     /// from the defaults (+0x94, +0x5E8) only save device calls, and a pipeline here holds its whole `Draw`; and the
     /// four values are not put back when the scene ends, so the engine's next scene blends its alpha the same way until
     /// a state names them, which only the frame buffer's alpha, never read, would show.
+    #[cfg(any(feature = "gui", test))] // its one caller with the flag set, and the only one it changes, is ui/portrait.rs
     pub fn apply_state(self, keeps_alpha: bool) -> Self {
         let blend = match self.blend {
             Some(blend) if keeps_alpha => Some(BlendState {

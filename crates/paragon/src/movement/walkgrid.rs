@@ -609,11 +609,6 @@ impl WalkGrid {
         self.get_safe_location_with(at, 0.0, reach, m.stamp_radius(), None, ray)
     }
 
-    /// The engine's FanSearch (0x0073DF70) without its rays: [`WalkGrid::fan_search_with`] where every ray passes.
-    pub fn fan_search(&self, start: Vec2, dir: Vec2, reach: f32, m: Mover, rng: &mut Randoms) -> Option<Vec2> {
-        self.fan_search_with(start, dir, reach, m, rng, &|_| true, &|_| true)
-    }
-
     /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
     /// min(step, `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
     /// increment is clamp(trunc(45 step / d), 5, 120) degrees (0x0073E05F to 0x0073E081); the jitter, drawn once per d,
@@ -2526,6 +2521,12 @@ pub struct Found {
 pub(crate) mod tests {
     use super::*;
 
+    /// FanSearch (0x0073DF70) on open ground: every ray passes, so only the grid and the jitter choose. The engine always
+    /// casts its rays ([`WalkGrid::fan_search_with`]); this is the tests' fixture for the search alone.
+    fn fan_search(g: &WalkGrid, start: Vec2, dir: Vec2, reach: f32, m: Mover, rng: &mut Randoms) -> Option<Vec2> {
+        g.fan_search_with(start, dir, reach, m, rng, &|_| true, &|_| true)
+    }
+
     /// For the smoothing's tests ([`crate::movement::walksmooth`]).
     impl WalkGrid {
         /// Whether two grids hold the same cells (kinds, counters, the crowding ring).
@@ -2715,7 +2716,7 @@ pub(crate) mod tests {
         let mut rng = Randoms::default();
         for i in 0..400 {
             let start = centre + Vec2::new(i as f32 * 0.003, (i % 7) as f32 * 0.011);
-            let p = g.fan_search(start, Vec2::X, 0.1, m, &mut rng).expect("free ground");
+            let p = fan_search(&g, start, Vec2::X, 0.1, m, &mut rng).expect("free ground");
             // d = min(step, reach): the first candidate, a = 0, is at the jitter.
             assert!((p.distance(start) - 0.1).abs() < 1e-4);
             let angle = (p - start).y.atan2((p - start).x).to_degrees().round();
@@ -3321,10 +3322,7 @@ pub(crate) mod tests {
         let blocked = g.centre(2, 2).truncate();
         // A fan search's hit changes the path's start and does not move the creature.
         let route = g.find_route(blocked, open, m).expect("a route from the blocked cell");
-        assert!(
-            g.fan_search(blocked, open - blocked, START_REACH, m, &mut Randoms::default())
-                .is_some()
-        );
+        assert!(fan_search(&g, blocked, open - blocked, START_REACH, m, &mut Randoms::default()).is_some());
         assert!(route.moved_start.is_none());
         assert!(g.is_free(route.points[0].truncate(), m.stamp_radius()));
         // NearestFree itself finds free ground toward the goal, which a caller moves a creature to.
@@ -3343,7 +3341,7 @@ pub(crate) mod tests {
         lost.set_kind(20, 20, 1);
         let at = lost.centre(20, 20).truncate();
         assert_eq!(
-            lost.fan_search(at, Vec2::X, START_REACH, m, &mut Randoms::default()),
+            fan_search(&lost, at, Vec2::X, START_REACH, m, &mut Randoms::default()),
             None
         );
         // The search finds nothing from a cell of 9; the last fallback, a straight line (here no wall stops it).

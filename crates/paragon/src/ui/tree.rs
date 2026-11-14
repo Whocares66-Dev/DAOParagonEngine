@@ -1832,15 +1832,19 @@ mod tests {
     #[test]
     fn get_show_book_back_0x00610b50_is_true_while_a_book_screen_is_up() {
         for screen in [Screen::Journal, Screen::Inventory, Screen::WorldMap] {
-            let mut tree = Tree::default();
-            tree.front_end = 2;
-            tree.screen = screen;
+            let tree = Tree {
+                front_end: 2,
+                screen,
+                ..Default::default()
+            };
             assert!(tree.book_up(), "{screen:?}");
             assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"), "{screen:?}");
         }
-        let mut tree = Tree::default();
-        tree.front_end = 2;
-        tree.container = Some(ContainerView::default());
+        let tree = Tree {
+            front_end: 2,
+            container: Some(ContainerView::default()),
+            ..Default::default()
+        };
         assert!(tree.book_up(), "the loot panel's container is a book screen");
         assert_eq!(tree.get("GUI.ShowBookBack").as_deref(), Some("1"));
     }
@@ -1855,9 +1859,11 @@ mod tests {
             (0, Screen::Journal),
             (0, Screen::None),
         ] {
-            let mut tree = Tree::default();
-            tree.front_end = front_end;
-            tree.screen = screen;
+            let tree = Tree {
+                front_end,
+                screen,
+                ..Default::default()
+            };
             assert!(!tree.book_up(), "front end {front_end}, {screen:?}");
             assert_eq!(
                 tree.get("GUI.ShowBookBack").as_deref(),
@@ -1866,9 +1872,11 @@ mod tests {
             );
         }
         // The book going away clears it again.
-        let mut tree = Tree::default();
-        tree.front_end = 2;
-        tree.screen = Screen::Inventory;
+        let mut tree = Tree {
+            front_end: 2,
+            screen: Screen::Inventory,
+            ..Default::default()
+        };
         assert!(tree.book_up());
         tree.screen = Screen::None;
         assert!(!tree.book_up());
@@ -1879,9 +1887,11 @@ mod tests {
     /// book's scenes as they were.
     #[test]
     fn get_show_book_back_0x00610b50_only_reads() {
-        let mut tree = Tree::default();
-        tree.front_end = 2;
-        tree.screen = Screen::Journal;
+        let mut tree = Tree {
+            front_end: 2,
+            screen: Screen::Journal,
+            ..Default::default()
+        };
         tree.bookback.back_up = true;
         let before = tree.bookback;
         for _ in 0..3 {

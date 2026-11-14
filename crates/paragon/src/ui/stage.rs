@@ -690,8 +690,10 @@ mod tests {
     /// is the stage's, and the camera is retargeted for it.
     #[test]
     fn a_set_camera_preset_message_retargets_the_camera_to_its_preset() {
-        let mut stage = Stage::default();
-        stage.recamera = false;
+        let mut stage = Stage {
+            recamera: false,
+            ..Default::default()
+        };
         stage.message("Paperdoll.SetCameraPreset 1", 0.0);
         assert_eq!(stage.preset, 1);
         assert!(stage.recamera, "UpdateCamera is due");

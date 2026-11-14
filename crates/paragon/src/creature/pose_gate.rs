@@ -281,7 +281,7 @@ mod tests {
     fn holding_a_figure_leaves_what_another_player_moves() {
         let mut app = app();
         let c = clip(&mut app, 9.0);
-        let (_, _, bone) = creature(&mut app, &[c.clone()], true);
+        let (_, _, bone) = creature(&mut app, std::slice::from_ref(&c), true);
         let (other, _, _) = creature(&mut app, &[c], true);
         let figure = app.world().get::<ChildOf>(bone).unwrap().parent();
         let moved = app

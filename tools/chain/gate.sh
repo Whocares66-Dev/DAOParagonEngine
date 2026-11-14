@@ -5,7 +5,8 @@
 # gate.sh once <commit>...               one gate over these commits, now
 #
 # The checks (both modes): fmt, the DAOLib pin's rules, the lint (tools/chain/lint.py: guess words, numbers the cited exe
-# function does not hold), core clippy -D warnings, core tests. The train adds the workspace's build and tests (the app)
+# function does not hold), core clippy -D warnings, core tests. The train adds clippy -D warnings over the whole workspace
+# and its build and tests (the app)
 # and the PII guard (the game's start, smoke.ps1, is on demand). It cherry-picks each commit onto a fresh origin/master; a conflict where
 # both sides only added is kept (resolve_appends.py), any other skips the commit (SKIPPED: rebase it and push again).
 #
@@ -177,10 +178,10 @@ gate_one() {  # <commit>...: one gate over these commits
     if [ -z "$(builds_needed "$B")" ]; then
         echo "(no build: the change is comments, dev/, Markdown or tools/chain only)"
     else
-    # One build of the whole workspace with the interface (Ruffle) and the remote control, its tests run: the full check
-    # is the full game. The build without Ruffle is the porters'
-    # (their check's app step), so it is not built a second time here.
-    { build clippy -p daolib-sys --all-targets -- -D warnings && build test --workspace --features paragon/remote; } > scratch/gate/tests.log 2>&1
+    # One build of the whole workspace with the interface (Ruffle) and the remote control: every crate and its tests
+    # clippied with warnings as errors, then its tests run. The full check is the full game. The build without Ruffle is
+    # the porters' (their check's app step), so it is not built a second time here.
+    { build clippy --workspace --all-targets --features paragon/remote -- -D warnings && build test --workspace --features paragon/remote; } > scratch/gate/tests.log 2>&1
     workspace=$?; say "workspace clippy and tests" $workspace
     if [ $workspace != 0 ]; then
         failures < scratch/gate/tests.log

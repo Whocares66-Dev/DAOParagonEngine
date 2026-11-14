@@ -3750,8 +3750,8 @@ pub fn key_named(name: &str) -> Option<InputWord> {
 pub const UNREGISTERED_NAME: &str = "---<ERROR - Unregistered value >---";
 
 /// A word's key name, as the map the names are kept in answers it (0x00882070): the word looked up as given (0x0088208E), and
-/// [`UNREGISTERED_NAME`] where it is not there (0x008820AD). Its caller, the ini writer (0x0088E560, bindings.rs
-/// `ini_text`), strips the modifiers first; this does too, since nothing else asks.
+/// [`UNREGISTERED_NAME`] where it is not there (0x008820AD). Its caller, the ini writer (0x0088E560,
+/// [`ini_text`]), strips the modifiers first; this does too, since nothing else asks.
 pub fn key_name(word: InputWord) -> &'static str {
     let bare = word.with(super::word::Modifiers::NONE);
     KEY_NAMES
@@ -3781,9 +3781,88 @@ pub const INI_SECTION: &str = "Key Bindings";
 /// The ini's text for a slot with no key (the literal `ReadIniString` turns to an empty value, 0x00895580).
 pub const UNASSIGNED: &str = "(UNASSIGNED)";
 
+/// A key's text as the ini and keymap.gda write it (`Shift + Keyboard::Button_F1`), parsed as 0x008823C0 does: split
+/// at `+`, each piece trimmed; every piece but the last a modifier (`shift`, `control`, `alt`, in any case and order;
+/// anything else ignored); the last the key's name, matched exactly in the key names (0x00882680). An unknown name
+/// is no key, its modifiers dropped.
+pub fn parse(text: &str) -> InputWord {
+    let pieces: Vec<&str> = text.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+    let Some((name, prefixes)) = pieces.split_last() else {
+        return InputWord::NONE;
+    };
+    let Some(key) = key_named(name) else {
+        return InputWord::NONE;
+    };
+    let mut modifiers = super::word::Modifiers::NONE;
+    for p in prefixes {
+        match p.to_ascii_lowercase().as_str() {
+            "shift" => modifiers |= super::word::Modifiers::SHIFT,
+            "control" => modifiers |= super::word::Modifiers::CTRL,
+            "alt" => modifiers |= super::word::Modifiers::ALT,
+            _ => {}
+        }
+    }
+    key.with(modifiers)
+}
+
+/// The prefix `InputWord::ToIniText` (0x0088E560) writes for the Shift bit (0x0088E5C1: 0x100000), the literal at 0x00B30F44.
+const INI_SHIFT: &str = "Shift + ";
+/// The prefix for the Alt bit (0x0088E5DF: 0x400000), the literal at 0x00B30F34.
+const INI_ALT: &str = "Alt + ";
+/// The prefix for the Control bit (0x0088E5F5: 0x200000), the literal at 0x00B30F1C.
+const INI_CONTROL: &str = "Control + ";
+
+/// A word's text as the ini writes it (`InputWord::ToIniText` 0x0088E560, `SaveToConfig` 0x00895980's): empty for no word
+/// (0x0088E5AA), else the modifiers as `Shift + `, `Alt + `, `Control + ` in that order (0x0088E5CF, 0x0088E5E5, 0x0088E5FB), then
+/// the key's name, [`UNREGISTERED_NAME`] where there is none (`NameOf` 0x00882070). [`parse`] reads it back. Its caller,
+/// `SaveToConfig`, writes the bindings after a remap: that is the key remap screen's (#477), not yet ported, so nothing in the
+/// app calls this yet.
+pub fn ini_text(word: InputWord) -> String {
+    if word.is_none() {
+        return String::new();
+    }
+    let modifiers = word.modifiers();
+    let mut text = String::new();
+    for (modifier, prefix) in [
+        (super::word::Modifiers::SHIFT, INI_SHIFT),
+        (super::word::Modifiers::ALT, INI_ALT),
+        (super::word::Modifiers::CTRL, INI_CONTROL),
+    ] {
+        if modifiers.contains(modifier) {
+            text.push_str(prefix);
+        }
+    }
+    text.push_str(key_name(word));
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture: a scancode in no key-name table.
+    const UNBOUND_CODE: u16 = 0xFFFF;
+
+    /// `InputWord::ToIniText` 0x0088E560: empty for no word (0x0088E5AA); Shift, Alt, Control in that order (0x0088E5CF,
+    /// 0x0088E5E5, 0x0088E5FB) whatever order they are set in; then the name, or the unregistered text of `NameOf` 0x00882070
+    /// (0x008820AD). What it writes [`parse`] reads back.
+    #[test]
+    fn input_word_to_ini_text_0x0088e560() {
+        let f1 = parse("Keyboard::Button_F1");
+        assert_ne!(f1, InputWord::NONE);
+        assert_eq!(ini_text(InputWord::NONE), "");
+        assert_eq!(ini_text(f1), "Keyboard::Button_F1");
+        let all = super::super::word::Modifiers::CTRL
+            | super::super::word::Modifiers::ALT
+            | super::super::word::Modifiers::SHIFT;
+        assert_eq!(ini_text(f1.with(all)), "Shift + Alt + Control + Keyboard::Button_F1");
+        assert_eq!(
+            ini_text(f1.with(super::super::word::Modifiers::CTRL)),
+            "Control + Keyboard::Button_F1"
+        );
+        assert_eq!(parse(&ini_text(f1.with(all))), f1.with(all));
+        assert_eq!(ini_text(InputWord::key(UNBOUND_CODE)), UNREGISTERED_NAME);
+    }
 
     #[test]
     fn the_ini_value_is_found_without_regard_to_case() {

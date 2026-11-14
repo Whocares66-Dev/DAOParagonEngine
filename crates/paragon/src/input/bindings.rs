@@ -17,7 +17,7 @@
 //! - **`AxisPair`** (0x00892670): [`Inputs::axis_pair`], a numbered input's first binding's two keys as ints.
 
 use super::modes::InputModes;
-use super::tables::{Action, DEFAULT_KEYS, NumberedInput, REGISTRATIONS, Registration, Trigger};
+use super::tables::{Action, DEFAULT_KEYS, NumberedInput, REGISTRATIONS, Registration, Trigger, parse};
 use super::word::{Device, InputWord, Modifiers, held, mouse, mouse_code, scancode};
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -136,30 +136,6 @@ fn keymap_label(label: &str) -> Option<(Action, usize)> {
     let (name, suffix) = label.split_at(cut);
     let slot = usize::from(suffix != "_0");
     Action::ALL.iter().find(|a| a.name() == name).map(|a| (*a, slot))
-}
-
-/// A key's text as the ini and keymap.gda write it (`Shift + Keyboard::Button_F1`), parsed as 0x008823C0 does: split
-/// at `+`, each piece trimmed; every piece but the last a modifier (`shift`, `control`, `alt`, in any case and order;
-/// anything else ignored); the last the key's name, matched exactly in the key names (0x00882680). An unknown name
-/// is no key, its modifiers dropped.
-pub fn parse(text: &str) -> InputWord {
-    let pieces: Vec<&str> = text.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
-    let Some((name, prefixes)) = pieces.split_last() else {
-        return InputWord::NONE;
-    };
-    let Some(key) = super::tables::key_named(name) else {
-        return InputWord::NONE;
-    };
-    let mut modifiers = Modifiers::NONE;
-    for p in prefixes {
-        match p.to_ascii_lowercase().as_str() {
-            "shift" => modifiers |= Modifiers::SHIFT,
-            "control" => modifiers |= Modifiers::CTRL,
-            "alt" => modifiers |= Modifiers::ALT,
-            _ => {}
-        }
-    }
-    key.with(modifiers)
 }
 
 /// A key event: the word with the modifiers held, and its edge or motion.
@@ -529,35 +505,6 @@ pub fn register(keys: Res<ActionKeys>, mut registered: ResMut<Registered>) {
         registered.mapper = Mapper::build(&keys);
         registered.bindings = Bindings::build(&keys);
     }
-}
-
-/// The prefix `InputWord::ToIniText` (0x0088E560) writes for the Shift bit (0x0088E5C1: 0x100000), the literal at 0x00B30F44.
-const INI_SHIFT: &str = "Shift + ";
-/// The prefix for the Alt bit (0x0088E5DF: 0x400000), the literal at 0x00B30F34.
-const INI_ALT: &str = "Alt + ";
-/// The prefix for the Control bit (0x0088E5F5: 0x200000), the literal at 0x00B30F1C.
-const INI_CONTROL: &str = "Control + ";
-
-/// A word's text as the ini writes it (`InputWord::ToIniText` 0x0088E560, `SaveToConfig` 0x00895980's): empty for no word
-/// (0x0088E5AA), else the modifiers as `Shift + `, `Alt + `, `Control + ` in that order (0x0088E5CF, 0x0088E5E5, 0x0088E5FB), then
-/// the key's name, [`super::tables::UNREGISTERED_NAME`] where there is none (`NameOf` 0x00882070). [`parse`] reads it back.
-pub fn ini_text(word: InputWord) -> String {
-    if word.is_none() {
-        return String::new();
-    }
-    let modifiers = word.modifiers();
-    let mut text = String::new();
-    for (modifier, prefix) in [
-        (Modifiers::SHIFT, INI_SHIFT),
-        (Modifiers::ALT, INI_ALT),
-        (Modifiers::CTRL, INI_CONTROL),
-    ] {
-        if modifiers.contains(modifier) {
-            text.push_str(prefix);
-        }
-    }
-    text.push_str(super::tables::key_name(word));
-    text
 }
 
 /// A modifier change's events (`PollKeyboard` calls `EmitKeyReleases` 0x0087F210 and then `EmitKeyPresses`
@@ -937,28 +884,6 @@ mod tests {
     const FIRST_KEY: u16 = 0x1E;
     /// Fixture: another scancode.
     const SECOND_KEY: u16 = 0x30;
-    /// Fixture: a scancode in no key-name table.
-    const UNBOUND_CODE: u16 = 0xFFFF;
-
-    /// `InputWord::ToIniText` 0x0088E560: empty for no word (0x0088E5AA); Shift, Alt, Control in that order (0x0088E5CF,
-    /// 0x0088E5E5, 0x0088E5FB) whatever order they are set in; then the name, or the unregistered text of `NameOf` 0x00882070
-    /// (0x008820AD). What it writes [`parse`] reads back.
-    #[test]
-    fn input_word_to_ini_text_0x0088e560() {
-        let f1 = parse("Keyboard::Button_F1");
-        assert_ne!(f1, InputWord::NONE);
-        assert_eq!(ini_text(InputWord::NONE), "");
-        assert_eq!(ini_text(f1), "Keyboard::Button_F1");
-        let all = Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT;
-        assert_eq!(ini_text(f1.with(all)), "Shift + Alt + Control + Keyboard::Button_F1");
-        assert_eq!(ini_text(f1.with(Modifiers::CTRL)), "Control + Keyboard::Button_F1");
-        assert_eq!(parse(&ini_text(f1.with(all))), f1.with(all));
-        assert_eq!(
-            ini_text(InputWord::key(UNBOUND_CODE)),
-            super::super::tables::UNREGISTERED_NAME
-        );
-    }
-
     /// `EmitKeyReleases` 0x0087F210 at 0x0087F242 with `EmitKeyPresses` 0x0087F2A0: every release under the old modifiers comes
     /// before any press under the new: R(k1) R(k2) P(k1) P(k2).
     #[test]

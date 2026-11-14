@@ -540,10 +540,10 @@ pub(crate) fn compile(file: &FrameEffectFile) -> Program {
         // scene's depth (index 1), which the depth of field's shaders read from the depth buffer.
         let mut textures: HashMap<&str, Texture> = HashMap::new();
         for line in &filter.instructions {
-            if let FrameEffectInstruction::TextureFromResource { parameter, resource } = line {
-                if let Some(name) = target_named(resource) {
-                    textures.entry(parameter.as_str()).or_insert(Texture::Target(name));
-                }
+            if let FrameEffectInstruction::TextureFromResource { parameter, resource } = line
+                && let Some(name) = target_named(resource)
+            {
+                textures.entry(parameter.as_str()).or_insert(Texture::Target(name));
             }
         }
         for line in &filter.instructions {
@@ -751,14 +751,14 @@ impl FrameEffects {
     fn load_named_by_material(&mut self, name: &str) {
         // FindFrameBufferEffect 0x00456E60: the first list (0x00C1EAB0), by name without regard to case.
         let found = |first: &[Instance]| first.iter().position(|i| i.program.id.eq_ignore_ascii_case(name));
-        if found(&self.first).is_none() {
-            if let Some(program) = self.program(name) {
-                self.load_requirements(&program.clone());
-                let mut instance = Instance::new(program, Owner::Game);
-                instance.enabled = false;
-                self.first.push(instance);
-                sort_by_layer(&mut self.first, |i| i.program.layer);
-            }
+        if found(&self.first).is_none()
+            && let Some(program) = self.program(name)
+        {
+            self.load_requirements(&program.clone());
+            let mut instance = Instance::new(program, Owner::Game);
+            instance.enabled = false;
+            self.first.push(instance);
+            sort_by_layer(&mut self.first, |i| i.program.layer);
         }
         if let Some(at) = found(&self.first) {
             self.set_enabled((List::First, at), true);
@@ -779,7 +779,8 @@ impl FrameEffects {
         self.area_enabled = enabled;
     }
 
-    /// The area's list's switch now.
+    /// The area's list's switch now (for the tests: the draw reads the field).
+    #[cfg(test)]
     pub fn area_enabled(&self) -> bool {
         self.area_enabled
     }
@@ -829,12 +830,15 @@ impl FrameEffects {
         }
     }
 
-    /// The frame effects' switch (0x00C1E8B5), as the options last gave it.
+    /// The frame effects' switch (0x00C1E8B5), as the options last gave it (for the tests: the draw reads the field).
+    #[cfg(test)]
     pub fn frame_effects_enabled(&self) -> bool {
         self.on
     }
 
-    /// The frame effects' detail level (0x00BF22C8), which an effect's `minlod` is held against.
+    /// The frame effects' detail level (0x00BF22C8), which an effect's `minlod` is held against (for the tests: the draw
+    /// reads the field).
+    #[cfg(test)]
     pub fn detail(&self) -> i32 {
         self.detail
     }
@@ -844,7 +848,9 @@ impl FrameEffects {
     /// option at +0x4C0, 0x005E1A1E) stored as the switch (0x005E1A23). Then a changed `VideoOptions.GraphicsDetailLevel`
     /// (0x005E1B65, `JZ` over the call when unchanged) goes through `SetGraphicsDetailLevel` (0x005E1B77), which stores the
     /// level (0x00458ED3, 0x00BF22C8). Nothing else writes either, so each holds the option last applied, and the option
-    /// differing from it is the option changed. True where either was stored.
+    /// differing from it is the option changed. True where either was stored. The options are applied by the interface's
+    /// options (ui/options_menu.rs), so a build without it keeps the start values.
+    #[cfg(any(feature = "gui", test))]
     pub fn apply_changed_options(&mut self, options: &crate::ui::options::Options) -> bool {
         let on = options.number("VideoOptions.EnableFrameBufferEffects") != 0.0;
         let detail = crate::render::shadow::detail_of(options);
@@ -1257,7 +1263,7 @@ fn curve_image(picture: &daolib_sys::Picture) -> Image {
 /// `default_missing` (Load loads again under the global 0x00C39DA0 at 0x008461CA). So an area naming a curve the game
 /// lacks draws through default_missing, not the default curve (GetColorCurveTextureRef 0x004560D0 takes the default only
 /// for no area curve), and so does the start-up's default curve where da_defaultcc is missing.
-fn texture_load_name<'a>(has: impl Fn(&str) -> bool, name: &'a str) -> &'a str {
+fn texture_load_name(has: impl Fn(&str) -> bool, name: &str) -> &str {
     if has(&format!("{name}.dds")) {
         name
     } else {
@@ -3590,8 +3596,10 @@ mod tests {
     /// The sum is a double (FSTP double at 0x0052AE93): a step a float sum would lose still counts.
     #[test]
     fn advance_application_time_0x0052ae80_sums_in_a_double() {
-        let mut effects = FrameEffects::default();
-        effects.application_time = 16_777_216.0;
+        let mut effects = FrameEffects {
+            application_time: 16_777_216.0,
+            ..Default::default()
+        };
         effects.begin_frame(1.0, false);
         assert_eq!(effects.application_time, 16_777_217.0);
     }

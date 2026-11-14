@@ -44,7 +44,7 @@ pub use paragon_core::panels::party::PickerView;
 /// PARTYPICKER_INIT is run and the screen put up over the party as it stands by [`open_step`].
 pub(crate) fn open(
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    world: Res<ScriptWorld>,
     mut time: ResMut<Time<Virtual>>,
     mut last: Local<GameMode>,
 ) {

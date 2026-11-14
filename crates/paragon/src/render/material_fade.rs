@@ -56,7 +56,8 @@ impl FadeAssets<'_> {
                 ModelOpacity::Faded(alpha) => Some(alpha),
                 ModelOpacity::Ended => None,
             },
-            _ => (!(alpha >= 1.0)).then_some(alpha),
+            // Below 1, or no number: the test is `!(alpha >= 1)`, which a NaN passes.
+            _ => matches!(alpha.partial_cmp(&1.0), Some(std::cmp::Ordering::Less) | None).then_some(alpha),
         };
         let Some(alpha) = alpha else {
             let Some(faded) = faded else {

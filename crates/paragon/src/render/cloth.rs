@@ -61,7 +61,7 @@ const HELD_BAND: f32 = 0.02;
 
 /// 1/32767, the double at 0x00AF7EB0 a 15-bit random number is scaled by to 0..=1 (core's `random_unit_float` reads the
 /// same constant).
-const UNIT_SCALE: f64 = 3.051_850_947_599_719_2e-5;
+const UNIT_SCALE: f64 = 3.051_850_947_599_719e-5;
 
 /// 2/32767, the double at 0x00AF7EB8 a gust direction's 15-bit random numbers are scaled by (read at 0x0058698D; the
 /// lamp flicker's `SCALE` is the same constant).

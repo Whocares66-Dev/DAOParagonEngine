@@ -8561,12 +8561,13 @@ mod set_state_tests {
 
     /// A walker in `from` with a move target, the drive set and a speed.
     fn walker_in(from: Motion) -> Walker {
-        let mut w = Walker::default();
-        w.motion = from;
-        w.move_target = Some(TARGET);
-        w.driven = true;
-        w.speed = SPEED;
-        w
+        Walker {
+            motion: from,
+            move_target: Some(TARGET),
+            driven: true,
+            speed: SPEED,
+            ..Default::default()
+        }
     }
 
     fn kept(w: &Walker) -> (Option<u32>, bool, f32) {

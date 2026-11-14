@@ -910,11 +910,11 @@ mod tests {
         app.update();
         assert_eq!(planes(&app, camera), (0.25, 4000.0));
         // The projection changed behind the planes' back: a call with the same planes still rebuilds it.
-        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera) {
-            if let Projection::Perspective(p) = projection.as_mut() {
-                p.near = 2.0;
-                p.far = 3.0;
-            }
+        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera)
+            && let Projection::Perspective(p) = projection.as_mut()
+        {
+            p.near = 2.0;
+            p.far = 3.0;
         }
         set_near_far(&mut app, 0.25, 4000.0);
         app.update();
@@ -969,11 +969,11 @@ mod tests {
         let (mut app, camera) = clip_app();
         set_near_far(&mut app, 0.5, 300.0);
         app.update();
-        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera) {
-            if let Projection::Perspective(p) = projection.as_mut() {
-                p.near = 2.0;
-                p.far = 3.0;
-            }
+        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera)
+            && let Projection::Perspective(p) = projection.as_mut()
+        {
+            p.near = 2.0;
+            p.far = 3.0;
         }
         assert_eq!(get_near(&app), 0.5);
         app.update();

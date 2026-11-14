@@ -65,11 +65,6 @@ impl Lcg {
         ((self.0 >> 16) & 0x7FFF) as f32
     }
 
-    /// In [0, 1).
-    fn unit(&mut self) -> f32 {
-        self.next() / 32768.0
-    }
-
     /// `RandomSignedUnitFloat` (0x0053DF30): one draw in [-1, 1], `r * 2 / 32767 - 1` in doubles, rounded once to a float.
     fn signed(&mut self) -> f32 {
         (f64::from(self.raw()) * SIGNED_SCALE - 1.0) as f32

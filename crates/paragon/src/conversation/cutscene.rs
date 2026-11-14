@@ -86,7 +86,7 @@ use bevy::prelude::*;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 
 use paragon_core::animation::quat::Quat as CoreQuat;
-use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, HENCHMAN_TARGET, NEAR, release_rows};
+use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, NEAR, release_rows};
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
 /// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
@@ -2181,7 +2181,7 @@ fn party_member_of(
 /// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the henchman's actor is first
 /// bound), whole, as core's [`rules::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
 /// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
-/// [`HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
+/// [`rules::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
 fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let id = i32::try_from(cut.actors[henchman].id).unwrap_or(-1);
     let mut lists: Vec<Vec<CutsceneAction>> = cut.actors.iter_mut().map(|a| std::mem::take(&mut a.actions)).collect();
@@ -3407,7 +3407,6 @@ fn skip(
     mut cutscenes: ResMut<Cutscenes>,
     mut music: MessageWriter<crate::audio::music::MusicCommand>,
     mut movies: ResMut<crate::ui::video::Movies>,
-    mut hush: MessageWriter<crate::audio::Hush>,
     mut dialogue: Option<ResMut<crate::conversation::dialogue::Dialogue>>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
 ) {
@@ -3518,7 +3517,7 @@ fn update(
     }
     // ActionSpeakLine's CALL to BuildVoiceOverName, 0x007DC329.
     let female = crate::conversation::dialogue::voice_female(&world);
-    let requests: Vec<_> = playing.voice_requests.drain(..).collect();
+    let requests = std::mem::take(&mut playing.voice_requests);
     for (bank, text, speaker, actor) in requests {
         // At the line's start, where the player has an area, the line's event takes the reverb preset of the actor's place
         // (`CCArea::GetReverbPresetAtPoint` CALL 0x007CF906, `SetReverbPresetName` CALL 0x007CF913).
@@ -3953,6 +3952,7 @@ fn drive_frame_effects(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::cutscene::HENCHMAN_TARGET;
 
     /// `ActionDrawWeapon::Update` (0x007D1210): the main-hand slot's weapon follows the first ask and the off hand's the second
     /// (PUSH 0x3 at 0x007D1225, PUSH 0x4 at 0x007D1239), whatever hand its drawn node is in: a bow in slot 3 hangs from the

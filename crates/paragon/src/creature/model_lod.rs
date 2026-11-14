@@ -25,7 +25,7 @@
 //!   levels 2 and 3: `BuildAppearanceModel` (0x006C0DE0) puts their names on the holder's lists for those levels
 //!   (`AnimBase::AddLodModelName` 0x00A60B30), and `lod_file` answers no file for a name on its level's list.
 //!
-//! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14 ([`CLONE_UNAVAILABLE_LEVELS`]:
+//! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14 ([`paragon_core::model_node::CLONE_UNAVAILABLE_LEVELS`]:
 //! levels 1 to 3 unavailable), the paperdoll's (0x007B86BE, 0x007C1110), the portrait renderer's (0x007F4009, 0x007F454B), the
 //! party picker's stage (0x0076635C) and character creation's (0x007C0736); a creature leaving the party or the followers is set
 //! 0, none unavailable (`CCParty::Remove` 0x00637913, `ForScript_RemoveNonPartyFollower` 0x00631E79); `RestoreLodState`
@@ -35,7 +35,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-pub use paragon_core::model_node::{CLONE_UNAVAILABLE_LEVELS, level_bit, lod_of_band, lod_of_band_unavailable};
+pub use paragon_core::model_node::{level_bit, lod_of_band, lod_of_band_unavailable};
 
 pub struct ModelLodPlugin;
 

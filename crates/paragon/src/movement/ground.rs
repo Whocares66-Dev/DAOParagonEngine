@@ -608,13 +608,6 @@ impl Ground {
             .map(|hit| hit.point[2])
     }
 
-    /// IsLocationSafe's ray (0x0067CFA0 with flag 0, mask 0x02011134) against the level's shapes and the placeables': the
-    /// segment is cast closest-hit and a hit blocks it (the mover's own controller, the one hit that passes, is not in
-    /// the scene). The creatures' controllers are the caller's.
-    pub fn segment_blocked(&self, from: [f32; 3], to: [f32; 3]) -> bool {
-        self.first_cast(from, to, WALK_MASK).is_some()
-    }
-
     /// How far along the segment the closest hit of the level's and the placeables' shapes under the walkers' mask
     /// ([`WALK_MASK`], 0x2011134 for IsSegmentClearExceptMover's flag 0, 0x0067D03A) is met; none where it meets nothing (the
     /// scene's closest-hit ray, slot 0x10 at 0x0067D0A9). The creatures' controllers are the caller's.
@@ -1556,7 +1549,7 @@ mod tests {
         assert!(sdk_end() > 19.9, "opening invalidates the SDK controller scene");
         assert_eq!(first(&g), Some((1, Some(7))));
         assert!(g.clear(eye, [20.0, 0.0, 1.7]));
-        assert!(!g.segment_blocked(eye, [20.0, 0.0, 1.7]));
+        assert!(g.segment_hit_distance(eye, [20.0, 0.0, 1.7]).is_none());
         set(Shapes::Door { blocks: true });
         assert!(
             sweep().is_some(),

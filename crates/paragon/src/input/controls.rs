@@ -384,11 +384,9 @@ pub(crate) fn act_button(
     }
     // `MoveCharacterToLocationMessage` (0x0070C9A0): with `s_movePressed` clear the handler plays the interface's "Click" (row 3: 0x0070CA00
     // `CALL` slot 0x124 on the GUI system, `PlayGUISound(3, "Click")`) and stops; else it clears the byte and goes on to the move.
-    if move_message {
-        if !std::mem::take(&mut orbit.pre_move) {
-            sounds.push(CLICK_SOUND_INDEX, "Click");
-            return;
-        }
+    if move_message && !std::mem::take(&mut orbit.pre_move) {
+        sounds.push(CLICK_SOUND_INDEX, "Click");
+        return;
     }
     if !acts {
         return;
@@ -1078,9 +1076,6 @@ pub fn order_functions<T>(
 ) -> T {
     crate::scripting::with_functions(world, install, cache, talks, call)
 }
-
-/// The primary click's kinds (`GameModeExplore::GetPrimaryActionKind` 0x0070CAD0), the core's.
-pub use paragon_core::{KIND_ATTACK, KIND_TALK, KIND_USE};
 
 /// The primary click's kind for a creature (0x0070CAD0, ID 16224): the core's [`paragon_core::primary_kind`], with `has_dialog`
 /// the target's conversation.

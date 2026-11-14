@@ -365,8 +365,10 @@ mod tests {
     /// 0x0060B97A: a popup layer already up is not shown again; it stays up and the movie is still invoked once.
     #[test]
     fn show_item_split_dialog_over_an_up_popup_layer_keeps_it_up_and_invokes_once() {
-        let mut t = crate::ui::tree::Tree::default();
-        t.popup = true;
+        let mut t = crate::ui::tree::Tree {
+            popup: true,
+            ..Default::default()
+        };
         handle_message_show_item_split_dialog_message(&mut t);
         assert!(t.popup);
         assert_eq!(split_invokes(&t), 1);

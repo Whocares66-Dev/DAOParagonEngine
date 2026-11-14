@@ -402,8 +402,8 @@ def owners(wt, done, why):
     return [done[i] for i in sorted(by_line)] or [r for r in done if any(f in text for f in files_of(diff_of(wt, r)))] or done
 
 
-# The crates whose clippy and tests the batch's check runs itself, each with its package and its test targets: the two
-# the gate runs clippy over (gate.sh). The shim's bindings are here since trains 183311 and 185258 were the first to see
+# The crates whose clippy and tests the batch's check runs itself, each with its package and its test targets: the rules
+# and the bindings (the gate's train clippies the whole workspace, gate.sh). The shim's bindings are here since trains 183311 and 185258 were the first to see
 # a batch's lint there, a native function it declared that the shim does not have, and a test that fails over the
 # install. The app's build, and so its tests' run, stays the train's. The last of the three says whether every test of
 # those targets is run or only the batch's own: the core's unit tests are all run, so that a batch which breaks one

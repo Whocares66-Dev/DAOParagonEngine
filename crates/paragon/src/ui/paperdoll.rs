@@ -32,7 +32,7 @@
 //! before the figure is drawn into it, and a page with no figure, show the camera's clear or nothing (the engine's target
 //! with nothing in it was not read).
 
-use crate::creature::model_lod::{CLONE_UNAVAILABLE_LEVELS, lod_of_band_unavailable};
+use crate::creature::model_lod::lod_of_band_unavailable;
 use crate::render::material::DaoCharacter;
 use crate::scripting::ScriptObject;
 use crate::ui::gui::SharedTree;
@@ -48,6 +48,7 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::Tonemapping;
 use bevy::render::{Render, RenderApp, RenderSystems};
+use paragon_core::model_node::CLONE_UNAVAILABLE_LEVELS;
 use paragon_core::portrait::DEFAULT_APPEARANCE_HEIGHT;
 use paragon_core::portrait::{FOV, framing};
 use paragon_gui::player::wgpu;
