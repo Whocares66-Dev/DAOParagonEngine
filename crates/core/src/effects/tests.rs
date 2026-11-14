@@ -2855,6 +2855,145 @@ fn common_effect_flags_are_the_selections_and_over_all_ones() {
     assert_eq!(common_effect_flags(&world, None), FLAG_DISABLE_COMBAT);
 }
 
+/// Fixture: an appearance row whose `DefaultEffectFlags` word is the creature's base flags (0x006A9000, the record's +0xA0).
+const FLAGS_APPEARANCE: i32 = 10;
+
+struct DefaultFlags(i32);
+
+impl crate::world::game::Data for DefaultFlags {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == TABLE_APPEARANCE && column == "DefaultEffectFlags" && row == FLAGS_APPEARANCE).then_some(self.0)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// An effect of the given flags, valid or not.
+fn flagged(id: i32, flags: i32, invalid: bool) -> EffectData {
+    EffectData {
+        flags,
+        invalid,
+        ..held(1014, 3, 0, OBJECT_INVALID, id)
+    }
+}
+
+/// A creature of the fixture's appearance holding `effects`.
+fn flagged_creature(world: &mut World, effects: Vec<EffectData>) -> u32 {
+    let c = creature(world, "");
+    let o = world.get_mut(c).unwrap();
+    o.appearance = FLAGS_APPEARANCE;
+    o.effects = effects;
+    c
+}
+
+/// `EffectsHolder::GetEffectsFlags` (0x00A64740): with no effects, a creature answers its base, the appearance's
+/// DefaultEffectFlags (vslot 0xC at 0x00A64749, 0x006A9000).
+#[test]
+fn get_effects_flags_0x00a64740_no_effects_is_the_appearance_base() {
+    let mut world = World::default();
+    let c = flagged_creature(&mut world, vec![]);
+    assert_eq!(
+        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), c),
+        FLAG_DISABLE_INPUT
+    );
+}
+
+/// 0x006A900A: no appearance record, or no cell in its row: a base of 0, the effects alone.
+#[test]
+fn get_effects_flags_0x00a64740_no_appearance_word_is_a_base_of_0() {
+    let mut world = World::default();
+    let c = flagged_creature(&mut world, vec![flagged(1, FLAG_DISABLE_ITEMS, false)]);
+    assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_ITEMS);
+    world.get_mut(c).unwrap().appearance = FLAGS_APPEARANCE + 1;
+    assert_eq!(
+        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), c),
+        FLAG_DISABLE_ITEMS
+    );
+}
+
+/// 0x00A64761 `OR`: a bit from the base or an effect is set; one from both is set once, not added.
+#[test]
+fn get_effects_flags_0x00a64740_ors_the_effects_onto_the_base() {
+    let mut world = World::default();
+    let c = flagged_creature(
+        &mut world,
+        vec![flagged(1, FLAG_DISABLE_COMBAT | FLAG_DISABLE_TALENTS, false)],
+    );
+    let base = DefaultFlags(FLAG_DISABLE_COMBAT | FLAG_DISABLE_SKILLS);
+    assert_eq!(
+        effects_flags(&world, Some(&base), c),
+        FLAG_DISABLE_COMBAT | FLAG_DISABLE_TALENTS | FLAG_DISABLE_SKILLS
+    );
+}
+
+/// `EffectList::GetEffectFlags` (0x00A646E0, `OR` at 0x00A64730): several effects' bits together, overlapping ones once.
+#[test]
+fn get_effects_flags_0x00a64740_ors_several_effects() {
+    let mut world = World::default();
+    let c = flagged_creature(
+        &mut world,
+        vec![
+            flagged(1, FLAG_DISABLE_SPELLS, false),
+            flagged(2, FLAG_DISABLE_SPELLS | FLAG_DISABLE_ITEMS, false),
+            flagged(3, FLAG_DISABLE_INPUT, false),
+        ],
+    );
+    assert_eq!(
+        effects_flags(&world, None, c),
+        FLAG_DISABLE_SPELLS | FLAG_DISABLE_ITEMS | FLAG_DISABLE_INPUT
+    );
+}
+
+/// 0x00A64725: an effect whose invalid word (+0x48) is set adds nothing, though still listed; the base stays.
+#[test]
+fn get_effects_flags_0x00a64740_skips_an_invalid_effect() {
+    let mut world = World::default();
+    let c = flagged_creature(
+        &mut world,
+        vec![
+            flagged(1, FLAG_DISABLE_COMBAT, true),
+            flagged(2, FLAG_DISABLE_SKILLS, false),
+        ],
+    );
+    assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_SKILLS);
+    assert_eq!(
+        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), c),
+        FLAG_DISABLE_SKILLS | FLAG_DISABLE_INPUT
+    );
+}
+
+/// A holder that is no creature has a base of 0, whatever its appearance row holds: its valid effects' flags alone.
+#[test]
+fn get_effects_flags_0x00a64740_a_placeable_has_no_base() {
+    let mut world = World::default();
+    let module = world.module();
+    let p = world.add(ObjectType::Placeable, "p", "p", module, Vec3::ZERO);
+    let o = world.get_mut(p).unwrap();
+    o.appearance = FLAGS_APPEARANCE;
+    o.effects = vec![
+        flagged(1, FLAG_DISABLE_TALENTS, false),
+        flagged(2, FLAG_DISABLE_COMBAT, true),
+    ];
+    assert_eq!(
+        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), p),
+        FLAG_DISABLE_TALENTS
+    );
+}
+
+/// An object that is not there answers 0.
+#[test]
+fn get_effects_flags_0x00a64740_no_object_is_0() {
+    let world = World::default();
+    assert_eq!(
+        effects_flags(&world, Some(&DefaultFlags(FLAG_DISABLE_INPUT)), OBJECT_INVALID),
+        0
+    );
+}
+
 /// The effect counter a save keeps is the id the next effect takes; a load puts it back, so new effects number on from the
 /// restored ones (SavegameEffectStartingID 16626).
 #[test]
