@@ -46,6 +46,11 @@ pub(crate) struct EffectMesh {
     pub(crate) item: usize,
     pub(crate) mesh: Handle<Mesh>,
     pub(crate) material: Handle<DaoVfxMesh>,
+    /// A VFX mesh node's colour at rest ([`NodeMesh::material_colour`]), which its material is drawn with: the node's +0x1D0,
+    /// copied from its blueprint as `ObjectNodeMeshBlueprint::Instantiate` (0x0057D010) makes the node, and the value its
+    /// clips' MaterialColor channel (tag 36) drives (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0). None for a plain mesh
+    /// node, which no such channel reaches (`ObjectNode::GetExportValue` 0x0055DBE0 answers none above tag 27, 0x0055DBE9).
+    pub(crate) material_colour: Option<[f32; 4]>,
 }
 
 /// Every effect and VFX material read, by row and by material object.
@@ -358,12 +363,30 @@ fn halve_age_map_scales(effect: &mut Effect) {
     }
 }
 
-/// The mesh nodes of a model hierarchy that name a .msh of their own (MMHNodeMeshName, 6307; a VFX mesh's), by node name
-/// (MMHName, 6000) in lower case, walked through MMHChildren (6999). Read with core's generic GFF4 reader, as core's model
-/// reader does not give the field.
-pub(crate) fn node_mesh_files(bytes: &[u8]) -> HashMap<String, String> {
+/// What a model hierarchy's mesh node gives that core's model reader does not: read with core's generic GFF4 reader.
+pub(crate) struct NodeMesh {
+    /// The .msh it names of its own (MMHNodeMeshName; a VFX mesh's), where it names one.
+    pub(crate) file: Option<String>,
+    /// A VFX mesh's colour as `ReadMeshBlueprint` (0x00594D40) reads it: only where the node's MMHMeshIsVFXMesh byte is
+    /// set (blueprint +0x1AC, the byte read at 0x005950D3), MMHMeshMaterialColor (blueprint +0x1B0, 0x0059516A to
+    /// 0x00595185), [`WHITE`] where the node has none. None for a plain mesh node, which has no such value.
+    pub(crate) material_colour: Option<[f32; 4]>,
+}
+
+/// A VFX mesh's colour where its node gives none, and the blueprint's before it is read (`ReadMeshBlueprint`'s default
+/// to `ReadVector4ById`, 0x00595140 to 0x0059515D, and `ObjectNodeMeshBlueprint`'s constructor 0x0057D7D0): opaque
+/// white, so the mesh is drawn as its material alone.
+pub(crate) const WHITE: [f32; 4] = [1.0; 4];
+
+/// The mesh nodes of a model hierarchy by node name (MMHName) in lower case, walked through MMHChildren, with what each
+/// gives of [`NodeMesh`]; a node that gives none of it is left out.
+pub(crate) fn node_meshes(bytes: &[u8]) -> HashMap<String, NodeMesh> {
+    // The fields' ids (DAOLib dev/gff4_fields.csv); the VFX mesh's two are those `ReadMeshBlueprint` asks for, 0x18BE and
+    // 0x18BF.
     const NAME: u32 = 6000;
     const NODE_MESH_NAME: u32 = 6307;
+    const IS_VFX_MESH: u32 = 6334;
+    const MATERIAL_COLOUR: u32 = 6335;
     const CHILDREN: u32 = 6999;
     let mut found = HashMap::new();
     let Ok(file) = daolib_sys::Gff4::parse(bytes) else {
@@ -371,10 +394,21 @@ pub(crate) fn node_mesh_files(bytes: &[u8]) -> HashMap<String, String> {
     };
     let mut stack: Vec<daolib_sys::Gff4Node<'_>> = file.root().into_iter().collect();
     while let Some(node) = stack.pop() {
-        if let (Some(name), Some(mesh)) = (node.string(NAME), node.string(NODE_MESH_NAME))
-            && !mesh.trim().is_empty()
-        {
-            found.insert(name.to_ascii_lowercase(), mesh);
+        if let Some(name) = node.string(NAME) {
+            let mesh_file = node.string(NODE_MESH_NAME).filter(|mesh| !mesh.trim().is_empty());
+            let material_colour = node.int(IS_VFX_MESH).is_some_and(|is| is != 0).then(|| {
+                let read = node.floats(MATERIAL_COLOUR);
+                <[f32; 4]>::try_from(read.as_slice()).unwrap_or(WHITE)
+            });
+            if mesh_file.is_some() || material_colour.is_some() {
+                found.insert(
+                    name.to_ascii_lowercase(),
+                    NodeMesh {
+                        file: mesh_file,
+                        material_colour,
+                    },
+                );
+            }
         }
         stack.extend(node.list(CHILDREN));
     }

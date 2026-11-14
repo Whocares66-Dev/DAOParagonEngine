@@ -3,7 +3,7 @@
 
 use crate::render::material::{DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams};
 use crate::render::render_path::AreaLook;
-use crate::render::vfx::asset::{EffectLibrary, EffectMesh, node_mesh_files};
+use crate::render::vfx::asset::{EffectLibrary, EffectMesh, WHITE, node_meshes};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::platform::collections::HashMap;
@@ -297,7 +297,8 @@ impl EffectLibrary {
         if chunks.is_empty() {
             return None;
         }
-        let material = self.mesh_material(install, definitions, assets, look, &emitter.material, None, false)?;
+        // Its particles' colour is written over each draw (`draw_mesh_particles`).
+        let material = self.mesh_material(install, definitions, assets, look, &emitter.material, None, false, None)?;
         Some(VfxMaterial::Mesh(chunks, material))
     }
 
@@ -332,7 +333,7 @@ impl EffectLibrary {
         let mesh_file = msh(&model.mesh_file());
         // A VFX mesh node (MMHMeshIsVFXMesh) names the .msh its chunk is in (MMHNodeMeshName): the aimed ability's marks
         // (fxg_aoe_p's Indicator, in fx_l_plane.msh; #340), whose model's own .msh is empty.
-        let own_files = node_mesh_files(&bytes);
+        let own = node_meshes(&bytes);
         let mut files: HashMap<String, Option<daolib_sys::Mesh>> = HashMap::new();
         let mut made = Vec::new();
         for node in model.nodes() {
@@ -344,9 +345,11 @@ impl EffectLibrary {
             else {
                 continue;
             };
-            let name = own_files
-                .get(&node.name.to_ascii_lowercase())
-                .map_or_else(|| mesh_file.clone(), |f| msh(f));
+            let fields = own.get(&node.name.to_ascii_lowercase());
+            let name = fields
+                .and_then(|f| f.file.as_deref())
+                .map_or_else(|| mesh_file.clone(), msh);
+            let material_colour = fields.and_then(|f| f.material_colour);
             let chunks = files.entry(name.clone()).or_insert_with(|| {
                 install
                     .read(&name)
@@ -366,14 +369,23 @@ impl EffectLibrary {
             // The effect's tint reaches only a mesh whose blueprint byte +0x1AA is set (UseVariationTint, slot 10 of the
             // node's blueprint, 0x0057CF00), SetVariationTint's test (0x005467C1..0x005467CC); the byte is false by default.
             let flagged = mesh.use_variation_tint;
-            let Some(material) = self.mesh_material(install, definitions, assets, look, &mesh.material, tint, flagged)
-            else {
+            let Some(material) = self.mesh_material(
+                install,
+                definitions,
+                assets,
+                look,
+                &mesh.material,
+                tint,
+                flagged,
+                material_colour,
+            ) else {
                 continue;
             };
             made.push(EffectMesh {
                 item,
                 mesh: assets.meshes.add(built),
                 material,
+                material_colour,
             });
         }
         made
@@ -383,7 +395,11 @@ impl EffectLibrary {
     /// (VFXChunky0.psh) or GeneralGui.mat's reticles (Reticle.psh, ReticleTint.psh). The row's tint is laid on it only
     /// with `use_variation_tint`: SetVariationTint (0x00546700, [`set_variation_tint`]) writes the tint into
     /// mml_vUserColorMultiplier of a mesh node (kind 1) whose blueprint byte +0x1AA (slot 10, 0x0057CF00) is set, as an
-    /// emitter's +0x2BC; the caller gives the node's `MeshRef::use_variation_tint` of core.
+    /// emitter's +0x2BC; the caller gives the node's `MeshRef::use_variation_tint` of core. A VFX mesh node's colour
+    /// (`material_colour`, its +0x1D0) is the submission's +0xD0 each draw (`ObjectNodeVFXMesh::RenderPasses`
+    /// 0x0055AAD0, called on the node's +0x180 interface: its +0x50 is the node's +0x1D0), the shader's
+    /// aur_vExternalColor (inferred, as for the mesh particles: DAOLib EFFECTS.md); a plain mesh node writes none, and is
+    /// drawn with white.
     fn mesh_material(
         &mut self,
         install: &daolib_sys::Index,
@@ -393,10 +409,12 @@ impl EffectLibrary {
         object: &str,
         tint: Option<Vec4>,
         use_variation_tint: bool,
+        material_colour: Option<[f32; 4]>,
     ) -> Option<Handle<DaoVfxMesh>> {
         let object = object.to_ascii_lowercase();
+        let external_colour = Vec4::from_array(material_colour.unwrap_or(WHITE));
         let key = format!(
-            "{object}/{:?}/{}",
+            "{object}/{:?}/{external_colour:?}/{}",
             set_variation_tint(tint, use_variation_tint, None),
             definitions.detail()
         );
@@ -453,7 +471,7 @@ impl EffectLibrary {
             Ok(assets.mesh_materials.add(DaoVfxMesh {
                 params: DaoVfxMeshParams {
                     user_colour,
-                    external_colour: Vec4::ONE,
+                    external_colour,
                     fog_colour: fog.fog_colour,
                     misc: Vec4::new(
                         fog.misc.x,

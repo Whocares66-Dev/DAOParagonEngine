@@ -12,8 +12,8 @@
 //!   past any phase the tree lacks. A stop (the effect gone from its holder) leaves an impact-only
 //!   tree to play out; any other fades its duration into its cessation, or ends at once where
 //!   there is none; done, the effect is destroyed.
-//! - **The clips** drive the nodes' transforms and the emitters' and lights' live values by their
-//!   exports, keys found linearly at the time quantised to a 16-bit share of the clip's length,
+//! - **The clips** drive the nodes' transforms, the VFX meshes' colours and the emitters' and lights' live values by
+//!   their exports, keys found linearly at the time quantised to a 16-bit share of the clip's length,
 //!   as the weighted mean of the clips playing, a channel no clip keys back at its rest;
 //!   their events (id 16) arm the burst emitters they name.
 //! - **Attachment**: a crust row's hooks ("crst") follow the owner's hooks of the same id

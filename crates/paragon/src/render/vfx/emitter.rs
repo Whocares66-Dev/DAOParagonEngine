@@ -639,6 +639,7 @@ mod tests {
             opacity: 1.0,
             cut_away: false,
             lights: Vec::new(),
+            vfx_meshes: Vec::new(),
             shapes: Vec::new(),
             bones: Vec::new(),
             followed: Vec::new(),

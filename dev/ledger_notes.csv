@@ -4011,7 +4011,7 @@ gog,decision,note
 0x00559f50,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559f80,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00559fa0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
-0x00559fc0,replaced,"GraphicsStructures::ObjectNodeVFXMesh::GetExportValue: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x00559fc0,replaced,"GraphicsStructures::ObjectNodeVFXMesh::GetExportValue: tag 36 (MaterialColor) is the node's colour, the effect's clips drive it into the VFX mesh's own material (render/vfx/playing.rs drive_material_colour); the other tags are ObjectNode's"
 0x00559ff0,replaced,"Math::Sphere::Sphere: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x0055a020,not-needed,destructor: Rust ownership
 0x0055a030,not-needed,destructor: Rust ownership
@@ -4026,7 +4026,7 @@ gog,decision,note
 0x0055a900,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
 0x0055aa50,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055aa90,replaced,"GraphicsStructures::ObjectNodeVFXMesh::Render: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
-0x0055aad0,replaced,"GraphicsStructures::ObjectNodeVFXMesh::RenderPasses: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x0055aad0,replaced,"GraphicsStructures::ObjectNodeVFXMesh::RenderPasses: the node's colour (+0x1D0) is its material's aur_vExternalColor (render/vfx/materials.rs mesh_material, playing.rs drive_material_colour); the draw itself is Bevy's mesh/material draw"
 0x0055abd0,not-needed,"SetVertexPositions writes xyz floats into the node's locked vertex buffer at its stride (Direct3D 9 dynamic vertex buffer); no direct caller, only in the two mesh-node vtables. INFERRED: no gameplay caller"
 0x0055ad80,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0055afa0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"

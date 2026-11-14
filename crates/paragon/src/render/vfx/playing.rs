@@ -1,7 +1,8 @@
 //! An effect playing (`CCVisualEffect`): its phase machine (cast, impact, duration, cessation, done), the clips of the
-//! phase cross-faded onto its nodes' transforms and its emitters' and lights' live values, and its end.
+//! phase cross-faded onto its nodes' transforms and its emitters', lights' and VFX meshes' live values, and its end.
 
-use crate::render::vfx::asset::EffectAsset;
+use crate::render::material::DaoVfxMesh;
+use crate::render::vfx::asset::{EffectAsset, WHITE};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
@@ -89,6 +90,8 @@ pub struct VisualEffect {
     /// A room model whose owner has Object flag bit 8 (`RoomEffect::cut_away`): the area's cutoff is its emitters' opacity.
     pub(crate) cut_away: bool,
     pub(crate) lights: Vec<LightSim>,
+    /// Its VFX mesh nodes' drawings, each copy's, whose colour its clips drive ([`drive_material_colour`]).
+    pub(crate) vfx_meshes: Vec<VfxMeshNode>,
     /// The owner's shapes the emitters with an attachment are born on, bound once at the effect's start.
     pub(crate) shapes: Vec<BoundShape>,
     /// By item: the bone (lower case) whose shapes a crust effect's type-4 emitters are born on, the parent of the owner's hook
@@ -115,6 +118,48 @@ pub(crate) fn node_of(nodes: &[Entity], extra: &[(usize, usize, Entity)], item: 
         return Some(n);
     }
     nodes.get(item).copied()
+}
+
+/// A VFX mesh node's drawing in an effect (a node whose blueprint is a VFX mesh's, `ObjectNodeVFXMesh`): the item its node is,
+/// the entity drawing its chunk, and its material of its own once a clip has driven its colour.
+pub(crate) struct VfxMeshNode {
+    pub(crate) item: usize,
+    pub(crate) entity: Entity,
+    pub(crate) own: Option<Handle<DaoVfxMesh>>,
+}
+
+/// `ObjectNodeVFXMesh::GetExportValue` (0x00559FC0): a clip's MaterialColor channel (tag 36, 0x00559FCF) is bound to the
+/// VFX mesh node's own colour (+0x1D0), which each draw of the node gives its submission's +0xD0
+/// (`ObjectNodeVFXMesh::RenderPasses` 0x0055AAD0), the shader's aur_vExternalColor
+/// ([`crate::render::vfx::asset::EffectMesh::material_colour`]). Each node of `item` (a crust hook's copies alike) takes
+/// `value`: the colour is the node's alone, so its material is made its own the first time, from the one it shares with
+/// every node of its material object.
+fn drive_material_colour(
+    commands: &mut Commands,
+    nodes: &mut [VfxMeshNode],
+    item: usize,
+    value: [f32; 4],
+    drawn: &Query<&MeshMaterial3d<DaoVfxMesh>>,
+    materials: &mut Assets<DaoVfxMesh>,
+) {
+    let colour = Vec4::from_array(value);
+    for node in nodes.iter_mut().filter(|n| n.item == item) {
+        if node.own.is_none() {
+            let Some(copy) = drawn.get(node.entity).ok().and_then(|m| materials.get(&m.0)).cloned() else {
+                continue;
+            };
+            let own = materials.add(copy);
+            commands.entity(node.entity).try_insert(MeshMaterial3d(own.clone()));
+            node.own = Some(own);
+        }
+        let Some(own) = &node.own else { continue };
+        // Written only on a change: a material's every write is sent to the device again.
+        if materials.get(own).is_some_and(|m| m.params.external_colour != colour)
+            && let Some(mut m) = materials.get_mut(own)
+        {
+            m.params.external_colour = colour;
+        }
+    }
 }
 
 /// The duration's clip fading out as the cessation's fades in.
@@ -281,6 +326,8 @@ pub(crate) fn advance_effects(
     real: Res<Time<Real>>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     mut transforms: Query<&mut Transform>,
+    drawn: Query<&MeshMaterial3d<DaoVfxMesh>>,
+    mut mesh_materials: ResMut<Assets<DaoVfxMesh>>,
 ) {
     for (entity, mut effect) in &mut effects {
         // The owner gone (destroyed: 0x0079EC20 ends its effects at once).
@@ -435,6 +482,16 @@ pub(crate) fn advance_effects(
                 tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
                     drive_lights(&mut effect.lights, item, parameter, value);
                 }
+                tag::MATERIAL_COLOUR => {
+                    drive_material_colour(
+                        &mut commands,
+                        &mut effect.vfx_meshes,
+                        item,
+                        value,
+                        &drawn,
+                        &mut mesh_materials,
+                    );
+                }
                 parameter => {
                     for e in effect.emitters.iter_mut().filter(|e| e.item == item) {
                         e.live.set(parameter, value);
@@ -463,6 +520,14 @@ fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
             0.0,
             0.0,
         ],
+        // A VFX mesh node's colour as it was made (0x0057D010); an item that is none binds nothing (0x0055DBE9).
+        tag::MATERIAL_COLOUR => effect
+            .asset
+            .meshes
+            .iter()
+            .find(|m| m.item == item)
+            .and_then(|m| m.material_colour)
+            .unwrap_or(WHITE),
         parameter => effect
             .emitters
             .iter()
@@ -537,6 +602,7 @@ mod tests {
             opacity: 1.0,
             cut_away: false,
             lights: Vec::new(),
+            vfx_meshes: Vec::new(),
             shapes: Vec::new(),
             bones: Vec::new(),
             anchor: None,
@@ -562,6 +628,108 @@ mod tests {
         assert_eq!(rest_value(&effect, 0, tag::LIGHT_RADIUS), [6.0, 0.0, 0.0, 0.0]);
         assert_eq!(rest_value(&effect, 1, tag::LIGHT_COLOUR), [0.0; 4]);
         assert_eq!(rest_value(&effect, 1, tag::LIGHT_RADIUS), [0.0; 4]);
+    }
+
+    /// An effect mesh's material, drawn under Direct3D's default state, its aur_vExternalColor `colour`.
+    fn vfx_mesh_material(colour: [f32; 4]) -> DaoVfxMesh {
+        use crate::render::material::DaoVfxMeshParams;
+        use daolib_sys::{RenderState, SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
+        DaoVfxMesh {
+            params: DaoVfxMeshParams {
+                user_colour: Vec4::ONE,
+                external_colour: Vec4::from_array(colour),
+                fog_colour: Vec4::ZERO,
+                misc: Vec4::ZERO,
+                family: Vec4::ZERO,
+            },
+            decal: Handle::default(),
+            state: crate::render::state::draw(&RenderState {
+                device: [None; STATE_COUNT],
+                samplers: [[None; SAMPLER_STATE_COUNT]; SAMPLER_STAGES],
+            }),
+        }
+    }
+
+    /// The model's VFX mesh node on item 0 at `colour`, drawn with `material`.
+    fn vfx_mesh(material: Handle<DaoVfxMesh>, colour: [f32; 4]) -> crate::render::vfx::asset::EffectMesh {
+        crate::render::vfx::asset::EffectMesh {
+            item: 0,
+            mesh: Handle::default(),
+            material,
+            material_colour: Some(colour),
+        }
+    }
+
+    /// `ObjectNodeVFXMesh::GetExportValue` (0x00559FC0): tag 36 rests at the VFX mesh node's own colour, its +0x1D0 as
+    /// `Instantiate` (0x0057D010) copied it from the blueprint's MMHMeshMaterialColor; an item with no VFX mesh binds nothing
+    /// (`ObjectNode::GetExportValue` answers none above tag 27, 0x0055DBE9), and is left at white.
+    #[test]
+    fn a_vfx_meshs_material_colour_rests_at_its_nodes() {
+        let mut effect = effect_with(vec![
+            daolib_sys::EffectItem::default(),
+            daolib_sys::EffectItem::default(),
+        ]);
+        let colour = [0.25, 0.5, 0.75, 0.5];
+        Arc::get_mut(&mut effect.asset).expect("the effect's own asset").meshes =
+            vec![vfx_mesh(Handle::default(), colour)];
+        assert_eq!(rest_value(&effect, 0, tag::MATERIAL_COLOUR), colour);
+        assert_eq!(rest_value(&effect, 1, tag::MATERIAL_COLOUR), WHITE);
+    }
+
+    /// The AoE indicator's case (fxg_aoe_p's Indicator, a VFX mesh node exporting `indicator_materialcolor`, tag 36): its
+    /// clip's MaterialColor is the node's colour (`ObjectNodeVFXMesh::GetExportValue` 0x00559FC0), which each draw gives the
+    /// shader (`RenderPasses` 0x0055AAD0, the submission's +0xD0). The node's colour is its own: the material it shared with
+    /// every node of its material object keeps the model's colour.
+    #[test]
+    fn a_clips_material_colour_colours_its_vfx_mesh() {
+        let rest = [0.25, 0.5, 0.75, 1.0];
+        let mut ecs = World::new();
+        ecs.insert_resource(Time::<Virtual>::default());
+        ecs.insert_resource(Time::<Real>::default());
+        let mut materials = Assets::<DaoVfxMesh>::default();
+        let shared = materials.add(vfx_mesh_material(rest));
+        ecs.insert_resource(materials);
+        let mut made = asset([None, None, keyed(&[(0, tag::MATERIAL_COLOUR)]), None]);
+        made.effect.items = vec![daolib_sys::EffectItem {
+            kind: "mshh".into(),
+            ..Default::default()
+        }];
+        made.meshes = vec![vfx_mesh(shared.clone(), rest)];
+        let owner = ecs.spawn(Transform::IDENTITY).id();
+        let level_root = ecs.spawn_empty().id();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let entity = {
+            let mut commands = Commands::new(&mut queue, &ecs);
+            let effect = crate::render::vfx::start::spawn_effect(
+                &mut commands,
+                &mut meshes,
+                Arc::new(made),
+                owner,
+                &[],
+                level_root,
+                None,
+                1.0,
+            );
+            spawn_visual(&mut commands, (), effect)
+        };
+        queue.apply(&mut ecs);
+        assert_eq!(effect(&mut ecs, entity).phase, DURATION);
+        let drawing = effect(&mut ecs, entity).vfx_meshes[0].entity;
+        run(&mut ecs, 0.1, 1);
+        let own = ecs
+            .get::<MeshMaterial3d<DaoVfxMesh>>(drawing)
+            .expect("its material")
+            .0
+            .clone();
+        assert_ne!(own, shared, "its own material");
+        let materials = ecs.resource::<Assets<DaoVfxMesh>>();
+        let keyed_colour = Vec4::new(1.0, 2.0, 3.0, 0.0);
+        assert_eq!(materials.get(&own).expect("made").params.external_colour, keyed_colour);
+        assert_eq!(
+            materials.get(&shared).expect("kept").params.external_colour,
+            Vec4::from_array(rest)
+        );
     }
 
     /// `GetStopMode`: an impact and no duration, a clip of no length counting as none.
@@ -596,6 +764,7 @@ mod tests {
         let mut ecs = World::new();
         ecs.insert_resource(Time::<Virtual>::default());
         ecs.insert_resource(Time::<Real>::default());
+        ecs.init_resource::<Assets<DaoVfxMesh>>();
         let owner = ecs.spawn(Transform::IDENTITY).id();
         let level_root = ecs.spawn_empty().id();
         let mut meshes = Assets::<Mesh>::default();
@@ -772,6 +941,7 @@ mod tests {
             opacity: 1.0,
             cut_away: false,
             lights: Vec::new(),
+            vfx_meshes: Vec::new(),
             shapes: Vec::new(),
             bones: Vec::new(),
             anchor: None,
@@ -1000,6 +1170,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(Time::<Virtual>::default());
         world.insert_resource(Time::<Real>::default());
+        world.init_resource::<Assets<DaoVfxMesh>>();
         let owner = world.spawn(Transform::default()).id();
         let mut effect = playing(phases, phase, false);
         effect.root = owner;

@@ -8,7 +8,9 @@ use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
-use crate::render::vfx::playing::{VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop};
+use crate::render::vfx::playing::{
+    VfxMeshNode, VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop,
+};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToGlam;
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
@@ -1014,19 +1016,29 @@ pub(crate) fn spawn_effect(
             }
         }
     }
-    // Its meshes, each under its node, so the clips' transforms carry it.
+    // Its meshes, each under its node, so the clips' transforms carry it; a VFX mesh's kept, for its colour.
+    let mut vfx_meshes = Vec::new();
     for m in &asset.meshes {
         for copy in 0..counts[m.item] {
             let Some(node) = node_of(&nodes, &extra_nodes, m.item, copy) else {
                 continue;
             };
-            commands.spawn((
-                Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
-                Mesh3d(m.mesh.clone()),
-                MeshMaterial3d(m.material.clone()),
-                Transform::IDENTITY,
-                ChildOf(node),
-            ));
+            let entity = commands
+                .spawn((
+                    Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
+                    Mesh3d(m.mesh.clone()),
+                    MeshMaterial3d(m.material.clone()),
+                    Transform::IDENTITY,
+                    ChildOf(node),
+                ))
+                .id();
+            if m.material_colour.is_some() {
+                vfx_meshes.push(VfxMeshNode {
+                    item: m.item,
+                    entity,
+                    own: None,
+                });
+            }
         }
     }
     // Its lights.
@@ -1132,6 +1144,7 @@ pub(crate) fn spawn_effect(
         opacity: 1.0,
         cut_away: false,
         lights,
+        vfx_meshes,
         emitters,
         step: 0.0,
         shapes: Vec::new(),

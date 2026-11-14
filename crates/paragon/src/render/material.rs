@@ -1477,7 +1477,8 @@ impl Material for DaoVfx {
 pub struct DaoVfxMeshParams {
     /// mml_vUserColorMultiplier.
     pub user_colour: Vec4,
-    /// aur_vExternalColor: the object's colour, 1 for an effect's mesh (not driven yet).
+    /// aur_vExternalColor: the object's colour, a VFX mesh node's own (its MaterialColor, driven by its clips:
+    /// vfx/playing.rs `drive_material_colour`), a mesh particle's from its age map, 1 for a plain mesh node.
     pub external_colour: Vec4,
     /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
     pub fog_colour: Vec4,
