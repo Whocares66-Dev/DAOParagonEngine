@@ -4975,6 +4975,184 @@ pub(crate) mod tests {
         assert_eq!((s.start, s.goal), first);
     }
 
+    /// One RequestPath call of a walk no creature makes, the far-goal byte clear.
+    fn request_once(
+        g: &WalkGrid,
+        search: &mut Option<PathSearch>,
+        from: Vec2,
+        to: Vec2,
+        scene: Option<&dyn Scene>,
+    ) -> Request {
+        g.request(
+            search,
+            from,
+            to,
+            Mover::default(),
+            Some(0),
+            &|_| false,
+            scene,
+            None,
+            &mut Randoms::default(),
+        )
+    }
+
+    /// RequestPath (0x0073EA80): a path whose found byte is set (+0x9D, 0x0073EAFD) answers 1 at once, whatever ends the
+    /// call gives: nothing settled, the search's ends as they were, no creature moved.
+    #[test]
+    fn request_path_0x0073ea80_answers_1_at_once_once_found() {
+        let g = make(vec![0u8; 400], 20);
+        let (a, b) = (g.centre(10, 2).xy(), g.centre(10, 17).xy());
+        let mut search = None;
+        let first = request_once(&g, &mut search, a, b, None);
+        assert!(
+            matches!(first.answer, Answer::Path { done: true, .. }),
+            "{:?}",
+            first.answer
+        );
+        assert!(search.as_ref().is_some_and(PathSearch::found));
+        let again = request_once(&g, &mut search, g.centre(3, 3).xy(), g.centre(15, 15).xy(), None);
+        assert_eq!(again.answer, Answer::Found);
+        assert_eq!(again.moved_start, None);
+        let s = search.as_ref().expect("the search");
+        assert_eq!((s.start, s.goal), (a, b));
+    }
+
+    /// RequestPath (0x0073EA80) with no search under way takes a free start and a free goal as given (both IsFree passing,
+    /// 0x0073EC5D and 0x0073ECD9): they are the path's start and goal (SetStart 0x0073ED4A, SetGoal 0x0073ED5C), no
+    /// creature moved.
+    #[test]
+    fn request_path_0x0073ea80_takes_free_ends_as_given() {
+        let mut g = make(vec![0u8; 400], 20);
+        // A wall across the way, so the search is under way after the call rather than found.
+        for r in 0..19 {
+            g.set_kind(r, 10, BLOCKED_KIND);
+        }
+        let (a, b) = (g.centre(10, 2).xy(), g.centre(10, 17).xy());
+        let mut search = None;
+        let request = request_once(&g, &mut search, a, b, None);
+        assert_eq!(request.moved_start, None);
+        let s = search.as_ref().expect("the search");
+        assert_eq!((s.start, s.goal), (a, b));
+    }
+
+    /// RequestPath (0x0073EA80): a start that is not free, which FanSearch cannot place within 5 m (0x0073ECF5 failing), is
+    /// placed by NearestFree within the same reach (0x0073ED20), whose rows reach sideways a metre a point; the creature is
+    /// put there (SetPosition 0x0073ED32) and the path starts there.
+    #[test]
+    fn request_path_0x0073ea80_moves_the_creature_to_nearest_frees_start() {
+        let mut g = make(vec![9u8; 6400], 80);
+        let start = g.centre(40, 20).xy();
+        let goal = g.centre(40, 40).xy();
+        // The one free patch near the start: 1.5 m along the way and 6 m across it, beyond the fan's 5 m.
+        let pocket = start + Vec2::new(1.5, 6.0);
+        assert!(pocket.distance(start) > START_REACH);
+        for centre in [g.cell_of(pocket), g.cell_of(goal)] {
+            for r in centre.0 - 1..=centre.0 + 1 {
+                for c in centre.1 - 1..=centre.1 + 1 {
+                    g.set_kind(r, c, 0);
+                }
+            }
+        }
+        let mut search = None;
+        let request = request_once(&g, &mut search, start, goal, None);
+        let moved = request.moved_start.expect("the creature is moved");
+        assert_eq!(g.cell_of(moved), g.cell_of(pocket));
+        assert_eq!(
+            search.as_ref().map(|s| s.start),
+            Some(moved),
+            "the path starts where the creature is put"
+        );
+    }
+
+    /// RequestPath (0x0073EA80): a straight walk of the ends that passes (Direct 0x00A626F0, 0x0073ED99) clears the path and
+    /// makes it the two points start and goal (0x0073ED9B-0x0073EDDB), the answer 1.
+    #[test]
+    fn request_path_0x0073ea80_a_straight_walk_is_the_two_ends() {
+        let g = make(vec![0u8; 400], 20);
+        let (a, b) = (g.centre(10, 2).xy(), g.centre(4, 17).xy());
+        let mut search = None;
+        let Answer::Path { points, done: true } = request_once(&g, &mut search, a, b, None).answer else {
+            panic!("the answer 1");
+        };
+        assert_eq!(points.iter().map(|p| p.xy()).collect::<Vec<_>>(), [a, b]);
+    }
+
+    /// RequestPath (0x0073EA80) sets the found byte only on the answer 1 (SetFound 0x0073EFA7): the setup's 4s and a
+    /// slice's partial path leave it clear, and the next call searches on.
+    #[test]
+    fn request_path_0x0073ea80_only_the_answer_1_marks_the_search_found() {
+        let g = strip(8);
+        let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * 8 - 3).xy());
+        let mut search = None;
+        assert_eq!(request_once(&g, &mut search, a, b, None).answer, Answer::Searching);
+        assert!(!search.as_ref().is_some_and(PathSearch::found));
+        assert_eq!(request_once(&g, &mut search, a, b, None).answer, Answer::Searching);
+        let partial = request_once(&g, &mut search, a, b, None).answer;
+        assert!(matches!(partial, Answer::Path { done: false, .. }), "{partial:?}");
+        assert!(!search.as_ref().is_some_and(PathSearch::found));
+        assert_ne!(request_once(&g, &mut search, a, b, None).answer, Answer::Found);
+    }
+
+    /// A level whose physics walk line is clear or not, counting its casts; heights are the points' own.
+    struct Lines {
+        clear: bool,
+        cast: std::cell::Cell<usize>,
+    }
+
+    impl Scene for Lines {
+        fn ground_height(&self, at: Vec3) -> f32 {
+            at.z
+        }
+        fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
+            true
+        }
+        fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32) -> bool {
+            self.cast.set(self.cast.get() + 1);
+            self.clear
+        }
+        fn location_ray_clear(&self, _: &crate::SafeProbe, _: Vec3) -> bool {
+            true
+        }
+    }
+
+    /// A call whose search answers 5 (its start far off the grid, which is free but has no cell: 0x00A4E1B0's setup), the
+    /// goal on a grid all of `height` tenths of a metre and the start's ground at 0: the answer and the casts of the line.
+    fn fallback(height: i16, clear: bool) -> (Answer, usize, Vec2, Vec2) {
+        let mut g = make(vec![0u8; 100], 10);
+        g.heights = Arc::new(vec![height; 100]);
+        g.height_unit = 0.1;
+        let (start, goal) = (Vec2::new(1000.0, 1000.0), g.centre(5, 5).xy());
+        let scene = Lines {
+            clear,
+            cast: std::cell::Cell::new(0),
+        };
+        let answer = request_once(&g, &mut None, start, goal, Some(&scene)).answer;
+        (answer, scene.cast.get(), start, goal)
+    }
+
+    /// RequestPath (0x0073EA80): a 5 or 8 with the ends' heights within 0.5 m, at most (0x0073EEA2, `TEST AH,0x41; JP`),
+    /// casts the physics line (0x00685920): clear, the path is the two ends and the answer 1 (0x0073EF0E-0x0073EF57);
+    /// blocked, 5.
+    #[test]
+    fn request_path_0x0073ea80_a_5_within_half_a_metre_of_height_takes_the_physics_line() {
+        let (answer, cast, start, goal) = fallback(5, true);
+        assert_eq!(cast, 1);
+        let Answer::Path { points, done: true } = answer else {
+            panic!("the answer 1: {answer:?}");
+        };
+        assert_eq!(points.iter().map(|p| p.xy()).collect::<Vec<_>>(), [start, goal]);
+        let (answer, cast, ..) = fallback(5, false);
+        assert_eq!((answer, cast), (Answer::NoPath, 1));
+    }
+
+    /// RequestPath (0x0073EA80): a 5 or 8 with the ends' heights more than 0.5 m apart is the answer as it is, no physics
+    /// line cast (0x0073EEAD jumps to the stamps' putting back).
+    #[test]
+    fn request_path_0x0073ea80_a_5_with_the_ends_over_half_a_metre_apart_casts_no_line() {
+        let (answer, cast, ..) = fallback(6, true);
+        assert_eq!((answer, cast), (Answer::NoPath, 0));
+    }
+
     #[test]
     fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
         let (start, goal) = ((1, 1), (1, 8 * 8 - 3));

@@ -1317,12 +1317,15 @@ mod tests {
         ));
     }
 
-    /// RequestPath's time limit (0x0073EDEA-0x0073EE44): 3 ms an A* call, twice that over AI level 3 and no more.
+    /// RequestPath's time limit (0x0073EDEA-0x0073EE44): 3 ms an A* call, twice that over AI level 3 and no more: the factor
+    /// `level - 3 + 1` is capped at 2 (the double at 0x00AE7108), so a high level gives no more than level 4.
     #[test]
     fn the_search_limit_is_3_ms_and_6_over_ai_level_3() {
         assert_eq!(super::search_limit(3), 0.003);
         assert_eq!(super::search_limit(4), 0.006);
         assert_eq!(super::search_limit(1), 0.003);
+        assert_eq!(super::search_limit(5), 0.006);
+        assert_eq!(super::search_limit(10), 0.006);
     }
 }
 

@@ -744,6 +744,56 @@ mod search_tests {
         assert_eq!(world.path_blockers.get(&object), Some(&crate::OBJECT_INVALID));
     }
 
+    /// `CCObject::RequestPath` (0x0073EA80) lifts the stamp of the creature the path holds at +0x94, the walk's target, with
+    /// the mover's about the straight walk and the search (0x0073ED68-0x0073ED87) and puts it back after (0x0073EF80-
+    /// 0x0073EF98): a target standing on the line does not refuse the straight walk to it, where the same creature that is
+    /// not the walk's target does, and its stamp is in place after the call.
+    #[test]
+    fn request_path_0x0073ea80_lifts_the_walk_targets_stamp_about_the_call() {
+        let mut g = WalkGrid::test_grid(vec![0u8; 400], 20);
+        let (a, b) = (g.centre(10, 2).xy(), g.centre(10, 17).xy());
+        let (mut world, area) = crate::test_support::world();
+        let mover = crate::test_support::creature(&mut world, area, 0, a.extend(0.0));
+        let target = crate::test_support::creature(&mut world, area, 0, g.centre(10, 9));
+        let stamp = CreatureStamp {
+            position: g.centre(10, 9).xy(),
+            personal_space: 0.5,
+            ghost: false,
+            soft: false,
+        };
+        g.place_creature(target, stamp);
+        let ctx = context(&nowhere);
+        let ask = |world: &mut World, g: &mut WalkGrid| {
+            request_path(
+                world,
+                &ctx,
+                g,
+                &mut None,
+                PathCall {
+                    object: mover,
+                    follower: 0,
+                    level: None,
+                    from: a,
+                    to: b,
+                },
+            )
+        };
+        let straight = |answer: &Answer| matches!(answer, Answer::Path { points, done: true } if points.len() == 2);
+        // A command with no object: the creature on the line is no target, and its stamp refuses the straight walk.
+        world.get_mut(mover).unwrap().current = Some(crate::CommandData::default());
+        let not_lifted = ask(&mut world, &mut g);
+        assert!(!straight(&not_lifted), "{not_lifted:?}");
+        assert_eq!(g.creature_stamp(target), Some(&stamp));
+        // The walk's target: lifted, the straight walk passes; back in place after.
+        world.get_mut(mover).unwrap().current = Some(crate::CommandData {
+            objects: vec![target],
+            ..Default::default()
+        });
+        let lifted = ask(&mut world, &mut g);
+        assert!(straight(&lifted), "{lifted:?}");
+        assert_eq!(g.creature_stamp(target), Some(&stamp));
+    }
+
     /// `PlainApproachGoal` (0x007A31C0): the place plus the way to the creature times the least; with no safe spot, that raw
     /// point at the place's height; a creature on the place is put off along +x (0x007A31FE).
     #[test]
