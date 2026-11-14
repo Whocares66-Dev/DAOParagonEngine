@@ -1328,48 +1328,64 @@ pub fn deselect(world: &mut World, o: u32) {
     }
 }
 
-/// The party bar's slots (CCParty+0xC8, built by 0x00635B60): the active party in its order, the
-/// first four. The engine skips a member whose creature flag byte +0x604+0xC is set (the creature being destroyed, `+0x610`
-/// of DAOLib dev/PARTY.md; a destroyed creature is gone from the world here, so none is skipped).
+/// The party bar's slots (CCParty+0xC8, built by 0x00635B60): the active party in its order, the first four (the four-entry
+/// arrays made at 0x00635B8F, the walk's `CMP dword ptr [ESP + 0x14], 0x4` at 0x00635CB7).
 const BAR_SLOTS: usize = 4;
 
 /// The party bar as the GUI's `Party.*` tokens read it (`CCParty::RebuildBar` 0x00635B60).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PartyBar {
-    /// `Party.Members`: the first four of the active party that exist, in the party's order (slots +0xC8; the empty slots
-    /// read -1 and are not listed).
+    /// `Party.Members`: the first four of the active party that exist and are no summoned creature, in the party's order
+    /// (slots +0xC8; the empty slots read -1 and are not listed).
     pub members: Vec<u32>,
-    /// `Party.SelectableMemberCount` (+0x154, set at 0x00635F70): the walked members that exist and are alive, counted before
-    /// the +0x604 skip, so each of the (at most four) members walked, and only one that is pickable ([`is_pickable`], vslot
-    /// 0x190 at 0x00635D09) and not dead (vslot 0x1D0 answering 0, 0x00635D1D). A member of the party is always pickable (its
-    /// in-party byte, +0x4F8), so in effect the living count.
+    /// Each slot's summon (+0x100, stored at 0x00635F2E), slot for slot with `members`: the member's `SummonedCreatureID`
+    /// (+0x614, read at 0x00635DAC), `OBJECT_INVALID` (the attribute's -1) for a member with none.
+    pub summons: Vec<u32>,
+    /// `Party.SelectableMemberCount` (+0x154, set at 0x00635F70): the walked members that exist, are pickable
+    /// ([`is_pickable`], vslot 0x190 at 0x00635D09) and are not dead (vslot 0x1D0 answering 0, 0x00635D1D). It is counted
+    /// before the summoned skip (0x00635D28), so a summoned creature walked counts though it has no slot. A member of the
+    /// party is always pickable (its in-party byte, +0x4F8), so in effect the living count.
     pub selectable: usize,
-    /// `Party.SelectedCount` (+0x164, 0x00635EDF): the bar's slots whose member is in the selection (+0x184), and the slots whose
-    /// summon is; no summon is modelled, so the members alone. The exe's slot flag tests the selection against slot k of the
-    /// bar the last rebuild stored (`GetAddress_0xC` of +0xC8 at 0x00635DDC, read before the new slots are set at 0x00635F18),
-    /// not the member it has just put there. A reorder within the four keeps the count. Only a rebuild that changes which
-    /// ids are on the bar (a join or leave, `RefreshPoolMemberState` 0x006BBCB0) can count differently, and only until the
-    /// next rebuild. Paragon builds the bar as it is read, keeping no earlier bar, so it counts the current slots.
+    /// `Party.SelectedCount` (+0x164, 0x00635EDF-0x00635EE6): the bar's slots whose member is in the selection (+0x184), and
+    /// the slots whose summon is. The exe's member flag tests the selection against slot k of the bar the last rebuild
+    /// stored (`GetAddress_0xC` of +0xC8 at 0x00635DDC, read before the new slots are set at 0x00635F18), not the member it
+    /// has just put there (the summon's flag does test the new summon, 0x00635E62). A reorder within the four keeps the
+    /// count. Only a rebuild that changes which ids are on the bar (a join or leave, `RefreshPoolMemberState` 0x006BBCB0)
+    /// can count differently, and only until the next rebuild. Paragon builds the bar as it is read, keeping no earlier
+    /// bar, so it counts the current slots.
     pub selected: usize,
 }
 
-/// The bar of the active party: the walk stops once four slots are filled (0x00635CBC), a member with no creature is skipped
-/// (0x00635CF9) and takes no slot.
+/// `CCParty::RebuildBar` (0x00635B60), the bar of the active party (+0x238): the walk stops once four slots are filled
+/// (0x00635CBC); a member with no creature is skipped (0x00635CF9) and takes no slot; one that is a summoned creature (its
+/// `IsSummonedCreature` byte, +0x604+0xC, 0x00635D32) is counted where selectable but takes no slot either: it is on the
+/// bar as its summoner's slot's summon. Not kept: the stored bar the member's selected flag reads (0x00635DDC, see
+/// [`PartyBar::selected`]) and the per-slot flag arrays (+0xE4, +0x11C), which the GUI has from the selection itself.
 pub fn party_bar(world: &World) -> PartyBar {
+    use crate::creature_update::{IS_SUMMONED_CREATURE, SUMMONED_CREATURE_ID};
     let selection = selection(world);
     let mut bar = PartyBar::default();
     for id in members_in_order(world) {
         if bar.members.len() == BAR_SLOTS {
             break;
         }
-        if !is_creature(world, id) {
+        let Some(creature) = world.get(id).filter(|o| o.kind == ObjectType::Creature) else {
             continue;
-        }
+        };
         if is_pickable(world, id) && !world.creature_dead(id) {
             bar.selectable += 1;
         }
-        bar.selected += usize::from(selection.contains(&id));
+        if creature.state.get(IS_SUMMONED_CREATURE).is_some_and(|&s| s != 0) {
+            continue;
+        }
+        // The attribute is -1 until `RefreshPoolMemberState` finds a link (`PUSH -1` at 0x006BBED1).
+        let summon = creature
+            .state
+            .get(SUMMONED_CREATURE_ID)
+            .map_or(OBJECT_INVALID, |&s| s as u32);
+        bar.selected += usize::from(selection.contains(&id)) + usize::from(selection.contains(&summon));
         bar.members.push(id);
+        bar.summons.push(summon);
     }
     bar
 }
@@ -5550,7 +5566,8 @@ mod party_tests {
         assert_eq!(bar.selectable, 4);
     }
 
-    /// 0x00635D1D: a dead member is not selectable but keeps its slot (the +0x604 skip, not the dead test, takes a slot away).
+    /// 0x00635D1D: a dead member is not selectable but keeps its slot (the summoned skip at 0x00635D39, not the dead test,
+    /// takes a slot away).
     #[test]
     fn rebuild_bar_0x00635b60_keeps_a_dead_members_slot_but_does_not_count_it() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -3.0, 0.0));
@@ -5582,6 +5599,83 @@ mod party_tests {
         w.party_state.selection = vec![hero];
         assert!(crate::members_in_order(&w).is_empty());
         assert_eq!(party_bar(&w), crate::PartyBar::default());
+    }
+
+    /// 0x00635D09 (`IsPickable` 0x006BA810): a member of the party is pickable through stealth and a cleared interactive
+    /// byte (its in-party byte, 0x006BA82F), so it is still counted selectable.
+    #[test]
+    fn rebuild_bar_0x00635b60_counts_a_stealthed_member_selectable() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
+        let state = &mut w.get_mut(members[0]).unwrap().state;
+        state.insert("stealth", 1);
+        state.insert("interactive", 0);
+        assert!(crate::is_pickable(&w, members[0]));
+        assert_eq!(party_bar(&w).selectable, 2);
+    }
+
+    /// 0x00635D28-0x00635D39: a summoned creature in the active party (`IsSummonedCreature`, +0x604) is counted selectable,
+    /// the count being taken before the test, but takes no slot and adds nothing to SelectedCount; the slot goes to the
+    /// member after it, so a sixth walked member still gets the fourth slot.
+    #[test]
+    fn rebuild_bar_0x00635b60_gives_a_summoned_creature_no_slot_but_counts_it_selectable() {
+        let (mut w, members) = party_of(4, Vec3::new(0.0, -3.0, 0.0));
+        let hero = w.hero();
+        let summoned = members[0];
+        w.get_mut(summoned)
+            .unwrap()
+            .state
+            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+        w.party_state.selection = vec![summoned];
+        let bar = party_bar(&w);
+        assert_eq!(bar.members, vec![hero, members[1], members[2], members[3]]);
+        assert_eq!(bar.summons.len(), 4);
+        assert_eq!(bar.selectable, 5, "the summoned creature and the four with a slot");
+        assert_eq!(bar.selected, 0, "the selected summoned creature is no slot's member");
+        // A cleared byte (`RefreshPoolMemberState` stores 0 at 0x006BBEB3) gives it its slot back.
+        w.get_mut(summoned)
+            .unwrap()
+            .state
+            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 0);
+        let bar = party_bar(&w);
+        assert_eq!(bar.members, vec![hero, summoned, members[1], members[2]]);
+        assert_eq!((bar.selectable, bar.selected), (4, 1));
+    }
+
+    /// 0x00635DAC, 0x00635F2E: each slot carries its member's `SummonedCreatureID` (+0x614), -1 where it has none, whether
+    /// the attribute was never set or stores -1.
+    #[test]
+    fn rebuild_bar_0x00635b60_lists_each_slots_summon() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -3.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let pet = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let key = crate::creature_update::SUMMONED_CREATURE_ID;
+        w.get_mut(members[0]).unwrap().state.insert(key, pet as i32);
+        w.get_mut(members[1]).unwrap().state.insert(key, -1);
+        let bar = party_bar(&w);
+        assert_eq!(bar.members, vec![hero, members[0], members[1]]);
+        assert_eq!(bar.summons, vec![crate::OBJECT_INVALID, pet, crate::OBJECT_INVALID]);
+    }
+
+    /// 0x00635E62, 0x00635EDF-0x00635EE6: SelectedCount adds a slot's selected summon to its selected member, so a slot
+    /// with both selected counts twice; a summon no slot carries is not counted.
+    #[test]
+    fn rebuild_bar_0x00635b60_counts_a_selected_summon() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -3.0, 0.0));
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let pet = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.party_state.selection = vec![pet];
+        assert_eq!(party_bar(&w).selected, 0, "no slot carries it yet");
+        w.get_mut(members[0])
+            .unwrap()
+            .state
+            .insert(crate::creature_update::SUMMONED_CREATURE_ID, pet as i32);
+        assert_eq!(party_bar(&w).selected, 1);
+        w.party_state.selection = vec![members[0], pet];
+        assert_eq!(party_bar(&w).selected, 2);
+        w.party_state.selection = vec![hero];
+        assert_eq!(party_bar(&w).selected, 1);
     }
 
     /// `CCCreature::RestoreState` 0x006A8AC0: the player's character's equipment (+0xBE0) and backpack (Inventory +0x8) are made
