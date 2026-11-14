@@ -35,7 +35,8 @@
 //! The items (`ListTacticItems` over `ListItems` 0x007AF6C0) are listed from the party's inventory
 //! (`Lists::items`), so a Use Item action is offered where one qualifies (0x007AFFC4).
 //!
-//! Not done (each an issue): the save-preset dialog's custom names, the tutorial highlight.
+//! Not done (each an issue): the save-preset dialog's custom names. The tutorial highlight is the interface tree's
+//! `GUI.GuiHighlights` (core's interface/tree.rs).
 
 use paragon_core::gui_tree::Tree;
 use paragon_core::panels::tactics::{

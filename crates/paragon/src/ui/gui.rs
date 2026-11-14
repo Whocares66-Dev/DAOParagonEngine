@@ -1452,6 +1452,8 @@ fn refresh_tree(
     } else {
         None
     };
+    // The GUI elements a tutorial's script marked (`HighlightGuiElement`), the movies' `GUI.GuiHighlights`.
+    tree.gui_highlights = w.interface.gui_highlights;
     // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
     tree.pool = paragon_core::party_pool(w)
         .into_iter()

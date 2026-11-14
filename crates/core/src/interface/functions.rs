@@ -1569,4 +1569,17 @@ mod tests {
         crate::test_support::call(&mut w, hero, 848, &[I(3), I(5)]);
         assert_eq!(w.interface.gui_highlights[3], Some(5));
     }
+
+    /// `HighlightGuiElement` (0x00663D30) reaches every slot of the gui's array, which the constructor (0x00613B40) makes 0x20
+    /// long: the last, 0x1F, is set as `SetGuiHighlight` (0x0060EA60) bounds an index by the array's count.
+    #[test]
+    fn highlight_gui_element_0x00663d30_reaches_the_arrays_last_slot() {
+        /// Fixture: the last of the array's 0x20 slots.
+        const LAST_SLOT: usize = 0x1F;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let element = i32::try_from(LAST_SLOT).expect("a small index");
+        crate::test_support::call(&mut w, hero, 848, &[I(element), I(4)]);
+        assert_eq!(w.interface.gui_highlights[LAST_SLOT], Some(4));
+    }
 }

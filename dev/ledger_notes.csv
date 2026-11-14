@@ -6256,7 +6256,7 @@ gog,decision,note
 0x0060e6b0,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor'`adjustor{8}')
 0x0060e6c0,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::~DragData)
 0x0060e820,not-needed,destructor or deleting-destructor thunk: Rust Drop replaces it (GUI::DragData::`scalar deleting destructor')
-0x0060e840,replaced,"GUI::HighlightInfo::HighlightInfo: The attributes this constructor names are read from the interface tree's written values (core's interface/tree.rs), PortraitTint from the portraits row (core interface/views.rs)"
+0x0060e840,replaced,"GUI::HighlightInfo::HighlightInfo: Highlight and HighlightArg, the members this constructor names, are read from the world's GUI highlights (core's interface/tree.rs, GuiHighlights), PortraitTint from the portraits row (core interface/views.rs)"
 0x0060e990,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
 0x0060e9a0,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{32}': Destructor thunk; Rust Drop replaces it
 0x0060e9b0,not-needed,GUI::HighlightInfo::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it

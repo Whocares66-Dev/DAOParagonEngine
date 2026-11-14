@@ -360,6 +360,9 @@ pub struct Tree {
     /// The item refresh's `ItemName` and `ItemIcon` of each Use Item row of the tactics (0x007ACDF0), by the row's resref in
     /// lower case: what the host last found for it in the item's template.
     pub tactic_items: HashMap<String, (String, String)>,
+    /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`: each
+    /// slot's argument where `HighlightGuiElement` turned it on.
+    pub gui_highlights: [Option<i32>; crate::interface::GUI_HIGHLIGHTS],
 }
 
 /// An action's name in words (`ToggleFullPartySelect`: "Toggle Full Party Select").
@@ -671,7 +674,17 @@ impl Tree {
             "GUI" if rest.first() == Some(&"SelectedChar") => self.selected_member(&rest[1..]),
             "GUI" => match rest {
                 ["Dragging"] => Some(u8::from(self.drag.active).to_string()),
-                ["GuiHighlights", _, _] => Some("0".into()),
+                // `GuiHighlights.<n>`: the `HighlightInfo` (ctor 0x0060E840) of slot n, its `Highlight` (bool, +0x58) and
+                // `HighlightArg` (int, +0x68) as `SetGuiHighlight` (0x0060EA60) wrote them; a slot cleared by
+                // `SetAllGuiHighlights` (0x0060EAE0) or never set reads false and 0. No member past the array's count.
+                ["GuiHighlights", n, field] => {
+                    let slot = self.gui_highlights.get(n.parse::<usize>().ok()?)?;
+                    match *field {
+                        "Highlight" => Some(u8::from(slot.is_some()).to_string()),
+                        "HighlightArg" => Some(slot.unwrap_or(0).to_string()),
+                        _ => None,
+                    }
+                }
                 // `DragData::DragData` (0x0060DD80): the fields as the constructor leaves them.
                 ["DragData", field] => crate::views::drag_data_default(field).map(Into::into),
                 // The book the screens are read in, drawn behind and over them while one is up.
@@ -2819,6 +2832,31 @@ mod tests {
         assert_eq!(t.get("GUI.QuickbarXMax").as_deref(), Some("0"));
         t.written.insert("GUI.SelectedBookPage".into(), "2".into());
         assert_eq!(t.get("GUI.SelectedBookPage").as_deref(), Some("2"));
+    }
+
+    /// `GUI.GuiHighlights.<n>` is the gui's array of `HighlightInfo` (0x00613B40 makes 0x20; ctor 0x0060E840 names its
+    /// members `Highlight` and `HighlightArg`): the movie reads what `SetGuiHighlight` (0x0060EA60) wrote, false and 0 for a
+    /// slot not on, and no member past the last slot.
+    #[test]
+    fn dragon_age_gui_system_set_gui_highlight_0x0060ea60_the_movie_reads_each_slot() {
+        let mut t = tree();
+        assert_eq!(t.get("GUI.GuiHighlights.5.Highlight").as_deref(), Some("0"));
+        assert_eq!(t.get("GUI.GuiHighlights.5.HighlightArg").as_deref(), Some("0"));
+        t.gui_highlights[5] = Some(3);
+        let last = crate::interface::GUI_HIGHLIGHTS - 1;
+        t.gui_highlights[last] = Some(0);
+        assert_eq!(t.get("GUI.GuiHighlights.5.Highlight").as_deref(), Some("1"));
+        assert_eq!(t.get("GUI.GuiHighlights.5.HighlightArg").as_deref(), Some("3"));
+        assert_eq!(
+            t.get(&format!("GUI.GuiHighlights.{last}.Highlight")).as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            t.get(&format!("GUI.GuiHighlights.{last}.HighlightArg")).as_deref(),
+            Some("0")
+        );
+        let past = crate::interface::GUI_HIGHLIGHTS;
+        assert_eq!(t.get(&format!("GUI.GuiHighlights.{past}.Highlight")), None);
     }
 
     /// The quick bar's lock and expansion are the party's (saved with it, 16292 and 16310): the movie reads the world's

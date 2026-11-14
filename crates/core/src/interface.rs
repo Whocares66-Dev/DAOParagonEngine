@@ -180,8 +180,10 @@ pub struct BracketEntry {
     pub is_player: bool,
 }
 
-/// How many GUI elements `HighlightGuiElement` can mark (GUI_HIGHLIGHT_* 0 to 7, the gui's array at +0x1B4).
-pub const GUI_HIGHLIGHTS: usize = 8;
+/// How many GUI elements `HighlightGuiElement` can mark: the gui's `GuiHighlights` array (+0x1B4), which
+/// `DragonAgeGUISystem::DragonAgeGUISystem` (0x00613B40) resizes to 0x20 and fills with as many `HighlightInfo`s; the
+/// setter (0x0060EA60) bounds an index by the array's count.
+pub const GUI_HIGHLIGHTS: usize = 0x20;
 /// The championship bracket's slots (ids 0 to 30) and the tournament's (0 to 14).
 pub const CHAMPIONSHIP_SLOTS: usize = 31;
 pub const TOURNAMENT_SLOTS: usize = 15;

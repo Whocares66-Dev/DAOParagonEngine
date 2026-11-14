@@ -2743,11 +2743,13 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
             Op::Retn,
         ],
     );
+    // Past the array's 0x20 slots (0x00613B40), the setter (0x0060EA60) writes nothing.
+    let past = i32::try_from(crate::interface::GUI_HIGHLIGHTS).expect("a small count");
     run(
         &mut w,
         vec![
             int(1),
-            int(8),
+            int(past),
             Op::Action {
                 command: HIGHLIGHT_GUI_ELEMENT,
                 args: 2,
@@ -2756,6 +2758,7 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
         ],
     );
     assert_eq!(w.interface.gui_highlights[3], Some(7));
+    assert_eq!(w.interface.gui_highlights.iter().filter(|h| h.is_some()).count(), 1);
     run(
         &mut w,
         vec![
