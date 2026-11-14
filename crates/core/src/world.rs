@@ -1372,7 +1372,9 @@ pub const LOCATION_EVENT: i32 = 0x18;
 pub const SAVED_PLAIN_EVENTS: [i32; 7] = [6, 7, 0xB, 0xC, 0xD, 0x10, 0x1B];
 
 /// The event types a save's queue keeps with their data (`CAIEvent::ReadFromSave` 0x0079C0C0, its cases 10 and 0x18 at the
-/// switch 0x0079C0F0, read by `ReadFromSaveWithData` 0x0079C000): any other record with data is deleted on load.
+/// switch 0x0079C0F0, read by `ReadFromSaveWithData` 0x0079C000): any other record with data is deleted on load. The same
+/// two are the ones written with their data (`CAIEvent::WriteToSave` 0x0079BF10, its switch to `WriteToSaveWithData`
+/// 0x0079BED0).
 pub const SAVED_DATA_EVENTS: [i32; 2] = [SCRIPT_EVENT, LOCATION_EVENT];
 
 /// The engine's script event id: `SignalEvent` (0x00657E40) and `DelayEvent` queue a script's event as type 10 (passed to
@@ -3631,6 +3633,13 @@ impl World {
     /// from the front (`GetFrontNode` 0x00A3BB80, `StepForward` 0x00A3BB90), each as `CAIEvent::WriteToSave` (0x0079BF10)
     /// writes it: its template by its id ([`WrittenEvent::script_template`]), its due time as it stands, past or not, its
     /// caller, the object it goes to and its id, and its data for ids 10 and 24.
+    ///
+    /// Left: the caller (the node's +0xC, field 0x40F9) is the object the event was queued by, which the exe keeps apart
+    /// from the data's creator (`SignalEvent` 0x00657E40 passes the running script's object, its +8, whatever creator the
+    /// event has). This queue keeps no caller of its own, so the event's creator is written for it: the same object for a
+    /// plain event ([`World::restore_plain_event`], [`destroy::queue`]) and wherever a script signals an event it made
+    /// itself. Keeping it apart is for the functions that queue (`AIMaster::AddEvent` 0x0064ACE0 and each of its callers,
+    /// `AIMaster::Load` 0x0064AAD0), not for the write.
     pub fn write_event_queue(&self) -> Vec<WrittenEvent<'_>> {
         self.queue
             .iter()
@@ -6031,13 +6040,39 @@ mod tests {
         );
     }
 
-    /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every queued event, whatever its id, one record each in the list's
-    /// order from the front (`GetFrontNode` 0x00A3BB80, `StepForward` 0x00A3BB90), a queue out of time order as it is; an
-    /// empty queue writes none.
+    /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every queued event, whatever its id, one record each (the list
+    /// resized to `GetCount`, 0x0064AA11, and the loop to the last node, 0x0064AAB5): a script's, a plain one of a kept
+    /// id, a 24 and a pending destroy all at once; an empty queue writes none (0x0064AA2D).
     #[test]
-    fn write_event_queue_0x0064a9d0_writes_every_event_from_the_front() {
+    fn write_event_queue_0x0064a9d0_writes_every_event_whatever_its_id() {
         let mut w = World::default();
         assert!(w.write_event_queue().is_empty());
+        let to = w.hero();
+        assert!(w.add_event_delta_time(to, 0, 0, EventData::new(1001), None));
+        assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[0], to, to, 1.0));
+        location_event(&mut w, to, 2.0);
+        assert!(w.restore_plain_event(destroy::DESTROY_EVENT, to, to, 3.0));
+        assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[0], to, to, 4.0));
+        let mut ids: Vec<i32> = w.write_event_queue().iter().map(|e| e.id).collect();
+        assert_eq!(ids.len(), 5, "one record an event, two of one id included");
+        ids.sort_unstable();
+        let mut all = [
+            SCRIPT_EVENT,
+            SAVED_PLAIN_EVENTS[0],
+            LOCATION_EVENT,
+            destroy::DESTROY_EVENT,
+            SAVED_PLAIN_EVENTS[0],
+        ];
+        all.sort_unstable();
+        assert_eq!(ids, all);
+    }
+
+    /// The records are in the list's order from the front (`GetFrontNode` 0x00A3BB80 at 0x0064AA22, `StepForward`
+    /// 0x00A3BB90 at 0x0064AAA7): a queue read back out of time order is written as it stands, not sorted, and an event
+    /// queued since sits where the queue put it.
+    #[test]
+    fn write_event_queue_0x0064a9d0_writes_in_the_lists_order_from_the_front() {
+        let mut w = World::default();
         let to = w.hero();
         assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[0], to, to, 9.0));
         location_event(&mut w, to, 4.0);
@@ -6092,11 +6127,11 @@ mod tests {
         assert_eq!(times, [(3, 500), (5, 1250)]);
     }
 
-    /// Each record holds the caller (+0xC, field 0x40F9), the object it goes to (+0x10, field 0x40FA) and the id (+0x14,
-    /// field 0x40FB): a script's event's id is 10, whatever its own type, and its object is the one it was queued to, not
-    /// its target field.
+    /// Each record holds the object the event goes to (+0x10, field 0x40FA) and the id (+0x14, field 0x40FB): a script's
+    /// event's id is 10, whatever its own type, and its object is the one it was queued to, not its target field. A plain
+    /// event read from a save is written with the caller it was read with (+0xC, field 0x40F9).
     #[test]
-    fn write_event_queue_0x0064a9d0_writes_caller_object_and_id() {
+    fn write_event_queue_0x0064a9d0_writes_the_object_and_the_id() {
         let mut w = World::default();
         let to = w.hero();
         assert!(w.restore_plain_event(SAVED_PLAIN_EVENTS[2], 7, 8, 1.0));
@@ -6104,12 +6139,10 @@ mod tests {
         e.creator = 5;
         e.target = 6;
         assert!(w.add_event_delta_time(to, 0, 2000, e, None));
-        let written: Vec<(u32, u32, i32)> = w
-            .write_event_queue()
-            .iter()
-            .map(|e| (e.caller, e.target, e.id))
-            .collect();
-        assert_eq!(written, [(7, 8, SAVED_PLAIN_EVENTS[2]), (5, to, SCRIPT_EVENT)]);
+        let written = w.write_event_queue();
+        let records: Vec<(u32, i32)> = written.iter().map(|e| (e.target, e.id)).collect();
+        assert_eq!(records, [(8, SAVED_PLAIN_EVENTS[2]), (to, SCRIPT_EVENT)]);
+        assert_eq!(written[0].caller, 7);
     }
 
     /// Ids 10 and 24 are written with their data (`CAIEvent::WriteToSave` 0x0079BF10 to `WriteToSaveWithData` 0x0079BED0, field
