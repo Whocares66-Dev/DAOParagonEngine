@@ -1110,6 +1110,57 @@ mod tests {
         assert_eq!(walker.next, 0);
     }
 
+    /// `MovementPath::GetWaypoint` (0x00A62620): an index inside the path gives that waypoint's x, y and z exactly
+    /// (`Pathfinding::Path::GetWaypoint` 0x00A47620, copied by `Vector3::CopyXYZ` 0x004D4580).
+    #[test]
+    fn a_waypoint_in_range_is_the_point_at_its_index() {
+        let walker = MovementController::<()> {
+            path: vec![
+                Vec3::new(1.0, 2.0, 3.0),
+                Vec3::new(4.0, 5.0, 6.0),
+                Vec3::new(7.0, 8.0, 9.0),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(walker.path.get(0).copied(), Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(walker.path.get(1).copied(), Some(Vec3::new(4.0, 5.0, 6.0)));
+        assert_eq!(walker.path.get(2).copied(), Some(Vec3::new(7.0, 8.0, 9.0)));
+    }
+
+    /// An index at or past the point count gives no waypoint (the exe's `Vector3::Zero`, 0x00A4764A).
+    #[test]
+    fn a_waypoint_past_the_path_is_none() {
+        let walker = MovementController::<()> {
+            path: vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)],
+            ..Default::default()
+        };
+        assert_eq!(walker.path.get(2), None);
+        assert_eq!(walker.path.get(5), None);
+    }
+
+    /// A path with no points gives no waypoint at any index, 0 included (the count 0 with no array, 0x00A4762F).
+    #[test]
+    fn an_empty_path_has_no_waypoint() {
+        let walker = MovementController::<()>::default();
+        assert_eq!(walker.path.get(0), None);
+        assert_eq!(walker.path.get(1), None);
+    }
+
+    /// Reading a waypoint leaves the path and the next-waypoint index as they were.
+    #[test]
+    fn reading_a_waypoint_changes_nothing() {
+        let walker = MovementController::<()> {
+            path: vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)],
+            next: 1,
+            ..Default::default()
+        };
+        let before = walker.path.clone();
+        assert_eq!(walker.path.get(0).copied(), Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(walker.path.get(walker.next).copied(), Some(Vec3::new(4.0, 5.0, 6.0)));
+        assert_eq!(walker.path, before);
+        assert_eq!(walker.next, 1);
+    }
+
     /// No alternate: a new controller's, or one freed, is not had.
     #[test]
     fn no_alternate_path_is_not_had() {
