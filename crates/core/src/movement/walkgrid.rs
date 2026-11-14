@@ -3326,6 +3326,81 @@ pub(crate) mod tests {
         assert_eq!(g.cell_height(Vec2::new(0.25, 0.25)), 0.0);
     }
 
+    /// A grid of `rows` by `columns` whose cell i has stored height `heights[i]`, a stored unit being 0.0625 m (the
+    /// double `CellHeight` multiplies by, 0x00B4A148).
+    fn heighted(rows: i32, columns: i32, heights: Vec<i16>) -> WalkGrid {
+        let mut g = make(vec![0u8; (rows * columns) as usize], rows);
+        g.rows = rows;
+        g.columns = columns;
+        g.heights = Arc::new(heights);
+        g.height_unit = 0.0625;
+        g
+    }
+
+    /// `CellHeight` (0x00A492D0): a grid with no heights (+0x40 null) answers 0 even for a cell inside it (0x00A492DD).
+    #[test]
+    fn cell_height_0x00a492d0_a_grid_without_heights_answers_0() {
+        let g = heighted(2, 2, Vec::new());
+        assert_eq!(g.height(0, 0), 0.0);
+        assert_eq!(g.height(1, 1), 0.0);
+    }
+
+    /// `CellHeight` (0x00A492D0): a row at or past the rows, or a column at or past the columns, answers 0 (0x00A492E6,
+    /// 0x00A492F1), though the heights list is long enough to hold an entry at row * columns + column.
+    #[test]
+    fn cell_height_0x00a492d0_past_the_far_edge_answers_0() {
+        let g = heighted(2, 3, vec![16; 12]);
+        assert_eq!(g.height(1, 2), 1.0, "the last cell is on the grid");
+        assert_eq!(g.height(2, 0), 0.0);
+        assert_eq!(g.height(3, 0), 0.0);
+        assert_eq!(g.height(0, 3), 0.0, "column 3 would be cell (1, 0) row by row");
+        assert_eq!(g.height(0, 4), 0.0);
+    }
+
+    /// `CellHeight` (0x00A492D0): a negative row or column answers 0 (0x00A492F5, 0x00A492F9), not a cell before it.
+    #[test]
+    fn cell_height_0x00a492d0_a_negative_row_or_column_answers_0() {
+        let g = heighted(2, 3, vec![16; 6]);
+        assert_eq!(g.height(-1, 0), 0.0);
+        assert_eq!(g.height(0, -1), 0.0);
+        assert_eq!(
+            g.height(1, -1),
+            0.0,
+            "column -1 of row 1 would be cell (0, 2) row by row"
+        );
+        assert_eq!(g.height(-1, -1), 0.0);
+    }
+
+    /// `CellHeight` (0x00A492D0): a cell's height is its stored value, signed (MOVSX 0x00A49300), times 0.0625 m (0x00B4A148).
+    #[test]
+    fn cell_height_0x00a492d0_is_the_signed_stored_height_in_sixteenths() {
+        let g = heighted(1, 4, vec![16, -8, i16::MAX, i16::MIN]);
+        assert_eq!(g.height(0, 0), 1.0);
+        assert_eq!(g.height(0, 1), -0.5);
+        assert_eq!(g.height(0, 2), 2047.9375);
+        assert_eq!(g.height(0, 3), -2048.0);
+    }
+
+    /// `CellHeight` (0x00A492D0): cell (row, column) is entry row * columns + column, the columns the stride
+    /// (0x00A492FB-0x00A49300).
+    #[test]
+    fn cell_height_0x00a492d0_reads_row_by_row() {
+        let g = heighted(2, 3, vec![1, 2, 3, 4, 5, 6]);
+        let read: Vec<f32> = (0..2)
+            .flat_map(|r| (0..3).map(move |c| (r, c)))
+            .map(|(r, c)| g.height(r, c))
+            .collect();
+        assert_eq!(read, [0.0625, 0.125, 0.1875, 0.25, 0.3125, 0.375]);
+    }
+
+    /// `CellPosition` (0x00A49B70) takes its z from `CellHeight` (0x00A49BC9): the cell's height, negative included.
+    #[test]
+    fn cell_position_0x00a49b70_z_is_the_cell_height() {
+        let g = heighted(2, 3, vec![0, 0, 0, 0, 0, -32]);
+        assert_eq!(g.cell_position(1, 2).z, -2.0);
+        assert_eq!(g.cell_position(0, 0).z, 0.0);
+    }
+
     /// `CCArea::GetGridHeightAt` (0x0073DE20) is `GetCellHeight` (its tail call at 0x0073DE3C): a point below the grid's base
     /// reads the first row and column's height, where the plain floor of the cell would fall off the grid and read 0.
     #[test]
