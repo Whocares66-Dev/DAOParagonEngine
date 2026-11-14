@@ -287,6 +287,64 @@ mod tests {
         assert_eq!(accepted_with(&["lot100pt", "wrd100pt_far_afield_2"]), none);
     }
 
+    /// Board 3's PlotRefs, built with `completed` as the journal's completed plots and `active` as those in progress (bears'
+    /// and far_afield's visible flags set).
+    fn listed_with(completed: &[&str], active: &[&str]) -> Vec<String> {
+        let entries = |list: &[&str]| -> Vec<JournalEntry> {
+            list.iter()
+                .map(|&resref| JournalEntry {
+                    resref: resref.into(),
+                    ..Default::default()
+                })
+                .collect()
+        };
+        let (mut w, _) = board_world();
+        w.journal.completed = entries(completed);
+        w.journal.active = entries(active);
+        let mut f = functions(&mut w);
+        f.build_chanter_board(3)
+            .entries
+            .into_iter()
+            .map(|e| e.plot_res_ref)
+            .collect()
+    }
+
+    /// `Journal::IsInCompletedPlots` (0x006EBBF0): a PlotRef equal to a completed entry's resref, anywhere in the list,
+    /// leaves the row off the board.
+    #[test]
+    fn is_in_completed_plots_leaves_a_completed_plot_off_the_board() {
+        assert_eq!(
+            listed_with(&["other", "lot100pt_bears", "zzz"], &[]),
+            ["wrd100pt_far_afield"]
+        );
+    }
+
+    /// `std::operator==` (0x004C0DE0, tested at 0x006EBC51) is exact: a completed entry under another case is not the plot.
+    #[test]
+    fn is_in_completed_plots_compares_case_and_all() {
+        assert_eq!(
+            listed_with(&["LOT100PT_BEARS", "Wrd100pt_Far_Afield"], &[]),
+            ["lot100pt_bears", "wrd100pt_far_afield"]
+        );
+    }
+
+    /// An empty completed list, or one without the plot, answers false (0x006EBC15, 0x006EBC5F): every row stays.
+    #[test]
+    fn is_in_completed_plots_answers_false_for_an_empty_list_or_no_match() {
+        let all = ["lot100pt_bears", "wrd100pt_far_afield"];
+        assert_eq!(listed_with(&[], &[]), all);
+        assert_eq!(listed_with(&["lot100pt", "wrd100pt_far_afield_2"], &[]), all);
+    }
+
+    /// Only the completed list (+0x74) is asked: a plot in progress (+0x58) keeps its row.
+    #[test]
+    fn is_in_completed_plots_does_not_read_the_plots_in_progress() {
+        assert_eq!(
+            listed_with(&[], &["lot100pt_bears", "wrd100pt_far_afield"]),
+            ["lot100pt_bears", "wrd100pt_far_afield"]
+        );
+    }
+
     /// 0x006EB8B1: an index at or past the entry count answers false and touches nothing; no board answers false.
     #[test]
     fn accept_past_the_entries_is_refused_and_changes_nothing() {

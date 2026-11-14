@@ -410,12 +410,9 @@ impl Functions<'_> {
         // 5.3 (0x0075FFCB): with text, Journal::UpdateEntry (0x0076003D).
         if text {
             self.update_entry(&data, f.journal);
-            let done = self
-                .world
-                .journal
-                .completed
-                .iter()
-                .any(|e| e.resref.eq_ignore_ascii_case(&resref));
+            // `Journal::IsInCompletedPlots` (0x006EBBF0, called at 0x00760067 with the resref IsInPlotList is given at
+            // 0x0075FEF6) compares with `std::operator==` (0x004C0DE0, the test at 0x006EBC51): exact, case and all.
+            let done = self.world.journal.completed.iter().any(|e| e.resref == resref);
             // Not after a banner or an ending flag, and not for a completed plot (0x00760067): AddJournalAlert(resref,
             // name, 0, 0) (0x007600A0), "Quest updated".
             if !banner && !ends && !done {
@@ -1086,6 +1083,20 @@ mod tests {
             set(&mut w, "top2", 0);
             assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
             assert!(w.journal.active.is_empty());
+        }
+
+        /// `Journal::IsInCompletedPlots` (0x006EBBF0, called at 0x00760067) compares resrefs exactly (`std::operator==`
+        /// 0x004C0DE0): a completed entry under another case is not the plot, so "Quest updated" is still raised.
+        #[test]
+        fn is_in_completed_plots_compares_resrefs_exactly() {
+            let mut w = World::default();
+            w.journal.completed.push(JournalEntry {
+                resref: "TOP2".into(),
+                title: Some(5),
+                ..Default::default()
+            });
+            set(&mut w, "top2", 0);
+            assert_eq!(w.interface.quest_notices, [notice("top2", false)]);
         }
 
         /// The banner test (0x0075FEFD) asks PlotList alone: a completed top plot of priority 0 with text, not ending, gets a
