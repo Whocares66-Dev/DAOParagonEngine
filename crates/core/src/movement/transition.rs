@@ -261,6 +261,34 @@ mod tests {
         assert_eq!(fast_turn(o, o, FIXTURE_SECOND_MS), o);
     }
 
+    /// 0x00A63C2A..0x00A63C81: the most a frame turns is dt x 180 / (0.4 - 0.28 |angle| / 180) degrees, in the angle's sign,
+    /// and an angle under that is turned whole: a quarter turn over 16 ms is 0.016 x 180 / 0.26 degrees, either way.
+    #[test]
+    fn turn_toward_movement_0x00a63b20_turns_at_most_the_frames_step_in_the_angles_sign() {
+        let dt = crate::movement::ms_seconds(FIXTURE_FRAME_MS);
+        let most = dt * 180.0 / (0.4 - 0.28 * 90.0 / 180.0);
+        let left = fast_turn(Vec3::Y, Vec3::from_angle(90.0), FIXTURE_FRAME_MS);
+        assert!((left.to_angle() - most).abs() < 1e-3, "{}", left.to_angle());
+        let right = fast_turn(Vec3::Y, Vec3::from_angle(-90.0), FIXTURE_FRAME_MS);
+        assert!((right.to_angle() + most).abs() < 1e-3, "{}", right.to_angle());
+        // Two degrees is under the frame's most: turned whole, not past.
+        let near = fast_turn(Vec3::Y, Vec3::from_angle(2.0), FIXTURE_FRAME_MS);
+        assert!((near.to_angle() - 2.0).abs() < 1e-3, "{}", near.to_angle());
+        let near = fast_turn(Vec3::Y, Vec3::from_angle(-2.0), FIXTURE_FRAME_MS);
+        assert!((near.to_angle() + 2.0).abs() < 1e-3, "{}", near.to_angle());
+    }
+
+    /// 0x00A63C17: only an angle at or under 1e-6 degrees ([`EPSILON`], the float at 0x00B596B8) is not turned; a hundredth of
+    /// a degree is turned whole.
+    #[test]
+    fn turn_toward_movement_0x00a63b20_turns_any_angle_over_the_epsilon() {
+        let o = Vec3::from_angle(0.0);
+        assert_eq!(fast_turn(o, o, FIXTURE_FRAME_MS), o);
+        let turned = fast_turn(o, Vec3::from_angle(0.01), FIXTURE_FRAME_MS);
+        assert!(turned.to_angle() > EPSILON, "{}", turned.to_angle());
+        assert!((turned.to_angle() - 0.01).abs() < 1e-4, "{}", turned.to_angle());
+    }
+
     /// 0x00A63C1D..0x00A63C26: the frame's time is its whole milliseconds times 0.001, so a turn over 16 ms is the turn of
     /// `ms_seconds(16)` seconds, and none at all over 0 ms.
     #[test]

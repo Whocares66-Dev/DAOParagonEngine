@@ -1658,6 +1658,27 @@ mod update_tests {
         assert_eq!(walker.turn_target(Some(Vec3::X)), None);
     }
 
+    /// `TurnTowardMovement` (0x00A63B95..0x00A63B9C): state 0 turns nothing, toward a move target or a desired facing; every
+    /// other state turns.
+    #[test]
+    fn turn_toward_movement_0x00a63b20_turns_in_every_state_but_idle() {
+        for motion in [Motion::Moving, Motion::Stopping, Motion::Turning] {
+            let walker = MovementController::<()> {
+                motion,
+                desired_facing: Vec3::Y,
+                ..Default::default()
+            };
+            assert_eq!(walker.turn_target(None), Some(Vec3::Y), "{motion:?}");
+            assert_eq!(walker.turn_target(Some(Vec3::X)), Some(Vec3::X), "{motion:?}");
+        }
+        let idle = MovementController::<()> {
+            desired_facing: Vec3::Y,
+            ..Default::default()
+        };
+        assert_eq!(idle.turn_target(None), None);
+        assert_eq!(idle.turn_target(Some(Vec3::X)), None);
+    }
+
     /// State 3's end (0x00A644E0): `SetState(0)` then `SetDesiredFacing(+0x8C)`; a stop that left the creature a quarter turn
     /// off asks the standing turn, which the next frame begins; one that left it facing asks nothing.
     #[test]
