@@ -4186,6 +4186,54 @@ mod sight_tests {
         assert!(line_of_sight_passes(true, Some((7, true)), 7), "the door ignored");
     }
 
+    /// `Combat::LineOfSightToPoint` (0x0067C700): a creature in no area (slot 0xA0 null, 0x0067C713), or gone, casts no ray
+    /// and does not see the point.
+    #[test]
+    fn line_of_sight_to_point_0x0067c700_no_area_sees_nothing() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let point = Vec3::new(3.0, 4.0, 0.0);
+        assert!(point_sight_ray(&w, a, point).is_some(), "in an area");
+        w.get_mut(a).unwrap().area = OBJECT_INVALID;
+        assert!(point_sight_ray(&w, a, point).is_none(), "in no area");
+        assert!(point_sight_ray(&w, 9999, point).is_none(), "no such object");
+    }
+
+    /// `Combat::LineOfSightToPoint` (0x0067C700): the ray runs from the creature's place to the point, each raised by 1.8
+    /// (the float at 0x00AFEBA0, both raises of 0x0067C610).
+    #[test]
+    fn line_of_sight_to_point_0x0067c700_raises_both_ends_by_1_8() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        let ray = point_sight_ray(&w, a, Vec3::new(5.0, 6.0, -1.0)).unwrap();
+        assert_eq!(ray.from, Vec3::new(1.0, 2.0, 3.0 + crate::EYE_HEIGHT));
+        assert_eq!(ray.to, Vec3::new(5.0, 6.0, -1.0 + crate::EYE_HEIGHT));
+        assert_eq!(crate::EYE_HEIGHT, 1.8);
+    }
+
+    /// `Combat::LineOfSightToPoint` (0x0067C700): the ray's mask is 0x24 (0x0067C723), and every caller ignores nothing (-1).
+    #[test]
+    fn line_of_sight_to_point_0x0067c700_casts_under_0x24_ignoring_nothing() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let ray = point_sight_ray(&w, a, Vec3::new(0.0, 5.0, 0.0)).unwrap();
+        assert_eq!(ray.mask, CREATURE_SIGHT_MASK);
+        assert_eq!(ray.mask, 0x24);
+        assert_eq!(NO_IGNORE, u32::MAX, "the -1 of 0x007A252D");
+    }
+
+    /// `Combat::LineOfSightToPoint` (0x0067C700): the unraised point is the end `LineOfSightRaised` (0x0067C610) lets a hit
+    /// near through.
+    #[test]
+    fn line_of_sight_to_point_0x0067c700_measures_from_the_unraised_point() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let point = Vec3::new(2.0, 0.0, 0.5);
+        let ray = point_sight_ray(&w, a, point).unwrap();
+        assert_eq!(ray.end, point);
+        assert_ne!(ray.end, ray.to);
+    }
+
     /// `CCPlaceable::BlocksSight` (0x0067A670): a door, BaseType 1, blocks sight (0x0067A676).
     #[test]
     fn blocks_sight_0x0067a670_a_door_blocks() {
