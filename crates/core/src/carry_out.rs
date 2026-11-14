@@ -636,8 +636,10 @@ pub enum Resume {
         phase: u8,
         saved: Subaction,
     },
-    /// A move through points (52): the waypoint index it was at; the route is made again from where the creature stands.
-    Waypoint(i32),
+    /// A move through points (52): the waypoint index it was at (int 5); the route is made again from where the creature
+    /// stands. `mode` is the weapon-state argument its start stored as int 2 (`Commands::MoveToPointsStart` 0x007457C0), kept
+    /// as saved: a load does not call the start again (DAOLib dev/SAVES.md, "The command's start handler is not called").
+    Waypoint { index: i32, mode: i32 },
     /// The handler's first step as for a new command: the moves 4, 14 and 15 and the turn (the route made again from
     /// the present place, the full timeout, ended at once if in reach; the turn from the present facing), a swing or a
     /// conjure saved before its first step (flag 0 clear), a one-tick step still in the list (50, 8, 2, 48).
@@ -670,8 +672,12 @@ pub fn resume_of(command: &CommandData, subs: &[Subaction]) -> Resume {
                 Resume::Timed(left.max(0) as f32 / 1000.0)
             }),
         MOVE_TO_POINTS => find(SUBACTION_MOVE_POINTS)
-            .and_then(|s| s.ints.get(5).copied())
-            .map_or(Resume::Begin, |i| Resume::Waypoint(i.max(0))),
+            .and_then(|s| {
+                let index = s.ints.get(5).copied()?.max(0);
+                let mode = s.ints.get(2).copied().unwrap_or(0);
+                Some(Resume::Waypoint { index, mode })
+            })
+            .unwrap_or(Resume::Begin),
         // Flag 0 clear: the set-up has not run, the handler plays the clip from its top.
         PLAY_ANIMATION => find(SUBACTION_ANIMATION)
             .filter(|s| s.flags.first().copied().unwrap_or(false))
@@ -708,7 +714,8 @@ pub fn saved_subaction_flags(kind: u32, flags: &[bool]) -> Vec<i32> {
 /// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
 /// animation (37) with its flag 0 set once its set-up is done, the animation now playing in int 0 and the phase in int 3
 /// (0x007A4390), the command's other ints and flags (flag 4 the play-next) as its constructor made them. Any other
-/// command is none: a save of it begins it again. The animation's Length and TimeIndex are the step's own: the exe adds the
+/// command is none here: the host gives an ExecuteEffect's and a move through points' ([`crate::multi_move::MultiMove::saved`])
+/// from their own state, and a save of any other begins it again. The animation's Length and TimeIndex are the step's own: the exe adds the
 /// next step's length to the TimeIndex at each phase change (`PlayAnimation` 0x007A4390 sets +0x14 = +0xC + length), so it
 /// accumulates them over the phases, and only what is left, Length - TimeIndex, is read (`SubAction::RemainingMs` 0x007A1AE0), the same.
 /// The interruptible byte is 0 (`SubAction::SubAction` 0x00742120 clears it, and the animation's creators leave it).
@@ -1106,10 +1113,13 @@ mod tests {
             assert_eq!(resume_of(&of(command), &[sub(sub_kind, 700, 0)]), Resume::Begin);
         }
         let points = Subaction {
-            ints: vec![0, 0, 0, 0, 0, 2],
+            ints: vec![0, 0, 1, 0, 0, 2],
             ..sub(SUBACTION_MOVE_POINTS, 0, 0)
         };
-        assert_eq!(resume_of(&of(MOVE_TO_POINTS), &[points]), Resume::Waypoint(2));
+        assert_eq!(
+            resume_of(&of(MOVE_TO_POINTS), &[points]),
+            Resume::Waypoint { index: 2, mode: 1 }
+        );
     }
 
     /// A creature at `at` whose orientation vector is `facing`, in a world of its own.

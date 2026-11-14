@@ -119,6 +119,20 @@ pub fn movement_mode(fighting: bool, template_drawn: bool) -> i32 {
     if fighting { 1 } else { 2 - i32::from(template_drawn) }
 }
 
+/// [`movement_mode`] of a creature as it stands: whether it is in combat, and its template's `WeaponsDrawn`
+/// ([`crate::world::creature::TEMPLATE_DRAWN`]). The starts of the listed types ask it (`Commands::DriveStart` 0x00745870,
+/// `Commands::MoveToPointsStart` 0x007457C0) and store it as their sub-action's integer 2.
+pub fn creature_movement_mode(world: &World, object: u32) -> i32 {
+    let template = world.get(object).is_some_and(|o| {
+        o.state
+            .get(crate::world::creature::TEMPLATE_DRAWN)
+            .copied()
+            .unwrap_or(0)
+            != 0
+    });
+    movement_mode(crate::approach::is_in_combat(world, object), template)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Apply {
     pub direction: Vec2,
@@ -155,16 +169,7 @@ pub fn drive(f: &mut Functions<'_>, object: u32, mover: Mover) -> Option<Step> {
         c.set_flag(FLAG_STARTED, true);
     }
     let in_party = crate::party::in_party(f.world, object);
-    let weapon_mode = (!started).then(|| {
-        let template = f.world.get(object).is_some_and(|o| {
-            o.state
-                .get(crate::world::creature::TEMPLATE_DRAWN)
-                .copied()
-                .unwrap_or(0)
-                != 0
-        });
-        movement_mode(crate::approach::is_in_combat(f.world, object), template)
-    });
+    let weapon_mode = (!started).then(|| creature_movement_mode(f.world, object));
     if !started {
         f.cancel_auto_modals(object);
         if in_party {

@@ -21,19 +21,28 @@ pub(super) struct Points {
     slots: PathSlots<SlotPath>,
     /// Floats 0 and 1 (the band's most and least) as the command gives them, for the first run's goals.
     range: (f32, f32),
+    /// Int 2, the weapon-state argument the start stored (`Commands::MoveToPointsStart` 0x007457C0), which a save writes.
+    mode: i32,
 }
 
 impl Points {
-    /// The sub-action as the command makes it (0x00673280, core's `MultiMove::of_command`), with the controller's path slots.
-    /// None for a command with no place.
-    pub(super) fn of(command: &CommandData) -> Option<Self> {
+    /// The sub-action as the command makes it (0x00673280, core's `MultiMove::of_command`), with the controller's path slots
+    /// and `mode`, its int 2. None for a command with no place.
+    pub(super) fn of(command: &CommandData, mode: i32) -> Option<Self> {
         let (walk, range) = MultiMove::of_command(command)?;
         Some(Points {
             command: command.id,
             walk,
             slots: PathSlots::new(SlotPath::default()),
             range,
+            mode,
         })
+    }
+
+    /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70, core's `MultiMove::saved`), where `command` is the one
+    /// this walk carries out; none for another.
+    pub(super) fn saved(&self, command: &CommandData) -> Option<paragon_core::Subaction> {
+        (command.id == self.command).then(|| self.walk.saved(command, self.mode))
     }
 }
 
@@ -170,13 +179,54 @@ mod tests {
     /// int 1 from the saved int 5) walks on from that place, and the loop flag (15) carries into the sub-action (0x00673280).
     #[test]
     fn a_walk_starts_at_the_asked_place_and_keeps_its_loop() {
-        let p = Points::of(&command(2, true)).expect("a walk");
+        let p = Points::of(&command(2, true), 2).expect("a walk");
         assert_eq!(p.walk.places.len(), 3);
         assert_eq!(p.walk.current, 2);
         assert!(p.walk.looped);
-        let p = Points::of(&command(0, false)).expect("a walk");
+        let p = Points::of(&command(0, false), 2).expect("a walk");
         assert_eq!(p.walk.current, 0);
         assert!(!p.walk.looped);
-        assert!(Points::of(&CommandData::default()).is_none());
+        assert!(Points::of(&CommandData::default(), 2).is_none());
+    }
+
+    /// #360: a save taken while a creature walks through places keeps the walk as its sub-action 52 (`SubAction::Write`
+    /// 0x00743C70), so the load walks on from the place it was walking to, as the original's saves do (DAOLib dev/SAVES.md: 52
+    /// resumes at its saved int 5). The save had put the command back at the front of the queue with no sub-action, and the
+    /// load began the walk again at the command's first place.
+    #[test]
+    fn a_save_keeps_a_walk_through_places_at_its_place() {
+        use bevy::animation::graph::AnimationNodeIndex;
+        use paragon_core::carry_out::{Resume, resume_of};
+        let mut script = paragon_core::World::default();
+        let walker = script.add(
+            paragon_core::ObjectType::Creature,
+            "walker",
+            "walker",
+            script.module(),
+            Vec3::ZERO.core(),
+        );
+        let mut walking = command(0, false);
+        walking.id = 7;
+        script.get_mut(walker).expect("the walker").current = Some(walking.clone());
+        let mut points = Points::of(&walking, 2).expect("a walk");
+        // It has passed the first two places and walks to the third.
+        points.walk.current = 2;
+        points.walk.ahead = 2;
+        points.walk.begun = true;
+        let mut performer = super::super::performer::Performer::new(AnimationNodeIndex::new(0), Default::default());
+        performer.points = Some(points);
+        let mut app = bevy::ecs::world::World::new();
+        app.insert_resource(ScriptWorld(script));
+        app.spawn((super::super::ScriptObject(walker), performer));
+        let live = super::super::commands::live_of(&app);
+        let script = &app.resource::<ScriptWorld>().0;
+        let (queue, current, subs) = script.saved_commands(walker, &live);
+        assert!(queue.is_empty(), "the walk is under way, not queued again");
+        let current = CommandData::from_saved(&current.expect("the walk under way"), script.module(), 0.0);
+        let subs = subs.expect("its sub-action");
+        assert_eq!(resume_of(&current, &subs), Resume::Waypoint { index: 2, mode: 2 });
+        // Another command's save is not given this walk's sub-action.
+        let other = CommandData { id: 8, ..walking };
+        assert_eq!(live(walker, &other), None);
     }
 }

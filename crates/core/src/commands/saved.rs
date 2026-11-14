@@ -243,7 +243,8 @@ impl World {
 
     /// An object's commands as a save keeps them: its queue, the command under way and that command's sub-actions
     /// (`SubAction::Write` 0x00743C70). The sub-actions are an empty list for a command all done (it ends with success on
-    /// a load), those the host gives for a wait or an animation (`live`), or a load's not yet taken up
+    /// a load), those the host gives for a wait, an animation, an ExecuteEffect or a move through points (`live`), or a
+    /// load's not yet taken up
     /// (`Object::resumed`). A command under way with none of these is put at the front of the queue and none is under
     /// way: it begins again on a load, and a `.das` is not told that a command with an empty sub-action list is done.
     pub fn saved_commands(

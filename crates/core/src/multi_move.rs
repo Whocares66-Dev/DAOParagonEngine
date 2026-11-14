@@ -144,6 +144,9 @@ pub trait Mover {
 /// loop flag.
 const LOOP_FLAG: usize = 15;
 
+/// The first place among the sub-action's vectors: vector 5 + i is place i (0x00673280, the command's layout it copies).
+const PLACES_FIRST_VECTOR: usize = 5;
+
 /// The sub-action's data and its run.
 #[derive(Clone, Debug)]
 pub struct MultiMove {
@@ -207,6 +210,54 @@ impl MultiMove {
             radius: (most - least).max(0.0),
             ahead_from: Vec3::ZERO,
         })
+    }
+
+    /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70), for the command `command` it carries out and the
+    /// weapon-state argument `mode` its start asked. `Commands::MoveToPointsStart` (0x007457C0) makes it a copy of the
+    /// command's data (`CDataArrays_copy`) with integer 2 the mode (`GetMovementMode` 0x00745250,
+    /// [`crate::drive::creature_movement_mode`]) and adds it as type 0x34 with the core byte (+4) and Length (+0x14) 0
+    /// (`AddSubAction(0x34, data, 0, 0, 0)`, 0x0073D4D0); its runs since have written the rest of its data, which is this
+    /// walk's: ints 5 (the place walked to) and 6 (the look-ahead's), flags 0, 3, 4 and 14, float 2 (the arrival radius),
+    /// vectors 1 (the goal), 4 (the look-ahead's start) and 5 + i (the places, each its approach goal once begun). Length 0
+    /// leaves TimeIndex 0: the runner (0x0073CB60) adds the elapsed ms only where Length > 0. The writer then clears flag 0
+    /// (`saved_subaction_flags`), so a load sets the walk up again from its int 5 (DAOLib dev/SAVES.md, "Moves ... always set
+    /// up again"). The move update's own scratch beyond these, which that set-up writes afresh, is not modelled.
+    pub fn saved(&self, command: &crate::CommandData, mode: i32) -> crate::commands::Subaction {
+        fn put<T: Clone + Default>(array: &mut Vec<T>, index: usize, value: T) {
+            if array.len() <= index {
+                array.resize(index + 1, T::default());
+            }
+            array[index] = value;
+        }
+        let data = command.to_saved().data;
+        let mut ints = data.ints;
+        let mut flags: Vec<bool> = data.flags.iter().map(|f| *f != 0).collect();
+        let mut floats = data.floats;
+        let mut vectors = data.vectors;
+        put(&mut ints, 2, mode);
+        put(&mut ints, 5, self.current as i32);
+        put(&mut ints, 6, self.ahead as i32);
+        put(&mut flags, 0, self.begun);
+        put(&mut flags, 3, self.new_goal);
+        put(&mut flags, 4, self.searching);
+        put(&mut flags, 14, self.ahead_ready);
+        put(&mut flags, LOOP_FLAG, self.looped);
+        put(&mut floats, 2, self.radius);
+        put(&mut vectors, 1, self.goal);
+        put(&mut vectors, 4, self.ahead_from);
+        for (i, place) in self.places.iter().enumerate() {
+            put(&mut vectors, PLACES_FIRST_VECTOR + i, *place);
+        }
+        crate::commands::Subaction {
+            kind: crate::commands::SUBACTION_MOVE_POINTS,
+            ints,
+            flags,
+            floats,
+            objects: data.objects,
+            strings: data.strings,
+            vectors,
+            ..crate::commands::Subaction::default()
+        }
     }
 
     /// The first run (flag 0 clear, 0x007A9C3B..): flags 3, 4 and 14 set, and each place made its approach goal by `goal`
@@ -691,6 +742,52 @@ mod tests {
         assert!(
             !walk.searching,
             "the searched path is walked as it is, no new search is due"
+        );
+    }
+
+    /// A walk under way is saved as the exe's sub-action 52 (`SubAction::Write` 0x00743C70 of what `MoveToPointsStart`
+    /// 0x007457C0 added): the command's data with int 2 the start's mode and the walk's own fields over it, the core byte and
+    /// Length 0; the writer clears flag 0, and a load of it walks on from the place it was walking to (int 5).
+    #[test]
+    fn a_walk_is_saved_as_its_sub_action_and_resumes_at_its_place() {
+        let command = crate::CommandData {
+            kind: crate::commands::MOVE_TO_POINTS,
+            // CommandMoveToMultiLocations (0x00673280): int 4 the count, ints 5 and 6 the first place (Paragon's int 1 too).
+            ints: vec![0, 0, 0, 0, 3, 0, 0],
+            locations: [5.0, 10.0, 15.0]
+                .iter()
+                .map(|x| crate::Location {
+                    position: Vec3::new(*x, 0.0, 0.0),
+                    ..crate::Location::default()
+                })
+                .collect(),
+            flags: vec![false; 16],
+            ..crate::CommandData::default()
+        };
+        let (mut walk, _) = MultiMove::of_command(&command).expect("a walk");
+        let mut line = Line::new();
+        walk.first_run(&mut line, |p| p);
+        while line.reached.is_empty() {
+            assert_eq!(walk.run(&mut line), 0);
+        }
+        let saved = walk.saved(&command, 1);
+        assert_eq!(saved.kind, crate::commands::SUBACTION_MOVE_POINTS);
+        assert!(!saved.flag, "AddSubAction's core byte, 0");
+        assert_eq!((saved.length_ms, saved.elapsed_ms), (0, 0));
+        assert_eq!(saved.ints[2], 1, "int 2: the start's GetMovementMode");
+        assert_eq!(saved.ints[4], 3, "int 4: the command's count, copied");
+        assert_eq!(saved.ints[5], 1, "past the first place, walking to the second");
+        assert_eq!(saved.ints[6], walk.ahead as i32);
+        assert!(saved.flags[0], "begun");
+        assert!(!saved.flags[LOOP_FLAG]);
+        assert_eq!(saved.floats[2], walk.radius);
+        assert_eq!(saved.vectors[1], walk.goal);
+        assert_eq!(saved.vectors[PLACES_FIRST_VECTOR..], walk.places[..]);
+        let flags = crate::carry_out::saved_subaction_flags(saved.kind, &saved.flags);
+        assert_eq!(flags[0], 0, "set up again on a load");
+        assert_eq!(
+            crate::carry_out::resume_of(&command, &[saved]),
+            crate::carry_out::Resume::Waypoint { index: 1, mode: 1 }
         );
     }
 

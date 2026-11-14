@@ -1241,6 +1241,7 @@ pub(crate) fn carry_out(
             continue;
         }
         let mut resumed_animation = None;
+        let mut resumed_mode = None;
         if let Some(subs) = resumed {
             match resume_of(&command, &subs) {
                 Resume::Timed(seconds) => {
@@ -1256,10 +1257,11 @@ pub(crate) fn carry_out(
                     phase,
                     saved,
                 } => resumed_animation = Some((animation, phase, saved)),
-                Resume::Waypoint(index) => {
+                Resume::Waypoint { index, mode } => {
                     if let Some(first) = command.ints.get_mut(1) {
                         *first = index;
                     }
+                    resumed_mode = Some(mode);
                 }
                 // Set up again, or run from its top: the handler's own first step (moves and turns re-path from where
                 // the creature stands, a one-tick step runs whole).
@@ -1568,7 +1570,9 @@ pub(crate) fn carry_out(
         // and one each update after (`multi_move`): the places walked in turn, the way to the next searched ahead, the script
         // told at each, the first again after the last where it loops.
         if command.kind == MOVE_TO_POINTS {
-            let Some(points) = multi_move::Points::of(&command) else {
+            // Int 2, `GetMovementMode` (0x00745250) as the start asks it at 0x007457C0; a load's resume keeps the saved one.
+            let mode = resumed_mode.unwrap_or_else(|| paragon_core::drive::creature_movement_mode(&world.0, object.0));
+            let Some(points) = multi_move::Points::of(&command, mode) else {
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             };
@@ -2311,14 +2315,27 @@ pub(crate) fn live_of(
     for entity in world.iter_entities() {
         if let (Some(object), Some(performer)) = (entity.get::<ScriptObject>(), entity.get::<Performer>()) {
             let animating = performer.animation.clone().zip(performer.step);
-            held.insert(object.0, (performer.until, animating, performer.kept.clone()));
+            held.insert(
+                object.0,
+                (
+                    performer.until,
+                    animating,
+                    performer.kept.clone(),
+                    performer.points.as_ref(),
+                ),
+            );
         }
     }
     move |object, command| {
         if command.kind == paragon_core::EXECUTE_EFFECT {
             return executing_effect_subactions(&script?.0, object); // 0x00743C70, the save's write of the sub-action
         }
-        let (until, animating, kept) = held.get(&object)?;
+        let (until, animating, kept, points) = held.get(&object)?;
+        // A walk through places is saved as its sub-action 52 (0x00743C70), so a load walks on from the place it was walking
+        // to (int 5), not from the command's first.
+        if command.kind == MOVE_TO_POINTS {
+            return points.and_then(|p| p.saved(command)).map(|s| vec![s]);
+        }
         live_subactions(
             command,
             *until,
