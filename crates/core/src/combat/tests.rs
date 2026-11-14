@@ -2852,6 +2852,104 @@ fn only_an_override_of_one_is_hostile() {
     }
 }
 
+/// A creature of `group`, for IsCreatureHostile's (0x0064B900) tests.
+fn creature_in_group(w: &mut World, group: i32) -> u32 {
+    let c = creature(w);
+    w.get_mut(c).unwrap().state.insert("group", group);
+    c
+}
+
+/// 0x0064B90C, 0x0064B914: a side that is no creature (its pointer null) is never hostile, the groups' hostility aside.
+#[test]
+fn is_creature_hostile_needs_two_creatures() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 0);
+    let b = creature_in_group(&mut w, 1);
+    assert!(crate::combat::hostile_to(&w, a, b));
+    let area = w.get(a).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert("group", 1);
+    assert!(!crate::combat::hostile_to(&w, a, p));
+    assert!(!crate::combat::hostile_to(&w, p, a));
+    assert!(!crate::combat::hostile_to(&w, a, b + 1000));
+    assert!(!crate::combat::hostile_to(&w, b + 1000, a));
+}
+
+/// 0x0064B938-0x0064B952: of different groups, an override of 1 on either side makes friendly groups hostile, both ways.
+#[test]
+fn is_creature_hostile_an_override_of_one_across_groups_is_hostile() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 3);
+    let b = creature_in_group(&mut w, 4);
+    assert!(!crate::combat::hostile_to(&w, a, b));
+    call(&mut w, a, SET_REACTION_OVERRIDE, &[O(b), I(1)]);
+    assert!(crate::combat::hostile_to(&w, a, b));
+    assert!(crate::combat::hostile_to(&w, b, a));
+    // Both overridden, one 0 and one 1: still hostile, either one's 1 is enough.
+    call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(0)]);
+    assert!(crate::combat::hostile_to(&w, a, b));
+}
+
+/// 0x0064B95C: of different groups, an override of 0 and none on the other side is not hostile, hostile groups or not; once
+/// ResetReaction takes it off, the matrix answers again.
+#[test]
+fn is_creature_hostile_an_override_of_zero_beats_hostile_groups() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 3);
+    let b = creature_in_group(&mut w, 4);
+    w.set_hostile(3, 4, true);
+    assert!(crate::combat::hostile_to(&w, a, b));
+    call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(0)]);
+    assert!(!crate::combat::hostile_to(&w, a, b));
+    assert!(!crate::combat::hostile_to(&w, b, a));
+    call(&mut w, a, crate::vm::commands::RESET_REACTION, &[O(a)]);
+    assert!(crate::combat::hostile_to(&w, a, b));
+}
+
+/// 0x0064B948: within one group the override is not asked (the jump to the matrix, 0x0064B966), and the matrix never
+/// holds a group hostile to itself.
+#[test]
+fn is_creature_hostile_never_within_one_group_even_overridden() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 3);
+    let b = creature_in_group(&mut w, 3);
+    call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(1)]);
+    call(&mut w, a, SET_REACTION_OVERRIDE, &[O(b), I(1)]);
+    assert!(!crate::combat::hostile_to(&w, a, b));
+    w.set_hostile(3, 3, true);
+    assert!(!crate::combat::hostile_to(&w, a, b));
+}
+
+/// 0x0064B966-0x0064B97E: with no override the groups' hostility answers, the same whichever creature is given first, as
+/// SetGroupHostility sets it either way round.
+#[test]
+fn is_creature_hostile_without_override_takes_the_groups_hostility_either_order() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 3);
+    let b = creature_in_group(&mut w, 9);
+    assert!(!crate::combat::hostile_to(&w, a, b));
+    w.set_hostile(9, 3, true);
+    assert!(crate::combat::hostile_to(&w, a, b));
+    assert!(crate::combat::hostile_to(&w, b, a));
+    w.set_hostile(3, 9, false);
+    assert!(!crate::combat::hostile_to(&w, a, b));
+    assert!(!crate::combat::hostile_to(&w, b, a));
+}
+
+/// 0x0064B94C, 0x0064B954: only an override value of exactly 1 is hostile; any other is not, even between friendly groups
+/// and with the matrix holding them hostile.
+#[test]
+fn is_creature_hostile_only_an_override_of_one_counts() {
+    let mut w = World::default();
+    let a = creature_in_group(&mut w, 3);
+    let b = creature_in_group(&mut w, 4);
+    w.set_hostile(3, 4, true);
+    for v in [2, -1, 256] {
+        call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(v)]);
+        assert!(!crate::combat::hostile_to(&w, a, b), "override {v}");
+    }
+}
+
 /// abi_base as [`AbilityRows`] has it, and a row 0 too: a talent with no prerequisite, so that an ability left at 0 is open.
 struct RowZero;
 
