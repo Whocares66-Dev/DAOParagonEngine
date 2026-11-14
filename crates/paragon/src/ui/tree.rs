@@ -2883,6 +2883,16 @@ mod tests {
         assert!(t.is_full_screen_panel_shown());
     }
 
+    /// DisplayLastFullScreenGUIMessage 0x00611780 shows +0x1D0, the inventory until a menu of the ring was shown (the
+    /// constructor's 8, 0x00613C99); a screen outside the ring is not kept (ShowAndPushScene 0x00610CE0).
+    #[test]
+    fn display_last_full_screen_gui_0x00611780_shows_the_last_ring_menu() {
+        let mut t = Tree::default();
+        assert_eq!(t.last_ring(), Screen::Inventory);
+        t.show_screen(Screen::Journal);
+        t.show_screen(Screen::Store);
+        assert_eq!(t.last_ring(), Screen::Journal, "the store is no menu of the ring");
+    }
 
     /// PushGUIScreenMessage 0x00610D20: the scene goes over the one up and stays under it on the stack; a ring menu pushed
     /// is the last one too (0x00610CE0), and a scene up already is not pushed twice.
