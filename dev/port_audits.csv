@@ -665,6 +665,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A2A40,CCCreature::SetupMovementPath,changed,False,,b3-1114-122057-26884,0.69,1.8
 0x006A2BB0,CCCreature::CanPerceive,changed,True,,b5-1114-133302-29620,2.08,2.9
 0x006A2D10,CCCreature::TickApproachTimer,changed,True,False,b5-1114-102643-26000,0.62,1.7
+0x006A3060,CCCreature::UpdateMeleeRingCentre,changed,False,,b12-1114-135639-32464,5.02,2.2
+0x006A3610,CCCreature::ReleaseMeleeRingClaim,changed,False,,b12-1114-135639-32464,0.43,1.3
 0x006A3660,CCCreature::IsDead,failed,False,True,b6-1114-115233-26000,1.34,3.3
 0x006A3690,CCCreature::ResetStealthCheckCountdown,changed,True,,b5-1114-125401-26884,2.41,4.6
 0x006A3BC0,CCCreature::PlaceObstacle,changed,True,,b2-1114-122057-26884,2.52,4.2
@@ -682,6 +684,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A7E10,CCCreature::PathBlocker,changed,True,,b2-1114-135904-32464,4.22,8.3
 0x006A7F30,CCCreature::SetCombatTrees,changed,False,,b5-1114-122057-26884,1.21,2.5
 0x006A8770,CCCreature::GetHandWeaponStrengthModifier,changed,False,,b5-1114-133302-29620,0.46,1.1
+0x006A8EE0,CCCreature::MeleeRingSpot,changed,True,,b12-1114-135639-32464,2.04,3.8
 0x006A9140,CCCreature::GetDeathblowAttackAnimationId,changed,False,True,b5-1114-091713-38240,0.86,3.0
 0x006A91E0,CCCreature::ForScript_SpawnBodyBag,changed,True,False,b4-1114-114510-26000,2.5,5.3
 0x006A9430,CCCreature::StopMovement,changed,False,,b2-1114-122057-26884,0.75,1.9
@@ -693,6 +696,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006ABA40,CCCreature::EnterCombat,changed,True,False,b2-1114-103741-26000,4.92,8.7
 0x006ABBF0,CCCreature::LeaveCombat,changed,False,False,b2-1114-103741-26000,4.39,5.2
 0x006AC230,CCCreature::IsPerceivingHostiles,changed,False,,b5-1114-135013-29620,0.66,1.5
+0x006AC2A0,CCCreature::CreateMeleeRings,changed,True,,b12-1114-135639-32464,5.47,11.3
+0x006AC510,CCCreature::RefreshMeleeRing,changed,True,,b12-1114-135639-32464,3.27,5.4
 0x006AD8F0,CCCreature::UpdateMovementSoundState,changed,True,,b2-1114-122057-26884,1.41,3.4
 0x006ADF70,CCCreature::MoveToLocation,changed,True,,b8-1114-133547-29620,1.78,4.3
 0x006B0980,CCCreature::HandleMessage_ShowAbilityHeaderMessage,changed,True,False,b1-1112-143457-41864,4.08,12.5
@@ -967,7 +972,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007AEF50,PartyTactics::ListModalAbilities,failed,False,True,b3-1112-152709-22880,4.47,5.7
 0x007AF2E0,PartyTactics::ResizeEntries,changed,True,True,b3-1112-151136-22880,2.25,4.1
 0x007AF570,PartyTactics::ListBaseConditions,changed,False,,b11-1114-135639-32464,0.51,1.6
+0x007AF6C0,PartyTactics::ListItems,changed,True,,b11-1114-141436-32464,2.13,3.9
 0x007AFB70,PartyTactics::SetNumTactics,changed,False,True,b3-1112-151136-22880,2.13,3.9
+0x007AFE80,PartyTactics::ListCommands,changed,False,,b11-1114-141436-32464,0.58,1.5
+0x007B0040,PartyTactics::IsCommandValid,changed,True,,b11-1114-141436-32464,2.15,4.3
+0x007B0A80,PartyTactics::ListTargets,changed,False,,b11-1114-141436-32464,0.71,1.5
 0x007B1880,CharGen::ReleaseRims,changed,False,False,b2-1112-172229-48472,1.34,4.5
 0x007B4210,GUI::GUIPaperdoll::LoadHeadFromCharFile,changed,True,False,b5-1112-183826-48028,5.48,7.2
 0x007B49B0,GUI::GUIPaperdoll::HandleMessage_SetCameraPresetMessage,changed,False,True,b3-1113-124808-18144,0.59,3.6

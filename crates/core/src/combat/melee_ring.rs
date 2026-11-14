@@ -2413,7 +2413,7 @@ mod tests {
     /// Fixture: ring 1's `CrustID`.
     const HAND: i32 = 40;
 
-    /// apr_base rows [`OFFSET_ROW`] and [`HAND_ROW`], and `meleering1` (table 125) for [`HAND_ROW`].
+    /// apr_base rows [`OFFSET_ROW`] and [`HAND_ROW`], and `meleering1` (table 125) for [`HAND_ROW`], with an open arc.
     struct CentreTables;
 
     impl crate::world::game::Data for CentreTables {
@@ -2425,6 +2425,10 @@ mod tests {
                 (TABLE_APPEARANCE, "MeleeRingOffset", OFFSET_ROW) => Some(CENTRE_OFFSET),
                 (TABLE_APPEARANCE, "MeleeRingDisabledEnd", HAND_ROW) => Some(FULL_TURN),
                 (TABLE_APPEARANCE, "PerSpace", _) => Some(0.35),
+                // Ring 1's own open arc: a column the row lacked would keep ring 0's whole circle (0x006AC445..0x006AC481).
+                (t, "MeleeRingDisabledStart" | "MeleeRingDisabledEnd", HAND_ROW) if t == TABLE_MELEERING + 1 => {
+                    Some(0.0)
+                }
                 _ => None,
             }
         }
