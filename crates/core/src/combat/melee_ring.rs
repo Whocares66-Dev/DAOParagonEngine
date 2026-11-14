@@ -528,7 +528,8 @@ fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
     }
     let mut closed = [false; PLACES];
     let first = floor_to_place(wrap_angle(data.start + face)) as usize;
-    for k in 0..(span / STEP).ceil() as usize {
+    // A count of a whole turn or more (a negative span's wraps to near 2^32) closes every place: no more than 40 are distinct.
+    for k in 0..ceil_to_place(span).min(PLACES as u32) as usize {
         closed[(first + k) % PLACES] = true;
     }
     Some(closed)
@@ -546,6 +547,21 @@ const FULL_TURN: f32 = 360.0;
 /// (0x007CAE4D) change nothing of a floored float, a whole number already.
 pub fn floor_to_place(degrees: f32) -> u32 {
     (degrees / STEP).floor() as i64 as u32
+}
+
+/// `MeleeRing::CeilToPlace` (0x007CAE80): the places an arc of `degrees` reaches into, `ceil(degrees / 9)` (the ring's degrees
+/// per place, +0x14), the quotient a float (0x007CAE8D), ceiled (`ceil` 0x008E51D0) and stored to a float again (0x007CAE9D, a
+/// whole number already, so unchanged), then truncated to 64 bits (`FISTP` under the control word set to truncate,
+/// 0x007CAEA5..0x007CAEBB) and its low dword returned: a negative count is its two's complement, -1 is 0xFFFFFFFF. A quotient
+/// not a number, or one past what 64 bits hold, is the integer indefinite (0x8000000000000000), whose low dword is 0.
+pub fn ceil_to_place(degrees: f32) -> u32 {
+    /// 2^63, the first magnitude a 64-bit `FISTP` cannot hold.
+    const TWO_POW_63: f32 = 9_223_372_036_854_775_808.0;
+    let q = (degrees / STEP).ceil();
+    if q.is_nan() || q >= TWO_POW_63 || q < -TWO_POW_63 {
+        return 0;
+    }
+    q as i64 as u32
 }
 
 /// `MeleeRing::ArcLength` (0x007CAD50): the degrees clockwise from `start` to `end`. Where the end is below the start
@@ -1211,7 +1227,7 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     let (start, end) = (wrap_angle(start + face), wrap_angle(end + face));
     let span = arc_length(start, end);
     let first = floor_to_place(start) as usize;
-    let count = (span / STEP).ceil() as usize;
+    let count = ceil_to_place(span) as usize;
     let mut found: Vec<u32> = Vec::new();
     for place in first..first + count {
         let body = ring.body[place % PLACES];
@@ -2634,6 +2650,62 @@ mod tests {
     fn floor_to_place_of_nan_is_place_0() {
         assert_eq!(floor_to_place(f32::NAN), 0);
         assert_eq!(floor_to_place(wrap_angle(f32::NAN)), 0);
+    }
+
+    /// `MeleeRing::CeilToPlace` 0x007CAE80: an arc of whole places, divided by the ring's 9 degrees, is that many places.
+    #[test]
+    fn ceil_to_place_of_whole_places_is_that_many_places() {
+        assert_eq!(ceil_to_place(0.0), 0);
+        assert_eq!(ceil_to_place(STEP), 1);
+        assert_eq!(ceil_to_place(90.0), 10);
+        assert_eq!(ceil_to_place(FULL_TURN), PLACES as u32);
+    }
+
+    /// The ceiling (`ceil` 0x008E51D0): any part of a place counts as a whole one.
+    #[test]
+    fn ceil_to_place_counts_a_part_of_a_place_as_a_whole_one() {
+        assert_eq!(ceil_to_place(0.01), 1);
+        assert_eq!(ceil_to_place(9.5), 2);
+        assert_eq!(ceil_to_place(20.0), 3);
+        assert_eq!(ceil_to_place(359.99), 40);
+    }
+
+    /// The quotient is a float (0x007CAE8D) before the ceiling: the float just past 27 degrees reaches into a fourth place.
+    #[test]
+    fn ceil_to_place_of_an_arc_just_past_a_boundary_reaches_the_next_place() {
+        assert_eq!(ceil_to_place(27.0), 3);
+        assert_eq!(ceil_to_place(f32::from_bits(27.0f32.to_bits() + 1)), 4);
+        assert_eq!(ceil_to_place(f32::from_bits(27.0f32.to_bits() - 1)), 3);
+    }
+
+    /// 0x007CAEBB/0x007CAEBF: a negative ceiling's low dword is its two's complement; one above -1 ceils to 0.
+    #[test]
+    fn ceil_to_place_of_a_negative_arc_is_its_low_dword() {
+        assert_eq!(ceil_to_place(-9.5), 0xFFFF_FFFF);
+        assert_eq!(ceil_to_place(-640.0), (-71i32) as u32);
+        assert_eq!(ceil_to_place(-5.0), 0);
+    }
+
+    /// 0x007CAEBB: NaN stores the integer indefinite, 0x8000000000000000, whose low dword is 0.
+    #[test]
+    fn ceil_to_place_of_nan_is_0() {
+        assert_eq!(ceil_to_place(f32::NAN), 0);
+    }
+
+    /// 0x007CAEBB: a quotient past 64 bits either way stores the integer indefinite, whose low dword is 0.
+    #[test]
+    fn ceil_to_place_past_64_bits_is_0() {
+        assert_eq!(ceil_to_place(f32::MAX), 0);
+        assert_eq!(ceil_to_place(-f32::MAX), 0);
+        assert_eq!(ceil_to_place(f32::INFINITY), 0);
+        assert_eq!(ceil_to_place(f32::NEG_INFINITY), 0);
+    }
+
+    /// 0x007CAEBF: a count within 64 bits but past 32 keeps only its low dword.
+    #[test]
+    fn ceil_to_place_past_32_bits_keeps_the_low_dword() {
+        assert_eq!(ceil_to_place(9.0 * 4_294_967_296.0), 0);
+        assert_eq!(ceil_to_place(81.0 * 536_870_912.0), 536_870_912);
     }
 
     /// `GetBodiesInArc` (0x007CC515) starts at the floored place of the arc's start: with a body due north covering the places
