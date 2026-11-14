@@ -2548,6 +2548,53 @@ mod creature_tests {
         assert!(!shown_in_room(&w, other));
     }
 
+    /// `CCObject::GetShownInRoom` (0x006951C0) reads +0x23C, which the constructor makes 0 (0x006998B3): a new object, creature
+    /// or not, is not shown in its room.
+    #[test]
+    fn ccobject_get_shown_in_room_0x006951c0_reads_0_for_a_new_object() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        assert!(!w.get(c).unwrap().shown_in_room);
+        assert!(!w.get(p).unwrap().shown_in_room);
+        assert!(!shown_in_room(&w, c));
+    }
+
+    /// The getter answers the last value written to +0x23C (`CCCreature::SetShownInRoom` 0x006A0EA0): on reads on, off again
+    /// reads off, for any object.
+    #[test]
+    fn ccobject_get_shown_in_room_0x006951c0_reads_the_last_value_set() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        for shown in [true, false, true, false] {
+            set_shown_in_room(&mut w, c, shown);
+            set_shown_in_room(&mut w, p, shown);
+            assert_eq!(shown_in_room(&w, c), shown);
+            assert_eq!(w.get(c).unwrap().shown_in_room, shown);
+            assert_eq!(w.get(p).unwrap().shown_in_room, shown);
+        }
+    }
+
+    /// Through `CCCreature::GetShownInRoom` (0x006A0E70) the byte is what the client update made from the room's darkness
+    /// (`RefreshIsInParty` 0x006BD4D0): on below `DARK_SEEN_BEFORE`, off at it and above.
+    #[test]
+    fn ccobject_get_shown_in_room_0x006951c0_reads_what_the_room_made() {
+        use crate::room_rules::{DARK_HIDDEN, DARK_SEEN_BEFORE};
+        let mut w = World::default();
+        let c = creature(&mut w);
+        for (darkness, shown) in [
+            (0.0, true),
+            (DARK_SEEN_BEFORE, false),
+            (0.25, true),
+            (DARK_HIDDEN, false),
+        ] {
+            refresh_shown_in_room(&mut w, c, Some(darkness));
+            assert_eq!(w.get(c).unwrap().shown_in_room, shown, "darkness {darkness}");
+            assert_eq!(shown_in_room(&w, c), shown, "darkness {darkness}");
+        }
+    }
+
     /// `SetName` (0x0066BA00, command 276): the object tagged gen00fl_dog gives the party its dog's name (`0066babf`, +0x48C),
     /// an object of another tag does not.
     #[test]
