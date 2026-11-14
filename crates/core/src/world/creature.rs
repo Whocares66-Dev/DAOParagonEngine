@@ -2854,4 +2854,35 @@ mod shown_in_its_room_tests {
         assert!(holder_emits(&world, Some(placeable)));
         assert!(holder_emits(&world, None));
     }
+
+    /// `CCObject::SetShownInRoom` (0x0069B640) applies a changed flag (`ApplyShownInRoomFlag` 0x0069A7A0, CALL at 0x0069B652).
+    /// Turned off, the creature's models are not drawn and its effects stop emitting. Turned on again, both come back.
+    #[test]
+    fn ccobject_set_shown_in_room_0x0069b640_applies_a_change_to_models_and_effects() {
+        let (mut world, creature, _) = creature_and_placeable();
+        let rooms = RoomVisibility::default();
+        for shown in [true, false, true] {
+            set_shown_in_room(&mut world, creature, shown);
+            assert_eq!(shown_in_its_room(&world, &rooms, creature), shown, "drawn, set {shown}");
+            assert_eq!(holder_emits(&world, Some(creature)), shown, "emits, set {shown}");
+        }
+    }
+
+    /// `CCObject::SetShownInRoom` (0x0069B640): a value equal to the stored one is neither written nor applied (JZ at
+    /// 0x0069B64A). The flag, the drawing and the emitting stay as they were, and the caller is told of no change.
+    #[test]
+    fn ccobject_set_shown_in_room_0x0069b640_the_same_value_changes_nothing() {
+        let (mut world, creature, _) = creature_and_placeable();
+        let rooms = RoomVisibility::default();
+        for shown in [false, true] {
+            set_shown_in_room(&mut world, creature, shown);
+            assert!(
+                !set_shown_in_room(&mut world, creature, shown),
+                "again {shown}: no change"
+            );
+            assert_eq!(world.get(creature).unwrap().shown_in_room, shown);
+            assert_eq!(shown_in_its_room(&world, &rooms, creature), shown);
+            assert_eq!(holder_emits(&world, Some(creature)), shown);
+        }
+    }
 }
