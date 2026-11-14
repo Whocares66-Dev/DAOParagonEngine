@@ -2528,9 +2528,9 @@ mod controller_tests {
     }
 
     /// The death clip's event 0x23 (and `Fly`) set the interaction count to 0 (0x0069EBB0: the controller is EXCLUDEd) and the
-    /// manual placement flag (0x006A0E02): the creature is no obstacle in another's sweep, and is placed plainly.
+    /// manual placement flag (0x006A0E07): the creature is no obstacle in another's sweep, and is placed plainly.
     #[test]
-    fn disable_controller_collision_excludes_the_controller_and_sets_manual_placement_0x006a0e02() {
+    fn disable_controller_collision_0x006a0df0_takes_the_creature_out_of_the_others_sweeps() {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
@@ -2552,6 +2552,19 @@ mod controller_tests {
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         disable_controller_collision(&mut w, door);
         assert!(!w.get(door).unwrap().state.contains_key(MANUAL_PLACEMENT));
+    }
+
+    /// The function is a CCCreature's (its callers, `OnAnimationEvent` 0x006C0BF0 and `Fly` 0x007A2B60, pass one): an object
+    /// that is no creature keeps its state, with no no-clip byte, no count and no manual placement.
+    #[test]
+    fn disable_controller_collision_0x006a0df0_does_nothing_for_an_object_that_is_no_creature() {
+        let (mut w, area) = world();
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
+        disable_controller_collision(&mut w, door);
+        let o = w.get(door).unwrap();
+        assert!(!o.creature.lunging);
+        assert!(!o.state.contains_key(INTERACTION_COUNT));
+        assert!(!o.state.contains_key(MANUAL_PLACEMENT));
     }
 
     /// 0x006A0DFB: the animation base's +0xEA, the root motion's no-clip byte `IsRootMotionLunging` (0x006A3CB0) reads, set to 1.

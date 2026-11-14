@@ -98,7 +98,8 @@ pub struct CreatureData {
     /// "being attacked by a melee attack" condition reads it).
     pub attack_target: Option<u32>,
     /// Its root motion's no-clip byte (+0x6A, `IsRootMotionLunging` 0x006A3CB0): set by a swing's lunge
-    /// (`StartRootMotionLunge` 0x006A3C50, `crate::combat::attack::swing_lunge`), cleared by every command's end (`EndShared`,
+    /// (`StartRootMotionLunge` 0x006A3C50, `crate::combat::attack::swing_lunge`) and by the controller turned off
+    /// (`DisableControllerCollision` 0x006A0DF0 at 0x006A0DFB, `crate::movement::disable_controller_collision`), cleared by every command's end (`EndShared`,
     /// the animation's +0xE8..+0xEA). The host eases the place (creature/root_motion.rs).
     pub lunging: bool,
     /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
