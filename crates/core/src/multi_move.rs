@@ -1161,6 +1161,123 @@ mod tests {
         assert_eq!(walker.next, 1);
     }
 
+    /// An open 20 x 20 walk grid of half-metre cells.
+    fn open_grid() -> crate::movement::walkgrid::WalkGrid {
+        crate::movement::walkgrid::WalkGrid::new(crate::movement::walkgrid::Grid {
+            columns: 20,
+            rows: 20,
+            cell_size: 0.5,
+            padding: 0.25,
+            cells: vec![0; 400],
+            heights: vec![0; 400],
+            ..Default::default()
+        })
+    }
+
+    /// One RequestPath call on `grid` from `from` to `to`, with the search kept in `search`.
+    fn request(
+        grid: &crate::movement::walkgrid::WalkGrid,
+        search: &mut Option<crate::movement::walkgrid::PathSearch>,
+        from: Vec2,
+        to: Vec2,
+    ) -> crate::movement::walkgrid::Answer {
+        grid.request(
+            search,
+            from,
+            to,
+            crate::movement::walkgrid::Mover::default(),
+            Some(0),
+            &|_| false,
+            None,
+            None,
+            &mut crate::random::Randoms::default(),
+        )
+        .answer
+    }
+
+    /// A walker halfway along a three-point path whose search has answered 1 (found, +0x9D).
+    fn walker_with_found_search(grid: &crate::movement::walkgrid::WalkGrid) -> MovementController<()> {
+        let mut search = None;
+        let (a, b) = (grid.centre(10, 2).xy(), grid.centre(10, 17).xy());
+        let answer = request(grid, &mut search, a, b);
+        assert!(
+            matches!(answer, crate::movement::walkgrid::Answer::Path { done: true, .. }),
+            "{answer:?}"
+        );
+        MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            next: 2,
+            search,
+            ..Default::default()
+        }
+    }
+
+    /// `MovementPath::Reset` (0x00A62890) in the move update's search block: the old path object freed and a new empty one
+    /// made (0x00A628D3..0x00A6290C), so no waypoint is left.
+    #[test]
+    fn a_reset_path_has_no_waypoints() {
+        let mut walker = walker_with_found_search(&open_grid());
+        walker.stop_movement(false);
+        assert!(walker.path.is_empty());
+        assert_eq!(walker.path.get(0), None);
+    }
+
+    /// A fresh path object's follower index (+0x88) is 0: after a reset the next waypoint is 0.
+    #[test]
+    fn a_reset_path_has_next_waypoint_zero() {
+        let mut walker = walker_with_found_search(&open_grid());
+        assert_eq!(walker.next, 2);
+        walker.stop_movement(false);
+        assert_eq!(walker.next, 0);
+    }
+
+    /// The found byte (+0x9D, 0x00A628C5) and the search's ends (0x00A6290F..0x00A62936) are zeroed: no search is kept, and
+    /// the next RequestPath (0x0073EA80) searches afresh rather than answering 1 at once (0x0073EAFD).
+    #[test]
+    fn a_reset_path_keeps_no_search() {
+        let grid = open_grid();
+        let mut walker = walker_with_found_search(&grid);
+        assert!(
+            walker
+                .search
+                .as_ref()
+                .is_some_and(crate::movement::walkgrid::PathSearch::found)
+        );
+        walker.stop_movement(false);
+        assert!(walker.search.is_none());
+        let (a, b) = (grid.centre(4, 4).xy(), grid.centre(15, 15).xy());
+        assert_ne!(
+            request(&grid, &mut walker.search, a, b),
+            crate::movement::walkgrid::Answer::Found
+        );
+    }
+
+    /// Reset writes nothing of the held waypoint (+0x18, +0x20): the waypoint a begun walk held before the reset
+    /// (`HoldAtWaypoint` 0x00A62BC0) is still the one it walks to after it.
+    #[test]
+    fn a_reset_keeps_the_held_waypoint() {
+        let mut walker = MovementController::<()> {
+            path: vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+            next: 1,
+            ..Default::default()
+        };
+        let held = walker.hold_at_waypoint();
+        walker.stop_movement(false);
+        assert_eq!(held, Some(Vec3::new(1.0, 0.0, 0.0)));
+        assert_eq!(walker.hold_at_waypoint(), None, "the path itself is gone");
+    }
+
+    /// With no path object (+0x14 null) Reset frees nothing and still makes a fresh empty one: no waypoint, index 0, no
+    /// search.
+    #[test]
+    fn resetting_no_path_leaves_a_fresh_empty_one() {
+        let mut walker = MovementController::<()>::default();
+        walker.stop_movement(false);
+        assert!(walker.path.is_empty());
+        assert_eq!(walker.next, 0);
+        assert!(walker.search.is_none());
+    }
+
     /// No alternate: a new controller's, or one freed, is not had.
     #[test]
     fn no_alternate_path_is_not_had() {
