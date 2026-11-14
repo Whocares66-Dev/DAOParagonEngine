@@ -7,8 +7,8 @@
 # The checks, cheapest first: fmt, the DAOLib pin's rules and the lint (tools/chain/lint.py: guess words), which
 # need no build and always run; then clippy (the type-check and its lints, no
 # code generated: a porter's over core, the train's over the whole workspace); then the tests, built and run only when
-# clippy compiled. Any warning of ours fails like an error, but only a compile error stops a later step.
-# The train adds the PII guard (the game's start, smoke.ps1, is on demand). It cherry-picks each commit onto a fresh origin/master; a conflict where
+# clippy compiled. Any warning of ours fails like an error, but only a compile error stops a later step. The PII guard
+# is one of the cheap checks, so every check point runs it (the game's start, smoke.ps1, is on demand). The train cherry-picks each commit onto a fresh origin/master; a conflict where
 # both sides only added is kept (resolve_appends.py), any other skips the commit (SKIPPED: rebase it and push again).
 #
 # Config: GATE_WORKTREE (a worktree of this repository the gate owns), GATE_QUEUE (the queue file). DAOLib is the one
@@ -117,6 +117,11 @@ checks() {  # <base> <log dir>: the checks over the working tree against base
     # counts as an error. Anyone else meets this at their own check.
     [ "$GATE_RULES" = 1 ] || python "$CHAIN/rules.py" "$base" "$log/patch.diff"
     say "no change to what counts as an error outside a rules- line" $?
+    # Nothing personal goes out: the commits' messages and every added line, by the PII guard. Seconds, no build, so it
+    # runs at every check point (a batch's own check as well as the train), where its author can still fix it.
+    { git log --format=%B "$base"..HEAD; grep -aE '^\+' "$log/patch.diff"; } > "$log/outgoing.txt"
+    python "$HOME/.claude/hooks/pii_guard.py" --check "$log/outgoing.txt" > "$log/pii.log" 2>&1
+    local pii=$?; say "PII guard" $pii; [ $pii = 0 ] || cat "$log/pii.log"
     if [ "$MECHANICAL" = 1 ]; then  # a rename: verified by the compiler; the lint would read old code as new
         echo "(mechanical commit: lint not run)"
     else
@@ -243,9 +248,6 @@ gate_one() {  # <commit>...: one gate over these commits
     else
     workspace_step scratch/gate
     fi
-    { git log --format=%B "$B"..HEAD; git log -p --format= "$B"..HEAD | grep -aE '^\+'; } > scratch/gate/outgoing.txt
-    python "$HOME/.claude/hooks/pii_guard.py" --check scratch/gate/outgoing.txt > scratch/gate/pii.log 2>&1
-    say "PII guard" $?
     if [ $fail != 0 ]; then echo "NOT PUSHED"; return; fi
     fetch
     git rebase -q origin/master
