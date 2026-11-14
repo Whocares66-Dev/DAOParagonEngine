@@ -878,6 +878,41 @@ mod tests {
         );
     }
 
+    /// The push's `QueueMoveToLocation` (0x0069EF30 from 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1,
+    /// distance 0 (FLDZ), flag 6 clear, delay 0, front 1, static 0, player issued 1 (PLAYER_COMMAND_ADDED on the pushed
+    /// creature), flag 9 set, flag 12 clear, the place vector 0 alone.
+    #[test]
+    fn queue_move_to_location_0x0069ef30_takes_the_push_asides_arguments() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
+        crate::party::restore_selected(&mut world, hero, hero);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
+        assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
+        let moved = world
+            .get(one)
+            .unwrap()
+            .commands
+            .front()
+            .cloned()
+            .expect("the push's move");
+        assert_eq!(moved.kind, MOVE_TO_LOCATION);
+        assert!(moved.player_issued && !moved.is_static);
+        assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED));
+        assert!(!moved.flag(crate::commands::FLAG_PLAYER) && !moved.flag(FLAG_FOLLOW));
+        assert_eq!(moved.floats.first(), Some(&0.0));
+        assert_eq!(moved.ints[crate::party::follow::MOVE_DELAY], 0);
+        assert_eq!(moved.to_saved().data.vectors.len(), 1);
+        let raised: Vec<(u32, i32)> = std::iter::from_fn(|| world.next_due())
+            .map(|q| (q.event.target, q.event.kind))
+            .collect();
+        assert!(raised.contains(&(one, crate::PLAYER_COMMAND_ADDED)));
+    }
+
     #[test]
     fn a_point_projects_to_the_foot_of_its_perpendicular_on_the_line() {
         assert_eq!(
