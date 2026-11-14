@@ -3623,17 +3623,23 @@ pub fn spawn_level(
 }
 
 /// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in Bevy's
-/// space (position, reach, colour) and the layout's ambient, for the figures the set is lit by.
+/// space (position, reach, colour) and the layout's ambient, for the figures the set is lit by; and what the stage's scene
+/// is drawn with while it is current (`CCArea::SetSceneActive` 0x0067C3B0): its layout's frame effects
+/// (EnvAreaFrameBufEffectList, which `SetCurrentFrameEffects` 0x0067B1B0 makes the frame's) and its atmosphere's fog
+/// (colour, intensity, cap), the scene's own.
 #[cfg(feature = "gui")]
 #[derive(Component, Clone, Default)]
 pub(crate) struct StageSet {
     pub(crate) fills: Vec<(Vec3, f32, Vec3)>,
     pub(crate) ambient: Vec3,
+    pub(crate) effects: Vec<daolib_sys::FrameEffect>,
+    pub(crate) fog: Option<(Vec3, f32, f32)>,
 }
 
 /// A level's rooms, models and lamps spawned as a child of `root`, `offset` (the game's frame) from where the level's own
-/// origin would be, for a stage that is a place of its own in the world: what `spawn_level` does for the rooms, without
-/// the area's globals (its sun, fog, ambient, sky, trees, bounds and the probes' volume), lit by this level's lamps alone.
+/// origin would be, for a stage that is a place of its own in the world: what `spawn_level` does for the rooms, made with
+/// this level's own look (its layout's sun, none in a room level, and its fog, as the stage's scene has them), without the
+/// area's globals (ambient, sky, trees, bounds and the probes' volume), lit by this level's lamps alone.
 /// A one-shot system: `commands.run_system_cached_with(spawn_stage_set, (root, level, offset))`.
 #[cfg(feature = "gui")]
 pub(crate) fn spawn_stage_set(
@@ -3660,6 +3666,14 @@ pub(crate) fn spawn_stage_set(
     ),
     mut images: ResMut<Assets<Image>>,
 ) {
+    let layout = install
+        .0
+        .read(&format!("{level}.arl"))
+        .and_then(|b| LevelLayout::parse(&b))
+        .map_err(|e| warn!("{level}.arl: {e}"))
+        .ok();
+    // The stage's scene draws with its own atmosphere, not the area played's: the set's materials are made with its look.
+    let look = layout.as_ref().map(area_look).unwrap_or_default();
     let mut loader = Loader {
         install: &install.0,
         shared: install.0.clone(),
@@ -3680,14 +3694,12 @@ pub(crate) fn spawn_stage_set(
         defaults: &defaults,
         lamps: Vec::new(),
         probes: Vec::new(),
-        look: AreaLook::default(),
+        look,
         cache: Cache::default(),
         pending: Vec::new(),
     };
-    let room_ids: HashMap<String, i32> = install
-        .0
-        .read(&format!("{level}.arl"))
-        .and_then(|b| LevelLayout::parse(&b))
+    let effects = layout.as_ref().map(|l| l.effects.clone()).unwrap_or_default();
+    let room_ids: HashMap<String, i32> = layout
         .map(|l| {
             l.rooms
                 .into_iter()
@@ -3752,6 +3764,8 @@ pub(crate) fn spawn_stage_set(
                     .map(|f| (bevy_space(f.at + offset), f.radius, f.colour))
                     .collect(),
                 ambient,
+                effects,
+                fog: look.fog,
             },
             ChildOf(root),
         ))

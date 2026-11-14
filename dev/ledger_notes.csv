@@ -7483,7 +7483,7 @@ gog,decision,note
 0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
 0x0067c230,replaced,"CCArea::ActivateSoundByTag: core's ActivateSoundByTag (interface/sound.rs) over the area's own sound objects in the script world (area_rules::add_sound); the audio host follows them by id (ambience.rs Ambience::set_active, follow)"
 0x0067c2e0,replaced,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
-0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it
+0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it. The party picker's stage made current over the area played is ui/picker_stage.rs make_current (its frame effects and grade) with the stage set's own look (level.rs spawn_stage_set)
 0x0067cba0,replaced,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
 0x0067cc00,replaced,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
@@ -8879,7 +8879,7 @@ gog,decision,note
 0x00706ef0,not-needed,SpellRimSlots::ReleaseById: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
 0x00706f30,replaced,FormPackage::ReleaseForCreatureTemplate: drops one reference of the rim package named by the creature's template (RimRefCount::Release); the resource manager is replaced by DAOLib's readers.
 0x00707000,not-needed,SpellRimSlots::OnScriptEvent: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
-0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
+0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow; at the party picker's close the area played has its frame effects and grade back (ui/picker_stage.rs make_current)
 0x007070f0,not-needed,SharedCharacterStage::~SharedCharacterStage: Destructor: Rust drops it.
 0x007071e0,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
 0x007071f0,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
