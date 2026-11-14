@@ -500,6 +500,17 @@ pub enum BlendStart {
 /// `CCObject::OnAnimEventBlendStart` (0x00696BD0): a BlendStart of a clip its tree flags override or additive
 /// (`AnimBase::GetAnimationState` 0x00A5E8A0 answering 1 or 2, 0x00696BF4 and 0x00696C01) fades it; any other clip's is
 /// its Done.
+///
+/// Left:
+/// - the second `GetAnimationState` (0x00696BF9) is the `||` compiled: 0x00A5E8A0 reads nothing the first call changes, so
+///   the clip's flags are read once (the caller's `Sampling`);
+/// - `SetWeightById` 0x00A5C840 does nothing for row 0 or a row with no name (0x00A5C84F, 0x00A5C86E); a clip whose tree
+///   flags it has a row with a name, or `GetAnimationState` answers 0 (0x00A5E8D1);
+/// - the answer (1 for a fade at 0x00696C2A, Done's own at 0x00696C3B) goes back to the event's dispatcher alone, and
+///   nothing here dispatches a clip's events by answer;
+/// - a normal clip's Done at its BlendStart (0x00696C3B) is not applied by the app: its Done rule (`ClipSet`) runs at the
+///   main clip's end, and no main clip's `.evt` is swept for a BlendStart (`SweepEvents` 0x00815990); only the draw and
+///   sheathe rows' keys are read. The same holds a flinch layer's fade back: its row's `.evt` is not read.
 pub fn on_anim_event_blend_start(sampling: Sampling) -> BlendStart {
     match sampling {
         Sampling::Override | Sampling::Additive => BlendStart::Fade,
@@ -1589,6 +1600,19 @@ mod tests {
         // Long after: held at the floor, never 0.
         assert_eq!(layer_weight_fading(at + 10.0, true, Some(at)), BLEND_START_WEIGHT);
         assert!(BLEND_START_WEIGHT > 0.0);
+    }
+
+    /// The faded row still has weight (1e-6, not 0), so `PlayOverlayAnimation` 0x00696B50 unforced declines it until its
+    /// Done (`FadeOutFinishedAnimation` 0x00694E90) takes the weight to 0 (`GetWeightById != 0.0` at 0x00696B8E).
+    #[test]
+    fn on_anim_event_blend_start_leaves_the_row_weighted_until_its_done() {
+        let faded = layer_weight_fading(5.0, true, Some(0.5));
+        assert_eq!(faded, BLEND_START_WEIGHT);
+        assert!(!play_overlay_animation(Sampling::Override, false, faded != 0.0));
+        assert!(play_overlay_animation(Sampling::Override, true, faded != 0.0));
+        let mut tween = crate::animation::clip_set::WeightTween::at(faded);
+        fade_out_finished_animation(&mut tween);
+        assert!(play_overlay_animation(Sampling::Override, false, tween.weight() != 0.0));
     }
 
     /// `PlayOverlayAnimation` 0x00696B50: a clip its tree flags override (`GetAnimationState` 1, 0x00696B6A) is played.
