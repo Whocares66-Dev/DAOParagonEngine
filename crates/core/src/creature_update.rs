@@ -188,7 +188,7 @@ pub fn party_byte(world: &World, id: u32) -> bool {
 
 /// The statue block's refresh of [`party_byte`] for one creature.
 pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
-    let on = crate::party::in_party(world, id) || world.party_state.non_party.contains(&id);
+    let on = crate::party::in_party(world, id) || crate::party::is_non_party_follower(world, id);
     if let Some(o) = world.get_mut(id) {
         o.creature.timers.party_byte = on;
     }

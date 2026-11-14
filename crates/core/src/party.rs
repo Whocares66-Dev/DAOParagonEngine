@@ -240,7 +240,7 @@ pub fn follower_state(world: &World, o: u32) -> i32 {
 /// Whether a creature is in the player's party (`CCParty::IsInParty` 0x00631830): active in it (the hero too, by its follower state). A non-party follower
 /// (party +0x260) given ACTIVE is in the pool only: `CCParty::Add` (0x00637560) refuses it the active list.
 pub(crate) fn in_party(world: &World, o: u32) -> bool {
-    matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) && !non_party(world, o)
+    matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) && !is_non_party_follower(world, o)
 }
 
 /// `CCCreature::IsPickable` (0x006BA810, the creature's slot 0x190): its interactive byte (+0x42C) with no stealth (+0x7F0), or
@@ -253,8 +253,9 @@ pub fn is_pickable(world: &World, o: u32) -> bool {
     (interactive && !stealth) || in_party(world, o)
 }
 
-/// Whether a creature is one of the non-party followers (`AddNonPartyFollower`, party +0x260).
-fn non_party(world: &World, o: u32) -> bool {
+/// `CCParty::IsNonPartyFollower` (0x00631870): whether the non-party followers' list (party +0x260, `AddNonPartyFollower`)
+/// holds the id, a comparison of ids alone (`Core::VectorContains` 0x008663A0).
+pub fn is_non_party_follower(world: &World, o: u32) -> bool {
     world.party_state.non_party.contains(&o)
 }
 
@@ -1781,7 +1782,7 @@ impl Functions<'_> {
         // `CCParty::Add` (0x00637560) refuses a creature in the active list already (`00637590 LEA ESI,[EDI+0x234] / CALL
         // 0x008663a0 / ... / JNZ 0x006377cb`) or a non-party follower (`006375ab LEA ECX,[EDI+0x260] / CALL 0x008663a0 / ... / JNZ
         // 0x006377cb`): such a one is put in the pool with the state by `AddToPool` alone.
-        let joins = matches!(state, ACTIVE | LOCKED_ACTIVE) && !was_member && !non_party(self.world, o);
+        let joins = matches!(state, ACTIVE | LOCKED_ACTIVE) && !was_member && !is_non_party_follower(self.world, o);
         let was_controlled = o == controlled(self.world);
         if state == 0 {
             if let Some(c) = self.world.get_mut(o) {
@@ -2618,6 +2619,58 @@ mod tests {
         assert!(!in_party(&w, g));
         assert!(!in_party(&w, OBJECT_INVALID));
         assert!(!in_party(&w, 9999));
+    }
+
+    /// `CCParty::IsNonPartyFollower` (0x00631870) is "the list +0x260 holds the id": a creature AddNonPartyFollower
+    /// (0x006342E0) put there is one.
+    #[test]
+    fn is_non_party_follower_0x00631870_an_added_creature_is_one() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
+        assert!(!is_non_party_follower(&w, dog));
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
+        assert!(is_non_party_follower(&w, dog));
+    }
+
+    /// 0x00631870 on creatures never added to +0x260, the active party's members among them: not one.
+    #[test]
+    fn is_non_party_follower_0x00631870_a_party_member_is_not_one() {
+        let (w, hero, f) = hero_and_follower();
+        assert!(!is_non_party_follower(&w, hero));
+        assert!(!is_non_party_follower(&w, f));
+    }
+
+    /// 0x00631870 after RemoveNonPartyFollower (0x00631E00) takes the creature out of +0x260: not one.
+    #[test]
+    fn is_non_party_follower_0x00631870_a_removed_creature_is_not_one() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
+        call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dog)]);
+        assert!(!is_non_party_follower(&w, dog));
+    }
+
+    /// 0x00631870 reads the list, not the follower state: a non-party follower given ACTIVE stays in +0x260 (`CCParty::Add`
+    /// 0x00637560 refuses it the active list), so it is still one and not in the party.
+    #[test]
+    fn is_non_party_follower_0x00631870_a_non_party_follower_given_active_is_still_one() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]);
+        set_follower_state(&mut w, dog, ACTIVE);
+        assert!(is_non_party_follower(&w, dog));
+        assert!(!in_party(&w, dog));
+    }
+
+    /// 0x00631870 on the invalid id and an id with no object: false, VectorContains (0x008663A0) comparing values alone.
+    #[test]
+    fn is_non_party_follower_0x00631870_an_id_with_no_object_is_not_one() {
+        let w = World::default();
+        assert!(!is_non_party_follower(&w, OBJECT_INVALID));
+        assert!(!is_non_party_follower(&w, 9999));
     }
 
     /// 0x0063B9A0 state 0: `Remove` (0x0063B9BB) goes through for a member that is not the sole one, then

@@ -285,7 +285,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         controllable: true,
         interactive: state("interactive").unwrap_or(1) != 0,
         trackable: state("can_be_tracked").unwrap_or(1) != 0,
-        non_party: world.party_state.non_party.contains(&id),
+        non_party: paragon_core::is_non_party_follower(world, id),
         follower_substate: state("follower_substate").unwrap_or(0),
         follower_locked: state("follower_locked").unwrap_or(0) != 0,
         follower_follow: state("follow_party_leader").unwrap_or(1) != 0,
