@@ -554,6 +554,73 @@ mod tests {
         assert_eq!(g.bytes[i] >> RING_SHIFT, RING_MAX);
     }
 
+    /// `LiftObstacle` (0x00A627D0): the stamp is taken back as it was placed (StampCreature in lift mode, PUSH 1 at
+    /// 0x00A62808, with its stored position, radius, ghost and soft flags), hard, soft or a ghost's: the grid is as before.
+    #[test]
+    fn lift_obstacle_0x00a627d0_takes_back_the_stamp_as_placed() {
+        let middle = at(5.25, 5.25, PERSONAL_SPACE);
+        for stamp in [
+            middle,
+            CreatureStamp { soft: true, ..middle },
+            CreatureStamp { ghost: true, ..middle },
+            CreatureStamp {
+                ghost: true,
+                soft: true,
+                ..middle
+            },
+        ] {
+            let mut g = open(20);
+            let before = g.bytes.clone();
+            g.place_creature(1, stamp);
+            assert_ne!(g.bytes, before, "{stamp:?}");
+            g.lift_creature(1);
+            assert_eq!(g.bytes, before, "{stamp:?}");
+        }
+    }
+
+    /// `LiftObstacle` (0x00A627D0) clears the placed byte (+0x40, 0x00A627E5): the creature has no stamp after, and a second
+    /// lift does nothing, not even to another creature's stamp on the same cells.
+    #[test]
+    fn lift_obstacle_0x00a627d0_a_second_lift_does_nothing() {
+        let mut g = open(20);
+        let middle = at(5.25, 5.25, PERSONAL_SPACE);
+        g.place_creature(1, middle);
+        g.lift_creature(1);
+        assert!(g.creature_stamp(1).is_none());
+        g.place_creature(2, middle);
+        let placed = g.bytes.clone();
+        g.lift_creature(1);
+        assert_eq!(g.bytes, placed);
+        assert_eq!(g.creature_stamp(2), Some(&middle));
+    }
+
+    /// `LiftObstacle` (0x00A627D0) on a creature with no placed stamp (+0x40 clear, JZ at 0x00A627DD) changes nothing.
+    #[test]
+    fn lift_obstacle_0x00a627d0_without_a_placed_stamp_changes_nothing() {
+        let mut g = open(20);
+        g.place_creature(2, at(5.0, 5.0, PERSONAL_SPACE));
+        let placed = g.bytes.clone();
+        g.lift_creature(1);
+        assert_eq!(g.bytes, placed);
+    }
+
+    /// `LiftObstacle` (0x00A627D0) lifts at the radius stored when the stamp was placed (+0x44), not at one `SetRadius`
+    /// (0x00A62730) has set since: after a growth it takes back the whole circle of the stamp as placed and no cell past it.
+    #[test]
+    fn lift_obstacle_0x00a627d0_lifts_at_the_radius_placed_not_a_grown_one() {
+        let mut g = open(20);
+        // 1.5 m east of the stamp: past a human's reach (1.21) and within an ogre's (0.9 + 1.0).
+        let far = cell(20, 10, 13);
+        let marked = (1 << RING_SHIFT) | KIND_STANDING;
+        g.bytes[far] = marked;
+        let before = g.bytes.clone();
+        g.place_creature(1, at(5.25, 5.25, PERSONAL_SPACE));
+        g.set_radius(1, 1.5);
+        g.lift_creature(1);
+        assert_eq!(g.bytes[far], marked);
+        assert_eq!(g.bytes, before);
+    }
+
     /// `StampCreature` (0x00A469C0) lifting: a recorded hard core cell goes to kind 1 only while it is still 5 or 6
     /// (0x00A46C74), and a ring cell's counter steps down with a floor at 0 (`RemoveRingCounter` 0x00A491F0).
     #[test]
