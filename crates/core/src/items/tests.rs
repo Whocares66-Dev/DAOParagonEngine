@@ -1964,6 +1964,67 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     assert!(items.contains(&dagger) && !items.contains(&sword), "{items:?}");
 }
 
+/// A shot's on-hit events are the ammunition's in RANGEDAMMO (`OnAnimEventProjectileLoad` 0x006B7259..0x006B7280, the
+/// shooter their creator), never the struck creature's chest, and none for a result of 0, 3 or 5 (0x007E8942).
+#[test]
+fn a_landed_shot_raises_the_on_hit_events_of_the_ammunition_only() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, d) = (creature(&mut w), creature(&mut w));
+    let made = |w: &mut World, who, resref: &str| {
+        let item = call(
+            w,
+            &data,
+            who,
+            CREATE_ITEM_ON_OBJECT,
+            &[r(resref), O(who), I(1), s(""), I(0), I(1)],
+        );
+        let [O(item)] = item[..] else { panic!("{item:?}") };
+        item
+    };
+    let ammo = made(&mut w, c, "sword.uti");
+    call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(ammo), I(4001), I(3)]);
+    w.get_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
+    let robe = made(&mut w, d, "wise_robe.uti");
+    call(&mut w, &data, d, EQUIP_ITEM, &[O(d), O(robe), I(4), I(-1)]);
+    let shot = |result| crate::combat::attack::Swing {
+        hands: [
+            crate::combat::attack::Hand {
+                result,
+                target: d,
+                effect: 1,
+            },
+            crate::combat::attack::Hand::default(),
+        ],
+        duration: None,
+        aim_loop: None,
+        left: false,
+    };
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    for result in [0, 3, 5] {
+        f.world.take_due_events_for_test();
+        landed_blow(&mut f, c, d, &shot(result), true);
+        assert_eq!(f.world.waiting(), 0, "result {result} raises nothing");
+    }
+    f.world.take_due_events_for_test();
+    landed_blow(&mut f, c, d, &shot(1), true);
+    let events: Vec<_> = f
+        .world
+        .take_due_for_test()
+        .into_iter()
+        .map(|(to, e)| (to, e.kind, e.creator, e.target, e.objects, e.ints))
+        .collect();
+    assert_eq!(
+        events,
+        [(ammo, EVENT_ITEM_ONHIT, c, d, vec![c, ammo], vec![4001, 3, 0])]
+    );
+    // With no ammunition, nothing.
+    f.world.get_mut(c).unwrap().equipped.remove(&SLOT_RANGEDAMMO);
+    landed_blow(&mut f, c, d, &shot(1), true);
+    assert_eq!(f.world.waiting(), 0);
+}
+
 /// A creature, its script set (so an EQUIP or UNEQUIP it is sent is tried and, with no scripts here, logged:
 /// `event <kind> of <id>`), and a maker of items by base item.
 fn rigged(data: &Tables) -> (World, u32) {

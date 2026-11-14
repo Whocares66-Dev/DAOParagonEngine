@@ -193,8 +193,12 @@ impl AttackState {
             && now < shot.launch_at
         {
             if !shot.held {
-                // `OnAnimEventProjectileLoad` (0x006B6F60): the made projectile queued, the look-at's loaded set on.
+                // `OnAnimEventProjectileLoad` (0x006B6F60): the main hand's record handed to the projectile (the shot's
+                // own `swing.hands`, 0x006B7212..0x006B7237) and the caster's reset to {0, -1, -1} (0x006B723A..0x006B724E),
+                // so a later impact event of the shooter's finds no attack; then the made projectile queued and the
+                // look-at's loaded set on.
                 if let Some(o) = f.world.get_mut(object) {
+                    o.creature.attack.hands[0] = crate::Hand::RESET;
                     o.creature.loaded.on_anim_event_projectile_load(shot.key);
                 }
                 // The load's end (`CProjectileManager::StartProjectile` 0x00679B10): the hook it will stick to, by the
@@ -1036,6 +1040,139 @@ mod tests {
         host.now = 2.5;
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.away.len(), 1, "the arrow flies on after the command");
+    }
+
+    /// A shot under way at `target`, its main hand's record `result`: its arrow (row 7, key 9) loaded at 1 s and launched
+    /// at 2 s, its blow at 3 s.
+    fn shooting(target: u32, result: i32) -> SwingState {
+        let mut shot = swinging(target, result);
+        shot.is_swing = false;
+        shot.melee = false;
+        shot.reacts.clear();
+        shot.impacts[0] = Impact {
+            at: 3.0,
+            hand: None,
+            done: false,
+        };
+        shot.until = 2.5;
+        shot.shot = Some(Shot {
+            row: 7,
+            launch_at: 2.0,
+            key: 9,
+            seconds: 1.0,
+            launched: false,
+            flight: None,
+            arrow: None,
+            last: 0.0,
+            arrived: false,
+            stuck: None,
+            miss: None,
+            load_at: Some(1.0),
+            held: false,
+            hook: None,
+        });
+        shot
+    }
+
+    /// The attacker's two hands' records as the scripts left them: a hit (1) for the main hand, a critical (2) for the off.
+    fn records(target: u32) -> [crate::Hand; 2] {
+        [
+            crate::Hand {
+                result: 1,
+                target,
+                effect: 4,
+            },
+            crate::Hand {
+                result: 2,
+                target,
+                effect: 5,
+            },
+        ]
+    }
+
+    /// `OnAnimEventProjectileLoad` (0x006B6F60) for an attack: the main hand's record is copied into the projectile
+    /// (0x006B7212..0x006B7237) and the caster's reset to {0, -1, -1} (0x006B723A..0x006B724E); the off hand's is left.
+    #[test]
+    fn a_shots_load_hands_the_main_hands_record_to_the_arrow_and_resets_the_shooters() {
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        world.get_mut(attacker).unwrap().creature.attack.hands = records(target);
+        state.swing = Some(shooting(target, 1));
+        let mut host = Recorded { now: 0.5, ..host() };
+        let mut f = Functions::new(&mut world);
+        let state = state.carry_out(&mut f, &mut host, attacker).expect("the aim goes on");
+        assert_eq!(
+            f.world.get(attacker).unwrap().creature.attack.hands,
+            records(target),
+            "nothing before the load"
+        );
+        host.now = 1.2;
+        let state = state.carry_out(&mut f, &mut host, attacker).expect("the aim goes on");
+        let hands = f.world.get(attacker).unwrap().creature.attack.hands;
+        assert_eq!(hands[0], crate::Hand::RESET);
+        assert_eq!(
+            (hands[0].result, hands[0].target, hands[0].effect),
+            (0, crate::OBJECT_INVALID, -1)
+        );
+        assert_eq!(hands[1], records(target)[1], "the off hand's record is not touched");
+        // The projectile keeps the record as it was.
+        let s = state.swing.as_ref().unwrap();
+        assert_eq!((s.swing.hands[0].result, s.swing.hands[0].target), (1, target));
+    }
+
+    /// The load pushes the made projectile on the back of the creature's queue and sets the look-at's loaded parts
+    /// (0x006B72B5..0x006B72EE), once for the shot, however many frames it is held.
+    #[test]
+    fn a_shots_load_queues_its_arrow_and_sets_the_look_at_once() {
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        world.get_mut(attacker).unwrap().creature.loaded.queue.push(3);
+        state.swing = Some(shooting(target, 1));
+        let mut host = Recorded { now: 1.2, ..host() };
+        let mut f = Functions::new(&mut world);
+        let state = state.carry_out(&mut f, &mut host, attacker).expect("the aim goes on");
+        host.now = 1.4;
+        state.carry_out(&mut f, &mut host, attacker).expect("the aim goes on");
+        let loaded = &f.world.get(attacker).unwrap().creature.loaded;
+        assert_eq!(loaded.queue, [3, 9], "pushed on the back, once");
+        assert_eq!(loaded.look_parts, crate::LOADED_LOOK_PARTS);
+        assert!(loaded.look_loaded);
+    }
+
+    /// An attack whose weapon gives no projectile (row 0, 0x006B709F) makes none: the shooter's record is not reset,
+    /// nothing is queued and the look-at is left.
+    #[test]
+    fn a_shot_with_no_projectile_loads_nothing_and_keeps_the_record() {
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        world.get_mut(attacker).unwrap().creature.attack.hands = records(target);
+        let mut shot = shooting(target, 1);
+        shot.shot = None;
+        state.swing = Some(shot);
+        let mut host = Recorded { now: 1.2, ..host() };
+        let mut f = Functions::new(&mut world);
+        state.carry_out(&mut f, &mut host, attacker).expect("the shot goes on");
+        let o = f.world.get(attacker).unwrap();
+        assert_eq!(o.creature.attack.hands, records(target));
+        assert!(o.creature.loaded.queue.is_empty());
+        assert!(!o.creature.loaded.look_loaded);
+        assert!(host.held.is_empty());
+    }
+
+    /// With the attack no longer the current command, the load event makes nothing (0x006B6F7B): no arrow held, none
+    /// queued, the look-at not loaded.
+    #[test]
+    fn a_shot_whose_command_is_gone_loads_nothing() {
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        state.swing = Some(shooting(target, 1));
+        world.clear_all_commands(attacker);
+        let mut host = Recorded { now: 1.2, ..host() };
+        let mut f = Functions::new(&mut world);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        let loaded = &f.world.get(attacker).unwrap().creature.loaded;
+        assert!(loaded.queue.is_empty() && !loaded.look_loaded);
+        assert!(host.held.is_empty());
     }
 
     /// The shot's step (0x007A6490, then 0x007A4DD0) queues nothing for a target the level's ray does not see: the

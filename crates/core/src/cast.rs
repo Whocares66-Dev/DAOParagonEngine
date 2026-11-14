@@ -414,6 +414,21 @@ mod tests {
         assert_eq!(unread.times(), [now + 2.0 * IMPACT_AT]);
     }
 
+    /// An ability whose projectile row is 0 makes no projectile at its load event: `OnAnimEventProjectileLoad` (0x006B6F60)
+    /// raises its impact there instead (0x006B731A..0x006B7323, `RaiseAbilityImpact(0)`). With a projectile the impact is the
+    /// launch's, and the load only makes it.
+    #[test]
+    fn an_ability_with_no_projectile_raises_its_impact_at_the_load_event() {
+        let events = [Some(0.2), Some(0.5), Some(0.9)];
+        assert_eq!(impact_event(false, events), Some(0.5));
+        assert_eq!(impact_event(true, events), Some(0.9));
+        // A projectile with no launch event is launched at its load.
+        assert_eq!(impact_event(true, [Some(0.2), Some(0.5), None]), Some(0.5));
+        let now = 20.0;
+        let none = cast_impacts(None, false, events, now, 2.0);
+        assert_eq!(none.times(), [now + 0.5]);
+    }
+
     /// A conjure's bar fills with its time and ends full on success, empty on failure; another sub-action does not take a bar that is
     /// partway (0x007A7300, 0x007A3130).
     #[test]
