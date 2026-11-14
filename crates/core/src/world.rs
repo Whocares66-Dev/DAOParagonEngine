@@ -3836,7 +3836,7 @@ impl World {
     /// give (`AIMaster::AddEvent` 0x0064ACE0 and its callers), not this read's alone.
     ///
     /// The list reader's null checks (0x0064AB5E, 0x0064AB84) and the failed allocation (0x0064AB9A) have no case here: the
-    /// records come parsed. The exe answers a constant true (0x0064ABEB) that its caller does not read; this answers the
+    /// records come parsed. The exe answers a constant 1 (`MOV EAX, 0x1` at 0x0064ABEB), whatever it kept; this answers the
     /// count kept, for the load's log.
     pub fn load(&mut self, records: impl IntoIterator<Item = ReadEvent>) -> usize {
         let mut kept = 0;
