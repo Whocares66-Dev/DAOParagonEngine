@@ -337,7 +337,7 @@ impl Smoother {
 
     /// 0x00A4BA70 (checked): the corner pass is settled when W.3C is more than 5 points past the follower's next
     /// waypoint W.44, or has reached the window's start W.30.
-    fn corner_settled(&self) -> bool {
+    pub fn corner_settled(&self) -> bool {
         self.settled - self.base > 5 || self.settled == self.tail
     }
 
@@ -802,5 +802,60 @@ mod tests {
         let s = Smoother::new(Mover::default(), true);
         assert!(s.points.is_empty());
         assert!(s.is_smoothing_done(false));
+    }
+
+    /// A smoother with W.30 `tail`, W.3C `settled` and the follower's waypoint W.44 `base`, taken through `follow`.
+    fn corner(tail: i64, settled: i64, base: usize) -> Smoother {
+        let mut s = window(tail, settled);
+        s.follow(base);
+        s
+    }
+
+    /// 0x00A4BA70: W.3C six points past W.44 (`CMP EDX, 5; JG` at 0x00A4BA7C) settles the corner pass, W.30 elsewhere.
+    #[test]
+    fn corner_settled_answers_true_when_the_corner_pass_is_six_points_past_the_follower() {
+        assert!(corner(0, 6, 0).corner_settled());
+        assert!(corner(1, 9, 3).corner_settled());
+    }
+
+    /// 0x00A4BA70: exactly five points past W.44 is not enough (strictly greater than 5), W.3C off W.30.
+    #[test]
+    fn corner_settled_answers_false_when_the_corner_pass_is_exactly_five_points_past_the_follower() {
+        assert!(!corner(0, 5, 0).corner_settled());
+        assert!(!corner(1, 8, 3).corner_settled());
+    }
+
+    /// 0x00A4BA70: within five points of W.44, W.3C at the window's start W.30 settles it (0x00A4BA84 JZ).
+    #[test]
+    fn corner_settled_answers_true_when_the_corner_pass_is_at_the_window_start() {
+        assert!(corner(2, 2, 0).corner_settled());
+        assert!(corner(4, 4, 3).corner_settled());
+    }
+
+    /// 0x00A4BA70: within five points of W.44 and off W.30, the corner pass is not settled (0x00A4BA86 XOR EAX).
+    #[test]
+    fn corner_settled_answers_false_near_the_follower_and_off_the_window_start() {
+        assert!(!corner(4, 2, 0).corner_settled());
+        assert!(!corner(0, 3, 1).corner_settled());
+    }
+
+    /// 0x00A4BA70: W.3C - W.44 is a signed difference: W.3C behind the follower is not past it.
+    #[test]
+    fn corner_settled_answers_false_when_the_corner_pass_is_behind_the_follower() {
+        assert!(!corner(4, 1, 3).corner_settled());
+        assert!(!corner(0, 2, 10).corner_settled());
+    }
+
+    /// A path no walker follows (`is_settled_unfollowed`) with its window at the end and W.3C short of the last point is
+    /// settled exactly where 0x00A4BA70 is: W.3C six past W.44, not five.
+    #[test]
+    fn an_unfollowed_path_with_its_window_at_the_end_settles_by_the_corner_settled_test() {
+        let ten: Vec<(f32, f32)> = (0..10).map(|i| (1.0 + i as f32, 1.0)).collect();
+        let mut s = corner(9, 6, 0);
+        s.points = pts(&ten);
+        assert!(s.is_settled_unfollowed());
+        let mut s = corner(9, 5, 0);
+        s.points = pts(&ten);
+        assert!(!s.is_settled_unfollowed());
     }
 }
