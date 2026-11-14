@@ -35,7 +35,9 @@ pub struct EventData {
     /// its id). Two kinds: a plain engine event a save held (`EBAS`, no data: `kind` is its id and `creator` its caller,
     /// `CAIEvent::ReadBaseFromSave` 0x0079BF60; `World::restore_plain_event`), and 24, a save's script-event record (SCE1)
     /// that `CCCreature::EventHandler` (0x006A25C0) places a creature by (`World::restore_location_event`), which keeps its
-    /// data. None for a script event (handler id 10). It runs no script.
+    /// data. None for a script event (handler id 10). It runs no script, but for 0x1D
+    /// ([`crate::world::NAMED_SCRIPT_EVENT`]), whose `kind` is the script's event type and which runs the script its string
+    /// 0 names ([`event_handler_runs_named_script`]).
     pub plain: Option<i32>,
 }
 
@@ -500,6 +502,10 @@ fn deliver_event(
     if world.get(target).is_none_or(|o| !o.kind.has_script_state()) {
         return;
     }
+    if queued.event.plain == Some(crate::world::NAMED_SCRIPT_EVENT) {
+        event_handler_runs_named_script(world, scripts, data, done, target, queued.event);
+        return;
+    }
     // A spawning creature's template abilities give their passives first, as the engine's
     // template load does before the spawn (properties.rs, `sync_passives`).
     if kind == SPAWN {
@@ -545,6 +551,38 @@ fn deliver_event(
     if !area {
         tell_listeners(world, scripts, data, done, target, kind); // CALL 0x006986B8 in 0x006985F0
     }
+}
+
+/// `CCObject::EventHandler` (0x00698A50), its case 0x1D ([`crate::world::NAMED_SCRIPT_EVENT`], `CMP EAX, 0x1d` at
+/// 0x00698B2D): the event becomes the object's current one (`MOV [ESI+0x2A8], EDI` at 0x00698B36) and the script its
+/// string 0 names (`CDataArrays::GetString(0)`, 0x00698BDD) is run on the object at once (`CVirtualMachine::RunScript`
+/// 0x00A31E70 at 0x00698BE9). `RunEventScript` (0x00698960) has no part in it: the object's switched-off types are not
+/// asked, engineevents.gda names no script for it, the event's target is left as queued and no listener is told. With no
+/// string 0, or an empty one, RunScript runs nothing (its name's length test, 0x00A31EA8).
+///
+/// The handler's other cases are elsewhere: the script event 10 (0x00698AFD) is the rest of [`deliver_event`], the destroy
+/// 0xB (0x00698B41) `world::destroy::deliver`. Left, each a case nothing here queues an event for (of
+/// `AIMaster::AddEventDeltaTime` 0x0064ACE0's callers, the exe's own pass 10, 0xB and 0x1D alone, but the two below):
+/// - 1 and 0x1C (0x00698A54, 0x00698A84), a stored script situation run (`RunScriptSituation` 0x00A320B0): queued by
+///   AssignFunction and DelayFunction (0x00653C90, 0x00653D20), commands no script of the game calls and this VM does not
+///   have, and by the client implementer's WaitFor and WaitUntil (0x006D3B70, 0x006D3BD0), which this host fails;
+/// - 3, 4, 5, 0xE and 2 (`Play`, `OnAnimationEvent`, `AddEffect`, `RemoveEffectById`, `RemoveFromArea`) and 8 and 0x13
+///   (the script of string 0 where object 0 is the caller, 0x00698BB5): no caller queues them.
+///
+/// Left too: the exe does not put the object's earlier current event back (+0x2A8 keeps the pointer to an event
+/// `AIMaster::ProcessEvent` 0x0064A8C0 then frees); here it is put back as after any script ([`run_event`]).
+pub(crate) fn event_handler_runs_named_script(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    done: &mut Dispatched,
+    object: u32,
+    event: EventData,
+) {
+    let Some(name) = event.strings.first().filter(|s| !s.is_empty()).cloned() else {
+        return;
+    };
+    run_logged(world, scripts, data, done, &name, object, event);
 }
 
 /// The listeners' part of `CCObject::DeliverEventScript` (0x006985F0) once the object's own script has run: each listener
@@ -1493,30 +1531,119 @@ mod events_tests {
         assert_eq!(local(&w, target, "ran"), 1);
     }
 
-    /// `CCObject::EventHandler` (0x00698A50): the AI event 0x1D keeps the event (+0x2A8, 0x00698B36) and runs the script its
-    /// string 0 names (`CDataArrays::GetString(0)` at 0x00698BDD into `RunScript` 0x00A31E70 at 0x00698BE9), not the object's.
+    /// An event of the engine's type 0x1D for `to`, due now, as `SetIndividualImpactAOEEvent` queues one (`PUSH 0x1d` at
+    /// 0x0065C71C): a script's event type 1066 naming `script` in its string 0.
+    fn queue_named(w: &mut World, to: u32, target: u32, script: Option<&str>) {
+        let mut e = EventData::new(1066);
+        e.target = target;
+        e.strings = script.map(str::to_owned).into_iter().collect();
+        e.plain = Some(crate::world::NAMED_SCRIPT_EVENT);
+        let at = w.now;
+        w.queue_to(
+            to,
+            crate::Queued {
+                at,
+                event: e,
+                script: None,
+            },
+        );
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): the event 0x1D (`CMP EAX, 0x1d` at 0x00698B2D) runs the script its string 0
+    /// names (`CDataArrays::GetString(0)` at 0x00698BDD into `RunScript` 0x00A31E70 at 0x00698BE9), not the object's.
     #[test]
-    fn event_handler_0x00698a50_runs_the_script_an_ai_event_names() {
+    fn event_handler_0x00698a50_runs_the_script_a_named_script_event_names() {
         let (mut w, area) = world();
         let target = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(target).unwrap().script = "own".into();
         let mut scripts = Table::default()
             .with("own", set_int(target, "own_ran", 1))
             .with("named", set_int(target, "named_ran", 1));
-        let mut e = EventData::new(1066);
-        e.target = target;
+        queue_named(&mut w, target, target, Some("named"));
+        let done = dispatch(&mut w, &mut scripts, None);
+        assert_eq!(local(&w, target, "named_ran"), 1);
+        assert_eq!(local(&w, target, "own_ran"), 0);
+        assert_eq!(done.ran.len(), 1);
+        assert_eq!((done.ran[0].0.as_str(), done.ran[0].1), ("named", target));
+        assert!(w.pending_events().is_empty(), "the event is spent");
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): the event 0x1D is the object's current event for its script (`MOV [ESI+0x2A8],
+    /// EDI` at 0x00698B36), as it was queued: the script reads back the event's own target, another object's id here, which
+    /// the handler does not set to the object (it does not pass through `DeliverEventScript`'s 0x0069867B).
+    #[test]
+    fn event_handler_0x00698a50_makes_the_named_script_event_the_current_event() {
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, Vec3::ZERO);
+        let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let mut scripts = Table::default().with("named", keep_target(target, "event_target"));
+        queue_named(&mut w, target, other, Some("named"));
+        dispatch(&mut w, &mut scripts, None);
+        assert_eq!(w.get(target).unwrap().locals.objects.get("event_target"), Some(&other));
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): the case 0x1D jumps to `RunScript` (`JMP 0x00698BCC`), past `RunEventScript`
+    /// (0x00698960) and its gate: an object that has switched the event's type off still runs the named script, where a
+    /// script event (10) of the same type is dropped.
+    #[test]
+    fn event_handler_0x00698a50_runs_a_named_script_event_of_a_type_switched_off() {
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(target).unwrap().script = "own".into();
+        w.get_mut(target).unwrap().disabled_events.insert(1066);
+        let mut scripts = Table::default()
+            .with("own", set_int(target, "own_ran", 1))
+            .with("named", set_int(target, "named_ran", 1));
+        queue_named(&mut w, target, target, Some("named"));
+        let mut plain = EventData::new(1066);
+        plain.target = target;
         let at = w.now;
         w.queue_to(
             target,
             crate::Queued {
                 at,
-                event: e,
-                script: Some("named".into()),
+                event: plain,
+                script: None,
             },
         );
         dispatch(&mut w, &mut scripts, None);
         assert_eq!(local(&w, target, "named_ran"), 1);
-        assert_eq!(local(&w, target, "own_ran"), 0);
+        assert_eq!(local(&w, target, "own_ran"), 0, "the script event of the type is gated");
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): after `RunScript` the case 0x1D returns (0x00698BEE); the listeners are
+    /// `DeliverEventScript`'s (0x006985F0), so one registered for the event's type on the object is told nothing.
+    #[test]
+    fn event_handler_0x00698a50_tells_no_listener_of_a_named_script_event() {
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, Vec3::ZERO);
+        let listener = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(listener).unwrap().script = "l".into();
+        let mut scripts = Table::default()
+            .with("named", set_int(target, "named_ran", 1))
+            .with("l", set_int(listener, "heard", 1));
+        w.listen(target, listener, 1066);
+        queue_named(&mut w, target, target, Some("named"));
+        dispatch(&mut w, &mut scripts, None);
+        assert_eq!(local(&w, target, "named_ran"), 1);
+        assert_eq!(local(&w, listener, "heard"), 0);
+    }
+
+    /// `CCObject::EventHandler` (0x00698A50): an event 0x1D with no string 0, or an empty one, runs nothing (`RunScript`
+    /// 0x00A31E70 returns on a name of no length, 0x00A31EA8): not the object's own script either, and the event is spent.
+    #[test]
+    fn event_handler_0x00698a50_runs_nothing_for_a_named_script_event_without_a_name() {
+        for name in [None, Some("")] {
+            let (mut w, area) = world();
+            let target = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(target).unwrap().script = "own".into();
+            let mut scripts = Table::default().with("own", set_int(target, "own_ran", 1));
+            queue_named(&mut w, target, target, name);
+            let done = dispatch(&mut w, &mut scripts, None);
+            assert!(done.ran.is_empty(), "{name:?}");
+            assert_eq!(local(&w, target, "own_ran"), 0, "{name:?}");
+            assert!(w.pending_events().is_empty(), "{name:?}");
+        }
     }
 
     /// `CCObject::EventHandler` (0x00698A50): a plain event of a type it has no case for (16 on a creature, past `!= 2` at

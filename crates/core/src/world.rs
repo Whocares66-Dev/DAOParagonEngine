@@ -1382,6 +1382,13 @@ pub const SAVED_DATA_EVENTS: [i32; 2] = [SCRIPT_EVENT, LOCATION_EVENT];
 /// `CAIEvent::GetSaveStructType` (0x0079BDF0, its one case) gives it alone the script template.
 pub const SCRIPT_EVENT: i32 = 10;
 
+/// The engine's event id for a script the event itself names: `SetIndividualImpactAOEEvent` (0x0065C580) queues its event
+/// as type 0x1D (`PUSH 0x1d` at 0x0065C71C), which `CCObject::EventHandler` (0x00698A50, `CMP EAX, 0x1d` at 0x00698B2D)
+/// keeps as the object's current event and runs the script of its string 0 for
+/// ([`crate::vm::events::event_handler_runs_named_script`]). A save writes it as any plain event, without its data
+/// (`CAIEvent::WriteToSave` 0x0079BF10), and a load deletes it ([`SAVED_PLAIN_EVENTS`]).
+pub const NAMED_SCRIPT_EVENT: i32 = 0x1D;
+
 /// One queued event as `AIMaster::WriteEventQueue` (0x0064A9D0) writes it, by `CAIEvent::WriteToSave` (0x0079BF10).
 #[derive(Clone, Copy, Debug)]
 pub struct WrittenEvent<'a> {
@@ -2179,13 +2186,14 @@ impl World {
     /// the world loses one of its stack ([`crate::vm::functions::Functions::consume_one`], the stack set through the slot
     /// 0x1CC, 0x00752BA0), or, below 2, is taken from its holder and destroyed (slot 0x198, 0x00752C90). A target that is not
     /// there is dropped, as `AIMaster::ProcessEvent` drops an event no object answers (0x0064A9B5), and one that is not an
-    /// item gets the base handler's nothing. The others do nothing here (see [`World::restore_plain_event`]).
+    /// item gets the base handler's nothing. The others do nothing here (see [`World::restore_plain_event`]). The event
+    /// 0x1D ([`NAMED_SCRIPT_EVENT`]) is not one of them: it runs a script, so it stays for the drain.
     pub fn stack_uses_due(&mut self) {
         let now = self.now;
         let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, _)| {
             q.event
                 .plain
-                .is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT)
+                .is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT && id != NAMED_SCRIPT_EVENT)
                 && q.at <= now
         });
         self.queue = kept;

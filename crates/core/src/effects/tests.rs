@@ -2509,6 +2509,34 @@ fn an_individual_impact_runs_the_calling_script() {
     );
 }
 
+/// `SetIndividualImpactAOEEvent` (0x0065C580) queues its event as the engine's type 0x1D (`PUSH 0x1d` at 0x0065C71C), the
+/// one `CCObject::EventHandler` (0x00698A50, `CMP EAX, 0x1d` at 0x00698B2D) runs the event's own script for; a save
+/// writes it by that id with its base fields alone (`CAIEvent::WriteToSave` 0x0079BF10: data for 10 and 24 only).
+#[test]
+fn event_handler_0x00698a50_is_sent_the_individual_impact_as_a_named_script_event() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+        area,
+        position: Vec3::ZERO,
+        facing: 0.0,
+        orientation: None,
+    });
+    call(&mut world, me, 845, &[O(me), O(me), I(12), l, I(0)]);
+    let written = world.write_event_queue();
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].id, crate::world::NAMED_SCRIPT_EVENT);
+    assert!(!written[0].script_template && written[0].data.is_none());
+    world.now = 0.15;
+    let q = world
+        .next_due()
+        .expect("it is not spent as a plain event with no handler");
+    assert_eq!(q.event.plain, Some(crate::world::NAMED_SCRIPT_EVENT));
+}
+
 /// 845's due time is the world timer plus the delay (0x00A35B90): a negative delay is due at once while the time of
 /// day stays at or above 0, and carried into the next day (none here) when it does not.
 #[test]

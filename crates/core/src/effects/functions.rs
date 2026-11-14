@@ -738,10 +738,11 @@ impl Functions<'_> {
                 // from its end for an entry it answers -1 to, puts it last, and every event queued after goes before it;
                 // EventPending (0x0064A850) delivers it only once it is first, every other event delivered. With events
                 // always waiting in play that never happens: none is queued here.
-                // Here the delivery is a DelayEvent's with a script, so the object's switched-off types and its listeners
-                // count, which the exe's AI event 0x1D does not consult [I: not modelled, see #169]: neither the queue
-                // (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot 0xC8)
-                // tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the script.
+                // It is queued as the engine's event 0x1D (`PUSH 0x1d` at 0x0065C71C), not a script event (10): neither the
+                // queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot
+                // 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the script of its
+                // string 0, the object's switched-off types and its listeners not consulted
+                // (`events::event_handler_runs_named_script`).
                 let caster = m.pop_object()?;
                 let target = m.pop_object()?;
                 let ability = m.pop_int()?;
@@ -759,6 +760,7 @@ impl Functions<'_> {
                     e.objects = vec![caster, target, l.area];
                     e.floats = l.position.to_array().to_vec();
                     e.strings = vec![m.script.clone()];
+                    e.plain = Some(crate::world::NAMED_SCRIPT_EVENT);
                     let script = Some(m.script.clone());
                     self.world.add_event_delta_time(me, 0, delay, e, script);
                 }
