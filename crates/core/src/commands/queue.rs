@@ -1143,6 +1143,99 @@ mod commands_tests {
         }
     }
 
+    /// `ClearCurrentCommand` (0x0073C730) with no command under way (`JZ` at 0x0073C73D) ends nothing and sends no
+    /// COMMAND_COMPLETE, whatever its arguments; a waiting command is not taken for one under way.
+    #[test]
+    fn clear_current_command_0x0073c730_does_nothing_with_none_under_way() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(
+            c,
+            CommandData {
+                kind: WAIT,
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        assert!(!w.clear_current_command(c, true, true));
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+        assert!(completions(&mut w, c).is_empty());
+    }
+
+    /// `ClearCurrentCommand` (0x0073C730) with a4 1 (0x0073C776) ends a command that is not static whatever its step, an
+    /// ExecuteEffect's that does not give way included: `Commands::End` (0x0073C7A0) with -2, its COMMAND_COMPLETE CLEARED.
+    #[test]
+    fn clear_current_command_0x0073c730_with_a4_ends_any_plain_command_as_cleared() {
+        let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        assert!(w.clear_current_command(c, true, false));
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
+    }
+
+    /// `ClearCurrentCommand` (0x0073C730): a static command under way (+0xC 1) is no candidate without a5 (0x0073C754 to the
+    /// `JZ` at 0x0073C759), even with a4 1: it stays under way and no COMMAND_COMPLETE is sent.
+    #[test]
+    fn clear_current_command_0x0073c730_keeps_a_static_command_without_a5() {
+        let (mut w, c) = busy(WAIT, true);
+        assert!(!w.clear_current_command(c, true, false));
+        assert!(
+            w.get(c)
+                .unwrap()
+                .current
+                .as_ref()
+                .is_some_and(|q| q.kind == WAIT && q.is_static)
+        );
+        assert!(completions(&mut w, c).is_empty());
+    }
+
+    /// `ClearCurrentCommand` (0x0073C730): with a5 set (0x0073C754) a static command under way is a candidate, and is ended as
+    /// cleared.
+    #[test]
+    fn clear_current_command_0x0073c730_ends_a_static_command_with_a5() {
+        let (mut w, c) = busy(WAIT, true);
+        assert!(w.clear_current_command(c, true, true));
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
+    }
+
+    /// `ClearCurrentCommand` (0x0073C730) with a4 0: a command whose front sub-action's byte +4 is 0 (a wait's, 0x0073C77C to
+    /// 0x0073C77F) gives way and is ended as cleared.
+    #[test]
+    fn clear_current_command_0x0073c730_soft_ends_a_step_that_gives_way() {
+        let (mut w, c) = busy(WAIT, false);
+        assert!(w.clear_current_command(c, false, false));
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
+    }
+
+    /// `ClearCurrentCommand` (0x0073C730) with a4 0: a command whose front sub-action's byte +4 is set (an ExecuteEffect's) does
+    /// not give way (`JNZ` at 0x0073C77F): it stays under way and no COMMAND_COMPLETE is sent.
+    #[test]
+    fn clear_current_command_0x0073c730_soft_keeps_a_step_that_does_not_give_way() {
+        let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        assert!(!w.clear_current_command(c, false, false));
+        assert!(
+            w.get(c)
+                .unwrap()
+                .current
+                .as_ref()
+                .is_some_and(|q| q.kind == EXECUTE_EFFECT)
+        );
+        assert!(completions(&mut w, c).is_empty());
+    }
+
+    /// `ClearCurrentCommand` (0x0073C730) with a4 0: a command with no sub-action left (an empty list, `JZ` at 0x0073C76D), a
+    /// finished one, is ended as cleared whatever its kind: an ExecuteEffect's finished command too.
+    #[test]
+    fn clear_current_command_0x0073c730_soft_ends_a_finished_command() {
+        let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        w.complete(c, SUCCESSFUL);
+        assert!(w.finished(c));
+        assert!(w.clear_current_command(c, false, false));
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
+    }
+
     /// The script command ClearAllCommands (538, `ScriptCommand::CLEARALLCOMMANDS` 0x0065BDE0): the clear is hard only where the
     /// int is exactly 1 (0x0065BE3E `CMP [ESP+0x8], 0x1; SETZ CL`), so a 2 is a soft clear and leaves a step that does not give
     /// way running; it answers 1 for any object that exists, whatever it cleared (0x0065BE50), and 0 for none (0x0065BE3C).
