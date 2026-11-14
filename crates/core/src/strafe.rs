@@ -37,9 +37,9 @@ fn combat_state(world: &World, o: u32) -> i32 {
 // vector under 1e-3 m long, where the facing test's dot product then takes that vector's x.
 
 /// The creature's attack target for the move target: `CCCreature::IsWithinCombatApproachRange` (0x006A8380). In combat only;
-/// its attack target (the combat data's +4) must be a creature that still stands; and only a melee fighter (no ranged
-/// weapon). The target's place is its position, or the centre of the nearest usable melee ring (`MeleeRings::
-/// NearestUsableRing`) with the ring's radius in place of the target's personal space. The range is
+/// its attack target (the combat data's +4) must be an active object; and only a melee fighter (no ranged
+/// weapon). The target's place is its position, or, for a creature, the centre of the nearest usable melee ring (`MeleeRings::
+/// NearestUsableRing`) with the ring's radius in place of the target's personal space (a non-creature's 0.0). The range is
 /// [`APPROACH_EXTRA`] (plus [`APPROACH_HYSTERESIS`] `has_target`) + the target's radius + the creature's, squared: both the
 /// creature and `point` are to be nearer than that to the target's place in 3-D, and with `check_facing` the direction to
 /// `point` must not point away from the one to the target (a negative dot product fails). Answers the target.
@@ -60,14 +60,23 @@ pub fn within_approach_range(
     if !t.is_active() {
         return None;
     }
-    if crate::combat::attack::ranged_range(f, me).is_some() {
+    // The target's place and radius: its position and slot 39 (0x006A840B: a creature's `PersonalSpace`, any other object's
+    // 0.0), else, for a creature (its slot 0x10 cast, 0x006A8418), its nearest usable ring from the creature (0x006A842B).
+    let ring = match t.kind {
+        crate::world::ObjectType::Creature => crate::combat::melee_ring::nearest_usable_ring(f, target, o.position),
+        _ => None,
+    };
+    let (place, radius) = ring.unwrap_or_else(|| (t.position, crate::combat::attack::space_of_target(f, target)));
+    if crate::combat::attack::has_ranged_weapon(f, me) {
         return None;
     }
-    let (place, radius) = crate::combat::melee_ring::nearest_usable_ring(f, target, o.position)
-        .unwrap_or((t.position, crate::combat::attack::per_space(f, target)));
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
-    let limit = (extra + radius + crate::combat::attack::per_space(f, me)).powi(2);
-    if place.distance_squared(o.position) >= limit || place.distance_squared(point) >= limit {
+    // The three summed on the x87 stack and stored once as a float (0x006A8494..0x006A84AA), then squared to a float.
+    let reach = (f64::from(extra) + f64::from(radius) + f64::from(crate::combat::attack::per_space(f, me))) as f32;
+    let limit = reach * reach;
+    // `FCOMPP`, `TEST AH, 0x41` (0x006A84C4, 0x006A84E4): on only where the limit is greater, a NaN distance failing.
+    let within = |p: Vec3| place.distance_squared(p) < limit;
+    if !within(o.position) || !within(point) {
         return None;
     }
     if check_facing {
@@ -336,6 +345,220 @@ mod tests {
         assert_eq!(
             within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
             None
+        );
+    }
+
+    /// The hero in combat (state 1) at the origin, its attack target a creature at `at`.
+    fn fight(at: Vec3) -> (World, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.module();
+        let foe = w.add(ObjectType::Creature, "foe", "", area, at);
+        w.get_mut(hero).unwrap().position = Vec3::ZERO;
+        w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        (w, hero, foe)
+    }
+
+    /// The hero's attack target made a placeable at `at` (no ring, slot 39's 0.0).
+    fn chest(w: &mut World, hero: u32, at: Vec3) -> u32 {
+        let area = w.module();
+        let chest = w.add(ObjectType::Placeable, "chest", "", area, at);
+        w.get_mut(hero).unwrap().creature.attack_target = Some(chest);
+        chest
+    }
+
+    /// Every apr_base row with a `PerSpace` of 0.5 and every ring offset `offset`: a range to a placeable of 1.5 + 0.0 + 0.5 =
+    /// 2.0 exactly.
+    struct Spaces {
+        offset: Option<f32>,
+    }
+
+    impl crate::world::game::Data for Spaces {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            match (table, column) {
+                (crate::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(0.5),
+                (crate::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => self.offset,
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    fn asked(w: &mut World, data: &dyn crate::world::game::Data, hero: u32, point: Vec3, facing: bool) -> Option<u32> {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        within_approach_range(&f, hero, point, facing, false)
+    }
+
+    /// An attack target id that names no object (0x006A83CA, `GetObjectById` null) is not taken.
+    #[test]
+    fn an_attack_target_not_in_the_world_is_not_taken_0x006a83ca() {
+        let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let f = Functions::new(&mut w);
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
+            Some(foe)
+        );
+        drop(f);
+        w.get_mut(hero).unwrap().creature.attack_target = Some(foe + 1000);
+        let f = Functions::new(&mut w);
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(0.1, 0.0, 0.0), false, false),
+            None
+        );
+    }
+
+    /// `HasRangedWeapon` (0x006A2AD0, tested at 0x006A8462): a humanoid holding a bow takes no move target, even beside its target.
+    #[test]
+    fn a_ranged_fighter_takes_no_move_target_0x006a8462() {
+        struct Bow;
+        impl crate::world::game::Data for Bow {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == 6 && column == "Type" && row == 9).then_some(6)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+                (table == crate::combat::attack::TABLE_APPEARANCE && column == "CombatModelTree")
+                    .then(|| "combat_humanoid".to_string())
+            }
+        }
+        let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let point = Vec3::new(0.1, 0.0, 0.0);
+        assert_eq!(
+            asked(&mut w, &Bow, hero, point, false),
+            Some(foe),
+            "a humanoid with nothing in hand is melee"
+        );
+        let bow = w.add(ObjectType::Item, "bow", "bow", crate::OBJECT_INVALID, Vec3::ZERO);
+        w.get_mut(bow).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+            base_item: 9,
+            stack: 1,
+            ..Default::default()
+        }));
+        w.get_mut(hero).unwrap().equipped.insert(crate::items::SLOT_MAIN, bow);
+        assert_eq!(asked(&mut w, &Bow, hero, point, false), None);
+    }
+
+    /// A target that is not a creature is measured from its position with slot 39's 0.0 (0x006A840B): the range is 1.5 + the
+    /// hero's 0.6 = 2.1, where a creature's ring would add its radius.
+    #[test]
+    fn a_non_creature_target_has_no_radius_0x006a840b() {
+        let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let chest = chest(&mut w, hero, Vec3::new(2.0, 0.0, 0.0));
+        let point = Vec3::new(0.5, 0.0, 0.0);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, false), Some(chest));
+        drop(f);
+        w.get_mut(chest).unwrap().position = Vec3::new(2.2, 0.0, 0.0);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, false), None);
+    }
+
+    /// A creature target is measured from its nearest usable ring's centre with the ring's radius (0x006A842B): PerSpace 0.5
+    /// makes ring 0's radius 0.5 + 1.2 + 0.1 = 1.8, so the range is 1.5 + 1.8 + 0.5 = 3.8. A ring 0.4 m before a creature 4.0 m
+    /// off, toward the hero, is in; turned away (4.4 m) it is out; the personal space alone (a 2.5 m range) would not take
+    /// the near centre.
+    #[test]
+    fn a_creature_target_is_measured_from_its_nearest_ring_0x006a842b() {
+        let data = Spaces { offset: Some(0.4) };
+        let (mut w, hero, foe) = fight(Vec3::new(4.0, 0.0, 0.0));
+        let point = Vec3::new(0.5, 0.0, 0.0);
+        w.get_mut(foe).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), Some(foe));
+        w.get_mut(foe).unwrap().orientation = Vec3::new(1.0, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), None);
+    }
+
+    /// The slot 0x10 cast is null for a non-creature (0x006A841C): a placeable is never measured from a ring, whatever its
+    /// appearance row's ring offset and personal space. The range is 1.5 + 0.0 + the hero's 0.5 = 2.0.
+    #[test]
+    fn a_non_creature_target_is_never_measured_from_a_ring_0x006a841c() {
+        let data = Spaces { offset: Some(0.5) };
+        let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let chest = chest(&mut w, hero, Vec3::new(1.9, 0.0, 0.0));
+        w.get_mut(chest).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        let point = Vec3::new(0.5, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), Some(chest));
+        w.get_mut(chest).unwrap().position = Vec3::new(2.1, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), None);
+    }
+
+    /// The range is [`APPROACH_EXTRA`], the target's radius (a placeable's 0.0) and the creature's own (0.6 with no tables),
+    /// [`APPROACH_HYSTERESIS`] farther while the creature already has a move target (+0xB28, 0x006A8468).
+    #[test]
+    fn the_range_is_the_extra_and_both_radii_and_the_hysteresis_with_a_target() {
+        let r = crate::combat::attack::APPEARANCE_RADIUS;
+        let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let chest = chest(
+            &mut w,
+            hero,
+            Vec3::new(APPROACH_EXTRA + r + APPROACH_HYSTERESIS / 2.0, 0.0, 0.0),
+        );
+        let point = Vec3::new(0.5, 0.0, 0.0);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, false), None);
+        assert_eq!(within_approach_range(&f, hero, point, false, true), Some(chest));
+        drop(f);
+        w.get_mut(chest).unwrap().position = Vec3::new(APPROACH_EXTRA + r - 0.05, 0.0, 0.0);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, false), Some(chest));
+        drop(f);
+        w.get_mut(chest).unwrap().position = Vec3::new(APPROACH_EXTRA + r + APPROACH_HYSTERESIS + 0.05, 0.0, 0.0);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, hero, point, false, true), None);
+    }
+
+    /// The creature must be strictly nearer than the range (`FCOMPP`, `TEST AH, 0x41` at 0x006A84C4): exactly 2.0 m fails.
+    #[test]
+    fn the_creature_exactly_at_the_range_is_out_0x006a84c4() {
+        let data = Spaces { offset: None };
+        let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let chest = chest(&mut w, hero, Vec3::new(2.0, 0.0, 0.0));
+        let point = Vec3::new(1.0, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), None);
+        w.get_mut(chest).unwrap().position = Vec3::new(1.99, 0.0, 0.0);
+        assert_eq!(asked(&mut w, &data, hero, point, false), Some(chest));
+    }
+
+    /// The point must be strictly nearer too (0x006A84E0): a creature within range whose point is 2.0 m off the target is out.
+    #[test]
+    fn the_point_must_be_strictly_within_the_range_too_0x006a84e0() {
+        let data = Spaces { offset: None };
+        let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let chest = chest(&mut w, hero, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(asked(&mut w, &data, hero, Vec3::new(3.0, 0.0, 0.0), false), None);
+        assert_eq!(
+            asked(&mut w, &data, hero, Vec3::new(2.99, 0.0, 0.0), false),
+            Some(chest)
+        );
+        assert_eq!(asked(&mut w, &data, hero, Vec3::new(0.0, 1.5, 0.0), false), Some(chest));
+        assert_eq!(asked(&mut w, &data, hero, Vec3::new(1.0, 2.0, 0.0), false), None);
+    }
+
+    /// The facing test fails only a negative dot (`TEST AH, 0x5`, `JP` at 0x006A8552): a point square to the target passes.
+    #[test]
+    fn a_point_square_to_the_target_passes_the_facing_test_0x006a8552() {
+        let (mut w, hero, foe) = fight(Vec3::new(1.0, 0.0, 0.0));
+        let f = Functions::new(&mut w);
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(0.0, 1.0, 0.0), true, false),
+            Some(foe)
+        );
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(-0.1, 1.0, 0.0), true, false),
+            None
+        );
+        assert_eq!(
+            within_approach_range(&f, hero, Vec3::new(-0.1, 1.0, 0.0), false, false),
+            Some(foe)
         );
     }
 
