@@ -4073,6 +4073,109 @@ mod tests {
         restore_follower_state(&mut w, late, 1);
         assert_eq!(members_in_order(&w), [m[2], m[0], hero, m[1], late]);
     }
+
+    /// A creature in the module, given `state` where one is given.
+    fn follower(w: &mut World, state: Option<i32>) -> u32 {
+        let c = w.add(ObjectType::Creature, "f", "f", w.module(), Vec3::ZERO);
+        if let Some(s) = state {
+            restore_follower_state(w, c, s);
+        }
+        c
+    }
+
+    /// An area of effect owned by `owner`.
+    fn aoe_of(w: &mut World, owner: u32) -> u32 {
+        let a = w.add(ObjectType::AreaOfEffect, "aoe", "", w.module(), Vec3::ZERO);
+        w.get_mut(a).unwrap().aoe.as_mut().unwrap().owner = owner;
+        a
+    }
+
+    /// `CCPlayer::DestroyParty` (0x0069DDA0): every creature of the pool (+0x244) is deleted, whatever its pool state,
+    /// each member walked (0x0069DEC0, the loop back at 0x0069DECF).
+    #[test]
+    fn destroy_party_0x0069dda0_deletes_every_pool_creature() {
+        let mut w = World::default();
+        let members: Vec<u32> = [ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE]
+            .into_iter()
+            .map(|s| follower(&mut w, Some(s)))
+            .collect();
+        destroy_party(&mut w);
+        for m in members {
+            assert!(w.get(m).is_none(), "{m} is deleted");
+        }
+    }
+
+    /// 0x0069DDA0: the hero is in the pool (+0x244), so it goes with the followers.
+    #[test]
+    fn destroy_party_0x0069dda0_deletes_the_hero() {
+        let mut w = World::default();
+        let hero = w.hero();
+        assert!(w.get(hero).is_some());
+        destroy_party(&mut w);
+        assert!(w.get(hero).is_none());
+    }
+
+    /// 0x0069DDA0: each member's own areas of effect (its list +0xB9C) are deleted with it (0x0069DEAF), all of them
+    /// (the inner loop back at 0x0069DEB6), the hero's too.
+    #[test]
+    fn destroy_party_0x0069dda0_deletes_each_members_areas_of_effect() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = follower(&mut w, Some(ACTIVE));
+        let owned = [aoe_of(&mut w, f), aoe_of(&mut w, f), aoe_of(&mut w, hero)];
+        destroy_party(&mut w);
+        for a in owned {
+            assert!(w.get(a).is_none(), "{a} is deleted");
+        }
+    }
+
+    /// 0x0069DDA0: only the members' own lists are walked: an area of effect a creature outside the pool owns, or one
+    /// with no owner, stays.
+    #[test]
+    fn destroy_party_0x0069dda0_leaves_other_areas_of_effect() {
+        let mut w = World::default();
+        let outsider = follower(&mut w, None);
+        let theirs = aoe_of(&mut w, outsider);
+        let nobodys = aoe_of(&mut w, OBJECT_INVALID);
+        destroy_party(&mut w);
+        assert!(w.get(theirs).is_some());
+        assert!(w.get(nobodys).is_some());
+    }
+
+    /// 0x0069DE55: a pool id that names no creature (the hero already deleted, as `ResetForCharGen` 0x0069E120 does
+    /// before it) is passed over, and the walk goes on to the members after it (0x0069DEC8).
+    #[test]
+    fn destroy_party_0x0069dda0_passes_over_an_id_with_no_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = follower(&mut w, Some(ACTIVE));
+        let aoe = aoe_of(&mut w, f);
+        w.destroy(hero);
+        destroy_party(&mut w);
+        assert!(w.get(f).is_none());
+        assert!(w.get(aoe).is_none());
+    }
+
+    /// 0x0069DEF3: the party object (the player's +0x58) is deleted after the pool.
+    #[test]
+    fn destroy_party_0x0069dda0_deletes_the_party_object() {
+        let mut w = World::default();
+        let party = w.party();
+        assert!(w.get(party).is_some());
+        destroy_party(&mut w);
+        assert!(w.get(party).is_none());
+    }
+
+    /// 0x0069DDA0: only the pool is walked: a creature with no follower state stays, while a member beside it goes.
+    #[test]
+    fn destroy_party_0x0069dda0_leaves_creatures_outside_the_pool() {
+        let mut w = World::default();
+        let stranger = follower(&mut w, None);
+        let member = follower(&mut w, Some(ACTIVE));
+        destroy_party(&mut w);
+        assert!(w.get(stranger).is_some());
+        assert!(w.get(member).is_none());
+    }
 }
 
 /// `CCParty::AddToPool` (0x0063A020): what joining the pool does to the party's names.
