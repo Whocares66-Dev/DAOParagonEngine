@@ -455,7 +455,7 @@ fn ask(
         *last_moves = moves;
         studio.asked.remove(&PAPERDOLL);
     }
-    for (id, tag) in members {
+    for (id, _) in members {
         if studio.asked.contains(&id) {
             continue;
         }
